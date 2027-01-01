@@ -8,30 +8,23 @@ import SwiftUI
 import TipKit
 
 /// What the summary screen shows, fed by the shell from the summary pipeline. Structure changes
-/// (a stage, a source's state, a new section or point) show at once; the words of a point that is
-/// being written redraw at most every `FixedChoices.summaryRedrawInterval`, so streaming costs a
-/// steady few layouts a second instead of one per token.
+/// show at once; the words of a point being written redraw at most every
+/// `FixedChoices.summaryRedrawInterval`, not once per token.
 @MainActor @Observable public final class SummaryScreenModel {
     public private(set) var progress: SummaryProgress
-    /// Sources opened in the background from this screen, marked on their rows.
     public private(set) var openedInBackground: Set<URL> = []
 
-    /// Open a source: in a new tab, shown (`background` false), or behind the page.
     @ObservationIgnored public var onOpenSource: (URL, _ background: Bool) -> Void = { _, _ in }
-    /// Try Again after a failure that a second try can help.
     @ObservationIgnored public var onRetry: () -> Void = {}
-    /// Browse for Me's way out: the ordinary search for the same words.
     @ObservationIgnored public var onSearchInstead: ((String) -> Void)?
     @ObservationIgnored public var onDone: () -> Void = {}
-    /// A one-time tip under the title (the shell's pinch-to-summarize tip), set before the sheet
-    /// shows so the summary never moves down for it.
+    /// A one-time tip under the title, set before the sheet shows so the summary never moves down
+    /// for it.
     @ObservationIgnored public var tip: (any Tip)?
     /// Sends a report of this summary (`AIReportClient`): true once the server has it. Nil
     /// leaves the Report row out.
     @ObservationIgnored public var onSendReport: ((AIReport, UUID, AIReportReason) async -> Bool)?
-    /// The report was sent: the row says Reported for the rest of this summary.
     public private(set) var isReported = false
-    /// The Report sheet is up.
     var isReporting = false
     /// The open report's id: kept across tries, new for each opening of the sheet.
     @ObservationIgnored var reportID = UUID()
@@ -68,8 +61,6 @@ import TipKit
         openedInBackground.insert(url)
     }
 
-    /// The report this summary would send, or nil while there is none (no finished answer, or no
-    /// way to send).
     var report: AIReport? {
         guard onSendReport != nil else { return nil }
         return AIReport(progress: progress)
@@ -82,7 +73,6 @@ import TipKit
         isReporting = true
     }
 
-    /// Sends once; on success the row turns to Reported with the success haptic.
     func sendReport(_ report: AIReport, id: UUID, reason: AIReportReason) async -> Bool {
         guard let onSendReport else { return false }
         let state = Signposts.signposter.beginInterval(Signposts.summaryReportSend)
@@ -107,11 +97,8 @@ import TipKit
     }
 }
 
-/// The summary page: Browse for Me's answer or a page's summary, on Plain's paper, streamed as
-/// the on-device model writes it. Headings and bullet points; each point ends with numbered
-/// citations that open their source; the sources are listed at the end. Before the first words,
-/// the screen says honestly what it is doing: which engine it searches, which sites it reads and
-/// which it skipped.
+/// Browse for Me's answer or a page's summary, streamed as the model writes it. Before the first
+/// words the screen says what it is doing.
 public struct SummaryView: View {
     let model: SummaryScreenModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -123,16 +110,14 @@ public struct SummaryView: View {
     private var progress: SummaryProgress { model.progress }
 
     public var body: some View {
-        // The title and Done are pinned above the scroll view, not in a navigation bar: on the
-        // Duo's outer screen (compact height) a sheet's bar scrolled away with the summary and
-        // took Done with it (design review, 2026-11-27).
+        // Pinned above the scroll view, not in a navigation bar: at a compact height (the Duo's outer
+        // screen) a sheet's bar scrolls away and takes Done with it.
         VStack(spacing: 0) {
             SheetHeader(title: sheetTitle, leading: EmptyView(), trailing: SheetDone(onDone: model.onDone))
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     header
                     if let tip = model.tip {
-                        // On a paper card, as the sheet's other cards, with the accent's glyph.
                         TipView(tip)
                             .tipBackground(Style.card)
                             .tint(Style.accent)
@@ -252,7 +237,6 @@ public struct SummaryView: View {
         switch progress.stage {
         case .searching(let engine): return String(localized: "Searching \(engine)…")
         case .reading:
-            // What is left, as the rows show what is done or skipped.
             let left = progress.sources.filter { $0.state == .reading || $0.state == .waiting }.count
             return String(localized: "Reading, \(left) pages left…")
         case .writing:
@@ -347,8 +331,7 @@ public struct SummaryView: View {
                 Button("Try Again") { model.onRetry() }
                     .buttonStyle(.borderedProminent)
                     .tint(Style.accent)
-                    // The sheet's ink would otherwise color the label: white on the accent, as
-                    // every prominent button, and a full 44 pt target.
+                    // The sheet's ink would otherwise color the label. The target is a full 44 pt.
                     .foregroundStyle(.white)
                     .controlSize(.large)
                     .accessibilityIdentifier("summaryTryAgain")
@@ -356,8 +339,7 @@ public struct SummaryView: View {
                 Button("Search Instead") { searchInstead(query) }
                     .buttonStyle(.borderedProminent)
                     .tint(Style.accent)
-                    // The sheet's ink would otherwise color the label: white on the accent, as
-                    // every prominent button, and a full 44 pt target.
+                    // The sheet's ink would otherwise color the label. The target is a full 44 pt.
                     .foregroundStyle(.white)
                     .controlSize(.large)
                     .accessibilityIdentifier("summarySearchInstead")
@@ -380,7 +362,6 @@ enum SummaryLinks {
     }
 }
 
-/// One source while the pages are read: its site, its title and what is happening to it.
 private struct ReadingRow: View {
     let source: SummarySource
 
@@ -418,7 +399,6 @@ private struct ReadingRow: View {
     }
 }
 
-/// A bullet point: its text, then its citations as small numbered links in the accent color.
 private struct PointRow: View {
     let point: SummaryDraft.Point
     let sources: [SummarySource]
@@ -462,8 +442,6 @@ private struct PointRow: View {
     }
 }
 
-/// A source at the end of the summary: its number, title and site. A tap opens it in a new tab;
-/// its menu opens it behind the page, copies or shares the link.
 private struct SourceRow: View {
     let source: SummarySource
     let opened: Bool

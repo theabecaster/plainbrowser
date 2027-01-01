@@ -1,10 +1,6 @@
 #if DEBUG
 import XCTest
 
-/// React with any emoji (any-emoji-reactions, owner 2026-12-19): the quick reactions end in an
-/// emoji button that brings up the emoji keyboard over the message; the emoji typed is the
-/// reaction. The quick row learns it: held again, the message's menu has it in the slot of the
-/// default it beat. The who-reacted card names it and filters by it.
 /// On the made-up data: Run club's "Okay even if it is" holds 👍 from the user and two others.
 @MainActor
 final class AnyEmojiReactionsTests: XCTestCase {
@@ -18,13 +14,13 @@ final class AnyEmojiReactionsTests: XCTestCase {
         let row = noorsMessage(in: app)
         XCTAssertTrue(row.waitForStableFrame(timeout: 5))
 
-        // The menu: one row of as many defaults as fit (five on a phone, fewer in the Duo's side
-        // pane, the lowest-ranked left out), then the emoji button.
+        // One row of as many defaults as fit (five on a phone, fewer in the Duo's side pane, the
+        // lowest-ranked left out), then the emoji button.
         hold(row, in: app)
         let more = app.descendants(matching: .any)["chat.react.more"].firstMatch
         XCTAssertTrue(more.waitFor(timeout: 5), "the emoji button ends the quick reactions")
-        // No field holds the keys under the menu, the hidden emoji field least of all: it takes
-        // the focus only on the emoji button's tap (lead's design review).
+        // No field holds the keys under the menu, the hidden emoji field least of all: it takes the
+        // focus only on the emoji button's tap.
         app.assertNoFieldHoldsTheKeyboard()
         let fit = reactions(in: app).count
         XCTAssertTrue((1...5).contains(fit), "one to five fit: \(fit)")
@@ -32,8 +28,7 @@ final class AnyEmojiReactionsTests: XCTestCase {
         assertOneRow(endingWith: more, in: app)
         shot("any-emoji-menu")
 
-        // The emoji button: the card over the message, the emoji keyboard up (two shots apart:
-        // the keyboard rising, the card riding above it).
+        // Two shots apart: the keyboard rising, the card riding above it.
         more.tap()
         let card = app.descendants(matching: .any)["chat.tapback"].firstMatch
         XCTAssertTrue(card.waitFor(timeout: 5), "the quick reactions' card opens over the message")
@@ -74,7 +69,6 @@ final class AnyEmojiReactionsTests: XCTestCase {
         shot("any-emoji-menu-learnt")
         closeMenu(in: app)
 
-        // The who-reacted card names it and filters by it.
         let card2 = app.descendants(matching: .any)["chat.reactions"].firstMatch
         XCTAssertTrue(tapPill(of: reacted, until: card2), "a tap on the reactions opens the card")
         let mine = app.descendants(matching: .any)["chat.reactions.mine"].firstMatch
@@ -87,8 +81,8 @@ final class AnyEmojiReactionsTests: XCTestCase {
         shot("any-emoji-who")
     }
 
-    /// The double tap's card has the emoji button too; a ZWJ emoji with a skin tone is one
-    /// reaction, and text typed on another keyboard is not taken.
+    /// A ZWJ emoji with a skin tone is one reaction, and text typed on another keyboard is not
+    /// taken.
     func testTheDoubleTapPicksAnyEmoji() throws {
         let app = launch()
         XCTAssertTrue(open("Run club", in: app), "Run club opens")
@@ -131,9 +125,8 @@ final class AnyEmojiReactionsTests: XCTestCase {
         return row
     }
 
-    /// The quick reactions in the open menu, leading to trailing (the emoji button left out).
-    /// The quick reactions and the emoji button: one row, the button last, every one whole on
-    /// the screen. Prints the frames, the measure behind `messagesMenuReactionCount`.
+    /// The button last, every one whole on the screen. Prints the frames, the measure behind
+    /// `messagesMenuReactionCount`.
     private func assertOneRow(endingWith more: XCUIElement, in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
         let items = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'chat.react.'"))
             .allElementsBoundByIndex.filter(\.exists)
@@ -158,7 +151,7 @@ final class AnyEmojiReactionsTests: XCTestCase {
             .map { String($0.identifier.dropFirst("chat.react.".count)) }
     }
 
-    /// A point on the message's text: past the sender's face, on the first line under the name.
+    /// Past the sender's face, on the first line under the name.
     private func textPoint(in row: XCUIElement) -> CGVector {
         let height = row.frame.height
         return CGVector(dx: 16 + 28 + 6 + 24, dy: height > 60 ? min(40, height / 2) : min(20, height / 2))
@@ -179,7 +172,7 @@ final class AnyEmojiReactionsTests: XCTestCase {
         pause(0.8)
     }
 
-    /// The pill sits on the bubble's lower edge: taps along it until the card shows.
+    /// The pill sits on the bubble's lower edge.
     private func tapPill(of row: XCUIElement, until card: XCUIElement) -> Bool {
         let frame = row.frame
         for dy in [frame.height - 10, frame.height - 6] {
@@ -212,7 +205,7 @@ final class AnyEmojiReactionsTests: XCTestCase {
         return app.descendants(matching: .any)["chat.conversation"].firstMatch.waitFor(timeout: 10)
     }
 
-    /// Every screen (the Duo's inner screen is not `main` while it is open).
+    /// The Duo's inner screen is not `main` while it is open.
     private func shot(_ name: String) {
         for screen in XCUIScreen.screens {
             let image = screen.screenshot()

@@ -13,32 +13,27 @@ import (
 	"plainbrowser.com/server/internal/ids"
 )
 
-// Start Fresh (an account-key replacement, protocol §6) is limited per
-// account (docs/research/key-recovery-design.md §7.1): someone holding only
-// the email inbox cannot sign the owner's devices out and fill friends'
-// chats with key-change rows again and again.
+// Start Fresh (an account-key replacement, protocol §6) is limited per account:
+// someone holding only the email inbox cannot sign the owner's devices out and
+// fill friends' chats with key-change rows again and again.
 const (
 	replacesPerDay = 3
 	replaceWindow  = 24 * time.Hour
 )
 
-// replaceAllowed answers 429 rate_limited, with the wait until fewer than
-// replacesPerDay replacements are left in the window, when the account
-// replaced its key replacesPerDay times in the last 24 hours. Every
-// replacement retires one key, so retired_account_keys is the count. Review
-// accounts are exempt: every reviewer's fresh phone starts fresh, several in
-// a day. Runs in the replacing transaction, under the account lock, so two
-// replacements at once cannot both pass the last slot.
+// replaceAllowed answers 429 rate_limited when the account replaced its key
+// replacesPerDay times in the last 24 hours. Every replacement retires one key,
+// so retired_account_keys is the count. Review accounts are exempt: every
+// reviewer's phone starts fresh. Runs in the replacing transaction, under the
+// account lock, so two replacements at once cannot both pass the last slot.
 //
-// Owner always gets one more (auth §7.8): at the limit, one
-// more replacement in any 24 hours is allowed (extra is true) to a phone
-// that sends the token of a session that had Messages set up and that the
-// first replacement of the current run ended. A run is the replacements
-// each less than ResetRunGap after the one before; its first is where a
-// takeover begins, so a session it ended was the account's before it. The
-// phone that made that first replacement keeps its session and has no such
-// token. A missing, wrong or spent proof gets the same refusal as none, after
-// the same lookup.
+// The owner always gets one more (auth §7.8): at the limit, one more
+// replacement in any 24 hours is allowed (extra is true) to a phone that sends
+// the token of a session that had Messages set up and that the first
+// replacement of the current run ended. A run is the replacements each less
+// than ResetRunGap after the one before; its first is where a takeover begins,
+// so a session it ended was the account's before it. A missing, wrong or spent
+// proof gets the same refusal as none, after the same lookup.
 func replaceAllowed(ctx context.Context, tx pgx.Tx, account ids.ID, ended []string, now time.Time) (extra bool, err error) {
 	var review bool
 	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM email_identities WHERE account_id = $1 AND review)`,
@@ -86,15 +81,12 @@ func replaceAllowed(ctx context.Context, tx pgx.Tx, account ids.ID, ended []stri
 	return true, nil
 }
 
-// maxProofs is how many tokens a Start Fresh may send (the phone's eight
-// newest proofs, then its newest tokens not asked about yet); the rest are
-// ignored.
+// maxProofs is how many tokens a Start Fresh may send; the rest are ignored.
 const maxProofs = 16
 
-// provesRunStart says whether one of the tokens belongs to a session that
-// had Messages set up and that the first replacement of the account's
-// current run ended. Every candidate is compared in constant time, all of
-// them every time.
+// provesRunStart says whether one of the tokens belongs to a session that had
+// Messages set up and that the first replacement of the account's current run
+// ended. Every candidate is compared in constant time, all of them every time.
 func provesRunStart(ctx context.Context, tx pgx.Tx, account ids.ID, ended []string, now time.Time) (bool, error) {
 	var start *time.Time
 	if err := tx.QueryRow(ctx, `SELECT max(retired_at) FROM (
@@ -109,7 +101,7 @@ func provesRunStart(ctx context.Context, tx pgx.Tx, account ids.ID, ended []stri
 	}
 	rows, err := tx.Query(ctx, `SELECT token_hash FROM ended_sessions
 		WHERE account_id = $1 AND reason = $2 AND bound AND ended_at = $3 AND ended_at > $4`,
-		account, auth.EndReplaced, *start, now.Add(-auth.BoundLife))
+		account, auth.EndReplaced, *start, now.Add(-auth.EndedLife))
 	if err != nil {
 		return false, err
 	}

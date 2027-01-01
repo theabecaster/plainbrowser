@@ -1,9 +1,7 @@
 import XCTest
 
-/// Import from Another Browser (docs/research/import.md): Settings > Import from Another Browser
-/// and the start screen's Import, each with a synthetic file standing in for the picker
-/// (`-PlainImportFixture`); the summary, Import, the result, then the favorites and history show
-/// what came in. Captures each step for the matrix.
+/// Settings > Import from Another Browser and the start screen's Import, each with a synthetic file
+/// standing in for the picker (`-PlainImportFixture`). Captures each step for the matrix.
 @MainActor
 final class ImportCaptureTests: XCTestCase {
     /// - Parameter systemSheet: false shows Plain Dev's screen (Export from Safari, Choose File)
@@ -32,7 +30,6 @@ final class ImportCaptureTests: XCTestCase {
         entry.tap()
     }
 
-    /// Choose (the fixture), the summary, Import, the result.
     private func runImport(_ app: XCUIApplication, prefix: String) {
         let browser = app.buttons["import.chooseBrowser"]
         let file = app.buttons["import.chooseFile"]
@@ -60,7 +57,7 @@ final class ImportCaptureTests: XCTestCase {
         let app = launch()
         openMenu(app, "menu.settings")
         let row = app.buttons["settings.import"]
-        // Near the list's end: scrolled into view on smaller screens and larger text.
+        // Scrolled into view on smaller screens and larger text.
         for _ in 0..<6 where !(row.exists && row.isHittable) {
             app.otherElements["settingsSheet"].swipeUp()
         }
@@ -88,7 +85,6 @@ final class ImportCaptureTests: XCTestCase {
     }
 
     func testStartScreenOffersImportUntilSomethingIsKept() {
-        // Plain Dev's screen: Export from Safari and Choose File.
         let app = launch(systemSheet: false)
         closeField(app)
         let offer = app.buttons["start.import"]

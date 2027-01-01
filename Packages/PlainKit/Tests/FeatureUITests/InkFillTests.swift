@@ -7,8 +7,7 @@ import Testing
 import UIKit
 #endif
 
-/// Private's ink (docs/decisions.md, "Private pours in as ink"): one number moves it, and the picture, the
-/// surface, the clock and the haptics all read it. The look is checked in films.
+/// docs/decisions.md, "Private pours in as ink". The look is checked in films.
 @MainActor @Suite struct InkFillTests {
     nonisolated static let heights: [CGFloat] = [375, 667, 874, 956, 1376]
 
@@ -31,7 +30,7 @@ import UIKit
         #expect(move.time(passing: end) != nil)
     }
 
-    /// The old picture ends in ink that is whole, however high the waves and however far it leans.
+    /// However high the waves and however far it leans.
     @Test(arguments: [320, 402, 744, 1100, 1376] as [CGFloat], [true, false]) func theSeamNeverShows(width: CGFloat, toPrivate: Bool) {
         let height: CGFloat = 900, move = move(toPrivate, in: height), path = InkFill.Path(height: height)
         let ink = SIMD3<Float>(repeating: 0)
@@ -50,13 +49,12 @@ import UIKit
         }
     }
 
-    /// Over a page the ink fills the window and still has time to thin before the pour is over.
+    /// The ink still has time to thin before the pour is over.
     @Test(arguments: heights) func aPageHasTimeToComeUp(height: CGFloat) throws {
         let move = move(true, in: height), full = try #require(move.time(passing: InkFill.Path(height: height).fills))
         #expect(full + FixedChoices.inkThins <= move.duration + 0.05, "\(full)")
     }
 
-    /// Turned back anywhere, the surface goes on from where it stands, at the speed it has.
     @Test(arguments: [true, false], [0.1, 0.25, 0.4]) func aChangeTurnedBackHasNoJump(toPrivate: Bool, after: Double) {
         let there = move(toPrivate, in: 874), turn = there.start + after
         let back = InkFill.Move(from: there.share(at: turn), toPrivate: !toPrivate, velocity: there.speed(at: turn), start: turn, rocked: there.start)
@@ -95,7 +93,6 @@ import UIKit
 }
 
 #if canImport(UIKit)
-/// What the ink holds, and that it lets go of it.
 @MainActor @Suite(.serialized, .timeLimit(.minutes(4))) struct InkFillReleaseTests {
     private final class Held {
         weak var view: InkFillView?
@@ -120,15 +117,15 @@ import UIKit
         return result == KERN_SUCCESS ? Int(info.phys_footprint) : 0
     }
 
-    /// A hundred pours and drains, some left alone, some turned back, some taken off midway: every view,
-    /// renderer, layer and picture goes, and the memory comes back.
+    /// Some left alone, some turned back, some taken off midway: every view, renderer, layer and
+    /// picture goes, and the memory comes back.
     private static func fastAnimations(in layer: CALayer) -> Int {
         (layer.animationKeys() ?? []).count { (layer.animation(forKey: $0)?.preferredFrameRateRange.minimum ?? 0) >= 120 }
             + (layer.sublayers ?? []).reduce(0) { $0 + fastAnimations(in: $1) }
     }
 
-    /// Started before the new mode is under it: a pour rises with nothing seen below its surface, a drain's
-    /// surface waits over the window's top. The screen's coming starts nothing anew.
+    /// Started before the new mode is under it: a pour rises with nothing seen below its surface, a
+    /// drain's surface waits over the window's top. The screen's coming starts nothing anew.
     @Test(arguments: [true, false]) func nothingShowsUnderItUntilTheScreenIsThere(toPrivate: Bool) async throws {
         Motion.debugPlaysPaper = true
         defer { Motion.debugPlaysPaper = nil }
@@ -160,7 +157,6 @@ import UIKit
             return starts == 1
         }
         if toPrivate { #expect(ink.start == start && ink.shareOnScreen >= share) } else { #expect(abs(ink.start - CACurrentMediaTime()) < 0.1) }
-        // It goes on from there, to its own end.
         let there = CACurrentMediaTime()
         try await Self.wait { ink.superview == nil || CACurrentMediaTime() - there > 0.1 }
         #expect(ink.superview === window)
@@ -168,8 +164,8 @@ import UIKit
         #expect(CACurrentMediaTime() - (toPrivate ? start : ink.start) > 0.3)
     }
 
-    /// The new screen there at once, as in the switcher: a drain's surface still waits for whole ink, or the
-    /// band at the window's top is a black bar over a light page.
+    /// As in the switcher: a drain's surface still waits for whole ink, or the band at the window's
+    /// top is a black bar over a light page.
     @Test func aDrainStartsOverWholeInk() async throws {
         Motion.debugPlaysPaper = true
         defer { Motion.debugPlaysPaper = nil }
@@ -201,9 +197,9 @@ import UIKit
         try await Self.wait { ink.superview == nil }
     }
 
-    /// The same at exact times around the surface's start, by a stopped clock: a frame may fall anywhere, and none
-    /// may leave a strip at the window's top to the new screen, nor show the band before the picture is ink.
-    /// This is what the layers say in the app; what the render server draws is seen in films only.
+    /// At exact times around the surface's start, by a stopped clock: no frame may leave a strip at
+    /// the window's top to the new screen, nor show the band before the picture is ink. This is
+    /// what the layers say in the app; what the render server draws is seen in films only.
     @Test(arguments: [false, true]) func theBandIsThereAsThePictureMoves(holds: Bool) async throws {
         Motion.debugPlaysPaper = true
         defer { Motion.debugPlaysPaper = nil }
@@ -225,7 +221,7 @@ import UIKit
             ink.screenIsReady()
             window.layoutIfNeeded()
         }
-        // Stopped in the commit that starts it: no animation ends, or is taken off, while it is looked at.
+        // No animation ends, or is taken off, while it is looked at.
         ink.layer.speed = 0
         let band = try #require(ink.rendererForTests).layer
         let clip = try #require(picture.superview).layer
@@ -243,7 +239,7 @@ import UIKit
         #expect(seen.first?.band == 0 && seen.first?.top == 0 && seen.last?.band == 1 && (seen.last?.top ?? 0) > 0, "\(seen)")
     }
 
-    /// A memory warning takes it, and it comes back by itself: a key or a shortcut does not announce itself.
+    /// By itself: a key or a shortcut does not announce itself.
     @Test func theInkComesBackAfterAMemoryWarning() async throws {
         Motion.debugPlaysPaper = true
         defer { Motion.debugPlaysPaper = nil }
@@ -292,7 +288,7 @@ import UIKit
                 held.view?.removeFromSuperview()
             }
             try await Self.wait { held.isGone }
-            // The link went with the renderer's thread; nothing in the window asks for 120 Hz any more.
+            // Nothing in the window asks for 120 Hz any more.
             #expect(Self.fastAnimations(in: window.layer) == 0 && window.rootViewController?.view.subviews.isEmpty == true, "change \(turn)")
             return held
         }
@@ -304,8 +300,7 @@ import UIKit
         #expect(grown < 6_000_000, "memory grew by \(grown) bytes over a hundred changes")
     }
 
-    /// The screen left is whole over the live one until the ink reaches it: nothing of the new mode shows
-    /// above the surface, nor of the old one below it.
+    /// Nothing of the new mode shows above the surface, nor of the old one below it.
     @Test(arguments: [true, false]) func thePictureReachesFromTheSurfaceToTheWindowsEnd(toPrivate: Bool) async throws {
         Motion.debugPlaysPaper = true
         defer { Motion.debugPlaysPaper = nil }

@@ -8,15 +8,12 @@ import Synchronization
 import WebEngine
 import WebKit
 
-/// Browse for Me's hidden pages: the results page and the sources, each in its own hidden web
-/// view from the pool (`WebViewPool.makeHiddenWebView`), all in one non-persistent website data
-/// store made for this run and dropped with it. Nothing reaches the tabs' store, history or the
-/// tab list, in a regular or a private tab, and in a test run nothing touches the owner's data.
+/// Browse for Me's hidden pages, each in its own hidden web view from the pool, all in one
+/// non-persistent website data store made for this run. Nothing reaches the tabs' store, history or
+/// the tab list.
 ///
-/// Every view is released the moment its links or text are read, or when the read is cancelled,
-/// so at most `FixedChoices.browseSources` exist at once (the run reads that many in parallel).
-/// Cancelling a read returns at once, even while WebKit is still answering a script: the view is
-/// stopped and released, and its late answer is dropped.
+/// Every view is released the moment its links or text are read, or when the read is cancelled, so
+/// at most `FixedChoices.browseSources` exist at once.
 @MainActor public final class HiddenBrowsing: ResultsReading, PageReading {
     private let pool: WebViewPool
     /// This run's store. In memory only: it goes away with the last view that uses it.
@@ -78,8 +75,7 @@ import WebKit
     /// Browse for Me's own content world: page scripts never see the results reader.
     private static let world = WKContentWorld.world(name: "dev.abrahamgonzalez.plainbrowser.browse")
 
-    /// An engine's "are you a robot" page: DuckDuckGo's challenge form, Google's `/sorry/`, a
-    /// captcha frame.
+    /// DuckDuckGo's challenge form, Google's `/sorry/`, a captcha frame.
     private static func isChallenge(in webView: WKWebView) async throws -> Bool {
         let value = try await webView.callAsyncJavaScript("""
             return !!document.querySelector('form#challenge-form, form[action*="anomaly"], #captcha-form, \
@@ -113,11 +109,11 @@ import WebKit
     }
 }
 
-/// One hidden page's load: main-frame web pages only (no frames, downloads or other schemes),
-/// done when its document has parsed (DOMContentLoaded), which is all Reader needs.
+/// Main-frame web pages only (no frames, downloads or other schemes), done at DOMContentLoaded,
+/// which is all Reader needs.
 @MainActor final class HiddenLoad: NSObject, WKNavigationDelegate {
     enum Failure: Error {
-        /// Not an HTML page (a PDF, a download, another scheme), or the web content process died.
+        /// A PDF, a download, another scheme, or the web content process died.
         case notAPage
     }
 
@@ -143,9 +139,8 @@ import WebKit
             committed = continuation
             webView.load(URLRequest(url: url))
         }
-        // The document exists from the commit; poll until it has parsed. Each poll answers at
-        // once (no promise that a navigation could leave hanging), and the caller's budget and
-        // cancellation bound the wait.
+        // The document exists from the commit; poll until it has parsed. Each poll answers at once:
+        // no promise that a navigation could leave hanging.
         while !Task.isCancelled, !isCancelled {
             let state = try? await webView.evaluateJavaScript("document.readyState", in: nil, contentWorld: .defaultClient)
             if let state = state as? String, state != "loading" { return }

@@ -4,9 +4,8 @@ import UIKit
 import XCTest
 @testable import TabGalleryUI
 
-/// The plate's fade from the tab left to the tab chosen is a layer animation at its own pace, in
-/// the tab row and in the sidebar: started as a UIKit animation inside the list's update it could
-/// stay open for good (docs/decisions.md, "UI test idle stalls").
+/// A UIKit animation started inside the list's update can stay open for good, so the fade is a
+/// layer animation (docs/decisions.md, "UI test idle stalls").
 @MainActor
 final class FocusFadeTests: XCTestCase {
     private var window: UIWindow!
@@ -31,7 +30,6 @@ final class FocusFadeTests: XCTestCase {
         list.view.layoutIfNeeded()
     }
 
-    /// The outline's fades on any layer under `view`.
     private func fades(under view: UIView) -> [CASpringAnimation] {
         var found: [CASpringAnimation] = []
         func walk(_ layer: CALayer) {

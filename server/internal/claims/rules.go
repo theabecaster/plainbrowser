@@ -1,9 +1,7 @@
-// Package claims is site claims (docs/research/site-claim-design.md): a
-// site's owner proves a host by one DNS record and can then manage that
-// host's Site Comments thread. This file is step 1, the pure rules: which
-// hosts can be claimed, the record's name and value, and how one
-// resolver's answer is read. Nothing here touches the network or the
-// database.
+// Package claims is site claims: a site's owner proves a host by one DNS record
+// and can then manage that host's Site Comments thread. This file holds the
+// pure rules: which hosts can be claimed, the record's name and value, and how
+// one resolver's answer is read.
 package claims
 
 import (
@@ -15,12 +13,12 @@ import (
 	"golang.org/x/net/publicsuffix"
 )
 
-// The fixed numbers of §2.1 and §2.3.
+// The fixed numbers.
 const (
 	// MaxHostBytes: "_plain." (7 bytes) before the host must still fit the
 	// 253 bytes of a DNS name.
 	MaxHostBytes = 246
-	// RecordLabel is the record's first label (§2.3).
+	// RecordLabel is the record's first label.
 	RecordLabel = "_plain"
 	// ValuePrefix starts every record value.
 	ValuePrefix = "plain-site="
@@ -33,8 +31,8 @@ const (
 	maxTXTBytes = 4096
 )
 
-// tokenEncoding is RFC 4648 base32 in lowercase: letters and digits only,
-// so it survives panels that lowercase (§1.4).
+// tokenEncoding is RFC 4648 base32 in lowercase, so it survives DNS panels that
+// lowercase.
 var tokenEncoding = base32.NewEncoding("abcdefghijklmnopqrstuvwxyz234567").WithPadding(base32.NoPadding)
 
 // NewValue returns a fresh record value, plain-site=<32 characters>.
@@ -64,12 +62,10 @@ func ValidValue(v string) bool {
 // RecordName is the full name the record lives at.
 func RecordName(host string) string { return RecordLabel + "." + host }
 
-// Refusal says why a host cannot be claimed in the app ("This site can't
-// be claimed."). The empty Refusal means it can, as far as the pure rules
-// go; the denied list is the database's (Store.Denied).
+// Refusal says why a host cannot be claimed in the app. Empty means it can, as
+// far as the pure rules go; the denied list is the database's (Store.Denied).
 type Refusal string
 
-// The refusals of §2.1.
 const (
 	Claimable         Refusal = ""
 	NotAKey           Refusal = "not_a_key"
@@ -78,9 +74,9 @@ const (
 	UnderPrivateSufix Refusal = "under_private_suffix"
 )
 
-// Check applies §2.1's pure rules to a thread key. validKey is Site
-// Comments' own key test (comments.ValidKey), passed in so this package
-// does not import comments (comments asks claims, never the reverse).
+// Check applies the pure rules to a thread key. validKey is comments.ValidKey,
+// passed in so this package does not import comments (comments asks claims,
+// never the reverse).
 func Check(host string, validKey func(string) bool) Refusal {
 	if !validKey(host) {
 		return NotAKey
@@ -93,19 +89,17 @@ func Check(host string, validKey func(string) bool) Refusal {
 		return PublicSuffix
 	}
 	if !icann && strings.Count(suffix, ".") >= 1 {
-		// A PRIVATE-section suffix (github.io, myshopify.com): a host
-		// directly under it is one customer's site, whose owner cannot
-		// write DNS there. A deeper host is refused too: it is still
-		// inside the hosting company's zone.
+		// A PRIVATE-section suffix (github.io, myshopify.com): a host under it,
+		// however deep, is in the hosting company's zone, where the site's
+		// owner cannot write DNS.
 		return UnderPrivateSufix
 	}
 	return Claimable
 }
 
-// RegistrableDomain is the host's public suffix plus one label, or the
-// host itself when the list cannot say. It groups hosts in the limits and
-// is the zone the record's short name is relative to (§4.2, simplified in
-// round 3: no SOA lookup).
+// RegistrableDomain is the host's public suffix plus one label, or the host
+// itself when the list cannot say. It groups hosts in the limits and is the
+// zone the record's short name is relative to.
 func RegistrableDomain(host string) string {
 	d, err := publicsuffix.EffectiveTLDPlusOne(host)
 	if err != nil {
@@ -125,11 +119,11 @@ func ShortName(host string) string {
 	return RecordLabel + "." + strings.TrimSuffix(host, "."+zone)
 }
 
-// Kind is how one resolver's answer is sorted (§2.5).
+// Kind is how one resolver's answer is sorted.
 type Kind int
 
-// The kinds of one answer. Found and Absent are per value (Result.For);
-// an answer is Alias or Broken for every value at once.
+// The kinds of one answer. Found and Absent are per value (Result.For); Alias
+// and Broken hold for every value at once.
 const (
 	Broken Kind = iota
 	Found
@@ -151,11 +145,10 @@ func (k Kind) String() string {
 
 // Result is one resolver's answer for TXT at a record name.
 type Result struct {
-	// Kind is Broken, Alias, or Absent for an answer that holds TXT
-	// records (or none): Found is never stored here, see For.
+	// Kind is Broken, Alias, or Absent for an answer that holds TXT records (or
+	// none); never Found, see For.
 	Kind Kind
-	// Values are the TXT records at the exact name, each joined and
-	// trimmed (§2.3 step 3).
+	// Values are the TXT records at the exact name, each joined and trimmed.
 	Values []string
 	// AD is the resolver's "validated by DNSSEC" bit.
 	AD bool
@@ -194,8 +187,8 @@ func Query(name string) ([]byte, error) {
 	return b.Finish()
 }
 
-// Classify reads one resolver's wire answer for TXT at name (§2.3, §2.5).
-// It never returns Found: the answer is per value (Result.For).
+// Classify reads one resolver's wire answer for TXT at name. It never returns
+// Found: the answer is per value (Result.For).
 func Classify(msg []byte, name string) Result {
 	var p dnsmessage.Parser
 	h, err := p.Start(msg)
@@ -240,7 +233,7 @@ func Classify(msg []byte, name string) Result {
 				return Result{Kind: Broken}
 			}
 			joined := strings.Join(txt.TXT, "")
-			total += len(joined) // every TXT in the answer counts (§9.1 L16)
+			total += len(joined) // every TXT in the answer counts
 			if total > maxTXTBytes {
 				return Result{Kind: Broken}
 			}
@@ -260,8 +253,8 @@ func Classify(msg []byte, name string) Result {
 	return Result{Kind: Absent, Values: values, AD: h.AuthenticData}
 }
 
-// normalize trims spaces and one pair of surrounding quotes (§2.3 step 3),
-// for panels that store the quotes as part of the value.
+// normalize trims spaces and one pair of surrounding quotes, for panels that
+// store the quotes as part of the value.
 func normalize(v string) string {
 	v = strings.TrimSpace(v)
 	if len(v) >= 2 && v[0] == '"' && v[len(v)-1] == '"' {
@@ -270,10 +263,9 @@ func normalize(v string) string {
 	return v
 }
 
-// Verdict is what one check decides for one value (§2.5).
+// Verdict is what one check decides for one value.
 type Verdict int
 
-// The verdicts.
 const (
 	Unknown Verdict = iota
 	There
@@ -290,9 +282,8 @@ func (v Verdict) String() string {
 	return "unknown"
 }
 
-// Decide is the plain majority of §2.5: at least two of the three
-// resolvers found the value, or at least two say absent or alias.
-// Anything else is Unknown. One resolver alone never decides.
+// Decide is a plain majority: at least two of the three resolvers found the
+// value, or at least two say absent or alias. Anything else is Unknown.
 func Decide(kinds []Kind) Verdict {
 	found, gone := 0, 0
 	for _, k := range kinds {

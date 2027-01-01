@@ -5,21 +5,16 @@ import Observation
 import PerfSignposts
 import Storage
 
-/// One row on the History screen.
 public nonisolated struct HistoryRow: Hashable, Sendable, Identifiable {
     public var id: Int64
     public var url: URL
     public var title: String
-    /// The address without scheme or `www.`, shown under the title.
     public var address: String
     public var visitedAt: Date
 }
 
-/// One day of history, newest first.
 public nonisolated struct HistoryDay: Hashable, Sendable, Identifiable {
-    /// The day's start.
     public var id: Date
-    /// "Today", "Yesterday" or the date.
     public var title: String
     public var rows: [HistoryRow]
 }
@@ -30,7 +25,6 @@ public final class HistoryModel {
     public private(set) var days: [HistoryDay] = []
     /// False until the first load finishes, so the screen doesn't flash its empty state.
     public private(set) var isLoaded = false
-    /// The search text. Changing it searches after a short pause.
     public var query = "" {
         didSet {
             guard query != oldValue else { return }
@@ -42,9 +36,8 @@ public final class HistoryModel {
     public var errorMessage: String?
     /// The last read failed: the screen says so with Try Again, never as the empty state.
     public private(set) var loadFailed = false
-    /// Whether there is any history at all, whatever the search shows. Clear dims only when there
-    /// is known to be none (docs/state-rules.md §6, Sheets), so it starts true and a failed read
-    /// leaves it as it was.
+    /// Whether there is any history at all, whatever the search shows. Clear dims only when there is
+    /// known to be none (docs/state-rules.md), so it starts true and a failed read leaves it as it was.
     public private(set) var hasHistory = true
 
     public var isEmpty: Bool { days.isEmpty }
@@ -94,7 +87,6 @@ public final class HistoryModel {
     private let calendarProvider: () -> Calendar
     private let localeProvider: () -> Locale
     private var limit = FixedChoices.historyPageSize
-    /// Whether the last load filled `limit`, so there may be more to load.
     private var mayHaveMore = false
     /// Prefix state for incremental page appending (validated off-main before appending the tail).
     private var loadedPrefix: [VisitKey] = []
@@ -127,19 +119,16 @@ public final class HistoryModel {
         self.localeProvider = localeProvider
     }
 
-    /// Loads the first page. Call from the view's `.task`.
     public func load() async {
         loadTask?.cancel()
         resetPagination()
         await reload(append: false)
     }
 
-    /// Records that the user opened a row's page. The view calls the presenter's open callback.
     public func opened(_ row: HistoryRow) {
         Signposts.signposter.emitEvent(Signposts.historyOpen)
     }
 
-    /// Loads the next page when `row` is the last one shown.
     public func rowAppeared(_ row: HistoryRow) {
         guard mayHaveMore, row.id == days.last?.rows.last?.id else { return }
         mayHaveMore = false
@@ -183,7 +172,6 @@ public final class HistoryModel {
             cleared = false
         }
         await reload(append: false)
-        // With the rows gone: "All History" can take a moment, and the dialog asked first.
         if cleared { Haptic.success.play() }
     }
 
@@ -194,15 +182,13 @@ public final class HistoryModel {
         loadedEnvironment = nil
     }
 
-    /// Returns once the search or page load last scheduled has ended (tests: a fixed wait for the
-    /// pause raced a loaded Mac).
+    /// Returns once the last scheduled search or page load has ended, for tests.
     func searchSettled() async {
         await loadTask?.value
     }
 
     private func scheduleReload(after delay: Duration?, append: Bool) {
         loadTask?.cancel()
-        // Results for the old query or page are stale from now on, even if they arrive first.
         generation += 1
         loadTask = Task { [weak self] in
             if let delay {
@@ -270,7 +256,6 @@ public final class HistoryModel {
             isLoaded = true
         } catch {
             guard current == generation, !(error is CancellationError) else { return }
-            // Rows from an earlier read would be stale under the failure; it replaces them.
             resetPagination()
             days = []
             mayHaveMore = false
@@ -331,7 +316,6 @@ public final class HistoryModel {
         return .replace(grouped, visits.map(VisitKey.init))
     }
 
-    /// Groups visits (newest first) by calendar day, off the main thread.
     @concurrent
     nonisolated static func group(
         _ visits: [HistoryVisit], now: Date, calendar: Calendar, locale: Locale, indexOffset: Int = 0

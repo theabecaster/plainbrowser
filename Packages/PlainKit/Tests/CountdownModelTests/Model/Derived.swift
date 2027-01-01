@@ -22,8 +22,8 @@ extension World {
 
     // MARK: Clock (G2)
 
-    /// The server now phone `p` uses: the projection, never below the used high-water mark.
-    /// Nil without a sample from this boot session.
+    /// The server's time as phone `p` uses it: the projection, never below the used high-water
+    /// mark. Nil without a sample from this boot session.
     func now(_ p: Int) -> Int? {
         let ph = phones[p]
         guard ph.sampled else { return nil }
@@ -53,8 +53,8 @@ extension World {
 
     /// An action's outcome, derived from what it did and what the fold holds.
     func outcome(_ p: Int, _ a: Action, _ f: Fold) -> Outcome {
-        // Its self copy, matched by `lc`, settles it whatever the outbox recorded (a lost reply,
-        // a local drop after the server took it).
+        // Its self copy, matched by `lc`, settles it whatever the outbox recorded (a lost reply, a
+        // local drop after the server took it).
         if a.sent != .refused, a.sent != .ignored,
            let k = server.log.firstIndex(where: { if case .answer(_, let q, let l) = $0.kind { q == p && l == a.lc } else { false } }),
            phones[p].stored & (1 << UInt64(k)) != 0 {
@@ -68,8 +68,8 @@ extension World {
         case .ignored: return .ignored
         case .sent(let seq):
             guard phones[p].stored & (1 << UInt64(seq)) != 0 else { return .pending }
-            // Its self copy is stored: landed when the fold counted it. Accepted at or after the
-            // end it is not in the fold: the same outcome as a drop at the end ("late").
+            // Landed when the fold counted it. Accepted at or after the end it is not in the fold:
+            // "late", as a drop at the end.
             if f.counted & (1 << UInt64(seq)) != 0 { return .landed }
             return a.postEnd ? .ignored : .late
         }
@@ -80,11 +80,11 @@ extension World {
         phones[p].actions.last { a in
             let o = outcome(p, a, f)
             // A tap on a countdown not read yet counts at once too: every effect also needs the
-            // countdown held (Eligible), so only the selection reads it before the read.
+            // countdown held (Eligible).
             if o == .ignored { return false }
             if a.postEnd && o == .pending { return false }
-            // A late one that cannot show it was made before the end (no moment, or at or after
-            // the end) answers nothing: the answer before it stands.
+            // A late one that cannot show it was made before the end answers nothing: the answer
+            // before it stands.
             if o == .late, !(a.moment.map { $0 < f.end } ?? false) { return false }
             return true
         }
@@ -143,8 +143,7 @@ extension World {
 
     func signedInR(_ p: Int) -> Bool { phones[p].account == .r && !phones[p].signOutOpen }
 
-    /// Answerable (§13.6): signed in, a member, the sender not blocked, the countdown not void,
-    /// cancelled, replaced or unsent, above any Delete Conversation, history complete.
+    /// Answerable (§13.6).
     func answerable(_ p: Int, _ cfg: Config) -> Bool {
         let f = fold(p, cfg)
         return signedInR(p) && f.held && f.state == .running && !phones[p].blocked
@@ -211,8 +210,8 @@ extension World {
     }
 
     /// What the Lock Screen shows with no process running: the buttons it was last drawn with,
-    /// until a content at zero lands. The system does not redraw at the `staleDate` (§9.1 P2c), so
-    /// the stale date hides nothing here; device check C15 asks whether a screen wake does.
+    /// until a content at zero lands. The system does not redraw at the `staleDate` (§9.1 P2c);
+    /// device check C15 asks whether a screen wake does.
     func showsButtons(_ p: Int, _ c: Card) -> Bool {
         c.drawn.buttons && !c.content.z
     }
@@ -223,9 +222,8 @@ extension World {
         return r == computeRecord(p, cfg, rev: r.rev)
     }
 
-    /// What a card's view draws when it is drawn now: the record, and no buttons once the card
-    /// is stale (`isStale`: the wall clock at or past its `staleDate`, §13.9). The system does not
-    /// redraw at the stale date by itself (P2c); any draw after it hides the buttons.
+    /// What a card's view draws when drawn now: the record, and no buttons once the wall clock is
+    /// at or past its `staleDate` (`isStale`, §13.9).
     func renderCard(_ p: Int, staleWall: Int) -> Drawn {
         var d = render(p)
         if server.now + phones[p].wallOffset >= staleWall { d.buttons = false }
@@ -240,9 +238,8 @@ extension World {
 
     // MARK: Reminder helpers (§13.3)
 
-    /// The request's fire moment as Plain reads it: true fire time in this phone's server time.
-    /// Plain reads it through the same clock it uses for now (the projection, held by the mark),
-    /// so a request set for the end reads as the end.
+    /// The request's fire moment in server time, read through the same clock Plain uses for now, so
+    /// a request set for the end reads as the end.
     func fireView(_ p: Int) -> Int? {
         guard let r = phones[p].request, let n = now(p) else { return nil }
         return r.fire + (n - server.now)

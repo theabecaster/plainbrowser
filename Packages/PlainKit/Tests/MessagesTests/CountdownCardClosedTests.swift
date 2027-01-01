@@ -4,9 +4,8 @@ import MessagesCore
 import PlainShared
 import Testing
 
-/// A countdown card while Plain is closed (countdown-card-closed): the notification extension
-/// writes the card's record from the push it decrypts, under Plain's own rules, and a running
-/// Plain redraws the card from it. Each order of events the device showed or could show.
+/// A countdown card while Plain is closed: the notification extension writes the card's record from
+/// the push it decrypts, under Plain's own rules, and a running Plain redraws the card from it.
 @Suite(.timeLimit(.minutes(1))) struct CountdownCardClosedTests {
     static let tag = "acctA"
     static let sender = ID16(uuidString: "6f1c2a90-1d2e-4c3b-8a9f-0123456789ab")!
@@ -87,10 +86,8 @@ import Testing
         defer { try? FileManager.default.removeItem(at: dir) }
         let name = String(repeating: "ab", count: 32)
         let store = FakeRecordStore()
-        // Not there: the initial.
         #expect(await Self.apply(Self.plan(avatar: name), store: store, avatars: dir) == .wrote)
         #expect(store.record(for: "k1")?.face?.photo == nil)
-        // There: its id and file.
         try Data([1]).write(to: dir.appending(path: name))
         let store2 = FakeRecordStore()
         #expect(await Self.apply(Self.plan(avatar: name), store: store2, avatars: dir) == .wrote)
@@ -122,7 +119,6 @@ import Testing
         try await store.write(revCounter: 1, records: ["k1": other])
         #expect(await Self.apply(Self.plan(), store: store) == .nothing)
         #expect(store.record(for: "k1") == other)
-        // Never redacts only this account's records.
         #expect(await Self.apply(nil, store: store, previews: .never) == .nothing)
         #expect(store.record(for: "k1") == other)
     }
@@ -135,14 +131,12 @@ import Testing
         #expect(await Self.apply(Self.plan(), store: store, previews: .never) == .redacted)
         let r = store.record(for: "k1")
         #expect(r?.words == .redacted && r?.label == nil && r?.senderName == nil && r?.face == nil && r?.shortLabel == nil)
-        // A second push under Never changes nothing more.
         #expect(await Self.apply(Self.plan(), store: store, previews: .never) == .nothing)
     }
 
     // MARK: Checked again under the lock
 
-    /// When Unlocked when the extension decides, Never by the time it wrote: the setting is read
-    /// again right after the write (never with the lock held), and the words go at once.
+    /// The setting is read again right after the write, never with the lock held.
     @Test func aSettingSwitchedDuringTheWriteTakesTheWordsOff() async {
         let store = FakeRecordStore()
         let reads = Counter()
@@ -157,7 +151,6 @@ import Testing
         #expect(r?.words == .redacted && r?.label == nil && r?.senderName == nil && r?.face == nil)
     }
 
-    /// Always when it decides, When Unlocked after: the record stays, marked private.
     @Test func aSwitchToWhenUnlockedDuringTheWriteMarksThePhotoPrivate() async {
         let store = FakeRecordStore()
         let reads = Counter()
@@ -171,8 +164,7 @@ import Testing
         #expect(store.record(for: "k1")?.label == "Game at 9")
     }
 
-    /// Hidden, Hide Media or blocked after the decision (the fresh trust snapshot says so under
-    /// the lock), or the countdown cancelled meanwhile (the extension's mark): nothing lands.
+    /// The fresh trust snapshot, or the extension's cancel mark, says so under the lock.
     @Test func aPlanThatNoLongerShowsLandsNothing() async {
         let store = FakeRecordStore()
         let gone = await CountdownNSERecord.apply(
@@ -191,8 +183,7 @@ import Testing
         #expect(store.record(for: "k1") == nil)
     }
 
-    /// A records file that is there but cannot be decoded is never written over (it would drop
-    /// every record in it).
+    /// Writing over it would drop every record in it.
     @Test func anUnreadableRecordsFileIsNeverWrittenOver() async throws {
         let dir = FileManager.default.temporaryDirectory.appending(path: "plain-cd-bad-\(UUID().uuidString)", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -204,8 +195,7 @@ import Testing
         #expect(try String(contentsOf: url, encoding: .utf8) == "not json")
     }
 
-    /// Never by the time it wrote: every record of the account loses its words, not only the
-    /// one written here (codex 2a-lock F3).
+    /// Not only the record written here.
     @Test func aSwitchToNeverDuringTheWriteRedactsTheWholeAccount() async throws {
         let store = FakeRecordStore()
         #expect(await Self.apply(Self.plan(), store: store) == .wrote)
@@ -222,8 +212,7 @@ import Testing
         #expect(store.record(for: "k2")?.words == .redacted && store.record(for: "k2")?.face == nil)
     }
 
-    /// Plain wrote its own record for the key between the write and the second read: the
-    /// extension's late re-mark leaves Plain's record alone (codex 2a-lock F5).
+    /// Plain wrote its own record between the write and the second read.
     @Test func theLateMarkNeverTouchesARecordPlainWroteSince() async throws {
         let store = FakeRecordStore()
         let reads = Counter()
@@ -231,7 +220,6 @@ import Testing
             plan: Self.plan(), accountTag: Self.tag, store: store, gate: CountdownWriteGate(),
             previews: {
                 guard reads.next() > 0 else { return Self.always }
-                // Plain's pass lands its own record (marked not private) before the re-read.
                 var plains = await store.readAll().records["k1"]!
                 plains.label = "Plain's words"
                 plains.face?.sensitive = false
@@ -252,8 +240,7 @@ import Testing
         #expect(store.record(for: "k1")?.face?.sensitive == false)
     }
 
-    /// The hand-back's deadline closes the gate: a write not yet inside it never lands, and a
-    /// correction after it is not tried (codex 2a-lock F2).
+    /// Closed by the hand-back's deadline.
     @Test func aClosedGateWritesNothing() async {
         let store = FakeRecordStore()
         let gate = CountdownWriteGate()
@@ -265,7 +252,7 @@ import Testing
         )
         #expect(outcome == .nothing)
         #expect(store.record(for: "k1") == nil)
-        // Closed after the write, before the second read: the late correction writes nothing.
+        // Closed after the write, before the second read.
         let later = CountdownWriteGate()
         let reads = Counter()
         _ = await CountdownNSERecord.apply(
@@ -281,8 +268,7 @@ import Testing
         #expect(store.record(for: "k1")?.words == .full)
     }
 
-    /// The real store: the synchronous write waits for the lock no longer than asked while
-    /// another holder has it, and writes nothing then; once the lock is free it writes.
+    /// On the real store, while another holder has the lock.
     @Test func theSynchronousWriteIsBoundedByItsWait() async throws {
         let dir = FileManager.default.temporaryDirectory.appending(path: "plain-cd-now-\(UUID().uuidString)", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -314,8 +300,8 @@ import Testing
 
     // MARK: Deleted after it ends, the next time Plain or the extension runs
 
-    /// The moment the card's own end passes (zero, then 15 minutes of "Now", on the server's
-    /// clock through the record's offset), relative to `nowMs`.
+    /// When the card's own end passes: zero, then 15 minutes of "Now", on the server's clock
+    /// through the record's offset.
     static let overAtMs = nowMs - 1_000 + 600_000 + UInt64(CountdownChoices.settleSeconds) * 1_000
 
     static func chatPush(_ countdown: CountdownPush? = nil, sender id: ID16 = sender) -> NotificationPlan {
@@ -338,7 +324,6 @@ import Testing
         )
     }
 
-    /// The extension's record carries its card's own end and its sender.
     @Test func theRecordKeepsItsEndAndSender() async {
         let store = FakeRecordStore()
         #expect(await Self.apply(Self.plan(), store: store) == .wrote)
@@ -346,8 +331,7 @@ import Testing
         #expect(store.record(for: "k1")?.senderID == Self.sender.uuidString.lowercased())
     }
 
-    /// Any push of the account after the end deletes the record; one before it does not, and
-    /// takes no lock when there is nothing to do.
+    /// A push before the end does not, and takes no lock.
     @Test func anyPushAfterTheEndDeletesIt() async {
         let store = FakeRecordStore()
         #expect(await Self.apply(Self.plan(), store: store) == .wrote)
@@ -359,8 +343,6 @@ import Testing
         #expect(store.record(for: "k1") == nil)
     }
 
-    /// Plain never opened: two countdowns in a row. The second push deletes the first one's
-    /// record (over by then) and writes its own.
     @Test func plainNeverOpenedTheSecondCountdownDeletesTheFirst() async {
         let store = FakeRecordStore()
         #expect(await Self.apply(Self.plan(), store: store) == .wrote)
@@ -372,10 +354,9 @@ import Testing
         #expect(store.record(for: "k2")?.label == "Game at 9")
     }
 
-    /// A newer countdown of the same sender in the chat takes the old one's card over (replaced,
-    /// cancelled or past zero; fix-countdown-after-zero): the old key's record becomes the new
-    /// one's stand-in at once, so the card keeps words whichever of the server's move and this
-    /// push lands first; never a moment with no record. Another sender's stays as it is.
+    /// A newer countdown of the same sender takes the old one's card over: the old key's record
+    /// becomes the new one's stand-in at once, so the card keeps words whichever of the server's
+    /// move and this push lands first.
     @Test func aTakeoverLeavesTheNewCountdownsStandInOnTheOldCard() async {
         let store = FakeRecordStore()
         #expect(await Self.apply(Self.plan(), store: store) == .wrote)
@@ -385,7 +366,6 @@ import Testing
         theirs.countdown = .countdown(key: "k2", durationS: 600, senderTs: Self.nowMs, sender: other, seq: 4)
         #expect(await Self.push(theirs, store: store, atMs: Self.nowMs) == .wrote)
         #expect(store.record(for: "k1")?.key == "k1")
-        // Past zero, still in its "Now": taken over all the same.
         let pastZero = Self.nowMs + 700_000
         var next = Self.plan(words: "Round two")
         next.countdown = .countdown(key: "k3", durationS: 300, senderTs: pastZero, sender: Self.sender, seq: 5)
@@ -395,15 +375,14 @@ import Testing
         #expect(standIn?.shownEndServerMs == pastZero + 300_000)
         #expect(standIn?.overServerMs == store.record(for: "k3")?.overServerMs)
         #expect(store.record(for: "k2")?.key == "k2")
-        // The new one cancelled before any card shows it: its words leave the old card too.
+        // Cancelled before any card shows it: its words leave the old card too.
         let cancel = Self.chatPush(.change(targetKey: "k3", sender: Self.sender, seq: 6, isCancel: true))
         #expect(await Self.push(cancel, store: store, atMs: pastZero + 1_000) == .cleaned)
         #expect(store.record(for: "k1") == nil && store.record(for: "k3") == nil)
         #expect(store.record(for: "k2") != nil)
     }
 
-    /// A +5 of the new countdown reaches its stand-ins too, and a late one (after the old end
-    /// had passed) still extends instead of deleting (codex 2a-final F2, F3).
+    /// A late one, after the old end had passed, still extends instead of deleting.
     @Test func aPlusFiveReachesStandInsAndALateOneStillExtends() async {
         let store = FakeRecordStore()
         #expect(await Self.apply(Self.plan(), store: store) == .wrote)
@@ -411,18 +390,16 @@ import Testing
         next.countdown = .countdown(key: "k3", durationS: 300, senderTs: Self.nowMs + 5_000, sender: Self.sender, seq: 5)
         #expect(await Self.push(next, store: store, atMs: Self.nowMs + 5_000) == .wrote)
         let over = store.record(for: "k3")?.overServerMs ?? 0
-        // Delivered late: after the end it moves.
         let plus = Self.chatPush(.change(targetKey: "k3", sender: Self.sender, seq: 6, isCancel: false))
         #expect(await Self.push(plus, store: store, atMs: over + 1) == .cleaned)
         #expect(store.record(for: "k3")?.overServerMs == over + 300_000)
         #expect(store.record(for: "k1")?.key == "k3")
         #expect(store.record(for: "k1")?.overServerMs == over + 300_000)
-        // The stand-in's drawn end stays: the server moves its card (codex 2a-final2).
+        // The stand-in's drawn end stays: the server moves its card.
         #expect(store.record(for: "k1")?.shownEndServerMs == Self.nowMs + 5_000 + 300_000)
     }
 
-    /// A fourth +5 (refused by every fold, still a message) and a cancel after zero (refused too)
-    /// change nothing: never kept past, nor cut during, the real end (codex 2a-final2).
+    /// Every fold refuses a fourth +5 and a cancel after zero.
     @Test func aRefusedPlusFiveOrLateCancelChangesNothing() async {
         let store = FakeRecordStore()
         #expect(await Self.apply(Self.plan(), store: store) == .wrote)
@@ -437,9 +414,8 @@ import Testing
         #expect(store.record(for: "k1") != nil)
     }
 
-    /// Both at once (lead, 2026-12-16): a fresh extension record Plain has not read yet (one chat)
-    /// stays, one in a chat deleted meanwhile (another chat) goes at once; once a full read of the
-    /// queue passes the fresh one with no message for it, it goes too.
+    /// A fresh extension record Plain has not read yet stays; one in a chat deleted meanwhile goes
+    /// at once. The fresh one goes too once a full read of the queue brings no message for it.
     @Test func plainKeepsOnlyAnUnreadRecordAndDeletesOnAStop() async throws {
         let env = FakeCountdownEnvironment(accountTag: Self.tag, serverNowMs: Self.nowMs)
         func record(_ key: String, chat: String) -> CountdownRecordContent {
@@ -468,16 +444,12 @@ import Testing
         }
         await env.runner.runPassAndWait()
         #expect(env.recordStore.record(for: "k1") != nil)
-        // Deleted, left, blocked, hidden: each goes at once, with no fold and no countdown row.
         for key in ["k2", "k3", "k4", "k5"] { #expect(env.recordStore.record(for: key) == nil) }
-        // A full read reaches past it and brings no message: it goes.
         await env.facts.completeFullQueueDrain()
         await env.runner.runPassAndWait()
         #expect(env.recordStore.record(for: "k1") == nil)
     }
 
-    /// Always when written, When Unlocked just after: the new record and its stand-ins are both
-    /// marked private (codex 2a-final F7).
     @Test func aLateMarkReachesTheStandIns() async {
         let store = FakeRecordStore()
         _ = await Self.apply(Self.plan(), store: store, previews: Self.always)
@@ -493,7 +465,7 @@ import Testing
         #expect(store.record(for: "k1")?.key == "k3" && store.record(for: "k1")?.face?.sensitive == true)
     }
 
-    /// A takeover whose new countdown may not be written (hidden: no words): the old record goes.
+    /// The new countdown may not be written (hidden: no words).
     @Test func aTakeoverWithNoNewRecordDeletesTheOld() async {
         let store = FakeRecordStore()
         #expect(await Self.apply(Self.plan(), store: store) == .wrote)
@@ -503,7 +475,7 @@ import Testing
         #expect(store.record(for: "k1") == nil && store.record(for: "k3") == nil)
     }
 
-    /// A cancel deletes its countdown's record; so does the extension's cancel or replace mark.
+    /// So does the extension's cancel or replace mark.
     @Test func aCancelOrAMarkDeletesTheRecord() async {
         let store = FakeRecordStore()
         #expect(await Self.apply(Self.plan(), store: store) == .wrote)
@@ -515,7 +487,7 @@ import Testing
         #expect(store.record(for: "k1") == nil)
     }
 
-    /// A +5 moves the end by five minutes, once for a push delivered twice: never early.
+    /// A push delivered twice counts once.
     @Test func aPlusFiveMovesTheEndOnce() async {
         let store = FakeRecordStore()
         #expect(await Self.apply(Self.plan(), store: store) == .wrote)
@@ -527,7 +499,6 @@ import Testing
         #expect(store.record(for: "k1") != nil)
     }
 
-    /// Only this account's records: another account's over record waits for its own account.
     @Test func anotherAccountsRecordsAreLeft() async throws {
         let store = FakeRecordStore()
         #expect(await Self.apply(Self.plan(), store: store, tag: "acctB") == .wrote)
@@ -535,7 +506,6 @@ import Testing
         #expect(store.record(for: "k1")?.accountTag == "acctB")
     }
 
-    /// Under Never the push also deletes what is over.
     @Test func neverAlsoDeletesWhatIsOver() async {
         let store = FakeRecordStore()
         #expect(await Self.apply(Self.plan(), store: store) == .wrote)
@@ -543,8 +513,8 @@ import Testing
         #expect(store.record(for: "k1") == nil)
     }
 
-    /// The record's offset places the end: a phone clock 2 minutes behind the server's deletes
-    /// 2 minutes earlier on its own clock.
+    /// The phone's clock is 2 minutes behind the server's, so it deletes 2 minutes earlier on its
+    /// own clock.
     @Test func overUsesTheRecordsOffset() {
         var r = CountdownRecordContent(
             rev: 1, accountTag: "a", key: "k", conversationID: "c", messageID: "m", words: .full, label: "L",
@@ -554,13 +524,12 @@ import Testing
         r.overServerMs = 1_000_000
         #expect(!r.isOver(wallNowMs: 1_000_000 - 120_001))
         #expect(r.isOver(wallNowMs: 1_000_000 - 120_000))
-        // No end of its own (an older record): its card's longest life.
+        // An older record has no end of its own: its card's longest life.
         r.overServerMs = nil
         #expect(!r.isOver(wallNowMs: 8 * 3_600_000 - 120_001))
         #expect(r.isOver(wallNowMs: 8 * 3_600_000))
     }
 
-    /// Plain's own records carry their end (the fold's, +5s counted) and sender.
     @Test func plainsRecordsKeepTheirEnd() {
         let fold = CountdownFoldSnapshot(
             key: "k", conversationID: "c", messageID: "m", thread: nil, title: "T", senderName: "Ana",
@@ -580,8 +549,6 @@ import Testing
         #expect(r.senderID == "6f1c2a90-1d2e-4c3b-8a9f-0123456789ab")
     }
 
-    /// The real store: a deleted record's thumbnail goes, one another live record still names
-    /// stays.
     @Test func aPictureStillNamedByALiveRecordStays() async throws {
         let dir = FileManager.default.temporaryDirectory.appending(path: "plain-cd-pic-\(UUID().uuidString)", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -621,8 +588,7 @@ import Testing
         (try? url.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup) == true
     }
 
-    /// The records file and a thumbnail with its folder are never in a backup, after every write
-    /// (each write makes a new file), and no temp copy stays.
+    /// After every write, as each makes a new file; and no temp copy stays.
     @Test func theCardFilesAreNeverInABackup() async throws {
         let dir = FileManager.default.temporaryDirectory.appending(path: "plain-cd-bak-\(UUID().uuidString)", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -643,8 +609,7 @@ import Testing
         #expect(!names.contains(where: CountdownCardFiles.isTempName))
     }
 
-    /// A temp copy left by a write cut short goes after an hour; a young one, or any other name,
-    /// stays.
+    /// Left by a write cut short. A young one, or any other name, stays.
     @Test func leftoverTempCopiesGoAfterAnHour() throws {
         let dir = FileManager.default.temporaryDirectory.appending(path: "plain-cd-tmp-\(UUID().uuidString)", directoryHint: .isDirectory)
         let sub = dir.appending(path: "acctA", directoryHint: .isDirectory)
@@ -686,8 +651,6 @@ import Testing
         )
     }
 
-    /// Draw first: the card is up with no record, the extension writes after, and Plain's pass
-    /// (woken by the extension's word) redraws it with the words.
     @Test func drawFirstThenTheRecordRedrawsTheCard() async throws {
         let env = FakeCountdownEnvironment(accountTag: Self.tag, serverNowMs: Self.nowMs)
         env.activityKit.seedCard(Self.pushedCard())
@@ -700,8 +663,7 @@ import Testing
         #expect(env.recordStore.record(for: "k1")?.words == .full)
     }
 
-    /// Extension first: the record is there before the card; Plain's pass keeps it (no fold yet)
-    /// and draws the card from it.
+    /// Plain's pass keeps the record though it has no fold yet.
     @Test func extensionFirstTheCardDrawsTheRecord() async throws {
         let env = FakeCountdownEnvironment(accountTag: Self.tag, serverNowMs: Self.nowMs)
         #expect(await Self.apply(Self.plan(), store: env.recordStore) == .wrote)
@@ -711,8 +673,6 @@ import Testing
         #expect(env.activityKit.liveSnapshot().first?.drawn?.words == .full)
     }
 
-    /// The extension killed before it wrote: the card keeps its ring until Plain has the message;
-    /// nothing else breaks.
     @Test func extensionKilledLeavesTheRingUntilPlainHasTheMessage() async throws {
         let env = FakeCountdownEnvironment(accountTag: Self.tag, serverNowMs: Self.nowMs)
         env.activityKit.seedCard(Self.pushedCard())
@@ -722,15 +682,14 @@ import Testing
         #expect(env.activityKit.liveSnapshot().first?.drawn?.words != .full)
     }
 
-    // MARK: The app's write, checked again under the lock (owner's item 2)
+    // MARK: The app's write, checked again under the lock
 
-    /// A pass reads When Unlocked, the person switches to Never, the write must not land words.
+    /// The person switches to Never after the pass read When Unlocked.
     @Test func plainsWriteChecksTheSettingAgainUnderTheLock() async throws {
         let fold = CountdownEffectsRunnerTests.sampleFold()
         let env = CountdownEffectsRunnerTests.makeEnv(fold: fold)
         let unlocked = CountdownNotificationSettings(authorizationAllowed: true, showPreviewsAlways: false, showPreviewsWhenUnlocked: true)
         let never = CountdownNotificationSettings(authorizationAllowed: true, showPreviewsAlways: false, showPreviewsWhenUnlocked: false)
-        // The pass's read says When Unlocked; every later read (the one under the lock) says Never.
         env.notifications.queueSettings([unlocked, never])
         await env.runner.runPassAndWait()
         let r = env.recordStore.record(for: fold.key)
@@ -738,7 +697,7 @@ import Testing
         #expect(r?.face == nil && r?.label == nil)
     }
 
-    // MARK: Reminders under Never (owner's item 4)
+    // MARK: Reminders under Never
 
     @Test func remindersUnderNeverAreNeutral() {
         let fold = CountdownEffectsCoreTests.fold(isGroup: true)
@@ -751,12 +710,10 @@ import Testing
         )
         #expect(p.title == CountdownWords.countdown && p.body == CountdownWords.countdown && p.redacted)
         #expect(!p.body.contains(fold.senderName) && !p.title.contains("Game night"))
-        // When Unlocked: words again.
         ctx.showPreviewsWhenUnlocked = true
         #expect(!CountdownEffects.reminderRedacted(fold, ctx))
     }
 
-    /// A reminder scheduled with words is replaced with the neutral one once the setting is Never.
     @Test func aScheduledReminderIsReplacedWhenTheSettingTurnsNever() async throws {
         let fold = CountdownEffectsRunnerTests.sampleFold()
         let env = CountdownEffectsRunnerTests.makeEnv(fold: fold)
@@ -772,9 +729,9 @@ import Testing
         #expect(after.title == CountdownWords.countdown)
     }
 
-    // MARK: Owed photos (owner's item 3)
+    // MARK: Owed photos
 
-    /// A folder that cannot be listed is not taken for empty: its photo stays and is owed.
+    /// Its photo stays and is owed.
     @Test func anUnlistableFolderIsNeverPruned() throws {
         let dir = FileManager.default.temporaryDirectory.appending(path: "plain-cd-list-\(UUID().uuidString)", directoryHint: .isDirectory)
         let folder = dir.appending(path: "acctA", directoryHint: .isDirectory)
@@ -805,12 +762,10 @@ import Testing
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let stale = folder.appending(path: "old.jpg")
         try Data([1]).write(to: stale)
-        // The folder refuses removals: the write still lands, the photo is owed.
         try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder.path)
         try await store.write(revCounter: 1, records: [:])
         #expect(FileManager.default.fileExists(atPath: stale.path))
         #expect(FileManager.default.fileExists(atPath: photos.appending(path: SystemCountdownRecordStore.owedName).path))
-        // Removals work again: the next pass's repair takes it and clears the debt.
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path)
         await store.repairOwedPhotos()
         #expect(!FileManager.default.fileExists(atPath: stale.path))
@@ -818,7 +773,6 @@ import Testing
     }
 }
 
-/// Counts calls (the setting read before the lock, then under it).
 private final class Counter: @unchecked Sendable {
     private let lock = NSLock()
     private var n = 0

@@ -4,11 +4,7 @@ import DesignSystem
 import Foundation
 import SwiftUI
 
-// Site Comments (docs/research/site-comments.md, section 8; the design and its captures in
-// docs/research/site-comments-design.md): the sheet's types, motion and words. The values Plain
-// decides are in `FixedChoices` ("Site Comments").
 
-/// One comment or reply as the sheet shows it.
 nonisolated public struct SiteComment: Identifiable, Equatable, Sendable {
     public enum State: Sendable { case visible, deleted }
 
@@ -23,14 +19,13 @@ nonisolated public struct SiteComment: Identifiable, Equatable, Sendable {
     public var body: String
     public var created: Date
     public var likeCount: Int
-    /// This phone liked it (the heart is the phone's memory, section 5).
+    /// This phone liked it (the heart is the phone's memory).
     public var isLiked: Bool
     public var replyCount: Int
     public var state: State
     /// Sent, not yet answered by the server: drawn at 60 %.
     public var isPending: Bool
-    /// The friends it mentions, as the server stored them (comment mentions, design §1.1): each
-    /// shows by its name over its words `@handle`. Empty with the feature off.
+    /// The friends it mentions, as the server stored them.
     public var mentions: [SiteCommentMention]
     /// The site's owner hid it: it shows under "Hidden by" the site, not in the thread.
     public var isHidden = false
@@ -58,13 +53,11 @@ nonisolated public struct SiteComment: Identifiable, Equatable, Sendable {
     }
 }
 
-/// What the sheet shows in the list's place.
 nonisolated public enum SiteCommentsPhase: Equatable, Sendable {
     /// Before the first answer: nothing for `FixedChoices.commentsLoadingDelay`, then the spinner.
     case loading
-    /// The thread, with comments or empty.
     case thread
-    /// The read failed; Try Again reads again.
+    /// The read failed.
     case failed(SiteCommentsLoadFailure)
     /// No thread to show, and no button: these win over everything else in the sheet.
     case off(SiteCommentsOff)
@@ -83,33 +76,28 @@ nonisolated public enum SiteCommentsOff: Equatable, Sendable {
     case everywhere
 }
 
-/// Who is looking, for what the composer's place holds and which actions lead to sign-in.
 nonisolated public enum SiteCommentsAccount: Equatable, Sendable {
     case signedOut
     /// A Passport with a handle. `hasConversations`: Send in Messages has somewhere to go.
     case signedIn(handle: String, hasConversations: Bool)
-    /// Signed in, this phone still setting up Messages (review §4): the composer says so, never
-    /// "Sign In to Comment" to someone who just did.
+    /// Signed in, this phone still setting up Messages: the composer says so, never "Sign In to
+    /// Comment" to someone who just did.
     case settingUp
-    /// A banned account reads; its composer is moderation's notice line. `rule` is nil until the
-    /// server has said which.
+    /// A banned account reads. `rule` is nil until the server has said which.
     case banned(rule: Int?)
 }
 
 /// What an answer said about the thread or the account, beyond the action that asked: the sheet
 /// takes the new state, and says nothing more about the action.
 nonisolated public enum SiteCommentsChange: Equatable, Sendable {
-    /// Commenting is paused (`read_only`).
     case readOnly
     /// The thread turned off: the sheet reads again and shows that state alone.
     case off
     case signedOut
     case banned
-    /// The comment acted on (or a reply's parent) is no longer here.
     case gone
 }
 
-/// A post the server refused or that did not arrive.
 nonisolated public enum SiteCommentsPostFailure: Error, Equatable, Sendable {
     case offline, server
     case blockedText, linksNotAllowed, tooManyLinks, blockedLink, duplicate
@@ -127,7 +115,7 @@ nonisolated public enum SiteCommentsPostFailure: Error, Equatable, Sendable {
     }
 }
 
-/// The report categories (messages-moderation.md §3), in the app's words.
+/// The report categories (docs/messages-moderation.md).
 nonisolated public enum SiteCommentReportCategory: Int, CaseIterable, Identifiable, Sendable {
     case childSafety = 1, threats, harassment, spam, other
 
@@ -144,52 +132,40 @@ nonisolated public enum SiteCommentReportCategory: Int, CaseIterable, Identifiab
     }
 }
 
-/// Site Comments' motion, every value from `Motion` (docs/research/site-comments.md, "Motion and
-/// haptics"). Under Reduce Motion nothing moves: a change that would move something applies at
-/// once (no animation here) inside the sheet's `Motion.crossfadeDuration` crossfade
-/// (`SiteCommentsCrossfade`), as `Motion.crossfade` does for UIKit.
+/// Site Comments' motion. Under Reduce Motion a change that would move something applies at once,
+/// inside the sheet's crossfade (`SiteCommentsCrossfade`).
 enum SiteCommentsMotion {
     private static var crossfade: Animation { .easeInOut(duration: Motion.crossfadeDuration) }
     private static func unlessReduced(_ animation: Animation) -> Animation? {
         Motion.prefersCrossfade ? nil : animation
     }
 
-    /// Rows arriving (the first page, more replies, a later page): they fade in where they stand,
-    /// as the address bar's suggestions do. No stagger.
+    /// Rows arriving: they fade in where they stand.
     static var arrive: Animation { .linear(duration: Motion.suggestionFade) }
-    /// The list making or closing room: a sub-thread opening or closing, a pending comment taking
-    /// its place, a deleted or reported row going. The gallery's reflow.
+    /// The list making or closing room.
     static var reflow: Animation? { unlessReduced(Motion.reflow) }
-    /// Small changes in place: a pending row turning full, Post and the reply capsule coming and
-    /// going, the counter.
+    /// Small changes in place.
     static var quick: Animation? { unlessReduced(Motion.quick) }
-    /// The heart's fill: a small spring with a little give, the one move here a finger starts.
+    /// The heart's fill.
     static var like: Animation? { unlessReduced(Motion.cardReturn) }
-    /// One state's content leaving before the next arrives (a thread that turned off, a retry):
-    /// the import screen's step change, so two states' words never show at once.
+    /// One state's content leaves before the next arrives, so two states' words never show at once.
     static var stateLeave: Animation { .linear(duration: Motion.stepFadeOut) }
     static var stateArrive: Animation { .linear(duration: Motion.suggestionFade).delay(Motion.stepFadeOut) }
-    /// A root with replies turning into "Deleted comment" in place.
     static var inPlace: Animation { crossfade }
-    /// The tint on the comment the sheet opened at (design lead, 2026-12-10): the tint alone is
-    /// the signal, no scale on a full-width row. It comes in as a small state change (`quick`)
-    /// and goes on the crossfade. Under Reduce Motion the same tint, in and out on plain linear
-    /// fades.
+    /// The tint on the comment the sheet opened at. No scale on a full-width row.
     static var tintIn: Animation { Motion.prefersCrossfade ? .linear(duration: Motion.suggestionFade) : Motion.quick }
     static var tintOut: Animation { Motion.prefersCrossfade ? .linear(duration: Motion.crossfadeDuration) : crossfade }
 }
 
-/// Every sentence Site Comments shows (docs/research/site-comments.md, "Strings").
+/// Every sentence Site Comments shows.
 enum SiteCommentsWording {
     static let title = String(localized: "Site Comments")
     /// The sheet's own title. Its own key: at large text Spanish needs the shorter word there.
     static let sheetTitle = String(localized: "siteComments.sheetTitle", defaultValue: "Site Comments", comment: "Title of the Site Comments sheet, over the site's name; as short as the language can say it")
-    /// Whose words these are, and whose they are not: the site's name, never "this site".
     static func publicLine(host: String) -> String {
         String(localized: "Public comments by Plain users, not \(host).")
     }
-    /// The same for a site whose owner manages its comments (site claims, docs/research/
-    /// site-claim-design.md §3.4): what the site can do, never who does it.
+    /// The same for a site whose owner manages its comments: what the site can do, never who does it.
     static func claimedLine(host: String) -> String {
         String(localized: "Public comments from people who use Plain. \(host) can hide comments.")
     }
@@ -201,7 +177,6 @@ enum SiteCommentsWording {
     }
     static func hiddenTitle(host: String) -> String { String(localized: "Hidden by \(host)") }
 
-    // The site's owner's tools (site claims).
     static let hide = String(localized: "Hide")
     static let unhide = String(localized: "Unhide")
     static let pin = String(localized: "Pin")
@@ -223,8 +198,7 @@ enum SiteCommentsWording {
     static let posting = String(localized: "Posting…")
     static let signIn = String(localized: "Sign In to Comment")
     static let paused = String(localized: "Commenting is paused right now.")
-    /// A phone signed in but not set up yet (docs/research/new-device-keys.md §3.2): the way to
-    /// finish, in the field's place, never a sentence with nothing to tap.
+    /// A phone signed in but not set up yet: the way to finish, in the field's place.
     static let settingUp = String(localized: "Finish Setting Up to Comment")
     static let deleted = String(localized: "Deleted comment")
     static let gone = String(localized: "This comment is no longer here.")
@@ -235,19 +209,15 @@ enum SiteCommentsWording {
     static func commenter(_ handle: String) -> String { String(localized: "@\(handle), commenter") }
     static let openHint = String(localized: "Double-tap to open.")
 
-    // Comment mentions (docs/research/comment-mentions-design.md §5, "Strings").
-    /// The comment's menu, for a reader the comment mentions; an incoming mention card's menu.
     static let removeMyName = String(localized: "Remove My Name")
     static let removeMyNameGlyph = "person.crop.circle.badge.minus"
     static let couldNotRemoveName = String(localized: "Couldn't remove your name.")
     static let ok = String(localized: "OK")
-    /// The page capsule's `xmark`, for VoiceOver.
     static let leaveOutPage = String(localized: "Leave Out Page")
     /// The page capsule: the address to be sent, its scheme left out, everything else as sent.
     static func shownPage(_ page: String) -> String {
         page.hasPrefix("https://") ? String(page.dropFirst("https://".count)) : page
     }
-    /// The page capsule, for VoiceOver: "Page, " and the address.
     static func spokenPage(_ page: String) -> String { String(localized: "Page, \(shownPage(page))") }
 
     static func replying(to handle: String) -> String { String(localized: "Replying to @\(handle)") }
@@ -257,7 +227,6 @@ enum SiteCommentsWording {
     static func moreReplies(_ count: Int) -> String {
         String(localized: "\(count) More Replies")
     }
-    /// The rule by its name, never its number: a number means nothing to the person reading it.
     static func banned(rule: Int?) -> String {
         guard let title = rule.flatMap(MessagesRule.title) else {
             return String(localized: "Your account was closed for breaking Plain's rules.")
@@ -291,18 +260,15 @@ enum SiteCommentsWording {
         case .blockedLink: String(localized: "This link can't be posted. Remove it to post.")
         case .duplicate: String(localized: "You already posted this.")
         case .limited(let seconds): String(localized: "You can post again in \(wait(seconds)).")
-        // No line: the composer's place shows the new state.
         case .changed: ""
         }
     }
 
-    /// A limit's line at `now`, counting down to `end`: "You can post again in 4 min.", then
-    /// "3 min", down to the last seconds.
+    /// A limit's line at `now`, counting down to `end`.
     static func limitLine(until end: Date, now: Date) -> String {
         message(SiteCommentsPostFailure.limited(seconds: max(1, Int(end.timeIntervalSince(now).rounded(.up)))))
     }
 
-    /// The real wait: seconds under a minute, minutes under an hour, then hours.
     static func wait(_ seconds: Int) -> String {
         if seconds < 60 { return String(localized: "\(max(1, seconds)) s") }
         if seconds < 3600 { return String(localized: "\(Int((Double(seconds) / 60).rounded(.up))) min") }
@@ -341,15 +307,14 @@ enum SiteCommentsWording {
     static func charactersLeft(_ count: Int) -> String {
         String(localized: "\(count) characters left")
     }
-    /// Past the limit, VoiceOver hears by how much, not "0 characters left" (review §4).
+    /// Past the limit, VoiceOver hears by how much, not "0 characters left".
     static func charactersOver(_ count: Int) -> String {
         String(localized: "\(count) characters over the limit")
     }
-    /// The counter, spoken: what is left, or how far over.
     static func counter(_ left: Int) -> String { left < 0 ? charactersOver(-left) : charactersLeft(left) }
     static let moreFailed = String(localized: "Couldn't load more comments.")
-    /// Under an empty list while the thread has more pages that showed nothing here (every
-    /// comment by a blocked account): the next page, asked by hand (bug audit W10).
+    /// Under an empty list while the thread has more pages that showed nothing here (every comment by a
+    /// blocked account).
     static let loadMore = String(localized: "Load More")
 }
 #endif

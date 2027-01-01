@@ -5,16 +5,16 @@ import PlainSQLite
 import Testing
 
 /// Time against size for the address bar's query and the tab session's launch read, with SQLite's
-/// query plan for every statement the keystroke runs (docs/research/perf-pass-3.md, "Complexity"
-/// and "Bounded suggestion query"). Slow to seed (half a million pages), so it runs only with
-/// `PLAIN_CURVES=1`: `PLAIN_CURVES=1 swift test --filter ComplexityCurveTests`.
+/// query plan for every statement the keystroke runs. Slow to seed (half a million pages):
+/// `PLAIN_CURVES=1 swift test --filter ComplexityCurveTests`.
 @Suite(.serialized, .enabled(if: ProcessInfo.processInfo.environment["PLAIN_CURVES"] == "1"))
 struct ComplexityCurveTests {
-    /// 500k is five times `FixedChoices.historyMaxPlaces`: past any real history, to show the shape.
+    /// 500k is five times `FixedChoices.historyMaxPlaces`: past any real history, to show the
+    /// shape.
     static let historySizes = [1_000, 10_000, 100_000, 500_000]
     static let tabSizes = [10, 100, 1_000]
 
-    /// The keystrokes measured, by length: common and rare words of the seed's vocabulary.
+    /// By length: common and rare words of the seed's vocabulary.
     static let groups: [(String, [String])] = [
         ("1 letter", ["g", "s", "n", "y", "w", "a", "m", "d"]),
         ("2 letters", ["gi", "sw", "ne", "yo", "ap", "wi", "mu", "do"]),
@@ -25,11 +25,10 @@ struct ComplexityCurveTests {
         ("2 words", ["swift ui", "apple developer", "docs swift", "youtube music"]),
     ]
 
-    /// Each size seeded the same way as `OmniboxPerformanceTests`, with the first index built
-    /// beside the ordered one, so both answer the same keystrokes on the same file: A (first
-    /// index) and B (ordered) alternate query by query, and each round swaps which goes first,
-    /// so load on the host drifts over both. Times are the whole `addressBarCandidates` call, the
-    /// keystroke's database work.
+    /// Each size is seeded as in `OmniboxPerformanceTests`, with the first index built beside the
+    /// ordered one: A (first index) and B (ordered) alternate query by query on the same file, and
+    /// each round swaps which goes first, so load on the host drifts over both. Times are the whole
+    /// `addressBarCandidates` call.
     @Test func addressBarQueryAgainstHistorySize() async throws {
         var lines: [String] = []
         for size in Self.historySizes {
@@ -54,7 +53,7 @@ struct ComplexityCurveTests {
                 _ = try await database.addressBarCandidates(for: query)
                 return ContinuousClock.now - start
             }
-            // Warm both: page cache and statement cache, as the app is after its first keystroke.
+            // Page cache and statement cache, as the app is after its first keystroke.
             for (_, queries) in Self.groups {
                 for query in queries {
                     _ = try await run(query, firstIndex: true)
@@ -74,8 +73,8 @@ struct ComplexityCurveTests {
                         }
                     }
                 }
-                // What each reads: every FTS match (the first index) against at most two short
-                // walks down the ordered index.
+                // Every FTS match (the first index) against at most two short walks down the
+                // ordered index.
                 var matches = 0
                 for query in queries {
                     guard let pattern = HistoryQuery(query).pattern else { continue }
@@ -111,8 +110,7 @@ struct ComplexityCurveTests {
         }
     }
 
-    /// The ordered index's two walks (`AppDatabase.rankedRows`): addresses that start with the
-    /// text, then the other matches.
+    /// `AppDatabase.rankedRows`: addresses that start with the text, then the other matches.
     static func rankedPlans(in db: Database) throws -> [[String]] {
         // As `AppDatabase.addressRows` and `AppDatabase.walkRows` write them.
         let starts = """
@@ -133,7 +131,7 @@ struct ComplexityCurveTests {
         ]
     }
 
-    /// The address index's range, for text whose address walk keeps few of the matches it reads.
+    /// For text whose address walk keeps few of the matches it reads.
     static func addressRangePlan(in db: Database) throws -> [String] {
         try plan("""
             SELECT url, title, frecency, searchOrder FROM \(Schema.historyPlace) INDEXED BY historyPlace_on_address
@@ -146,8 +144,7 @@ struct ComplexityCurveTests {
         try Row.fetchAll(db, sql: "EXPLAIN QUERY PLAN " + sql, arguments: arguments).map { $0["detail"] as String? ?? "" }
     }
 
-    /// The query plan of each statement a keystroke runs, on the seeded database, with the first
-    /// index's history statement for comparison.
+    /// With the first index's history statement for comparison.
     static func plans(in db: Database) throws -> [String] {
         let statements: [(String, String, StatementArguments)] = [
             ("history, first index", """
@@ -176,7 +173,6 @@ struct ComplexityCurveTests {
         return out
     }
 
-    /// The launch read and the main thread's build of `TabStore` against the open tabs.
     @MainActor
     @Test func tabSessionAgainstTabCount() async throws {
         var lines: [String] = []
@@ -204,12 +200,12 @@ struct ComplexityCurveTests {
                 let loaded = try await database.loadTabSession()
                 reads.append(ContinuousClock.now - start)
                 let buildStart = ContinuousClock.now
-                // A sink that drops the changes: the session snapshot each change builds is the
-                // production cost, the write is not this test's.
+                // The session snapshot each change builds is the production cost; the write is not
+                // this test's.
                 let store = TabStore(session: loaded, persistence: DroppingPersistence())
                 _ = store.selectedTabID(in: store.windows[0].id)
                 builds.append(ContinuousClock.now - buildStart)
-                // Closing every other tab one by one: each close is O(tabs) in the lists.
+                // Each close is O(tabs) in the lists.
                 let ids = store.windows[0].tabIDs.enumerated().filter { $0.offset.isMultiple(of: 2) }.map(\.element)
                 let closeStart = ContinuousClock.now
                 for id in ids { store.close(id) }
@@ -222,7 +218,6 @@ struct ComplexityCurveTests {
     }
 }
 
-/// Takes every change and keeps none.
 private struct DroppingPersistence: TabPersistence {
     func enqueue(_ change: TabChange) {}
     func flush() async {}

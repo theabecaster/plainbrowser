@@ -40,7 +40,7 @@ let package = Package(
         .target(name: "BrowserCore"),
 
         // Layer 1: persistence. Nonisolated, async API.
-        // PlainSQLite (docs/research/own-sqlite-design.md): Plain's own SQLite layer, below Storage.
+        // PlainSQLite: Plain's own SQLite layer, below Storage.
         // Foundation and SQLite only. Frontend/ holds values, rows, fetching, records and the
         // migrator; Backend/ is the frozen contract over the SQLite C API.
         // Everything in it is `package` access, so nothing leaks into Storage's API.
@@ -80,7 +80,7 @@ let package = Package(
             resources: [.process("Resources/Symbols.xcassets")], swiftSettings: mainActorByDefault
         ),
 
-        // The intro's music (docs/research/intro-sound.md): AVFAudio only, off the main thread. A
+        // The intro's music: AVFAudio only, off the main thread. A
         // leaf the UI calls. Resources: the rendered clips, their manifest and notes (score.json)
         // and the soundfont's notice, written by scripts/make-soundtrack.sh.
         .target(
@@ -117,12 +117,12 @@ let package = Package(
             resources: [.copy("Resources/Reader")]
         ),
 
-        // Import from another browser (docs/research/import.md): reads Safari's export, bookmark
+        // Import from another browser: reads Safari's export, bookmark
         // files and history files (zip by hand with Apple's Compression), and merges them into a
         // profile's database. Engine layer: Foundation only, so `swift test` runs it on macOS.
         .target(name: "BrowserImport", dependencies: ["Storage", "BrowserCore", "PerfSignposts"]),
 
-        // On-device AI (docs/research/browse-for-me.md): Browse for Me and Summarize Page. Apple's
+        // On-device AI: Browse for Me and Summarize Page. Apple's
         // Foundation Models write; Reader reads the pages, which load in the pool's hidden views.
         .target(
             name: "Intelligence",
@@ -136,7 +136,7 @@ let package = Package(
         // iCloud sync (docs/decisions.md, "iCloud sync"): CKSyncEngine over the app's databases.
         // Engine layer: it reads and writes Storage, never the UI; the app wires it to the shell.
         .target(name: "CloudSync", dependencies: ["Storage", "BrowserCore", "PerfSignposts"]),
-        // Messages' engine (docs/research/messages.md §8, "The app"): the engine and its store, link
+        // Messages' engine: the engine and its store, link
         // cards, Site Comments, summary reports, and the code the notification and share extensions
         // run. Engine layer: Foundation and ImageIO, no UIKit, no WebKit.
         .target(name: "Messages", dependencies: ["BrowserCore", "PerfSignposts", "MessagesCore", "PlainSQLite", "PlainShared"]),
@@ -145,7 +145,7 @@ let package = Package(
         // Foundation, CryptoKit and BrowserCore (TestIsolation): no UIKit, no WebKit, no Storage. Networking and storage
         // plug in later through protocols.
         .target(name: "MessagesCore", dependencies: ["BrowserCore"]),
-        // People Nearby (docs/research/nearby.md): the people around you with Add Friends open
+        // People Nearby: the people around you with Add Friends open
         // too. Bonjour over Wi-Fi behind a transport protocol (tests and captures
         // script it), the server's token directory over Messages' session, and the session's rules.
         // Engine layer: no UIKit.
@@ -193,7 +193,7 @@ let package = Package(
             // The app icon colorways' previews for the icon picker (Brand/tools/icon_previews.sh).
             // Read only when the intro or Settings > App Icon shows them.
             // help.json: Plain Team's help, compiled from docs/help by scripts/help-build.sh
-            // (docs/research/team-friend-design.md §18). Read off the main thread when the chat opens.
+            // Read off the main thread when the chat opens.
             // SplashImprint: the mark's relief for the opening, made by scripts/make-splash-imprint.sh.
             resources: [.copy("Resources/AppIcons"), .copy("Resources/help.json"), .copy("Resources/SplashImprint")],
             swiftSettings: mainActorByDefault
@@ -207,7 +207,7 @@ let package = Package(
         .target(name: "PlainTestSupport", path: "Tests/PlainTestSupport"),
 
         // Fixtures/PostPreviews: saved page heads and oEmbed answers per platform, read from the
-        // source tree (docs/research/post-previews.md); MessagesTests reads them too.
+        // source tree; MessagesTests reads them too.
         .testTarget(name: "BrowserCoreTests", dependencies: ["BrowserCore", "PlainTestSupport"], exclude: ["Fixtures"]),
         // Fixtures/: store files written by earlier builds, read from the source tree (upgrade tests).
         .testTarget(name: "MessagesTests", dependencies: ["Messages", "MessagesCore", "BrowserCore", "PlainSQLite", "PlainShared", "PlainTestSupport"], exclude: ["Fixtures"]),
@@ -243,7 +243,7 @@ let package = Package(
         // merge into a database.
         .testTarget(name: "BrowserImportTests", dependencies: ["BrowserImport", "Storage", "BrowserCore", "PlainTestSupport"]),
         // Goldens and Fixtures: what is left of the step-0 oracle of the GRDB removal
-        // (docs/research/own-sqlite-design.md, section 8), recorded on GRDB 7.12 and frozen: the
+        // recorded on GRDB 7.12 and frozen: the
         // upgrade guards (schema and migration checkpoints, database files GRDB wrote) and the
         // query plans. The SQL transcripts and typed bindings retired once parity was proven.
         .testTarget(

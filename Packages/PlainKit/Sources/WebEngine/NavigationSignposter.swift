@@ -2,8 +2,8 @@ import os
 import PerfSignposts
 import WebKit
 
-/// A navigation delegate that emits the `nav.commit` and `nav.finish` intervals for every
-/// main-frame navigation of the web view it is attached to.
+/// Emits the `nav.commit` and `nav.finish` intervals for every main-frame navigation of the web
+/// view it is attached to.
 public final class NavigationSignposter: NSObject, WKNavigationDelegate {
     private struct Open {
         var commit: OSSignpostIntervalState?

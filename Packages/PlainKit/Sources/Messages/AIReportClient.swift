@@ -4,10 +4,8 @@ import MessagesCore
 
 /// Sends a report of a summary (`POST /v1/ai-reports`; docs/privacy.md, "Reporting a summary").
 ///
-/// **Anonymous, signed in or not.** It goes over its own ephemeral `URLSession`: no cookies, no
-/// credentials, no cache and never an `Authorization` header, so a report is never tied to a
-/// Passport. The body carries no account or device id. Nothing is retried or kept on the phone:
-/// a failure is said on the sheet, which stays for one more try.
+/// Anonymous, signed in or not: its own ephemeral `URLSession` with no cookies, cache or
+/// `Authorization` header, and a body with no account or device id. Nothing is retried or kept.
 public actor AIReportClient {
     private let apiBaseURL: URL
     private let clientHeader: String
@@ -30,8 +28,6 @@ public actor AIReportClient {
         session = URLSession(configuration: configuration)
     }
 
-    /// This build's server (Plain Dev and Debug builds: dev; TestFlight and the App Store: prod),
-    /// with the same `Plain-Client` value as Messages.
     public static func live(bundle: Bundle = .main) -> AIReportClient {
         #if DEBUG
         let debug = true
@@ -43,15 +39,13 @@ public actor AIReportClient {
         return AIReportClient(apiBaseURL: server.apiBaseURL, clientHeader: "ios/\(build)/\(MessagesRules.protocolVersion)")
     }
 
-    /// The model's name for the report: "apple-intelligence" and the OS version, as the contract
-    /// has it ("gemini-nano 16" on Android).
+    /// "apple-intelligence" and the OS version.
     public nonisolated static var modelName: String {
         let v = ProcessInfo.processInfo.operatingSystemVersion
         return "apple-intelligence \(v.majorVersion).\(v.minorVersion)" + (v.patchVersion > 0 ? ".\(v.patchVersion)" : "")
     }
 
-    /// Sends `report` once. True when the server stored it (or had it already: a repeat of the
-    /// same id is answered 200 and changes nothing).
+    /// Sends `report` once. True when the server stored it, or had it already (same id).
     public func send(_ report: AIReport, id: UUID, reason: AIReportReason, now: Date = Date()) async -> Bool {
         let body = report.body(id: id, reason: reason, model: Self.modelName, createdAt: now)
         guard let data = try? JSONSerialization.data(withJSONObject: body, options: [.sortedKeys]) else { return false }

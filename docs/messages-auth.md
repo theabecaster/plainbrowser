@@ -1,7 +1,6 @@
 # Messages: auth contract
 
-Status: spec, draft 1 (2026-12-04). Plan `docs/research/messages.md` §13 item 2. Phase 0, docs
-only. Server: Go standard library plus `pgx`. App: AuthenticationServices and CryptoKit, no
+Server: Go standard library plus `pgx`. App: AuthenticationServices and CryptoKit, no
 dependencies.
 
 ## 1. Purpose
@@ -33,13 +32,13 @@ Out of scope, with the hand-off point:
 
 ## 2. Depends on
 
-| Lane | Assumption |
+| Spec | Assumption |
 |---|---|
 | Wire (`messages-api.md`) | Base path `/v1`. JSON bodies, UTF-8. Binary fields are base64url without padding. The error body is `{"error": "<code>", ...extra fields}`; if the wire spec picks another error envelope, §10's codes and statuses move into it unchanged. `rate_limited` carries `retry_after_s` and a `Retry-After` header. |
 | Protocol (`messages-protocol.md`) | The account id defined here (§6.1, a UUIDv4) is the "sender account" in signed bytes. Device enrollment (`POST /v1/devices` or its real name) requires an unbound session and binds it (§7.2). The protocol defines what happens to a device whose session was revoked by sign-out (§7.5): it stops being routed, its queue rows and push tokens are deleted, and senders learn it is gone. The client publishes a device list without the device before it signs out, when the account key is present. |
-| Moderation (`messages-moderation.md`) | Invite codes: 12 Crockford base32 characters from 60 random bits, single use, 7-day life, stored hashed; members hold up to 3 active codes and mint up to 3 a week; the owner mints without limit; `max_accounts` (default 200 in the schema; 5,000 in production from 2026-12-09) and `invite_gate` (on by default in `prod`); the away switch refuses redemption. Ban tombstones (HMAC of the Apple subject, hashes of passkey credential ids) are checked at sign-up (§6.3). Banned accounts get `account_banned`. The review page signs in with a passkey on origin `https://api.plainbrowser.com` (§5.6). Changes this spec asks of moderation: tombstone tags use §6.3's exact bytes (an HMAC for passkeys too, not a plain hash);  a ban restricts sessions rather than deleting them (§7.3);this spec is the authority for the tag bytes; moderation's "hashes of the passkey credential ids" are these HMAC tags. The ops sign-in page may send `script-src 'self'` and runs with the auth pool (§5.6). Moderation's hold, away and mint actions follow §6.6's lock order. Its invite attempt limits and one-row counter are used as written. |
+| Moderation (`messages-moderation.md`) | Invite codes: 12 Crockford base32 characters from 60 random bits, single use, 7-day life, stored hashed; members hold up to 3 active codes and mint up to 3 a week; the owner mints without limit; `max_accounts` (default 200 in the schema; 5,000 in production) and `invite_gate` (on by default in `prod`); the away switch refuses redemption. Ban tombstones (HMAC of the Apple subject, hashes of passkey credential ids) are checked at sign-up (§6.3). Banned accounts get `account_banned`. The review page signs in with a passkey on origin `https://api.plainbrowser.com` (§5.6). Changes this spec asks of moderation: tombstone tags use §6.3's exact bytes (an HMAC for passkeys too, not a plain hash); a ban restricts sessions rather than deleting them (§7.3); this spec is the authority for the tag bytes; moderation's "hashes of the passkey credential ids" are these HMAC tags. The ops sign-in page may send `script-src 'self'` and runs with the auth pool (§5.6). Moderation's hold, away and mint actions follow §6.6's lock order. Its invite attempt limits and one-row counter are used as written. |
 | Operations (`messages-operations.md`) | The deletion list (bucket objects kept 35 days) and the job runner. Account deletion (§8) and every removal of a sign-in method (§5.5, §4.6) write their deletion-list object inside their transaction, after the grant is consumed and before anything is deleted (operations 6.2), so a database restore cannot bring back a deleted account or a removed method. Deletion leaves queues, conversations and attachments to that spec's `DeleteAccountData`. A restore deletes every session (operations 7.4). |
-| UX (`research/messages-placement.md`) | One dialog is added after "Use a Passkey" finds no passkey (§5.1): "No passkey was used." with Create Passkey, Use Another Device, Cancel. Moderation places invite redemption "after the Apple or passkey sign-in and before the handle". For passkeys this spec asks for the code before the passkey is created (§5.3), so a refused code never leaves an orphan passkey in the user's Keychain. The Apple path keeps the plan's order. |
+| UX | One dialog is added after "Use a Passkey" finds no passkey (§5.1): "No passkey was used." with Create Passkey, Use Another Device, Cancel. Moderation places invite redemption "after the Apple or passkey sign-in and before the handle". For passkeys this spec asks for the code before the passkey is created (§5.3), so a refused code never leaves an orphan passkey in the user's Keychain. On the Apple path the invite comes after the sign-in. |
 
 ## 3. Environments and identifiers
 
@@ -245,10 +244,9 @@ the web callback endpoint, and a token whose `aud` is a bundle id only on `POST
 Android work starts. The Services ID is created then. Test A4 covers the separation once the
 callback exists; until then the Services ID is simply not in any allowlist.
 
-## 4A. Email sign-in (owner, 2026-12-05)
+## 4A. Email sign-in
 
-For people who do not want Apple: an email address and a 6-digit code, no password
-(docs/research/messages-signin-flow.md is the flow). The address is a sign-in method beside Apple
+For people who do not want Apple: an email address and a 6-digit code, no password. The address is a sign-in method beside Apple
 (`email_identities`, one per account, one account per address). Server: `auth/email.go`,
 `mail/`, migration `0013_email.sql`.
 
@@ -256,7 +254,7 @@ For people who do not want Apple: an email address and a 6-digit code, no passwo
   empty label, no spaces, control characters or `<>,;"\`, at most 254 bytes. Provider forms
   (dots, `+tags`) are not rewritten. Stored only so, and only to sign in and to send the one
   notice of a Start Fresh (wire §4D). Bans also cover the
-  canonical form (review minor, 2026-12-05): the local part without its `+tag` on every domain,
+  canonical form: the local part without its `+tag` on every domain,
   and on Gmail without its dots (`googlemail.com` as `gmail.com`). Creation checks both tags, and
   a ban writes both (`auth.CanonicalEmail`). Two accounts whose addresses share a canonical form
   share its tag; each ban keeps its own tombstone row of it (moderation 7.5).
@@ -267,7 +265,7 @@ For people who do not want Apple: an email address and a 6-digit code, no passwo
   never replaces a re-check code. The code is six uniform decimal digits, stored as HMAC-SHA256
   under the rate key (`plain-email-code-v1\0 email \0 code`), live 10 minutes, at most 5 tries.
   A second start within 30 seconds of the last is 429 `rate_limited` with `retry_after_s`, and
-  counts against nothing. Limits (M21, 2026-12-05), each per address kept per purpose: 20 starts
+  counts against nothing. Limits, each per address kept per purpose: 20 starts
   an hour per source address; 5 codes an hour and 10 a day per address mailed, checked first and
   counted only when a code is sent; and the service's daily send budget
   (`PLAIN_MAIL_DAILY_BUDGET`, default 90, under Resend's free 100 a day), past which start answers
@@ -282,7 +280,7 @@ For people who do not want Apple: an email address and a 6-digit code, no passwo
   bounded by 5 tries per code and the sends above) and the source address (§11's finish limits). Missing, expired, used up, or issued for another purpose:
   401 `email_code_expired`. New accounts go through §6.2 (cap, limits, tombstones; the tag is
   `plain-tombstone-v1\0email\0<address>`). Sessions carry `auth_method = 'email'`.
-  `"allow_create": false` (the app's "Sign in again", review M10) finds an existing account or
+  `"allow_create": false` (the app's "Sign in again") finds an existing account or
   answers 404 `no_account`; the code stays usable. Absent means true.
 - **Reauthentication** (Delete Account, §5.5's rules): `start` with `{"purpose": "reauth"}` and
   the session's bearer sends a code to the account's own address; `finish` with
@@ -293,8 +291,7 @@ For people who do not want Apple: an email address and a 6-digit code, no passwo
   (finish takes them the other way). A used code stays as a dead row until the sweep, keeping the
   30-second resend wait. A restore deletes every code. A restore's removed method list (§8)
   matches the email tag too.
-- **Review sign-in** (2026-12-07, decisions "App Review: the review accounts"; `auth/review.go`,
-  migration `0024_review_accounts.sql`). App Review can't read an inbox of ours, so the addresses
+- **Review sign-in** (decisions "App Review: the review accounts"; `auth/review.go`, migration `0024_review_accounts.sql`). App Review can't read an inbox of ours, so the addresses
   in `PLAIN_REVIEW_EMAIL` (the reviewer) and `PLAIN_REVIEW_TEAM_EMAIL` (the Plain Team bot) each
   take a fixed 6-digit code (`PLAIN_REVIEW_CODE`, `PLAIN_REVIEW_TEAM_CODE`) instead of an emailed
   one. Config refuses an address outside the web host's domain, a code that is one digit repeated
@@ -310,7 +307,7 @@ For people who do not want Apple: an email address and a 6-digit code, no passwo
   logged with `kind: review_sign_in`, the role and the purpose, never the address or the code. An
   address that already belongs to a person's account is never marked, adopted or deleted by the
   command.
-  **No code reaches Plain Team's account** (2026-12-16): while `PLAIN_TEAM_ACCOUNT` names an
+  **No code reaches Plain Team's account**: while `PLAIN_TEAM_ACCOUNT` names an
   account, an address of that account takes no code for any purpose (sign-in, a new device, the
   re-check before Start Fresh, a device change or Delete Account). Start answers 204 as for an
   address nobody reads (the same limits are taken, a random code is stored and never sent, no
@@ -320,7 +317,7 @@ For people who do not want Apple: an email address and a 6-digit code, no passwo
 - **Mail:** `PLAIN_MAIL` is `resend` (Resend's API, `PLAIN_RESEND_API_KEY`, from
   `PLAIN_MAIL_FROM`, default `Plain <signin@plainbrowser.com>`), `log` (dev only: the log holds
   the codes) or `off`. Default: `resend` when the key is set, else `log` in dev and `off` in
-  prod. `PLAIN_MAIL=resend` without a key refuses to start. The email (`auth.EmailCodeMessage`), dressed as Plain (owner, 2026-12-05): subject "123456 is
+  prod. `PLAIN_MAIL=resend` without a key refuses to start. The email (`auth.EmailCodeMessage`), dressed as Plain: subject "123456 is
   your Plain code"; HTML on the app's paper (#FFF6E6) in its ink (#0A2133), reversed in dark mode
   (`prefers-color-scheme`), Plain's mark from the web host (`/brand/mark@2x.png`, 112 px, no other
   remote content), "Your Plain code" and the code in the serif face (New York, then Georgia) with
@@ -333,7 +330,7 @@ For people who do not want Apple: an email address and a 6-digit code, no passwo
   `/v1/auth/dev`) answers `{"code"}`, the last code sent to the address by this process, so tests
   and the simulator can finish without a mailbox.
 
-## 4B. The agents' account, @plain.dev (2026-12-17, plain-dev-cli)
+## 4B. The agents' account, @plain.dev
 
 The agents on the owner's Mac write to the owner, and read his replies, from one account,
 `@plain.dev`, through the `plain-dev` CLI (`tools/plain-friends/agent*.go`;
@@ -380,7 +377,7 @@ in everything but how it is made and how it signs in:
 
 ## 5. Passkeys (WebAuthn Level 3, platform authenticators)
 
-**Phase 2 (owner, 2026-12-05).** Continue with Apple is the only way in for now: the server and
+**Phase 2.** Continue with Apple is the only way in for now: the server and
 the engine keep this section's endpoints and calls, and no screen uses them (no Use a Passkey,
 no passkey reauthentication).
 
@@ -395,7 +392,7 @@ no passkey reauthentication).
   assertion without the option, so the system sheet offers a phone or tablet nearby) and Cancel.
   Only Create Passkey goes to registration (§5.3), which first asks for the invite code when the
   gate is on. Cancel returns to where the user was. "Use a Passkey" stays sign-in and sign-up in
-  one button, as the UX plan says; the dialog is the one step this adds (UX lane, §2).
+  one button; the dialog is the one step this adds.
 - Registration: `createCredentialRegistrationRequest(challenge:name:userID:)` with the
   server's `user_id`, name `Plain`, `attestationPreference = .none`,
   `userVerificationPreference = .required`.
@@ -513,7 +510,7 @@ re-authentication with a method the account already has.
   sets `sessions.reauth_at = now()` and `sessions.reauth_version` = the account's current
   `auth_version` on the session that asked, under the account lock, after rechecking there that
   the method used still belongs to the account.
-- **A sign-in is itself a fresh proof** (review B3, 2026-12-05): every new session is created
+- **A sign-in is itself a fresh proof**: every new session is created
   with `reauth_at = now()` and the account's `auth_version`, so for its first 5 minutes it holds
   one grant like a reauth's. A new phone that must set Messages up again (protocol §6 "Asking
   first"), or a Delete Account right after signing in, needs no second sign-in. After 5 minutes,
@@ -680,7 +677,7 @@ An account is created only by `POST /v1/auth/signup` (Apple) or passkey registra
 with purpose `sign_up`. In one transaction:
 
 1. Check `max_accounts` and the gate (§6.3). Consume the invite. The cap counts accounts with a
-   handle (M20, 2026-12-05): under the counter row's lock, which still serializes creations,
+   handle: under the counter row's lock, which still serializes creations,
    creation counts `state = 'active'` accounts. An account that stops at the handle step holds
    no place, so a run of such sign-ups cannot fill the cap. Setting a handle is never refused
    for the cap, so it can be passed by at most the accounts waiting at the handle step (bounded
@@ -693,11 +690,11 @@ A unique violation on the Apple `sub` (two first sign-ins racing) rolls back and
 as a sign-in to the account that won, so both devices end in the same account. Test A9.
 
 An account still in `pending_handle` 30 days after creation is deleted by the §8 path (its
-invite stays consumed). Signing in to it before then resumes the handle step (UX plan).
+invite stays consumed). Signing in to it before then resumes the handle step.
 
 ### 6.3 The invite gate and tombstones
 
-**Open sign-up (owner, 2026-12-05; decisions, "Messages: Apple only, open sign-up").** The gate
+**Open sign-up (decisions, "Messages: Apple only, open sign-up").** The gate
 is off in every environment (migration `0012`), so an unknown Apple `sub` creates its account at
 once and the app has no invite step. The mechanics below stay for a gate the owner turns back
 on; only the account cap answers `invite_required` while it is off.
@@ -738,9 +735,8 @@ The gate's numbers are moderation's (§2). The mechanics here:
   challenge exists.
 - **Links.** A friend's invite arrives as `https://plainbrowser.com/join#<code>` (Plain
   recognises it when it loads it) or `plainbrowser://join#<code>` from the web page (the code
-  stays in the fragment, which no log sees; `POST /v1/invites` mints this form since
-  2026-12-08). Plain keeps
-  the code in memory as a pending intent (UX plan) and fills the invite field. It is never
+  stays in the fragment, which no log sees; `POST /v1/invites` mints this form). Plain keeps
+  the code in memory as a pending intent and fills the invite field. It is never
   redeemed without the user's tap.
 - **Redeeming** follows moderation's attempt limits; a wrong code answers `invite_invalid`,
   never saying whether the code existed, expired or was used.
@@ -768,7 +764,7 @@ The server lowercases ASCII letters first. Any byte outside ASCII fails rule 2. 
 | 5 | Domain-like: contains a `.` and the text after the last `.` is a top-level domain in the embedded IANA list | `reserved` |
 | 6 | Plain-like: after removing `.` and `_` and mapping `0→o 1→l 3→e 4→a 5→s 7→t`, starts with `plain`, or contains `plainbrowser`, or the handle ends with `.plain` or `_plain` | `reserved` |
 | 7 | In the reserved list below | `reserved` |
-| 7a | No word of the Site Comments word list, by its whole-word rule (`.` and `_` end a word; spaced letters and plurals count), checked on the handle and on the handle without its trailing digits (App Review 1.2, audit A6, 2026-12-20) | `reserved` |
+| 7a | No word of the Site Comments word list, by its whole-word rule (`.` and `_` end a word; spaced letters and plurals count), checked on the handle and on the handle without its trailing digits | `reserved` |
 | 8 | Not held by another account (active, or released less than 30 days ago, §6.5) | `taken` |
 
 Reserved list (compared after the rule-6 mapping too): `about`, `abuse`, `account`,
@@ -785,7 +781,7 @@ Reserved list (compared after the rule-6 mapping too): `about`, `abuse`, `accoun
   prefix test, an accepted cost. The owner can assign a reserved handle with a server command.
 - The app validates rules 1 to 4 as the user types and asks the server for the rest.
 - Rule 7a gives no reason of its own: the answer is the reserved list's, so the app says
-  "unavailable" and nothing tells which word. Handles held before 2026-12-20 are not checked
+  "unavailable" and nothing tells which word. Handles held before the rule came are not checked
   again.
 - The server is the authority. Uniqueness is a unique index on `handle` over accounts and held
   handles together (one `handles` table, §12).
@@ -844,7 +840,7 @@ Reserved list (compared after the rule-6 mapping too): `about`, `abuse`, `accoun
 - The token is never logged, never put in a URL, and never sent to any host but the API host.
 - In the app it is one Keychain item in the shared access group,
   `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`, written and read only by the allowlisted
-  Keychain file (plan §8). The app, the Share extension and the Notification Service Extension
+  Keychain file. The app, the Share extension and the Notification Service Extension
   use the same token.
 
 ### 7.2 States and binding
@@ -852,7 +848,7 @@ Reserved list (compared after the rule-6 mapping too): `about`, `abuse`, `accoun
 | State | Created by | Lifetime | May call |
 |---|---|---|---|
 | Unbound | Any sign-in or sign-up | 24 hours from creation, not sliding | Account, handle, methods, sign-out, delete, the protocol's identity and device-enrollment endpoints, reads of its own account's device list and history (wire §3), and its own joins (wire §4D: register, cancel, read the answer, `can_join`) |
-| Bound | The protocol's device enrollment | 90 days sliding (§7.3) | Everything its account state allows |
+| Bound | The protocol's device enrollment | 90 days sliding, 365 when its device keeps long (§7.3) | Everything its account state allows |
 
 - Any other endpoint answers `device_required` (403) for an unbound session, and
   `handle_required` (403) for an account in `pending_handle`.
@@ -878,17 +874,19 @@ Reserved list (compared after the rule-6 mapping too): `about`, `abuse`, `accoun
   revoked" in moderation's ban means this, plus the device routing moderation describes. Test B1.
 - Sliding expiry: when `last_seen_at` is more than 24 hours old, the request also runs `UPDATE
   sessions SET last_seen_at = now(), expires_at = now() + interval '90 days' WHERE id = $1`. So a
-  bound session expires between 89 and 90 days after its last use. No absolute maximum.
+  bound session expires between 89 and 90 days after its last use. No absolute maximum. The
+  session of a device that keeps long (wire §6) gets 365 days in place of 90, when the device asks
+  and at each slide, and 90 again when it stops asking.
 - **Open event streams.** Revoking a session sends `NOTIFY session_revoked, '<session id>'` in
   the revoking transaction. A process holding a stream for that session closes it on receipt.
   Because a notification can be lost, each stream also rechecks its session against Postgres
-  every 30 s (with its queue re-read, plan §8) and closes at the session's `expires_at`; and a
+  every 30 s (with its queue re-read) and closes at the session's `expires_at`; and a
   process whose `LISTEN` connection drops closes every stream it holds before reconnecting. The
   bound: a revoked session's stream closes within 30 s, usually within 1 s. Test S3.
 - On `session_invalid` the app deletes the token only if it is still the token that request
   used (§7.6), and never while storage's `session` file says signed out: a Sign Out or Delete
   Account in progress owns the token until its last step (storage S11.6). Otherwise it
-  shows "Sign in again to get messages." (UX plan). The extensions fail closed:
+  shows "Sign in again to get messages.". The extensions fail closed:
   the Share extension offers only Read Later and Add to Favorites, the Notification Service
   Extension shows "New message".
 
@@ -911,7 +909,7 @@ it; a 426 (this build is too old) keeps the token pending until an updated build
 | Apple `consent-revoked` or `account-delete` | Every session with `auth_method` = `apple` |
 | A sign-in method removed (§5.5) | Every session created by that method, except the remover's |
 
-| Unbound for 24 hours, or bound and idle for 90 days | That session (expired rows are deleted by the hourly `expire_auth` job, operations 5.4) |
+| Unbound for 24 hours, or bound and idle for 90 days (365 when its device keeps long, §7.3) | That session (expired rows are deleted by the hourly `expire_auth` job, operations 5.4) |
 | A database restore (operations 7.4) | All, of every account |
 
 Each session stores `auth_method`: `apple`, or `passkey:<credential row id>`, the method that
@@ -939,7 +937,7 @@ The app, the Share extension and the Notification Service Extension share one Ke
   exists (§12), under the same lock, and gives up if a token appeared meanwhile.
 - Test K1 (Swift, two processes simulated by two clients over one lock file).
 
-### 7.7 Why a session ended (review B3, M12, M14; 2026-12-05)
+### 7.7 Why a session ended
 
 A phone whose session ended because of another device or a deletion learns why on its next call,
 instead of a bare "Sign in again".
@@ -954,10 +952,10 @@ instead of a bare "Sign in again".
   the account key included, and the signed-out Passport says "Your account was deleted from
   another device." `device_replaced` and `device_removed` keep the phone's data and show the
   reason on "Sign in again".
-- Rows hold only the token hash and live as long as a session can (90 days); the daily
+- Rows hold only the token hash and live 90 days; the daily
   `expire_ended_sessions` job deletes older ones. Plain session expiry and Sign Out record no
   reason. Test `TestReplaceAfterSignInAndTheReason`, `TestRemovedAndDeletedReasons`.
-- **A deletion reaches a phone at "Sign in again" (review N15, 2026-12-06).** A row that a
+- **A deletion reaches a phone at "Sign in again".** A row that a
   device-list change wrote (`device_replaced`, `device_removed`) also keeps the account's id
   (migration 0022). Delete Account turns every such row of the account into `account_deleted`,
   restarts its 90 days at the deletion, and clears the id, so no row links a token to a deleted
@@ -970,7 +968,7 @@ instead of a bare "Sign in again".
   more than 90 days before the deletion is not reached (its row is gone). Test
   `TestDeletionReachesAnEndedPhone`; Swift `deletionReachesAPhoneThatShowsSignInAgain`.
 
-### 7.8 One more Start Fresh (owner, 2026-12-10)
+### 7.8 One more Start Fresh
 
 Start Fresh is limited to 3 in 24 hours per account (§7.7, api `identity/replace`). The owner's
 rule: "Owner always gets one more." After 3, one more is allowed from a phone that was the
@@ -1095,8 +1093,7 @@ account's before the first of them, and someone who has only the email inbox mus
   checks the lookup, not timing). A missing, wrong, spent or
   other account's proof gets the same 429 as none, with the same `retry_after_s` (when fewer
   than 3 are left in the window). Under the limit the list is ignored and nothing is spent.
-- **Limits, accepted by the lead (2026-12-10; 4 the same day, after review round 3) for the owner
-  to see:**
+- **Accepted limits:**
   1. Anyone whose Messages the run's first Start Fresh ended qualifies. If the owner was away
      more than 24 hours after a takeover, his own Start Fresh starts a new run and ends the
      intruder's phone: the intruder qualifies, and the owner's phone, which made it, does not.
@@ -1236,11 +1233,11 @@ not by `created`: a sign-up can commit and lose its answer.
 | `session_bound`, `session_limit` | 409 | Binding refused | Bug; sign out and in |
 | `reauth_required` | 403 | Guarded action without a fresh re-authentication | Show the system sheet, then retry once |
 | `identity_in_use`, `apple_already_linked`, `last_method` | 409 | Link or removal refused | One sentence each in the Passport |
-| `handle_invalid`, `handle_reserved`, `handle_taken` | 409 | `PUT /account/handle` refused | Red ring, "Handle unavailable" (UX plan) |
+| `handle_invalid`, `handle_reserved`, `handle_taken` | 409 | `PUT /account/handle` refused | Red ring, "Handle unavailable" |
 | `handle_change_too_soon` | 409 | Within 7 days | "You can change your handle again on <date>." |
 | `revision_conflict` | 409 | `PUT /account/profile` on an older revision (`messages-api.md` §4A) | Read the profile again; the person's own save is written again on top |
 | `rate_limited` | 429 | §11 | Wait `retry_after_s`; the Passport shows "Try again later." |
-| `signups_paused` | 429 | Today's new accounts reached the service's daily limit (§11) | "New accounts are paused for now. Try again tomorrow." `retry_after_s` is the UTC day's end (review N19) |
+| `signups_paused` | 429 | Today's new accounts reached the service's daily limit (§11) | "New accounts are paused for now. Try again tomorrow." `retry_after_s` is the UTC day's end |
 
 Other rules:
 
@@ -1273,9 +1270,9 @@ with `PLAIN_TRUST_CLOUDFLARE=1`, and only when that address is in Cloudflare's p
 | Same, failures only | address | 30 | 1 hour |
 | Passkey finish failures | credential id | 10 | 1 hour (then `rate_limited` for that credential) |
 | Accounts created | address | 5 | 1 day |
-| Accounts created | whole service | 500 accounts that got a handle | 1 day (50 until 2026-12-09). Checked when an account is made, counted when it takes its first handle, so sign-ups that stop at the handle step never close sign-up. Past it: `429 signups_paused` ("New accounts are paused for now. Try again tomorrow."); `accounts_day` alerts at 80 % (review N19) |
+| Accounts created | whole service | 500 accounts that got a handle | 1 day. Checked when an account is made, counted when it takes its first handle, so sign-ups that stop at the handle step never close sign-up. Past it: `429 signups_paused` ("New accounts are paused for now. Try again tomorrow."); `accounts_day` alerts at 80 % |
 | Email codes sent (§4A) | address and purpose | 5 / 10 | 1 hour / 1 day (counted only when sent) |
-| Email codes sent | source address | 5 / 10 | 1 hour / 1 day (review N18) |
+| Email codes sent | source address | 5 / 10 | 1 hour / 1 day |
 | Email codes sent | whole service | `PLAIN_MAIL_DAILY_BUDGET` (90); a new address may use all but the last 20, kept for re-checks (`reauth`, and a sign-in to an address that has an account) | 1 day |
 | Wrong email codes | address, purpose and source address | 15 | 1 hour |
 | Invite redemption failures | Apple `sub` / address | 5 / 20 | 1 hour (moderation's numbers; the 500-a-day delay as §6.3 says) |
@@ -1285,7 +1282,7 @@ with `PLAIN_TRUST_CLOUDFLARE=1`, and only when that address is in Cloudflare's p
 | Re-authentication attempts | account | 10 | 1 hour |
 | Link, remove a method | account | 5 | 1 day |
 | `POST /invites` | moderation's numbers | | |
-| `POST /account/delete` | account | 3 | 1 day (only attempts past the re-check that then failed; review N16) |
+| `POST /account/delete` | account | 3 | 1 day (only attempts past the re-check that then failed) |
 | `GET /account/profile` | account | 120 | 1 hour |
 | `PUT /account/profile` | account | 30 | 1 hour |
 | `POST /auth/apple/notifications` | address | 60 | 1 minute |
@@ -1295,14 +1292,14 @@ with `PLAIN_TRUST_CLOUDFLARE=1`, and only when that address is in Cloudflare's p
 - Limits are checked before any expensive work (signature checks, Apple calls).
 - Delete Account is checked first and counted only when an attempt gets past the re-check: it
   then reserves one use atomically before the bucket write, in its own committed statement, so a
-  rollback (the bucket, the database) keeps it and concurrent attempts never pass 3 (review N16).
+  rollback (the bucket, the database) keeps it and concurrent attempts never pass 3.
   A refused or cancelled re-check, the usual first try, never counts, so two cancelled sheets
   no longer lock Delete until 00:00 UTC. A deletion that commits leaves no account to limit. The
   app shows the real wait from `retry_after_s` ("Try again in 11 hours").
 - An email send reserves each of its allowances in one statement (`ON CONFLICT ... DO UPDATE ...
   WHERE n < limit`), so concurrent starts never pass a limit, and gives them back when no code
   goes out (the 30-second wait, a later limit). A failed send gives nothing back: the provider may
-  have counted it, and a source retrying through an outage still stops at its limits (review N18).
+  have counted it, and a source retrying through an outage still stops at its limits.
 - A request over a limit answers `rate_limited` with `retry_after_s` = seconds to the window's
   end, and counts nothing else.
 - Sign-out and the other `GET` endpoints have no auth limit (the wire spec may set general ones).
@@ -1402,7 +1399,7 @@ extension's `allow_create: false`.
 
 ### Vectors
 
-Computed 2026-12-04 with a short script; V5 and V6 were verified with Go's
+V5 and V6 were verified with Go's
 `ecdsa.VerifyASN1`.
 
 | Id | Input | Output |
@@ -1462,59 +1459,13 @@ bytes. Also V6's pair above.
 
 ## 14. Proofs this spec relies on
 
-Plan §14 already lists the passkey proof and the Share extension sign-in proof. This spec adds
-to them what each must show:
+Checked by hand, on real devices and services:
 
 | Proof | Pass |
 |---|---|
-| Passkeys (plan §14) | On Plain Dev against `dev`: `clientDataJSON.origin` is exactly `https://dev.plainbrowser.com`; attestation `fmt` is `none`; flags carry UV and BE; the counter is 0; `reportPublicKeyCredentialUpdate` renames the passkey in the Passwords app. Then on TestFlight against `prod` |
-| Sign in with Apple (new, small) | On Plain Dev against `dev`: the token's `aud` is the Dev bundle id; `nonce` is the hex hash; the code exchange returns a refresh token; revoke answers 200; a server notice arrives after removing Plain in Settings → Apple Account → Sign in with Apple |
-| Sign-in inside the Share extension (plan §14) | Also records the token's `aud` from the extension |
-| Client address on Railway (new, small) | Behind Railway's edge, `X-Real-IP` holds the client address and a client-sent `X-Real-IP` or `X-Forwarded-For` cannot change it |
+| Passkeys | On Plain Dev against `dev`: `clientDataJSON.origin` is exactly `https://dev.plainbrowser.com`; attestation `fmt` is `none`; flags carry UV and BE; the counter is 0; `reportPublicKeyCredentialUpdate` renames the passkey in the Passwords app. Then on TestFlight against `prod` |
+| Sign in with Apple | On Plain Dev against `dev`: the token's `aud` is the Dev bundle id; `nonce` is the hex hash; the code exchange returns a refresh token; revoke answers 200; a server notice arrives after removing Plain in Settings → Apple Account → Sign in with Apple |
+| Sign-in inside the Share extension | Also records the token's `aud` from the extension |
+| Client address on Railway | Behind Railway's edge, `X-Real-IP` holds the client address and a client-sent `X-Real-IP` or `X-Forwarded-For` cannot change it |
 
 A failed origin check changes §3's origin rule; a failed `aud` check changes the audience list.
-
-## 15. Open questions for the owner
-
-None. Every choice above is a default the owner can overturn; the ones the plan did not make
-are listed in the review history.
-
-## 16. Review history
-
-- **Spec change, 2026-12-04 (server lane `msg-server-2`).** §6.3's Apple path now names the answer for a signup ticket that is unknown, used or expired: `apple_expired` (401), what the first server lane built. §11: a finish request whose body cannot be decoded counts as a failed finish for its address.
-
-- **Whole-set reconciliation, 2026-12-04 (reconcile lane): the six specs were made consistent, then reviewed together by Codex in four rounds (23, 19, 10 and 6 blocking findings; the limit was four rounds). Every finding was fixed, by narrowing where possible. Round 5 reviewed round 4's fixes and found 5 more blocking findings, fixed the same day; round 6, the last, found 2 (edits and reactions applied only from the queue, in `seq` order, storage S6.15 and S6.18; a deleted account's last list stays readable for bootstrap, protocol §10, wire §4). Round 7 reviewed those and found 4 more (own self copies pass the body and membership checks before they apply; nothing at or below `cleared_seq` returns; bundles check a prekey's upper time bound themselves; conversation history is kept while any past member's account exists), fixed the same day. Round 8, the last, found 2 (an own edit or reaction applies from its self copy once, only while its outbox item exists; a handoff import discards a record whose message was deleted after its self copy came; storage S6.18, S6.21). **Those two fixes were not reviewed again.**** Here: times in milliseconds (§9.1); invite endpoints left to the wire spec; a removed sign-in method writes a `removed/` deletion-list object before its row goes (§5.5, §4.6); a session's end is its device's end (§7.5); Delete Account writes its object first, and a repeat with the same token confirms by `token_hash` (§8); "incident" is an open report; logs carry no account id; the Share extension never enrolls; first identity is decided by the server's list, not `created`; the passkey-limit string.
-
-- **2026-12-04, draft 1.** Decisions not in the plan: a separate `dev.plainbrowser.com` RP id; a
-  server-issued Apple nonce; Plain's own 10-minute freshness on Apple tokens; signup tickets for
-  the Apple invite path; invite reservation before passkey creation; any attestation format
-  accepted and ignored; counter regressions refused; re-authentication guarding link, removal and
-  Delete Account; unbound sessions (24 h) before device enrollment; handle change once per 7
-  days with a 30-day hold; Apple server notices handled; no email or name on the server; the
-  extension signs in existing accounts only.
-- **Codex round 1 (2026-12-04): 18 blocking, 5 polish, all taken.** Apple notice schema (both
-  delete spellings, `events` as object or string), `jti` dedupe and staleness; claims and failure
-  counts committed apart from account changes; purpose and session taken from the claimed
-  challenge, same-session rule for `reauth` and `link`; one account lock and atomic counters;
-  deletion clears tickets, challenges and ops sessions; `held` refresh tokens and `apple_busy`;
-  exact tombstone bytes, checked at link too; bans restrict sessions instead of deleting them;
-  removing a method revokes the sessions it created (`auth_method`); streams recheck every 30 s
-  and fail closed on a lost `LISTEN`; invite rechecks at commit and capacity serialized; attempt
-  accounting; the cross-process Keychain lock and compare-and-swap; no registration on
-  `.canceled` alone (a dialog with Create Passkey); `passkey_unknown` split from
-  `passkey_mismatch` and the interrupted-registration record; BS implies BE on assertions; the
-  ops ceremony with a pre-login cookie; code-exchange response checks and ticket life; CBOR
-  wording; counter policy and retry; V7 layout; tests U1, U2 and others.
-- **Codex round 2 (2026-12-04): 12 blocking, 2 polish, all taken.** `event_time` in seconds or
-  milliseconds; a per-`sub` advisory lock around every exchange and revocation, and due rows
-  dropped when an identity is live; `jti` written with the effects, ordering on Apple's clock;
-  `auth_version` for pending links; deletion writes moderation's pending case and keeps banned
-  handles; orphan cleanup only on authoritative answers; ops cookies without `__Host-`; the ops
-  page's script and database pool; `user_handle` optional for `reauth`; one global lock order
-  shared with moderation; moderation's invite limits and counter adopted; the ticket keeps the
-  nonce; neutral dialog wording; S3 split by bound.
-- **Codex round 3 (2026-12-04): 3 blocking, 2 polish, all taken.** Exchange on every Apple
-  sign-in and `authorized_at` advanced on every Apple ceremony (test A14); re-authentication
-  grants carry `reauth_version` (test R4); the ops sign-in page's full CSP with `connect-src
-  'self'`; `ops_session_check` for per-request ops checks; P11 and I3 texts aligned. The brief
-  stops at round 3, so these last fixes were not reviewed again; the lead may run a fourth round.

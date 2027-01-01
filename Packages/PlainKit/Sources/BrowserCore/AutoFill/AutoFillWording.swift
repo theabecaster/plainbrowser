@@ -1,13 +1,11 @@
 import Foundation
 
-/// What AutoFill says, and when it offers to save (docs/decisions.md, "AutoFill";
-/// docs/state-rules.md, "AutoFill"). One place, so the bar, the toasts and Settings agree.
+/// See docs/decisions.md and docs/state-rules.md, "AutoFill".
 public enum AutoFillRules {
     // MARK: The offer to save
 
-    /// What Plain remembers of an offer for the rest of the launch, so the same details are
-    /// offered once: nothing a card's number could be worked back from (brand, last four and
-    /// expiry only).
+    /// Kept for the rest of the launch, so the same details are offered once. Nothing a card's
+    /// number could be worked back from: brand, last four and expiry only.
     public static func key(_ capture: AutoFillCapture) -> String {
         switch capture {
         case .card(let card):
@@ -19,17 +17,16 @@ public enum AutoFillRules {
     }
 
     public enum SaveDecision: Equatable, Sendable {
-        /// Nothing to ask: already saved, already asked this launch, no place to keep it, or
-        /// the user has let these offers pass.
+        /// Already saved, already asked this launch, no place to keep it, or the user has let these
+        /// offers pass.
         case none
-        /// Ask. `replacing` is the saved card these details renew (same brand and last four,
-        /// another expiry): saving takes its place.
+        /// `replacing` is the saved card these details renew (same brand and last four, another
+        /// expiry).
         case offer(replacing: UUID?)
     }
 
-    /// - Parameters:
-    ///   - passed: offers of this kind the user let pass in a row (`autoFillSaveOffersBeforeQuiet`).
-    ///   - asked: the keys offered this launch.
+    /// `passed` counts offers of this kind the user let pass in a row
+    /// (`autoFillSaveOffersBeforeQuiet`); `asked` holds the keys offered this launch.
     public static func saveDecision(
         for capture: AutoFillCapture, addresses: [AutoFillAddress], cards: [PaymentCardSummary], canKeepCards: Bool,
         passed: Int, asked: Set<String>
@@ -56,8 +53,7 @@ public enum AutoFillRules {
         }
     }
 
-    /// One question for everything a sent form held: a checkout's card and its address are one
-    /// decision, not two toasts.
+    /// A checkout's card and its address are one decision, not two toasts.
     public static func saveQuestion(_ captures: [AutoFillCapture]) -> String {
         let card = captures.compactMap { capture -> PaymentCard? in
             if case .card(let card) = capture { return card } else { return nil }
@@ -121,10 +117,9 @@ public enum AutoFillRules {
         }
     }
 
-    // No footers explain AutoFill (owner, 2026-12-09: "just provide the feature"): how it works,
-    // where cards live and what syncs are the privacy policy's (docs/ui-reference.md, "Settings").
-    /// The one line Settings > AutoFill shows, and only on a device with no passcode: the state
-    /// where cards can't be saved and the user can change that. Never names Face ID or the
-    /// iPhone: the same words are right with Touch ID and on an iPad.
+    // No footers explain AutoFill: how it works, where cards live and what syncs are the privacy
+    // policy's (docs/ui-reference.md, "Settings").
+    /// Shown only on a device with no passcode, where cards can't be saved. Never names Face ID or
+    /// the iPhone: the same words are right with Touch ID and on an iPad.
     public static let noPasscodeLine = String(localized: "Set a passcode to save cards.")
 }

@@ -6,9 +6,8 @@ import Testing
 @testable import Soundtrack
 import simd
 
-/// The first-run launch's fold before the dive (docs/decisions.md, "Launch splash: the fold
-/// first"): its timing, its pictures and what is felt with it. The motion itself is checked in a
-/// frame strip on a simulator.
+/// docs/decisions.md, "Launch splash: the fold first". The motion itself is checked in a frame
+/// strip on a simulator.
 @Suite struct SplashFoldTests {
     // MARK: Timing
 
@@ -55,7 +54,6 @@ import simd
         #expect(MemoryLayout<SplashFoldUniforms>.stride == 13 * 16)
     }
 
-    /// One sheet: nowhere does the paper tear, stretch or turn a corner, at any moment.
     @Test func thePaperIsOneSmoothSheet() {
         let u = Float(unit), from = Float(SplashFold.bendsFrom) * u, tip = Float(StemGeometry.outer) * u
         for step in 0...60 {
@@ -76,7 +74,6 @@ import simd
         }
     }
 
-    /// The corner moves one way, never back, and not in jumps.
     @Test func theCornerTurnsEvenly() {
         let tip = Float(StemGeometry.outer) * Float(unit)
         var last = SplashFold.shape(0, unit: unit).place(tip)
@@ -88,7 +85,7 @@ import simd
         }
     }
 
-    // MARK: Every splash (owner, 2026-12-07: "All should do this")
+    // MARK: Every splash
 
     @Test func everySplashFoldsAndIsFelt() {
         for firstRun in [true, false] {
@@ -98,16 +95,15 @@ import simd
         }
     }
 
-    /// Only the first run's first frame waits for the pictures; a normal launch never does, and
-    /// goes on without them (no splash, or no fold) if they are late.
+    /// A normal launch goes on without them (no splash, or no fold) if they are late.
     @Test func onlyTheFirstRunWaitsForThePictures() {
         #expect(SplashPlan(firstRun: true, reduceMotion: false).firstFrameWait == FixedChoices.splashFirstRunWait)
         #expect(SplashPlan(firstRun: false, reduceMotion: false).firstFrameWait == 0)
         #expect(FixedChoices.splashFirstRunWait <= 0.35)
     }
 
-    /// The fold starts once the system's fade is over, sooner than the dive alone would, and the
-    /// dive still starts after the fade and no sooner than the minimum time.
+    /// Sooner than the dive alone would, and the dive still starts after the fade and no sooner
+    /// than the minimum time.
     @Test func theFoldStartsAfterTheSystemsFade() {
         for elapsed in [0.1, 0.25, 0.4, 0.8, 2.0] {
             let fold = SplashPlan.stillHold(elapsed: elapsed, folds: true)
@@ -122,7 +118,7 @@ import simd
         #expect(FixedChoices.splashFoldHandoff >= 0.17)
     }
 
-    /// Reduce Motion: the folded mark and a crossfade, no turn and no taps, and nothing waits.
+    /// The folded mark and a crossfade, no turn and no taps, and nothing waits.
     @Test func reduceMotionHasNoFoldAndNoTaps() {
         for firstRun in [true, false] {
             let plan = SplashPlan(firstRun: firstRun, reduceMotion: true)
@@ -160,7 +156,7 @@ import simd
         #expect((SplashHaptics.fold().taps.first?.intensity ?? 1) < (taps.last?.intensity ?? 0))
     }
 
-    /// The motor's spacing and duty limits hold across both cues, on the dive's clock.
+    /// On the dive's clock.
     @Test func bothCuesKeepTheMusicsLimits() {
         let fold = SplashHaptics.fold(), dive = SplashHaptics.dive()
         #expect(fold.keepsLimits())
@@ -174,9 +170,9 @@ import simd
 
     // MARK: Pictures
 
-    /// Once the corner has landed, the fold's pictures are the mark's own: the base and the
-    /// contact shadow are the mark outside the flap, and the coral back, turned over the crease,
-    /// is the mark's flap. So the swap to the mark (and the renderer's first frame) never shows.
+    /// The base and the contact shadow are the mark outside the flap, and the coral back, turned
+    /// over the crease, is the mark's flap, so the swap to the mark (and the renderer's first
+    /// frame) never shows.
     @Test func theLandedFoldIsTheMark() throws {
         let scale: CGFloat = 2
         for choice in AppIconChoice.allCases {
@@ -196,7 +192,6 @@ import simd
                 return bitmap.pixel(x: Int(((p.x - frame.minX) * scale).rounded(.down)), y: Int(((p.y - frame.minY) * scale).rounded(.down)))
             }
             let cell = SplashFoldArt.stripCell(unit: SplashLayout.unit, pixel: 1 / scale)
-            /// One of the level pictures where the paper at `q` is.
             func strip(_ part: Int, at q: CGPoint) -> (r: Int, g: Int, b: Int, a: Int) {
                 let d = q - StemGeometry.center, u = SplashLayout.unit
                 let x = (d.x * g.axis.x + d.y * g.axis.y) * u, y = (d.x * g.normal.x + d.y * g.normal.y) * u

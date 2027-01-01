@@ -1,6 +1,5 @@
-// Package config reads the server's settings from environment variables.
-// Nothing is read from files, so the same binary runs locally, in tests and
-// on Railway.
+// Package config reads the server's settings from environment variables, never
+// from files.
 package config
 
 import (
@@ -24,10 +23,9 @@ import (
 
 // Config is every setting the server reads at start.
 type Config struct {
-	// Env is PLAIN_ENV, "dev" or "prod" (auth §3). Required: a missing
-	// value must never start a production database in dev mode with the
-	// dev routes open. In prod, Load also requires every setting a
-	// working service needs (requireProd).
+	// Env is PLAIN_ENV, "dev" or "prod" (auth §3). Required: a missing value
+	// must never start a production database in dev mode with the dev routes
+	// open.
 	Env string
 	// Addr is the API listen address. PORT (Railway) wins over PLAIN_ADDR.
 	Addr string
@@ -39,22 +37,19 @@ type Config struct {
 	// DBMaxConns caps the pool.
 	DBMaxConns int32
 	// CountdownPublishConcurrency caps how many countdown publish calls may
-	// hold a dedicated pooled connection across an outside APNs call (up to
-	// 10 s each) at once. Default is max(1, min(DBMaxConns/4, DBMaxConns-2))
-	// (5 at the default DBMaxConns of 20), and overrides are validated as
-	// 1 to DBMaxConns-2 so the scheduler's job-lock connection plus at least
-	// one normal query always keep headroom.
+	// each hold a pooled connection across an APNs call at once
+	// (DefaultCountdownPublishConcurrency). At most DBMaxConns-2, so the
+	// scheduler's job lock and at least one normal query keep a connection.
 	CountdownPublishConcurrency int
 	// RateKey keys the HMAC of source addresses (auth §11). At least 32 bytes.
 	RateKey []byte
 	// TrustProxyHeader says whether X-Real-IP is set by a trusted edge
 	// (Railway). Off, the connection's remote address is used.
 	TrustProxyHeader bool
-	// TrustCloudflare is PLAIN_TRUST_CLOUDFLARE=1: the web host sits
-	// behind Cloudflare's proxy (the plainbrowser.com Worker), so a
-	// request whose peer is in Cloudflare's published ranges is counted
-	// under its CF-Connecting-IP (httpx.Middleware). Off, the header is
-	// never read.
+	// TrustCloudflare is PLAIN_TRUST_CLOUDFLARE=1: the web host sits behind
+	// Cloudflare's proxy, so a request whose peer is in Cloudflare's published
+	// ranges is counted under its CF-Connecting-IP (httpx.Middleware). Off, the
+	// header is never read.
 	TrustCloudflare bool
 	// LogLevel is debug, info, warn or error.
 	LogLevel string
@@ -69,18 +64,17 @@ type Config struct {
 	// TombstoneKey keys the ban tombstone tags (auth §6.3). 32 bytes.
 	TombstoneKey []byte
 	// AppleTeamID, AppleKeyID and AppleKeyPEM make the client secret (auth
-	// §4.5). All empty: the code exchange is unavailable, so Apple accounts
-	// cannot be created or linked (local runs).
+	// §4.5). All empty: Apple accounts cannot be created or linked (local
+	// runs).
 	AppleTeamID string
 	AppleKeyID  string
 	AppleKeyPEM string
-	// AppleKey is AppleKeyPEM parsed by Load (N1): a key that does not
-	// parse stops the start before the database is touched, never after
-	// the migrations ran.
+	// AppleKey is AppleKeyPEM parsed by Load: a key that does not parse stops
+	// the start before the database is touched.
 	AppleKey *ecdsa.PrivateKey
-	// HostRouting routes by exact Host (share-plain §4.1): APIHost serves
-	// /v1, WebHost the web routes, any other Host gets 421. Off (local
-	// runs), every route answers on every host.
+	// HostRouting routes by exact Host: APIHost serves /v1, WebHost the web
+	// routes, any other Host gets 421. Off (local runs), every route answers on
+	// every host.
 	HostRouting bool
 	APIHost     string
 	WebHost     string
@@ -91,15 +85,14 @@ type Config struct {
 	GetPlainAuto bool
 	// AppScheme is the environment's app URL scheme.
 	AppScheme string
-	// AASAApps are the "<TEAM_ID>.<bundle id>" identifiers the web host
-	// lists under webcredentials (auth §3): the app and its Share
-	// extension. PLAIN_AASA_APPS, or derived from the team id.
+	// AASAApps are the "<TEAM_ID>.<bundle id>" identifiers the web host lists
+	// under webcredentials (auth §3). PLAIN_AASA_APPS, or derived from the team
+	// id.
 	AASAApps []string
 	// DBVolumeBytes is PLAIN_DB_VOLUME_BYTES for the disk check (operations 9.2).
 	DBVolumeBytes int64
-	// Bucket is the S3-compatible object store: attachments and the
-	// deletion list. Endpoint empty: none configured (an in-memory store
-	// in dev; prod refuses to start).
+	// Bucket is the S3-compatible object store. Endpoint empty: an in-memory
+	// store in dev; prod refuses to start.
 	Bucket Bucket
 	// APNs is the push provider key. KeyPEM empty: pushes are not sent (the
 	// jobs wait).
@@ -110,32 +103,29 @@ type Config struct {
 	// (operations 7.3).
 	RestoreID string
 	DBMoved   string
-	// DevAuthSecret is PLAIN_DEV_AUTH_SECRET: at least 32 characters. Set,
-	// it enables POST /v1/auth/dev (auth/dev.go). Dev only: prod refuses
-	// to start with it.
+	// DevAuthSecret is PLAIN_DEV_AUTH_SECRET: at least 32 characters. Set, it
+	// enables POST /v1/auth/dev. Prod refuses to start with it.
 	DevAuthSecret string
-	// Mail is how email sign-in codes leave (auth §4A): "resend", "log"
-	// (dev only: the log holds the codes) or "off". PLAIN_MAIL; by default
-	// "resend" when PLAIN_RESEND_API_KEY is set, else "log" in dev and
-	// "off" in prod. "resend" without a key refuses to start.
+	// Mail is how email sign-in codes leave (auth §4A): "resend", "log" (dev
+	// only: the log holds the codes) or "off". PLAIN_MAIL; by default "resend"
+	// when PLAIN_RESEND_API_KEY is set, else "log" in dev and "off" in prod.
 	Mail         string
 	ResendAPIKey string
 	// MailFrom is PLAIN_MAIL_FROM, the codes' sender.
 	MailFrom string
-	// MailDailyBudget is PLAIN_MAIL_DAILY_BUDGET: the most sign-in emails
-	// the whole service sends in a UTC day (auth §4A, M21), so one abuser
-	// cannot spend the provider's quota and stop email sign-in for
-	// everyone. 0: the default (mailDailyBudget).
+	// MailDailyBudget is PLAIN_MAIL_DAILY_BUDGET: the most sign-in emails the
+	// whole service sends in a UTC day (auth §4A), so one abuser cannot spend
+	// the provider's quota for everyone. 0: the default.
 	MailDailyBudget int
 	// StorageBudgetBytes is PLAIN_STORAGE_BUDGET_BYTES: the most attachment
 	// bytes the bucket holds at once (wire §9). 0: the default.
 	StorageBudgetBytes int64
 	// HistoryReadAccountBytes is PLAIN_HISTORY_READ_ACCOUNT_BYTES: the most
-	// history bytes one account downloads in a UTC day (N17). 0: the default.
+	// history bytes one account downloads in a UTC day. 0: the default.
 	HistoryReadAccountBytes int64
-	// HistoryReadTotalBytes is PLAIN_HISTORY_READ_TOTAL_BYTES: the most
-	// history bytes the whole service sends in a UTC day (N17), so egress
-	// stays inside the cost cap. 0: the default.
+	// HistoryReadTotalBytes is PLAIN_HISTORY_READ_TOTAL_BYTES: the most history
+	// bytes the whole service sends in a UTC day, to keep egress inside the
+	// cost cap. 0: the default.
 	HistoryReadTotalBytes int64
 	// ReportAlertEmail is PLAIN_REPORT_ALERT_EMAIL: the operator's address
 	// for report alerts and the daily digest (moderation §6.1a). Empty: no
@@ -143,26 +133,21 @@ type Config struct {
 	ReportAlertEmail string
 	// ReportAlerts are the alert mail's pace and the auto-hold rule.
 	ReportAlerts ReportAlerts
-	// Review holds App Review's sign-ins (docs/decisions.md, "App Review:
-	// the review accounts"): PLAIN_REVIEW_EMAIL and PLAIN_REVIEW_CODE for
-	// the reviewer, PLAIN_REVIEW_TEAM_EMAIL and PLAIN_REVIEW_TEAM_CODE for
-	// the Plain Team friend the bot runs. Each address is at the service's
-	// own domain and accepts only its fixed 6-digit code, never an email;
-	// the code works only once `plain-server review setup` marked the
-	// address's account (auth §4A "Review sign-in"). Empty: none.
+	// Review holds App Review's sign-ins (docs/decisions.md, "App Review: the
+	// review accounts"): PLAIN_REVIEW_EMAIL and PLAIN_REVIEW_CODE for the
+	// reviewer, PLAIN_REVIEW_TEAM_EMAIL and PLAIN_REVIEW_TEAM_CODE for the
+	// friend the bot runs. Each address accepts only its fixed code, never an
+	// email, and only once `plain-server review setup` marked its account (auth
+	// §4A). Empty: none.
 	Review []ReviewSignIn
-	// Team is Plain Team, everyone's first friend
-	// (docs/research/team-friend-design.md §7, §8.2, §13.2).
+	// Team is Plain Team, everyone's first friend.
 	Team Team
-	// Agent is the agents' account, @plain.dev (docs/messages-auth.md §4B):
-	// the owner's Mac's agents write to the owner through it.
+	// Agent is the agents' account, @plain.dev (docs/messages-auth.md §4B).
 	Agent Agent
-	// BlockedWords is the Site Comments word list
-	// (docs/research/private-tuning-design.md §2): PLAIN_BLOCKED_WORDS,
-	// the base64 of the gzip of a list that replaces the built-in one;
-	// "builtin" for the built-in list, chosen; unset, the built-in list in
-	// dev, and prod refuses to start. A malformed value is refused in
-	// every environment. Load always fills it.
+	// BlockedWords is the Site Comments word list. PLAIN_BLOCKED_WORDS: the
+	// base64 of the gzip of a list that replaces the built-in one, or
+	// "builtin"; unset, the built-in list in dev, and prod refuses to start. A
+	// malformed value is refused in every environment. Load always fills it.
 	BlockedWords wordlist.List
 }
 
@@ -174,19 +159,16 @@ type Team struct {
 	// Secret is PLAIN_TEAM_SECRET decoded: 32 random bytes, base64url, the
 	// bot's sign-in (POST /v1/auth/team). Nil: that sign-in is off.
 	Secret []byte
-	// Processors are PLAIN_TEAM_AI_PROCESSOR_<PROVIDER> (team_ai.go): the
-	// company that processes the questions for each cloud provider, as the
-	// consent card says it ("Processed by <name>.", App Review 5.1.2(i)).
-	// Processors[Provider] is required with an account.
+	// Processors are PLAIN_TEAM_AI_PROCESSOR_<PROVIDER>: the company that
+	// processes the questions, as the consent card says it ("Processed by
+	// <name>."). Processors[Provider] is required with an account.
 	Processors map[string]string
 	// Provider is PLAIN_TEAM_AI_PROVIDER: the cloud provider Plain Team's
-	// answers come from, the same value as the bot's. Required with an
-	// account: there is no switch that keeps answers to the phone's help
-	// (lead ruling 2026-12-15), so a missing one is a configuration error.
+	// answers come from, the same value as the bot's. Required with an account.
 	Provider string
 	// RetentionDays is PLAIN_TEAM_AI_RETENTION_DAYS: within how many days the
-	// provider deletes what it gets, as the privacy policy says it ("{N}").
-	// Required with an account.
+	// provider deletes what it gets, as the privacy policy says it. Required
+	// with an account.
 	RetentionDays int
 }
 
@@ -198,21 +180,17 @@ type ReviewSignIn struct {
 	Code  string
 }
 
-// Defaults of the budgets. Reasons in docs/decisions.md ("Messages:
-// production server", 2026-12-05).
+// Defaults of the budgets. Reasons in docs/decisions.md ("Messages: production
+// server").
 const (
-	// Resend's free tier sends 100 emails a day; the budget stays under it
-	// so the last few are never refused by the provider mid-sign-in.
+	// Under the 100 emails a day of Resend's free tier, so the provider never
+	// refuses one mid-sign-in.
 	mailDailyBudget = 90
-	// 50 GiB of attachments is about $0.75 a month of bucket storage, well
-	// inside the $20 cost cap, and far above what the alpha uses.
+	// 50 GiB is about $0.75 a month of bucket storage.
 	storageBudgetBytes = 50 << 30
-	// History reads (N17). An account's log holds at most 64 MiB, so 256
-	// MiB a day is four full restores (a new phone, a reinstall) and
-	// leaves room for the everyday trickle; one account can no longer pull
-	// gigabytes an hour. The service-wide 4 GiB a day is about 120 GiB a
-	// month, about $6 of egress at $0.05/GB: well inside the $20 cap with
-	// the rest of the bill.
+	// An account's log holds at most 64 MiB, so 256 MiB a day is four full
+	// restores and leaves room for the everyday trickle. The service-wide 4 GiB
+	// a day is at most about $6 of egress a month.
 	historyReadAccountBytes = 256 << 20
 	historyReadTotalBytes   = 4 << 30
 )
@@ -243,29 +221,25 @@ func DefaultReportAlerts() ReportAlerts {
 	return ReportAlerts{
 		// The first report of a quiet spell goes at once; a burst after it
 		// waits at most 15 minutes and arrives as one mail with a count.
-		// Fast enough for a 24-hour promise, slow enough that a brigade of
-		// reports is a handful of mails, not one per report.
 		Every: 15 * time.Minute,
 		// Resend's free tier sends 100 a day and sign-in codes may use 90
-		// (mailDailyBudget): 8 alerts and the digest fit in the other 10,
-		// so alerts never take a sign-in code's place. Past the cap, new
-		// reports wait for the next day's first alert and the digest.
+		// (mailDailyBudget): 8 alerts and the digest fit in the other 10. Past
+		// the cap, new reports wait for the next day's first alert and the
+		// digest.
 		PerDay: 8,
-		// 14:00 UTC is morning across the Americas (6:00 Pacific, 8:00
-		// Mexico City): the digest arrives at the start of the operator's
-		// day, with the whole day left to act inside 24 hours.
+		// 14:00 UTC is morning across the Americas, so the operator has the
+		// whole day left to act inside 24 hours.
 		DigestHour: 14,
-		// Four hours before the 24-hour promise breaks: the same mark as the
-		// "Report waiting" push (moderation 6.1).
+		// Four hours before the 24-hour promise breaks, as the "Report waiting"
+		// push (moderation 6.1).
 		StaleAfter: 20 * time.Hour,
-		// Three different people is more than one grudge or one friend
-		// helping; Site Comments is young, so a higher K would rarely fire.
+		// Three different people is more than one grudge or one friend helping.
 		HoldReporters: 3,
-		// The age Site Comments already treats as new (no links, lower
-		// limits): a brigade must have planned a week ahead.
+		// The age Site Comments treats as new: a brigade must have planned a
+		// week ahead.
 		HoldMinAge: 7 * 24 * time.Hour,
-		// Bounds what a brigade of old accounts can hide before a person
-		// looks; past it, reports still alert and wait for the operator.
+		// Bounds what a brigade of old accounts can hide before a person looks;
+		// past it, reports still alert.
 		HoldsPerDay: 20,
 	}
 }
@@ -291,14 +265,10 @@ type APNs struct {
 	Key *ecdsa.PrivateKey
 }
 
-// DefaultCountdownPublishConcurrency returns the default cap on concurrent
-// countdown publish calls for a pool of maxConns:
-// max(1, min(maxConns/4, maxConns-2)) (5 at the default DBMaxConns of 20).
-// Each in-flight publish call holds one dedicated pooled connection for its
-// session advisory lock across an outside APNs call (up to 10 s), and the job
-// scheduler holds one connection for its job advisory lock, so capping publish
-// concurrency at most maxConns-2 (and a quarter of the pool by default) leaves
-// headroom for the scheduler plus normal HTTP traffic and message delivery.
+// DefaultCountdownPublishConcurrency is the default cap on concurrent countdown
+// publish calls for a pool of maxConns: max(1, min(maxConns/4, maxConns-2)).
+// Each holds one connection for its session advisory lock across an APNs call
+// (up to 10 s); the rest stays for the scheduler's job lock and normal traffic.
 func DefaultCountdownPublishConcurrency(maxConns int32) int {
 	return max(1, min(int(maxConns)/4, int(maxConns)-2))
 }
@@ -396,8 +366,8 @@ func Load(get Getenv) (Config, error) {
 	if n := btoi(c.AppleTeamID != "") + btoi(c.AppleKeyID != "") + btoi(c.AppleKeyPEM != ""); n != 0 && n != 3 {
 		errs = append(errs, "PLAIN_APPLE_TEAM_ID, PLAIN_APPLE_KEY_ID and PLAIN_APPLE_PRIVATE_KEY go together")
 	} else if n == 3 {
-		// Parsed here, before any database work (N1): a bad key used to
-		// fail in app.Start after the migrations had run.
+		// Before any database work: a bad key must never fail after the
+		// migrations have run.
 		if !AppleID(c.AppleTeamID) {
 			errs = append(errs, "PLAIN_APPLE_TEAM_ID must be 10 uppercase letters and digits")
 		}
@@ -566,9 +536,9 @@ func Load(get Getenv) (Config, error) {
 	return c, nil
 }
 
-// requireProd names every setting production needs that is missing (M32):
-// without each one the service would start "healthy" with a feature
-// silently broken. Values are never echoed, only names.
+// requireProd names every setting production needs that is missing: without it
+// the service would start "healthy" with a feature silently broken. Only names,
+// never values.
 func requireProd(c Config) []string {
 	var missing []string
 	need := func(ok bool, what string) {
@@ -591,11 +561,10 @@ func requireProd(c Config) []string {
 	return []string{"prod needs " + strings.Join(missing, ", ")}
 }
 
-// loadReview reads the review sign-ins. An address must be at webHost or
-// its parent domain (plainbrowser.com), so a mistyped setting can never
-// name a stranger's mailbox; a code is 6 digits, not a repeated digit or a
-// straight run, and the two codes differ. Errors name the variable, never
-// its value.
+// loadReview reads the review sign-ins. An address must be at webHost or its
+// parent domain, so a mistyped setting can never name a stranger's mailbox; a
+// code is 6 digits, not a pattern, and the two codes differ. Errors name the
+// variable, never its value.
 func loadReview(get Getenv, webHost string) ([]ReviewSignIn, []string) {
 	var out []ReviewSignIn
 	var errs []string
@@ -627,17 +596,16 @@ func loadReview(get Getenv, webHost string) ([]ReviewSignIn, []string) {
 	return out, errs
 }
 
-// Agent is the agents' account's sign-in (POST /v1/auth/agent). With
-// either variable unset the route answers 404 and its sessions end, so
-// unsetting one is the revoke: the server still starts (Partial says
-// which is missing, and check-config refuses it so a deploy never ships
-// it by mistake).
+// Agent is the agents' account's sign-in. With either variable unset the route
+// answers 404 and its sessions end, so unsetting one is the revoke: the server
+// still starts, and check-config refuses it so a deploy never ships it by
+// mistake.
 type Agent struct {
 	// Account is PLAIN_AGENT_ACCOUNT: the account id of @plain.dev.
 	Account ids.ID
-	// SecretHash is PLAIN_AGENT_SECRET_HASH decoded: the 32-byte hash of
-	// the CLI's secret (auth.AgentSecretHash). The secret itself never
-	// leaves the owner's Mac; the server holds only this.
+	// SecretHash is PLAIN_AGENT_SECRET_HASH decoded: the 32-byte hash of the
+	// CLI's secret (auth.AgentSecretHash). The server never holds the secret
+	// itself.
 	SecretHash []byte
 	// Partial names the one variable set without the other ("" when both
 	// or neither); the sign-in is then off.
@@ -647,10 +615,9 @@ type Agent struct {
 // On reports whether the agents' sign-in is configured.
 func (a Agent) On() bool { return a.Account != ids.Nil && len(a.SecretHash) == 32 }
 
-// loadAgent reads the agents' account's settings: the hash exactly 32
-// bytes of base64url, never Plain Team's account; one variable alone
-// turns the sign-in off (Partial), it does not stop the server. Errors
-// name the variable, never its value.
+// loadAgent reads the agents' account's settings: the hash is exactly 32 bytes
+// of base64url, the account never Plain Team's; one variable alone turns the
+// sign-in off (Partial). Errors name the variable, never its value.
 func loadAgent(get Getenv, team ids.ID) (Agent, []string) {
 	var a Agent
 	var errs []string
@@ -682,8 +649,8 @@ func loadAgent(get Getenv, team ids.ID) (Agent, []string) {
 	return Agent{Account: id, SecretHash: b}, nil
 }
 
-// loadTeam reads Plain Team's settings. The secret needs the account; the secret is exactly 32 bytes of base64url, so it
-// cannot be guessed. Errors name the variable, never its value.
+// loadTeam reads Plain Team's settings. The secret needs the account and is
+// exactly 32 bytes of base64url. Errors name the variable, never its value.
 func loadTeam(get Getenv) (Team, []string) {
 	var t Team
 	var errs []string
@@ -755,12 +722,11 @@ func supportAddress(v string) bool {
 	return true
 }
 
-// ParseP8 reads an Apple .p8 key (Sign in with Apple, APNs): a PKCS#8
-// P-256 private key. Accepted forms, because a Railway variable often
-// loses the PEM's line breaks: the PEM text as downloaded; the PEM with its
-// line breaks written as a literal \n; the whole PEM file base64-encoded
-// (`base64 -i AuthKey.p8`); or the bare base64 body without the BEGIN and
-// END lines. Its error says what is wrong, never the value.
+// ParseP8 reads an Apple .p8 key: a PKCS#8 P-256 private key. A Railway
+// variable often loses the PEM's line breaks, so it takes the PEM as
+// downloaded, the PEM with backslash-n for each break, the whole file
+// base64-encoded, or the bare base64 body. Its error says what is wrong, never
+// the value.
 func ParseP8(v string) (*ecdsa.PrivateKey, error) {
 	v = strings.TrimSpace(strings.ReplaceAll(v, `\n`, "\n"))
 	var der []byte

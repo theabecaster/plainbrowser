@@ -1,11 +1,10 @@
 #if DEBUG
 import XCTest
 
-/// Whether the last page's picture survives a leave and a relaunch (fix-relaunch-white: on the Duo
-/// one run had none). Ten times: leave the page, give the save its 3 s, end the app, relaunch, and
-/// read what the app says it did (Debug: the picture's value, `LaunchDiagnostics`): the save's
-/// steps (snapshot, written, published, background work ended), whether the file was there,
-/// whether it decoded within the first frame's 40 ms or later, and the first frame's colour.
+/// Ten times: leave the page, give the save its 3 s, end the app, relaunch, and read what the app
+/// says it did (Debug: the picture's value, `LaunchDiagnostics`): the save's steps, whether the
+/// file was there, whether it decoded within the first frame's 40 ms or later, and the first
+/// frame's colour.
 @MainActor
 final class RelaunchPictureRepeatTests: XCTestCase {
     private var server: TestServer!

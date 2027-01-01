@@ -2,7 +2,6 @@
 import Foundation
 import Testing
 
-/// What pops up on its own waits while a menu is open (`MenuPresence`).
 @MainActor
 struct MenuPresenceTests {
     @Test func aWaiterResumesOnceTheLastMenuEnds() async {

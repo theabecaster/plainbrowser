@@ -8,8 +8,7 @@ import Storage
 import Testing
 import UIKit
 
-/// What waits until after the launch's first frame, and that nothing is missing for it
-/// (docs/decisions.md, "Launch: what the first frame doesn't need").
+/// docs/decisions.md, "Launch: what the first frame doesn't need".
 @MainActor @Suite(.serialized, .timeLimit(.minutes(2))) struct LaunchOrderTests {
     private static func makeBrowser() throws -> BrowserViewController {
         let database = try AppDatabase.inMemory()
@@ -20,16 +19,16 @@ import UIKit
         return BrowserViewController(session: session, data: data, sheets: FeatureSheets(addressBar: data), launch: .search, onLaunchReady: {})
     }
 
-    /// The scene comes forward before the window lays the browser out: nothing there may build its
-    /// view, which would then be laid out twice.
+    /// The scene comes forward before the window lays the browser out: a view built then would be
+    /// laid out twice.
     @Test func comingForwardLeavesTheViewToTheWindow() throws {
         let browser = try Self.makeBrowser()
         browser.privateSceneWillEnterForeground()
         #expect(!browser.isViewLoaded)
     }
 
-    /// A notice that waits as the scene comes forward still waits after it: with the browser's view
-    /// not made yet, and with it in its window. (A test process has no scene, which a card needs.)
+    /// With the browser's view not made yet, and with it in its window. (A test process has no
+    /// scene, which a card needs.)
     @Test(arguments: [false, true]) func aWaitingNoticeIsKeptWhileComingForward(isLoaded: Bool) throws {
         let browser = try Self.makeBrowser()
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
@@ -58,7 +57,7 @@ import UIKit
         #expect(browser.inAppNoticeUI.visit == visit, "one being made ready is let in too")
     }
 
-    /// The browser's first layout makes nothing of the lesson of the push: it waits for a window in front.
+    /// The lesson waits for a window in front.
     @Test func theFirstLayoutMakesNothingOfTheFramelessTip() throws {
         FramelessTip.loadedRecord = nil
         let browser = try Self.makeBrowser()
@@ -78,8 +77,7 @@ import UIKit
         #expect(FramelessTip.loadedRecord != nil, "asked for here it is read: the check above means something")
     }
 
-    /// Becoming active before the first frame lays nothing out again; that happens right after the
-    /// frame, and at once on every later return.
+    /// The layout happens right after the frame, and at once on every later return.
     @Test func becomingActiveAtAStartWaitsForTheFirstFrame() async throws {
         let browser = try Self.makeBrowser()
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
@@ -103,8 +101,7 @@ import UIKit
         #expect(browser.duo.laneLeading.constant == lane.lowerBound, "a return does it at once")
     }
 
-    /// An opening that focuses the field shows its options whole on that very frame; the ones it
-    /// doesn't show come after it, before a finger can ask for them.
+    /// The ones it doesn't show come after the frame, before a finger can ask for them.
     @Test func theFocusedFieldHasItsOptionsAtOnce() async throws {
         let pill = AddressPill(frame: CGRect(x: 0, y: 0, width: 340, height: 48))
         #expect(FieldOptions.Option.allCases.allSatisfy { pill.fieldOptions.madeButton($0) == nil }, "an opening on a page pays for none")
@@ -127,8 +124,7 @@ import UIKit
         }
     }
 
-    /// One first shown inside an animation stands at its place at once: only its ink arrives,
-    /// nothing flies in from a corner.
+    /// Only its ink arrives, nothing flies in from a corner.
     @Test func anOptionFirstShownInAnAnimationArrivesInItsPlace() throws {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
         let options = FieldOptions()
@@ -148,7 +144,6 @@ import UIKit
         }
     }
 
-    /// What moves or changes size in `view`, itself included.
     private static func moving(_ view: UIView) -> [String] {
         let own = (view.layer.animationKeys() ?? []).filter { $0.hasPrefix("position") || $0.hasPrefix("bounds") }
         return own.map { "\(type(of: view)) \($0)" } + view.subviews.flatMap(moving)

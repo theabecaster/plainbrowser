@@ -4,7 +4,6 @@ import Testing
 import WebKit
 @testable import WebEngine
 
-/// Find on Page's list of results (`PageFind`): the words around each match.
 @Suite(.serialized) @MainActor
 struct PageFindTests {
     @Test func contextDropsTheBlocksOwnNumberOrBullet() async throws {
@@ -29,7 +28,6 @@ struct PageFindTests {
     }
 }
 
-/// Pages for these tests; the rest come from `Pages`.
 enum FindPages {
     @Sendable static func route(_ request: TestServer.Request) -> TestServer.Response {
         switch request.path {

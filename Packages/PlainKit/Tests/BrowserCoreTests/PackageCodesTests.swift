@@ -2,9 +2,8 @@ import BrowserCore
 import Foundation
 import Testing
 
-/// Plain's own tracking-code rules (docs/research/tracking-codes.md §2.3): real-shaped codes per
-/// carrier, valid and one digit off, and the negatives that hurt (phones, orders, IBANs, cards,
-/// dates).
+/// Real-shaped codes per carrier, valid and one digit off, and the negatives that hurt (phones,
+/// orders, IBANs, cards, dates).
 @Suite struct PackageCodesTests {
     private func keys(_ text: String, apple: [PackageAppleMatch] = []) -> [String] {
         PackageCodes.recognize(text, apple: apple).map(\.key)
@@ -131,7 +130,7 @@ import Testing
         for text in ["Tracking: 1Z999AA10123456784", "1Z999AA10123456784 thanks", "1Z999AA10123456784.", "1Z999AA10123456784 RR123456785GB", "hello"] {
             #expect(PackageCodes.codeOnly(text, codes: PackageCodes.recognize(text)) == nil, "\(text)")
         }
-        // A weak code with no agreement is no code, so the message stays text.
+        // A weak code with no agreement is no code.
         #expect(PackageCodes.codeOnly("986578788855", codes: PackageCodes.recognize("986578788855")) == nil)
     }
 

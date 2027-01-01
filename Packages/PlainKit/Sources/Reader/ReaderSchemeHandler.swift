@@ -7,10 +7,8 @@ import UIKit
 #endif
 import WebKit
 
-/// Serves the reader page and its stylesheet from the `plain-reader:` scheme, with no network.
-///
-/// Set it up on the reader web view's configuration with `install(in:)` before the pool creates
-/// that web view, then call `show(_:in:)` with an article.
+/// Serves the reader page and its stylesheet from the `plain-reader:` scheme, with no network. Call
+/// `install(in:)` on the configuration before the pool creates the reader web view.
 @MainActor public final class ReaderSchemeHandler: NSObject, WKURLSchemeHandler {
     /// How many rendered pages to keep, so back and forward in the reader view still load.
     private static let keptPages = 4
@@ -25,12 +23,11 @@ import WebKit
     private var latestShow: [ObjectIdentifier: UUID] = [:]
     /// Whether each kept page was rendered with the paper flattened (Reduce Transparency).
     private var pageFlat: [String: Bool] = [:]
-    /// The web views this handler showed pages in, to follow Reduce Transparency while they show.
+    /// To follow Reduce Transparency while the pages show.
     private let shownIn = NSHashTable<WKWebView>.weakObjects()
     /// The setting as the reader follows it: read from the system, or set by tests.
     private(set) var reduceTransparency: Bool
-    /// Tests only: waits before an article's page loads, so an older `show` can finish after a
-    /// newer one.
+    /// Tests only: lets an older `show` finish after a newer one.
     var delayBeforeLoad: ((ReaderArticle) -> Duration?)?
     private var observer: (any NSObjectProtocol)?
 
@@ -54,9 +51,8 @@ import WebKit
         if let observer { NotificationCenter.default.removeObserver(observer) }
     }
 
-    /// Follows the Reduce Transparency setting: the reader pages on screen flatten their paper (or
-    /// get it back) at once by their root class, without a reload. The page's JavaScript is off;
-    /// this runs in the reader's own world.
+    /// The pages on screen switch at once by their root class, without a reload. The page's
+    /// JavaScript is off; this runs in the reader's own world.
     func setReduceTransparency(_ on: Bool) {
         guard on != reduceTransparency else { return }
         reduceTransparency = on
@@ -69,8 +65,7 @@ import WebKit
         }
     }
 
-    /// `page` with its root class switched to `flat`. The class is the template's first
-    /// `class="…"`, on `<html>`, before any article text.
+    /// The class is the template's first `class="…"`, on `<html>`, before any article text.
     static func settingClass(in page: Data, flat: Bool) -> Data {
         let name = ReaderRenderer.reduceTransparencyClass
         let from = Data((flat ? "class=\"\"" : "class=\"\(name)\"").utf8)
@@ -81,14 +76,14 @@ import WebKit
         return out
     }
 
-    /// Registers a new handler on `configuration` and turns page JavaScript off: the reader page
-    /// needs none, and the article HTML came from another site.
+    /// Turns page JavaScript off: the reader page needs none, and the article HTML came from
+    /// another site.
     @discardableResult
     public static func install(in configuration: WKWebViewConfiguration) -> ReaderSchemeHandler {
         let handler = ReaderSchemeHandler()
         configuration.setURLSchemeHandler(handler, forURLScheme: ReaderRenderer.scheme)
         // Its own preferences object: a copied configuration shares `defaultWebpagePreferences`
-        // with the one it was copied from, so changing it in place turned JavaScript off for
+        // with the one it was copied from, so changing it in place would turn JavaScript off for
         // every page loaded after the reader opened once.
         let page = WKWebpagePreferences()
         page.allowsContentJavaScript = false
@@ -96,9 +91,8 @@ import WebKit
         return handler
     }
 
-    /// Renders `article` off the main thread, then loads it in `webView`. When a newer `show` for
-    /// the same web view started meanwhile, or the task was cancelled, this one loads nothing and
-    /// throws `CancellationError`.
+    /// When a newer `show` for the same web view started meanwhile, or the task was cancelled, this
+    /// one loads nothing and throws `CancellationError`.
     public func show(_ article: ReaderArticle, in webView: WKWebView) async throws {
         let signposter = Signposts.signposter
         let state = signposter.beginInterval(Signposts.readerShow)

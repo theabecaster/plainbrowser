@@ -5,10 +5,9 @@ import DesignSystem
 import SwiftUI
 #endif
 
-/// What Settings' first row says for the account: who the person is once there is an account,
-/// else the line the Passport's own sign-in page leads with for that state.
+/// What Settings' first row says: who the person is, or without an account the line the
+/// Passport's sign-in page leads with.
 struct SettingsPassportContent: Equatable {
-    /// The row leads with the person's picture (an account), or with the Passport's glyph.
     var showsAvatar: Bool
     var title: String
     var subtitle: String?
@@ -46,7 +45,6 @@ struct SettingsPassportContent: Equatable {
         }
     }
 
-    /// One phrase for VoiceOver: the name, then the username or the state's line.
     var accessibilityLabel: String {
         [title, subtitle].compactMap { $0 }.joined(separator: ", ")
     }
@@ -54,30 +52,27 @@ struct SettingsPassportContent: Equatable {
 
 #if os(iOS)
 
-/// Settings' way to the Passport: the account Messages reads, and what a tap on the first row does.
-/// The Passport stays one screen, the one Messages opens (docs/ui-reference.md, "Settings").
+/// Settings' way to the Passport: the account Messages reads, and what a tap on the first row
+/// does (docs/ui-reference.md, "Settings").
 @MainActor
 public struct SettingsPassport {
     let service: any PassportService
     let open: () -> Void
 
-    /// - Parameter open: shows the Passport over Settings (its own sheet: signed out, the sign-in
-    ///   page; signed in, the card).
+    /// - Parameter open: shows the Passport over Settings, as a sheet of its own.
     public init(service: any PassportService, open: @escaping () -> Void) {
         self.service = service
         self.open = open
     }
 }
 
-/// Settings' first row (docs/ui-reference.md, "Settings"): signed in, the person's picture, name
-/// and username, as the account leads iOS's own Settings; otherwise Messages and the one line
-/// the sign-in page leads with. Either way it opens the Passport. Fixed-size picture (the
-/// Passport's own rows' rule); the words follow Dynamic Type and wrap.
+/// Settings' first row (docs/ui-reference.md, "Settings"): the account, or Messages and the sign-in
+/// page's line.
 struct SettingsPassportRow: View {
     let passport: SettingsPassport
 
-    /// The picture's side: the Passport's profile row's 44 pt, a step larger here where it leads
-    /// the screen (iOS's account row is 60).
+    /// The picture's side: a step larger than the Passport's profile row (44 pt), as it leads the
+    /// screen.
     static let avatarSide: CGFloat = 52
 
     var body: some View {

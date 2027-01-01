@@ -2,8 +2,7 @@ import Foundation
 @testable import MessagesCore
 import Testing
 
-/// What the server offers Plain Team's chat (design §8.6): cloud answers with a provider, and no
-/// company's name ever (owner, 2026-12-10: "No name, link to privacy").
+/// What the server offers Plain Team's chat: cloud answers, and never a company's name.
 struct TeamAssistOfferTests {
     @Test func anOfferNeedsAProvider() {
         #expect(TeamAssistOffer(assist: "on", provider: "openai")?.provider == "openai")

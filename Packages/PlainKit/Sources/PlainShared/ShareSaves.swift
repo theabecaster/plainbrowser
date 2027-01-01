@@ -1,14 +1,12 @@
 import BrowserCore
 import Foundation
 
-/// A page the Share extension saved for the app: Read Later or Add to Favorites, from another
-/// app's share sheet (docs/decisions.md, "Share sheet: Read Later and Add to Favorites").
+/// A page the Share extension saved for the app: Read Later or Add to Favorites (docs/decisions.md,
+/// "Share sheet: Read Later and Add to Favorites").
 ///
-/// The extension never opens the app's database (a second writer from a process iOS may suspend
-/// at any moment risks the 0xdead10cc kill and a torn write). It leaves one small file per save in
-/// the App Group; the app reads them at launch, at each return and when the extension says it
-/// wrote one, puts each in the real store (`AppDatabase`, which syncs it to iCloud as any other
-/// change) and deletes the file.
+/// The extension never opens the app's database: a second writer from a process iOS may suspend at
+/// any moment risks the 0xdead10cc kill and a torn write. It leaves one small file per save in the
+/// App Group; the app puts each in the real store and deletes the file.
 public struct ShareSave: Equatable, Sendable {
     /// Where the page goes. Raw values are stored: never rename one.
     public enum Place: String, Equatable, Sendable, CaseIterable {
@@ -18,12 +16,10 @@ public struct ShareSave: Equatable, Sendable {
 
     public var place: Place
     public var url: URL
-    /// The page's title as the sharing app gave it, when it gave one.
     public var title: String?
-    /// When the person tapped: the reading list orders by it.
     public var savedAt: Date
     /// Words that came with the link: only an older build's Save for Later note, kept as the
-    /// reading list item's excerpt so none of it is lost. The extension writes none.
+    /// reading list item's excerpt.
     public var note: String?
 
     public init(place: Place, url: URL, title: String?, savedAt: Date, note: String? = nil) {
@@ -70,13 +66,12 @@ public struct ShareSave: Equatable, Sendable {
 
 /// The App Group folder the Share extension leaves its saves in, and the app's reading of it.
 ///
-/// Each save is one file, `<ms>-<uuid>.json`, written whole under a `.tmp-` name, made durable
-/// and then renamed (one atomic step): the app never reads half a record, and a record is never
-/// read before it is complete. Only the app deletes records, and only once the store has them.
+/// Each save is one file, `<ms>-<uuid>.json`, written whole under a `.tmp-` name, made durable and
+/// then renamed (one atomic step), so the app never reads half a record. Only the app deletes
+/// records, and only once the store has them.
 ///
-/// It also reads what shipped builds left: Save for Later, signed out of Messages, wrote
-/// `Messages/Handoff/saved-<uuid>/record.json`, which no build ever read. Those become Reading
-/// List items too.
+/// It also reads the records older builds left: `Messages/Handoff/saved-<uuid>/record.json` (Save
+/// for Later, signed out of Messages).
 public struct ShareSaveInbox: Sendable {
     public let directory: URL
     /// `Messages/Handoff/` in the same App Group (`MessagesSharedFiles.handoff`).
@@ -87,7 +82,6 @@ public struct ShareSaveInbox: Sendable {
         self.legacyDirectory = legacyDirectory
     }
 
-    /// In the App Group, or nil in a process without it (an isolated test run gets its own).
     public static var shared: ShareSaveInbox? {
         AppGroup.containerURL.map(Self.init(container:))
     }
@@ -103,19 +97,17 @@ public struct ShareSaveInbox: Sendable {
     /// Messages' `HandoffStore.savedPrefix` and `recordName`.
     static let legacyPrefix = "saved-"
     static let legacyRecord = "record.json"
-    /// A record is a few hundred bytes; past this it is not one. The extension never writes one
-    /// this large (`canHold`), so the app may treat a larger file as damaged.
+    /// A record is a few hundred bytes. The extension never writes one this large (`canHold`), so
+    /// the app may treat a larger file as damaged.
     static let maxBytes = 256 * 1024
     /// The longest address the extension offers to keep: far past any real page's, well inside
     /// `maxBytes` with a title beside it.
     public static let maxURLBytes = 64 * 1024
 
-    /// A page the extension can write a record for: a web page whose address fits.
     public static func canHold(_ url: URL) -> Bool {
         isWebPage(url) && url.absoluteString.utf8.count <= maxURLBytes
     }
 
-    /// Only web pages are saved: what the reading list and favorites hold.
     public static func isWebPage(_ url: URL) -> Bool {
         guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return false }
         return url.host()?.isEmpty == false
@@ -123,9 +115,8 @@ public struct ShareSaveInbox: Sendable {
 
     // MARK: Writing (the Share extension)
 
-    /// Writes one save, durably; the writer then tells a running app to look (`notifyApp`).
-    /// Throws when it could not be written whole (the phone is full, most often): nothing of it
-    /// is left.
+    /// Writes one save, durably; the writer then tells a running app to look (`notifyApp`). Throws
+    /// when it could not be written whole (the phone is full, most often): nothing of it is left.
     public func write(_ save: ShareSave) throws {
         let json = save.json
         guard Self.canHold(save.url), json.count <= Self.maxBytes else { throw CocoaError(.fileWriteUnsupportedScheme) }
@@ -142,24 +133,23 @@ public struct ShareSaveInbox: Sendable {
 
     // MARK: Reading (the app)
 
-    /// One record waiting for the app: what it holds and where it is, to delete once stored.
     public struct Pending: Sendable {
         public var save: ShareSave
         public var file: URL
     }
 
-    /// Every save waiting, oldest first, so favorites keep the order they were shared in.
-    /// Clears what can never be read: a record that does not parse (removed at once), and
-    /// a `.tmp-` file a killed extension left (after `FixedChoices.shareSaveTempLife`).
+    /// Every save waiting, oldest first, so favorites keep the order they were shared in. Removes
+    /// what can never be read: a record that does not parse, and a `.tmp-` file a killed extension
+    /// left (after `FixedChoices.shareSaveTempLife`).
     public func pending(now: Date = Date()) -> [Pending] {
         let fm = FileManager.default
         var found: [Pending] = []
         for name in (try? fm.contentsOfDirectory(atPath: directory.path)) ?? [] {
             let file = directory.appending(path: name)
             if name.hasPrefix(Self.tmpPrefix) {
-                // `.tmp-<ms>-<uuid>`: its age from its name (no file timestamps read here, so the
-                // widget extension, which links this module, needs no reason for them). A name
-                // that says no time is no writer's: it goes too.
+                // `.tmp-<ms>-<uuid>`: its age from its name. Reading file timestamps would need a
+                // declared reason in the widget extension, which links this module. A name that
+                // says no time is no writer's: it goes too.
                 let made = name.dropFirst(Self.tmpPrefix.count).split(separator: "-").first.flatMap { UInt64($0) }
                 let age = made.map { now.timeIntervalSince1970 - Double($0) / 1000 } ?? .infinity
                 if age > FixedChoices.shareSaveTempLife { try? fm.removeItem(at: file) }
@@ -184,11 +174,10 @@ public struct ShareSaveInbox: Sendable {
         return found.sorted { ($0.save.savedAt, $0.file.lastPathComponent) < ($1.save.savedAt, $1.file.lastPathComponent) }
     }
 
-    /// The records shipped builds wrote for Save for Later, as Reading List saves, whatever their
-    /// age (Messages no longer sweeps them). A record with a link is the link; a note with a link
-    /// in it is that link, the note whole as the item's excerpt. Left where they are, untouched: a
-    /// note with no link (Plain has no place for it; it is never deleted here) and a record that
-    /// cannot be read now or does not parse.
+    /// The Save for Later records older builds wrote, as Reading List saves, whatever their age. A
+    /// record with a link is the link; a note with a link in it is that link, the whole note as the
+    /// item's excerpt. Left untouched: a note with no link (Plain has no place for it, and never
+    /// deletes it here) and a record that cannot be read now or does not parse.
     func legacy() -> [Pending] {
         guard let legacyDirectory else { return [] }
         let fm = FileManager.default
@@ -214,7 +203,6 @@ public struct ShareSaveInbox: Sendable {
         }
     }
 
-    /// The first web link in a note.
     static func firstLink(in text: String) -> URL? {
         guard let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else { return nil }
         let range = NSRange(text.startIndex..., in: text)
@@ -226,14 +214,12 @@ public struct ShareSaveInbox: Sendable {
         try? FileManager.default.removeItem(at: pending.file)
     }
 
-    /// How many records wait (`.tmp-` files aside), for a test.
     var count: Int {
         ((try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []).filter { !$0.hasPrefix(Self.tmpPrefix) }.count
     }
 
     private enum Read {
         case data(Data)
-        /// Past `maxBytes`: no writer's record.
         case tooLarge
         /// It could not be read now (not there, locked, an I/O error): never taken for damaged.
         case unreadable
@@ -253,12 +239,10 @@ public struct ShareSaveInbox: Sendable {
 
     // MARK: Telling the app
 
-    /// The Darwin notification the extension posts after a write, so a running app imports at
-    /// once. Named after the App Group, which follows the bundle suffix: Plain Dev's extension
-    /// never wakes the TestFlight app.
+    /// The Darwin notification the extension posts after a write, so a running app imports at once.
+    /// Named after the App Group, so Plain Dev's extension never wakes the App Store app.
     public static var notificationName: String? { AppGroup.identifier.map { $0 + ".share-saves" } }
 
-    /// "Look again": carries nothing.
     public static func notifyApp(_ name: String? = notificationName) {
         guard let name else { return }
         CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(), CFNotificationName(name as CFString), nil, nil, true)
@@ -279,8 +263,8 @@ enum DurableWrite {
             unlink(tmp.path)
             throw error
         }
-        // Past the rename the record is in place and whole: a failed folder sync is not "not
-        // saved", which would invite a second save of the same page.
+        // Past the rename the record is in place and whole: reporting a failed folder sync as "not
+        // saved" would invite a second save of the same page.
         let fd = open(dir.path, O_RDONLY)
         if fd >= 0 {
             fsync(fd)

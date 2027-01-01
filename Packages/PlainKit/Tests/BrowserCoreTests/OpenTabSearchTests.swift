@@ -3,8 +3,7 @@ import Foundation
 import PlainTestSupport
 import Testing
 
-/// "Switch to Tab" and Search Tabs: which open tabs match what is typed, in which order, and how
-/// they join the address bar's rows (docs/decisions.md, "Find an open tab").
+/// docs/decisions.md, "Find an open tab".
 @Suite struct OpenTabSearchTests {
     let now = Date(timeIntervalSince1970: 1_800_000_000)
 
@@ -21,7 +20,6 @@ import Testing
     @Test func oneLetterMatchesOnlyAnAddressesFirstWord() {
         let tabs = [tab("https://github.com/", "Code"), tab("https://example.com/g", "Gardening")]
         #expect(found("g", tabs) == ["https://github.com/"])
-        // Scheme and www are dropped, as history drops them.
         #expect(found("https://www.g", tabs) == ["https://github.com/"])
     }
 
@@ -32,10 +30,8 @@ import Testing
         ]
         #expect(found("cafe", tabs) == ["https://news.example.com/a"])
         #expect(found("CAFÉ open", tabs) == ["https://news.example.com/a"])
-        // Every word must match, in the title or the address.
         #expect(found("shop shoes", tabs) == ["https://shop.example.com/b"])
         #expect(found("shop cafe", tabs).isEmpty)
-        // A word is a prefix of a word, never the middle of one.
         #expect(found("hoes", tabs).isEmpty)
     }
 
@@ -74,14 +70,12 @@ import Testing
         #expect(index.matches(.init("new"), in: [tab], limit: 2).count == 1)
     }
 
-    /// A warm-up adopts only words that are current for the tabs as they are now.
     @Test func adoptKeepsOnlyCurrentWords() async {
         var tab = tab("https://example.com/", "Old name")
         let warmed = await OpenTabSearch.Index.warmed([tab])
         var index = OpenTabSearch.Index()
         index.adopt(warmed, current: [tab])
         #expect(index.matches(.init("old"), in: [tab], limit: 2).count == 1)
-        // The tab was renamed after the warm-up read it: its words are not taken.
         tab.title = "New name"
         var fresh = OpenTabSearch.Index()
         fresh.adopt(warmed, current: [tab])
@@ -89,8 +83,8 @@ import Testing
         #expect(fresh.matches(.init("old"), in: [tab], limit: 2).isEmpty)
     }
 
-    /// A title that changes only in how it is encoded is folded again: SQLite cuts "ή" and
-    /// "η" + a combining accent differently, though Swift calls the two strings equal.
+    /// SQLite cuts "ή" and "η" + a combining accent differently, though Swift calls the two strings
+    /// equal.
     @Test func aRecodedTitleIsFoldedAgain() {
         var index = OpenTabSearch.Index()
         var tab = tab("https://el.example/", "Αθήνα")
@@ -101,17 +95,16 @@ import Testing
 
     @Test func wordsTokenizesAsciiAndUnicodeParity() {
         #expect(OpenTabSearch.words(of: "Hello_World-2026! Café/naïve") == ["hello", "world", "2026", "cafe", "naive"])
-        // ASCII letter followed by a non-ASCII combining mark drops the combining mark as FTS5 does.
+        // As FTS5 does.
         #expect(OpenTabSearch.words(of: "Cafe\u{0301} RE\u{0301}SUME\u{0301}") == ["cafe", "resume"])
-        // Precomposed non-Latin letters keep their diacritics; decomposed combining marks are dropped.
         #expect(OpenTabSearch.words(of: "Αθήνα й") == ["αθήνα", "й"])
         #expect(OpenTabSearch.words(of: "Αθη\u{0301}να") == ["αθηνα"])
         #expect(OpenTabSearch.words(of: "") == [])
         #expect(OpenTabSearch.words(of: "   ---___///   ") == [])
     }
 
-    /// The shell's keystrokes never fold: a renamed tab matches by its old words and shows as
-    /// stale, a new one is left out and stale, until a warm-up folds them off the main thread.
+    /// The shell's keystrokes never fold: a renamed tab matches by its old words until a warm-up
+    /// folds the new ones off the main thread.
     @Test func aKeystrokeComparesOnlyFoldedWords() async {
         var renamed = tab("https://example.com/", "Old name")
         var index = OpenTabSearch.Index()
@@ -138,7 +131,7 @@ import Testing
         ]
         let merged = OpenTabSuggestions.merge(tabs: tabs, suggestions: suggestions)
         #expect(merged.tabs.count == 2)
-        // github.com's page row goes (its tab stands for it); two page rows are left of four.
+        // github.com's page row goes (its tab stands for it).
         let pages = merged.rest.compactMap { if case .page(let url, _, _, _) = $0 { url.host() } else { nil } }
         #expect(pages == ["git-scm.com", "gitea.io"])
         #expect(merged.tabs.count + merged.rest.count == FixedChoices.maxAddressBarSuggestions)
@@ -149,19 +142,19 @@ import Testing
         #expect(OpenTabSuggestions.merge(tabs: [], suggestions: suggestions).rest == suggestions)
     }
 
-    /// A keystroke over many tabs stays far under a frame: the index folds each tab once.
+    /// The index folds each tab once.
     @Test func aKeystrokeOverFiveHundredTabsIsCheap() {
         let tabs = (0..<500).map { tab("https://site\($0).example.com/path/\($0)", "Page number \($0) about things", ago: Double($0)) }
         var index = OpenTabSearch.Index()
-        // Thread CPU time, not wall time: the search is synchronous, and a loaded test Mac
-        // preempting the thread must not fail it. The first keystroke folds every tab's words.
+        // Thread CPU time, not wall time: a loaded test Mac preempting the thread must not fail it.
+        // The first keystroke folds every tab's words.
         let cold = ThreadCPU.measure { _ = index.matches(.init("pa"), in: tabs, limit: 2) }
         var warm: [Duration] = []
         for text in ["pag", "page", "page n", "page nu", "site4"] {
             warm.append(ThreadCPU.measure { _ = index.matches(.init(text), in: tabs, limit: 2) })
         }
         print("OpenTabSearch 500 tabs: first keystroke \(cold), then \(warm) (thread CPU)")
-        // Generous for a Debug build; the phone's numbers come from the A/B.
+        // Generous for a Debug build.
         #expect(cold < .milliseconds(40), "\(cold)")
         #expect(warm.max()! < .milliseconds(8), "\(warm)")
     }

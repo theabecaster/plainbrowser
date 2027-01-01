@@ -6,18 +6,17 @@ import MessagesCore
 enum APIError: Error, Sendable {
     /// No answer: no network, a timeout, a dropped connection. Nothing is known about the effect.
     case transport
-    /// No session token in memory (signed out, or Keychain `.session` was unreadable). Never a
-    /// server refusal and never treated as `session_invalid` by session-end or revocation logic.
+    /// Signed out, or Keychain `.session` was unreadable. Never a server refusal: session-end and
+    /// revocation logic never treat it as `session_invalid`.
     case noLocalToken
     case http(status: Int, code: String, body: Data, retryAfter: TimeInterval?)
     /// The server answered, and this device's store did not take what it said (a full disk). To a
-    /// caller it is a fetch that failed: it waits or tries again, and nothing is final.
+    /// caller it is a fetch that failed: nothing is final.
     case notStored
 
     var code: String? { if case .http(_, let code, _, _) = self { code } else { nil } }
     var status: Int? { if case .http(let status, _, _, _) = self { status } else { nil } }
 
-    /// The typed error body, for the codes that carry state (api §14 "Detail members").
     var wire: Wire.ErrorBody? {
         guard case .http(_, _, let body, _) = self else { return nil }
         return try? Wire.decode(Wire.ErrorBody.self, from: body)
@@ -36,7 +35,15 @@ enum APIError: Error, Sendable {
     /// Says nothing about the thing asked for: whatever needs it waits and asks again.
     var mustWait: Bool { isUnknownOutcome || status == 401 || status == 429 }
 
-    /// What the UI is told.
+    /// The server's own refusal of what was asked for: asking again meets it again. A bare status
+    /// (something in front of the server answered) carries no such code, and may pass.
+    var isFinalRefusal: Bool {
+        switch (status, code) {
+        case (400, "malformed"), (403, "forbidden"), (404, "not_found"): true
+        default: false
+        }
+    }
+
     var public_: MessagesError {
         switch self {
         case .transport: return .offline
@@ -54,7 +61,7 @@ enum APIError: Error, Sendable {
             case "invite_required": return .inviteRequired
             case "invite_invalid": return .inviteInvalid
             case "reauth_required": return .reauthRequired
-            // A 502/503 the person can act on: the mailer refused or is off. Not "offline" (api §email/start).
+            // A 502/503 the person can act on: the mailer refused or is off. Not "offline".
             case "email_send_failed", "email_unavailable": return .server(code: code)
             default: return status >= 500 ? .offline : .server(code: code)
             }
@@ -62,21 +69,26 @@ enum APIError: Error, Sendable {
     }
 }
 
-/// The typed client of the wire contract. It holds no state but the token it is given; every
-/// method is one request.
+/// The typed client of the wire contract. Every method is one request; it holds no state but the
+/// token it is given.
 struct MessagesAPI: Sendable {
     let baseURL: URL
     let clientHeader: String
     let transport: any MessagesTransport
-    /// Server-time sampler observed on every HTTP response (defaults to `ServerTime.shared`).
     var serverTime: ServerTime = .shared
-    /// A shorter wait for an answer than the transport's own, where someone watches the request
-    /// (the Share extension's send).
+    /// Shorter than the transport's own, where someone watches the request (the Share extension's
+    /// send).
     var timeout: TimeInterval? = nil
-    /// Single structural fence for authenticated requests (round 16, item 6): when set and
-    /// returning true, attaching a session token fails locally with `APIError.noLocalToken`
-    /// without touching the network.
+    private(set) var waitsForItsBody = false
+    /// The one fence for authenticated requests: true fails them locally with
+    /// `APIError.noLocalToken`, without touching the network.
     var refusesToken: (@Sendable () async -> Bool)? = nil
+    /// Runs at each answer of Plain's server, with its request. A 5xx can come from what stands in
+    /// front of it, and a redirect's end from anywhere.
+    var onAnswer: (@Sendable (URLRequest) -> Void)? = nil
+    /// Told the bytes of each POST and how long it took, or that it was cut off (nil); not of a
+    /// history upload.
+    var onPost: (@Sendable (Int, Duration?) -> Void)? = nil
 
     private struct ErrorHead: Decodable {
         let error: String
@@ -85,8 +97,15 @@ struct MessagesAPI: Sendable {
 
     struct Empty: Codable, Sendable {}
 
+    /// For what a person waits for: a larger body gets the time a slow link needs for it. Anything else
+    /// (history, prekeys) keeps the usual limit, since it holds up the texts on the same connection.
+    var waitingForTheBody: MessagesAPI {
+        var api = self
+        api.waitsForItsBody = true
+        return api
+    }
+
     func request(_ method: String, _ path: String, token: String?, body: Data? = nil, idempotencyKey: String? = nil) async throws(APIError) -> URLRequest {
-        // `path` starts with "/v1" and may carry a query.
         var request = URLRequest(url: URL(string: baseURL.absoluteString + path)!)
         request.httpMethod = method
         if let timeout { request.timeoutInterval = timeout }
@@ -101,6 +120,7 @@ struct MessagesAPI: Sendable {
         if let idempotencyKey { request.setValue(idempotencyKey, forHTTPHeaderField: "Idempotency-Key") }
         if let body {
             request.httpBody = body
+            if waitsForItsBody, timeout == nil { request.timeoutInterval = FixedChoices.messagesRequestTimeout(bytes: body.count) }
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
         return request
@@ -112,23 +132,33 @@ struct MessagesAPI: Sendable {
         return .http(status: status, code: head?.error ?? "http_\(status)", body: data, retryAfter: retry.flatMap(Self.retryAfter))
     }
 
-    /// A server's wait, as the client uses it: finite and within `messagesRetryAfterRange`
-    /// (every caller turns it into whole milliseconds, which a negative or huge value would trap);
-    /// anything else is no wait said.
+    /// Finite and within `messagesRetryAfterRange`, else nil: callers turn it into whole
+    /// milliseconds, which a negative or huge value would trap.
     static func retryAfter(_ seconds: Double) -> TimeInterval? {
         guard seconds.isFinite else { return nil }
         let range = FixedChoices.messagesRetryAfterRange
         return min(max(seconds, range.lowerBound), range.upperBound)
     }
 
-    /// Sends and returns the 2xx body, or throws `APIError`.
+    /// Sends and returns the 2xx body, or throws `APIError`. `onCutOff` runs first when the link cut
+    /// the answer off (`PageSize.isCutOff`).
     @discardableResult
-    func send(_ request: URLRequest) async throws(APIError) -> (Data, Int) {
+    func send(_ request: URLRequest, onCutOff: () -> Void = {}) async throws(APIError) -> (Data, Int) {
         let data: Data, response: HTTPURLResponse
-        do { (data, response) = try await transport.data(for: request) } catch { throw .transport }
+        let onPost = request.httpMethod == "POST" && request.url?.path() != "/v1/history/records" ? onPost : nil
+        let started = ContinuousClock.now
+        do { (data, response) = try await transport.data(for: request) } catch {
+            if PageSize.isCutOff(error) {
+                onCutOff()
+                onPost?(request.httpBody?.count ?? 0, nil)
+            }
+            throw .transport
+        }
+        onPost?(request.httpBody?.count ?? 0, ContinuousClock.now - started)
         if serverTime !== ServerTime.shared {
             serverTime.observe(response)
         }
+        if response.statusCode < 500, response.url?.host() == baseURL.host() { onAnswer?(request) }
         guard (200..<300).contains(response.statusCode) else {
             throw Self.error(status: response.statusCode, data: data, response: response)
         }
@@ -137,7 +167,7 @@ struct MessagesAPI: Sendable {
 
     func call<Response: Decodable>(
         _ method: String, _ path: String, token: String?, body: (any Encodable)? = nil, idempotencyKey: String? = nil,
-        as type: Response.Type = Response.self
+        as type: Response.Type = Response.self, onCutOff: @Sendable () -> Void = {}
     ) async throws(APIError) -> Response {
         let encoded: Data?
         if let body {
@@ -147,14 +177,30 @@ struct MessagesAPI: Sendable {
             encoded = nil
         }
         let built = try await request(method, path, token: token, body: encoded, idempotencyKey: idempotencyKey)
-        let (data, _) = try await send(built)
+        let (data, _) = try await send(built, onCutOff: onCutOff)
         if Response.self == Empty.self { return Empty() as! Response }
         do { return try Wire.decode(Response.self, from: data) } catch {
             throw .http(status: 0, code: "decode", body: data, retryAfter: nil)
         }
     }
 
-    /// As `call`, for an endpoint whose answer may have no body (204, or an older server): nil then.
+    /// The next page of a list read in order, with as many rows as `size` says; `size` learns from
+    /// how it went. `path` ends in `limit=`.
+    func page<Response: PagedAnswer>(_ path: String, size: PageSize, token: String?) async throws(APIError) -> Response {
+        let rows = size.rows
+        let built = try await request("GET", path + String(rows), token: token)
+        let started = ContinuousClock.now
+        let (data, _) = try await send(built) { size.wasCutOff(asked: rows) }
+        let took = ContinuousClock.now - started
+        let page: Response
+        do { page = try Wire.decode(Response.self, from: data) } catch {
+            throw .http(status: 0, code: "decode", body: data, retryAfter: nil)
+        }
+        size.arrived(rows: page.rowCount, after: took)
+        return page
+    }
+
+    /// For an endpoint whose answer may have no body (a 204, or an old server): nil then.
     func callOptional<Response: Decodable>(
         _ method: String, _ path: String, token: String?, body: any Encodable, as type: Response.Type = Response.self
     ) async throws(APIError) -> Response? {
@@ -210,7 +256,6 @@ enum AuthWire {
         let name: String
     }
 
-    /// `POST /v1/auth/email/start` and `/finish` (auth §4A). `purpose` nil is a sign-in.
     struct EmailStart: Codable, Sendable {
         let email: String?
         let purpose: String?
@@ -220,7 +265,7 @@ enum AuthWire {
         let email: String?
         let code: String
         let purpose: String?
-        /// False: "Sign in again" finds the account or nothing (auth §4A, review M10).
+        /// False: "Sign in again" finds the account or nothing (auth §4A).
         var allow_create: Bool? = nil
     }
 
@@ -271,13 +316,12 @@ enum AuthWire {
     struct Status: Codable, Sendable {
         let state: String?
         let rule: Int?
-        /// Plain Team's kill switch (design §8.6): `on` or `articles`; missing means `articles`.
+        /// `on` or `articles`; missing means `articles`.
         var team_assist: String?
-        /// The id of the AI provider Plain Team uses while `team_assist` is `on`. The consent is
-        /// tied to it; the app never shows it (owner, 2026-12-10).
+        /// The consent is tied to this id; the app never shows it.
         var team_ai_provider: String?
-        /// The company that processes Plain Team's questions while `team_assist` is `on`: the
-        /// consent card's one "Processed by <company>." line. Missing means no cloud answers.
+        /// The company that processes Plain Team's questions, for the consent card's "Processed by
+        /// <company>." line. Missing means no cloud answers.
     }
 
     struct InviteCode: Codable, Sendable { let code: String }

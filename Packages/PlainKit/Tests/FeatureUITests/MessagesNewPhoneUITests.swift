@@ -6,8 +6,6 @@ import Testing
 import UIKit
 @testable import FeatureUI
 
-/// Round 2, package 4 (docs/research/messages-review-2026-12-06.md §7): New Message's routing,
-/// drafts in read-only chats, the way to a held key change, and the setup's words.
 @MainActor
 @Suite struct MessagesNewPhoneUITests {
     private let ana = MessagesFixtureModel.id(1)
@@ -16,8 +14,7 @@ import UIKit
 
     // MARK: The setup card
 
-    /// The setup card scrolls when its words and buttons outgrow the space (accessibility sizes
-    /// on a short screen): nothing is squeezed. While it fits, it does not scroll.
+    /// At accessibility sizes on a short screen.
     @Test func theSetupCardScrollsOnlyWhenItDoesNotFit() {
         let short = ListEmptyView(frame: CGRect(x: 0, y: 0, width: 320, height: 160))
         short.show(setup: .keyMissing, joinAvailable: true)
@@ -38,9 +35,8 @@ import UIKit
         return nil
     }
 
-    // MARK: New Message (owner, 2026-12-06)
+    // MARK: New Message
 
-    /// One tap on a person opens the conversation with them: no Start step.
     @Test func onePersonOpensAtOnce() {
         var picking = PeoplePicking(mode: .new, allowsGroups: true)
         #expect(!picking.picksSeveral)
@@ -50,8 +46,7 @@ import UIKit
         #expect(!picking.canConfirm, "no confirm button stands between the tap and the conversation")
     }
 
-    /// Return on the group's name creates the group once two people are picked; before that, and
-    /// in Add People, it only closes the keyboard (owner: Return performs the form's action).
+    /// Before that, and in Add People, it only closes the keyboard.
     @Test func returnOnTheGroupNameCreatesWithTwoPeople() {
         var picking = PeoplePicking(mode: .new, allowsGroups: true)
         picking.startGroup()
@@ -65,8 +60,7 @@ import UIKit
         #expect(!adding.returnCreates, "Add People has no name field")
     }
 
-    /// Info opens tall in a short window (the iPhone SE, the Duo's screens) and at half height in
-    /// a tall one (final batch, 2026-12-06: the Duo's inner screen showed only the avatar).
+    /// In the iPhone SE's window and the Duo's; at half height in a tall one.
     @Test func infoOpensTallInAShortWindow() {
         #expect(InfoSheetHeight.opensTall(inWindowOfHeight: 667), "iPhone SE")
         #expect(InfoSheetHeight.opensTall(inWindowOfHeight: 668), "the Duo's inner screen")
@@ -76,16 +70,14 @@ import UIKit
         #expect(InfoSheetHeight.opensTall(inWindowOfHeight: 874, accessibilityText: true), "an accessibility text size")
     }
 
-    /// In a tall window Info opens to the end of Mute's section and a margin, so no row is cut
-    /// in half by the sheet's edge (design review, 2026-12-07); a little over half until it is
-    /// measured, and never past the largest height.
+    /// No row is cut in half by the sheet's edge; a little over half until it is measured, and
+    /// never past the largest height.
     @Test func infoOpensToTheEndOfMute() {
         #expect(InfoSheetHeight.fold(measured: nil, maximum: 800) == (800 * InfoSheetHeight.foldBefore).rounded())
         #expect(InfoSheetHeight.fold(measured: 431.2, maximum: 800) == (431.2 + InfoSheetHeight.foldMargin).rounded(.up))
         #expect(InfoSheetHeight.fold(measured: 900, maximum: 800) == 800)
     }
 
-    /// A group is its own step: New Group, then two or more people, then Create.
     @Test func aGroupStartsWithNewGroupAndTwoPeople() {
         var picking = PeoplePicking(mode: .new, allowsGroups: true)
         picking.startGroup()
@@ -104,7 +96,6 @@ import UIKit
         #expect(picking.tap(mia) == .open(mia))
     }
 
-    /// Where groups can't be made there is no New Group, and a tap opens.
     @Test func noGroupsNoGroupStep() {
         var picking = PeoplePicking(mode: .new, allowsGroups: false)
         #expect(!picking.offersGroup)
@@ -113,7 +104,6 @@ import UIKit
         #expect(picking.tap(ana) == .open(ana))
     }
 
-    /// Add People picks as many as the group has room for.
     @Test func addPeoplePicksUpToTheRoom() {
         var picking = PeoplePicking(mode: .add(excluding: [], room: 1), allowsGroups: true)
         #expect(picking.picksSeveral)
@@ -125,21 +115,18 @@ import UIKit
         #expect(picking.tap(leo) == .refused)
     }
 
-    // MARK: The setup's words (review N4)
+    // MARK: The setup's words
 
-    /// Every setup state says what is happening and what to do, in one place for every screen.
     @Test func everySetupStateHasItsWords() {
         for setup in [ChatSetup.publishing, .waitingForKey, .keyMissing, .tooManyDevices] {
             #expect(!MessagesWording.setupTitle(setup).isEmpty)
         }
-        // While setup works the title says it all; otherwise one line says what decides.
         for setup in [ChatSetup.publishing, .waitingForKey] { #expect(MessagesWording.setupDetail(setup) == nil) }
         for setup in [ChatSetup.keyMissing, .tooManyDevices] { #expect(MessagesWording.setupDetail(setup)?.hasSuffix(".") == true) }
         #expect(ChatSetup(.waitingForKey).waits)
         #expect(!ChatSetup(.keyMissing).waits)
     }
 
-    /// The fixtures' new phone shows the setup in place of an empty list's silence.
     @Test func theNewPhoneFixtureIsSettingUp() {
         #expect(MessagesFixtureModel(.setupWaiting).setup == .waitingForKey)
         #expect(MessagesFixtureModel(.setupWaiting).conversations.isEmpty)
@@ -149,9 +136,9 @@ import UIKit
         #expect(MessagesFixtureModel(.standard).setup == nil)
     }
 
-    // MARK: Read-only chats (review N11)
+    // MARK: Read-only chats
 
-    /// A read-only composer takes no text and never sends: a saved draft can't hide the reason.
+    /// A saved draft can't hide the reason.
     @Test func aReadOnlyComposerTakesNoDraftAndNeverSends() {
         let composer = ChatComposerView(frame: CGRect(x: 0, y: 0, width: 390, height: 60))
         var sent = 0
@@ -169,7 +156,7 @@ import UIKit
         #expect(sent == 1)
     }
 
-    /// A chat that becomes read-only drops its saved draft, on the model too.
+    /// On the model too.
     @Test func aConversationThatBecomesReadOnlyDropsItsDraft() async throws {
         let model = MessagesFixtureModel(.standard)
         let id = try #require(model.conversations.first { $0.isGroup }?.id)
@@ -183,9 +170,9 @@ import UIKit
         #expect(controller.composer.text.isEmpty)
     }
 
-    // MARK: The way to a held key change (review N6)
+    // MARK: The way to a held key change
 
-    /// "Not delivered to Leo" carries Review: the footer is the way to the key change row.
+    /// The footer is the way to the key change row.
     @Test func aHeldMessageSaysReview() {
         var message = ChatMessage(
             id: MessagesFixtureModel.id(700), sender: ChatPerson(id: MessagesFixtureModel.id(0), name: "Abe", handle: "abe"),

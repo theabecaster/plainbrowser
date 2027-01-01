@@ -7,12 +7,8 @@ import UIKit
 import WebKit
 @testable import WebEngine
 
-/// Logins survive the end of WebKit's network process (docs/decisions.md, "Logins survive the app
-/// being ended"). WebKit keeps session cookies (no expiry, as most sign-ins use) in that process's
-/// memory only, so each path below signed the user out before `SessionCookieKeeper`: the app ended
-/// and launched again, the processes ended while the app was in the background, a discarded tab
-/// restored after them, and a saved (archived) tab reopened in a new launch.
-///
+/// docs/decisions.md, "Logins survive the app being ended". WebKit keeps session cookies (no
+/// expiry, as most sign-ins use) only in its network process's memory.
 /// `/set` sets the session cookie `sid=abc`; `/who` (never cached) shows the cookies it got as its
 /// title, "none" without any. Each store is a persistent one of its own, as the app's is.
 @Suite(.serialized) @MainActor
@@ -43,15 +39,16 @@ struct SessionCookieTests {
 
         var vaultFile: URL { directory.appending(path: "SessionCookies/default.cookies") }
 
-        /// A persistent store no other test or launch uses: a network process session of its own,
-        /// so it starts with no session cookies, as after a relaunch.
+        /// A network process session of its own, so it starts with no session cookies, as after a
+        /// relaunch.
         func makeStore() -> WKWebsiteDataStore {
             let id = UUID()
             storeIDs.append(id)
             return WKWebsiteDataStore(forIdentifier: id)
         }
 
-        /// `saveDelay`: long by default, so only the test that wants a save after a change gets one.
+        /// `saveDelay` is long by default, so only the test that wants a save after a change gets
+        /// one.
         func makeKeeper(for store: WKWebsiteDataStore, saveDelay: Duration = .seconds(60)) -> SessionCookieKeeper {
             SessionCookieKeeper(
                 store: store, vault: SessionCookieVault(fileURL: vaultFile), observesApp: false,
@@ -89,11 +86,9 @@ struct SessionCookieTests {
     }
 
     /// Leaves the store as iOS ending WebKit's network process does: no session cookie (the marker
-    /// included) and no sessionStorage, both of which live only in that process's memory
-    /// (measured in the simulator: a SIGKILL of the Networking process lost exactly these). Not a
-    /// real kill: one network process serves every store of the test process, so ending it would
-    /// break the other suites' pages; and after WebKit's own `_terminateNetworkProcess` the
-    /// session cookies were still there (measured), which a kill never leaves.
+    /// included) and no sessionStorage. Not a real kill: one network process serves every store of
+    /// the test process, so ending it would break the other suites' pages, and WebKit's own
+    /// `_terminateNetworkProcess` keeps the session cookies, which a kill never does.
     private func endNetworkProcess(of store: WKWebsiteDataStore) async throws {
         for cookie in await store.httpCookieStore.allCookies() where cookie.isSessionOnly {
             await store.httpCookieStore.deleteCookie(cookie)
@@ -101,8 +96,7 @@ struct SessionCookieTests {
         await store.removeData(ofTypes: [WKWebsiteDataTypeSessionStorage], modifiedSince: .distantPast)
     }
 
-    /// Ends the page's WebContent process (WebKit SPI, tests only) and waits until the pool has
-    /// seen it.
+    /// WebKit SPI, tests only.
     private func endWebContentProcess(of tab: Tab, in pool: WebViewPool) async throws {
         let webView = try #require(pool.existingWebView(for: tab))
         let selector = NSSelectorFromString("_killWebContentProcessAndResetState")
@@ -127,8 +121,7 @@ struct SessionCookieTests {
         await keeper.save()
         #expect(await savedCookies(setup).map(\.name).contains("sid"))
 
-        // The next launch: a new network process, whose store has no session cookies. Its first
-        // load goes out at once; it must wait for the saved cookies.
+        // The first load goes out at once; it must wait for the saved cookies.
         let second = setup.makeStore()
         let relaunched = setup.makePool(store: second, keeper: setup.makeKeeper(for: second))
         let again = relaunched.makeTab()
@@ -142,7 +135,7 @@ struct SessionCookieTests {
         let setup = try await Setup()
         let store = setup.makeStore()
         let keeper = setup.makeKeeper(for: store)
-        // Tab states on, as in the app: the save as the app leaves keeps the page's sessionStorage.
+        // As in the app: the save as the app leaves keeps the page's sessionStorage.
         let pool = setup.makePool(store: store, keeper: keeper, tabStates: true)
         let tab = pool.makeTab()
         pool.attach(tab, to: setup.container)
@@ -151,8 +144,7 @@ struct SessionCookieTests {
         let webView = try #require(pool.existingWebView(for: tab))
         _ = try await webView.evaluateJavaScript("sessionStorage.setItem('k', 'kept'); 0")
 
-        // The app leaves (the saves), then iOS ends the page's and the network process, whose
-        // memory held the session cookie and the page's sessionStorage.
+        // The app leaves (the saves), then iOS ends the page's and the network process.
         pool.applicationWillResignActive()
         await pool.saveAllTabs()
         await keeper.save()
@@ -207,10 +199,10 @@ struct SessionCookieTests {
         await pool.saveAllTabs()
         await keeper.save()
 
-        // A later launch reopens it from its saved state (the archive, Reopen Closed Tab).
+        // The archive, or Reopen Closed Tab.
         let second = setup.makeStore()
         let relaunched = setup.makePool(store: second, keeper: setup.makeKeeper(for: second), tabStates: true)
-        // Saved under another title, so the wait sees the page's own once it has loaded.
+        // So the wait sees the page's own title once it has loaded.
         let reopened = relaunched.makeSavedTab(id: tab.id, url: tab.url, title: "Saved")
         relaunched.attach(reopened, to: setup.container)
         try await waitUntil("reopened signed in") { reopened.title == "sid=abc" && !reopened.isLoading }
@@ -229,8 +221,7 @@ struct SessionCookieTests {
         try await setup.signIn(tab)
         await keeper.save()
 
-        // The site signs out (deletes its cookie) while WebKit's process lives: the marker is still
-        // there, so nothing is put back.
+        // The marker is still there, so nothing is put back.
         for cookie in await store.httpCookieStore.allCookies() where cookie.name == "sid" {
             await store.httpCookieStore.deleteCookie(cookie)
         }
@@ -239,8 +230,8 @@ struct SessionCookieTests {
         try await waitUntil("signed out") { tab.title == "none" && !tab.isLoading }
         #expect(keeper.restores == 0)
 
-        // The change reaches the file by itself (`saveDelay`), so when the network process then
-        // ends, before the app ever left, the sign-out still stands.
+        // By itself (`saveDelay`), so the sign-out stands even if the network process ends before
+        // the app ever left.
         var saved = await savedCookies(setup).map(\.name)
         for _ in 0..<50 where saved.contains("sid") {
             try await Task.sleep(for: .milliseconds(100))
@@ -292,8 +283,7 @@ struct SessionCookieTests {
         let persistent = try #require(HTTPCookie(properties: [
             .name: "p", .value: "1", .domain: "example.com", .path: "/", .maximumAge: "3600",
         ]))
-        // A cookie with an expiry is kept too (WebKit writes those to disk only now and then),
-        // with its expiry; an expired one is not.
+        // WebKit writes cookies with an expiry to disk only now and then.
         let kept = try #require(SavedCookie(persistent))
         #expect(kept.expires != nil && kept.cookie?.isSessionOnly == false)
         let expired = try #require(HTTPCookie(properties: [
@@ -316,10 +306,10 @@ struct SessionCookieTests {
         #expect(await vault.read() == .cookies([]))
     }
 
-    /// What the launch check's request for every cookie costs with a big cookie jar (opt-in:
-    /// `PLAIN_COOKIE_COST=<cookies>`, `TEST_RUNNER_PLAIN_COOKIE_COST` through xcodebuild). It
-    /// prints the wall time of `allCookies()` and of the old `cookies(for:)` marker request, and
-    /// the longest the main thread went without running a 1 ms tick meanwhile.
+    /// With a big cookie jar (opt-in: `PLAIN_COOKIE_COST=<cookies>`,
+    /// `TEST_RUNNER_PLAIN_COOKIE_COST` through xcodebuild). Prints the wall time of `allCookies()`
+    /// and of a `cookies(for:)` request, and the longest the main thread went without running a 1
+    /// ms tick meanwhile.
     @Test(.enabled(if: (Int(ProcessInfo.processInfo.environment["PLAIN_COOKIE_COST"] ?? "") ?? 0) > 0))
     func theLaunchCheckCostWithABigCookieJar() async throws {
         let count = Int(ProcessInfo.processInfo.environment["PLAIN_COOKIE_COST"] ?? "") ?? 0
@@ -335,7 +325,7 @@ struct SessionCookieTests {
         }
         #expect(await cookies.allCookies().count == count)
 
-        /// The main thread's ticks: the longest gap between two is how long it was held.
+        /// The longest gap between two ticks is how long the main thread was held.
         @MainActor final class Ticks {
             var last = ContinuousClock.now, gap = Duration.zero, running = true
         }
@@ -353,7 +343,7 @@ struct SessionCookieTests {
             let start = ContinuousClock.now
             _ = await call()
             let took = ContinuousClock.now - start
-            // The stretch since the last tick counts too: a stall at the end would hide there.
+            // A stall at the end would hide in the stretch since the last tick.
             ticks.gap = max(ticks.gap, ContinuousClock.now - ticks.last)
             ticks.running = false
             await ticker.value
@@ -369,13 +359,13 @@ struct SessionCookieTests {
         await setup.cleanUp()
     }
 
-    /// The launch crash (docs/decisions.md, "The launch cookie check asks for every cookie"), at
-    /// WebKit's level. Opt-in and run alone (`PLAIN_COOKIE_CRASH_PROOF=url` or `all`,
+    /// The launch crash at WebKit's level (docs/decisions.md, "The launch cookie check asks for
+    /// every cookie"). Opt-in and run alone (`PLAIN_COOKIE_CRASH_PROOF=url` or `all`,
     /// `TEST_RUNNER_PLAIN_COOKIE_CRASH_PROOF` through xcodebuild): the request must be the
-    /// process's first, made before WebKit has read the app-bound domains, as the keeper's launch
-    /// check is. Right after the request the main thread fills its stack with junk, where a
-    /// request that carries a URL left the URL WebKit's message points to. `url` asks for one
-    /// URL's cookies, as the old check did; `all` asks for every cookie, as the check does now.
+    /// process's first, made before WebKit has read the app-bound domains. Right after it the main
+    /// thread fills its stack with junk, where a request that carries a URL left the URL WebKit's
+    /// message points to. `url` asks for one URL's cookies, `all` for every cookie, as the launch
+    /// check does.
     @Test(.enabled(if: ["url", "all"].contains(ProcessInfo.processInfo.environment["PLAIN_COOKIE_CRASH_PROOF"] ?? "")))
     func aFirstCookieRequestSurvivesTheStackBeingReusedWhileWebKitWaits() async throws {
         let byURL = ProcessInfo.processInfo.environment["PLAIN_COOKIE_CRASH_PROOF"] == "url"

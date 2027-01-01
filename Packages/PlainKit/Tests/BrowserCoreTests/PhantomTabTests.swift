@@ -2,9 +2,8 @@
 import Foundation
 import Testing
 
-/// Tabs the user never opened must not pile up in the list (owner, TestFlight, 2026-12-18: "I open
-/// the browser and there's a bunch of new tabs all over"), and no tab of the user's is ever lost on
-/// the way. Each cause found in lane fix-phantom-new-tabs has a test here.
+/// Tabs the user never opened must not pile up in the list, and no tab of the user's is ever lost
+/// on the way.
 @MainActor
 @Suite struct PhantomTabTests {
     let clock = TestClock()
@@ -19,10 +18,8 @@ import Testing
 
     // MARK: Cause 1: the fallback stayed behind as an empty tab
 
-    /// The empty tab Plain made where the last tab closed (or at launch with none) stayed in the
-    /// list as an ordinary empty tab once any other tab showed: a link from Messages, an archived
-    /// tab, a link from another app, a summary's source. Nothing ever closed it (the archive pass
-    /// skips empty tabs), so one more "New Tab" was written down each time.
+    /// The empty tab Plain makes where the last tab closed must not stay in the list once any other
+    /// tab shows.
     @Test func aTabOpenedOverTheFallbackTakesItsPlace() {
         let store = makeStore()
         let window = store.windows[0].id
@@ -45,7 +42,6 @@ import Testing
         #expect(persistence.lastSession?.tabs.map(\.id) == [restored])
     }
 
-    /// A tab opened behind the fallback leaves it on screen; it goes when the user picks that tab.
     @Test func aBackgroundTabLeavesTheFallbackUntilItShows() {
         let store = makeStore()
         let window = store.windows[0].id
@@ -66,8 +62,8 @@ import Testing
         #expect(store.windows[0].tabIDs == [a, empty, b])
     }
 
-    /// Guard: a fallback asked to load something (a restore, the saved cookies) is the user's
-    /// page on its way: it stays when another tab shows.
+    /// A fallback asked to load something (a restore, the saved cookies) is the user's page on its
+    /// way.
     @Test func aFallbackWithALoadWaitingStays() {
         let store = makeStore()
         let window = store.windows[0].id
@@ -77,8 +73,8 @@ import Testing
         #expect(store.windows[0].tabIDs == [fallback, b])
     }
 
-    /// Guard: a fallback whose engine tab already shows or loads a page (its address reaches the
-    /// store a turn later) is the user's page: it stays.
+    /// A fallback whose engine tab already shows or loads a page is the user's; its address reaches
+    /// the store a turn later.
     @Test func aFallbackTheEngineFilledStays() {
         let store = makeStore()
         let window = store.windows[0].id
@@ -88,7 +84,6 @@ import Testing
         #expect(store.windows[0].tabIDs == [fallback, b])
     }
 
-    /// Guard: the other mode's tabs never take the fallback away.
     @Test func aPrivateTabLeavesTheRegularFallback() {
         let store = makeStore()
         let window = store.windows[0].id
@@ -101,10 +96,8 @@ import Testing
 
     // MARK: Cause 2: a gone window's empty tabs joined the first window
 
-    /// A window whose scene is gone for good (the Duo's second window after Plain was swiped
-    /// away, or a scene the system made new) joins the first scene's window at launch. Its empty
-    /// tab (the fallback of a New Window opened empty) came along and showed up as a New Tab
-    /// nobody opened in the window that took it.
+    /// A window whose scene is gone for good joins the first scene's window at launch; the fallback
+    /// of a New Window opened empty must not come along.
     @Test func mergingAWindowLeavesItsEmptyTabsBehind() {
         let store = makeStore()
         let first = store.windows[0].id
@@ -120,8 +113,7 @@ import Testing
         #expect(persistence.lastSession?.tabs.map(\.id) == [a, b])
     }
 
-    /// Guard: an empty tab the user opened there comes along (an idle one leaves with the
-    /// archive pass, not here), and so does a pinned one.
+    /// An idle one leaves with the archive pass, not here.
     @Test func mergingAWindowKeepsTheUsersOwnEmptyTabs() {
         let store = makeStore()
         let first = store.windows[0].id
@@ -136,9 +128,7 @@ import Testing
 
     // MARK: Cause 3: empty tabs never left
 
-    /// The archive pass left every empty tab open (archived, it would bring nothing back), so
-    /// empty tabs from any source stayed forever, while the pages around them went to the
-    /// archive. An empty tab idle for the archive interval now closes with no trace in that pass.
+    /// Archived, an empty tab would bring nothing back, so the pass closes it with no trace.
     @Test func theArchivePassClosesIdleEmptyTabs() {
         let store = makeStore()
         let window = store.windows[0].id
@@ -159,8 +149,6 @@ import Testing
         #expect(persistence.lastSession?.tabs.contains { $0.id == idleEmpty } == false)
     }
 
-    /// Guard: a pinned empty tab, one in use, one with a load waiting or with a page its engine
-    /// tab holds stays, and so does a split's empty half.
     @Test func theArchivePassKeepsEmptyTabsThatAreHeld() throws {
         let store = makeStore()
         let window = store.windows[0].id

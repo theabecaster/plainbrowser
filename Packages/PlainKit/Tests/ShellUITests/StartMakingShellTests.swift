@@ -7,13 +7,13 @@ import Foundation
 import Testing
 import UIKit
 
-/// A new tab's start screen in the window: made first, the field typed in from the first moment, the
-/// sheet after it or at the first key (owner, 2026-12-22), the same in private (2026-12-23).
+/// The field takes typing from the first moment; the sheet comes after the start screen or at the
+/// first key.
 @MainActor @Suite(.serialized, .ownMotion, .timeLimit(.minutes(2))) struct StartMakingShellTests {
     typealias Walk = PrivateFlowWalkTests
 
-    /// A browser at rest on an empty tab of `isPrivate`'s mode, the pictures of both modes made.
-    /// `offersMessages`: whether the start screen has its Messages shortcut, which draws the unread count.
+    /// The pictures of both modes are made. `offersMessages`: whether the start screen has its
+    /// Messages shortcut, which draws the unread count.
     private static func host(
         private isPrivate: Bool, width: Walk.Width = .phone, offersMessages: Bool = true
     ) async throws -> (BrowserViewController, UIWindow) {
@@ -36,31 +36,31 @@ import UIKit
         return (browser, window)
     }
 
-    /// The next frame. A package test's window is on no screen, so its frames are given by hand.
+    /// A package test's window is on no screen, so its frames are given by hand.
     private static func frame(_ browser: BrowserViewController) { browser.sheetUI.driver.stepForTesting(by: 0) }
 
-    /// A key. A package test has no application to carry the field's target and action, so the change is
+    /// A package test has no application to carry the field's target and action, so the change is
     /// told by hand; the real app's is in the UI tests (`NewTabTests`).
     private static func type(_ text: String, in browser: BrowserViewController) {
         browser.pill.textField.insertText(text)
         browser.queryChanged()
     }
 
-    /// The interval of a bounded poll: nothing reports that pictures or a motion are done. The pictures
-    /// are made at low priority, and in a Debug build beside other tests that takes many seconds.
+    /// Nothing reports that pictures or a motion are done. The pictures are made at low priority,
+    /// which takes many seconds in a Debug build beside other tests.
     private static func until(_ what: String, line: Int = #line, _ done: () -> Bool) async throws {
         for _ in 0..<1500 where !done() { try await Task.sleep(for: .milliseconds(20)) }
         try #require(done(), "line \(line): \(what)")
     }
 
-    /// The pictures lie outside Plain's memory: the background keeps them, and a return makes none.
+    /// The pictures lie outside Plain's memory.
     @Test func theBackgroundKeepsThePicturesAndAWarningLetsThemGo() async throws {
-        // The unread count is one for the whole process: another suite's chats, come while the pictures
-        // were made here, were a new look, and its picture rightly made anew.
+        // The unread count is one for the whole process: another suite's chats would be a new look,
+        // with a new picture.
         let (browser, window) = try await Self.host(private: false, offersMessages: false)
         defer { Walk.tearDown(browser, in: window) }
         let start = browser.tabsUI.start, relief = start.reliefForTests, keys = browser.tabsUI.imprintKeys
-        // Under an open sheet the start screen is in the paper: away from the screen it comes out of it.
+        // Under an open sheet the start screen is in the paper.
         browser.openNewTab(private: false)
         try #require(start.isImprinted)
         NotificationCenter.default.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
@@ -85,7 +85,6 @@ import UIKit
         let wait = browser.sheetUI.driver.startsAt - CACurrentMediaTime()
         #expect(wait > 0.2 && wait <= FixedChoices.newTabSheetDelay + 0.02, "the sheet waits \(wait)")
         #expect(browser.sheetUI.driver.value == 0)
-        // The keyboard's word does not put the sheet forward.
         NotificationCenter.default.post(name: UIResponder.keyboardWillShowNotification, object: nil)
         #expect(browser.sheetUI.driver.startsAt - CACurrentMediaTime() > 0.1)
         browser.sheetUI.driver.complete()
@@ -99,9 +98,9 @@ import UIKit
         #expect(start.showsButtons)
     }
 
-    /// From a page the bar changes its shape for the start screen, and its glass still moves for that as
-    /// the sheet gets its start. The sheet went by that older motion and came at once, over a mark with
-    /// no color yet. Each new tab here comes from a page, the last one while the bar still turns to it.
+    /// From a page the bar changes its shape for the start screen, and its glass still moves for
+    /// that as the sheet gets its start: the sheet must not go by that older motion. The last new
+    /// tab comes while the bar still turns to the page.
     @Test(arguments: [false, true])
     func theSheetWaitsWhileTheBarStillChangesItsShape(isPrivate: Bool) async throws {
         let (browser, window) = try await Self.host(private: isPrivate)
@@ -124,7 +123,6 @@ import UIKit
                     .compactMap { layer.animation(forKey: $0).map { layer.convertTime($0.beginTime, to: nil) } }
             }
             #expect(!starts.isEmpty && starts.allSatisfy { $0 >= earliest }, "new tab \(turn): \(starts.map { $0 - earliest })")
-            // The field's glass, its border and the sheet start as one.
             let drawn = try #require(browser.pill.glassStart, "new tab \(turn): the glass's own animation is known")
             #expect(drawn >= earliest && starts.allSatisfy { abs($0 - drawn) < 0.001 }, "new tab \(turn): \(starts.map { $0 - drawn })")
             // The driver goes by what is drawn from its next frame on.
@@ -139,8 +137,7 @@ import UIKit
         #expect(isPrivate || keys.contains { $0.contains("bounds.size") }, "the glass never moved for the bar: \(keys)")
     }
 
-    /// A new tab of the other mode: the ink plays alone, with its own taps. Nothing is made under it, and the
-    /// keyboard and the sheet wait for nothing.
+    /// Nothing is made under it, and the keyboard and the sheet wait for nothing.
     @Test(arguments: [false, true], [false, true])
     func theOtherModesInkPlaysAlone(toPrivate: Bool, types: Bool) async throws {
         let (browser, window) = try await Self.host(private: !toPrivate)
@@ -170,8 +167,8 @@ import UIKit
         #expect(felt == ["startOut"] && start.showsButtons)
     }
 
-    /// No pictures (not made yet, large text, flat paper): the start screen steps back at once, so no
-    /// sheet waits over bare paper, through no door.
+    /// Not made yet, large text or flat paper: the start screen steps back at once, so no sheet
+    /// waits over bare paper.
     @Test(arguments: [false, true], [false, true])
     func withoutPicturesTheSheetComesAtOnce(fromPrivate: Bool, toPrivate: Bool) async throws {
         let (browser, window) = try await Self.host(private: fromPrivate)
@@ -183,13 +180,13 @@ import UIKit
         #expect(!start.isImprinted && browser.isEditingAddress && browser.pill.textField.isFirstResponder)
         #expect(!browser.sheetUI.waitsForMaking && browser.sheetUI.notBefore == nil && !browser.sheetIsStillToCome)
         Self.frame(browser)
-        // The longest wait is the keyboard's, as for a tap on the field.
+        // As for a tap on the field.
         #expect(browser.sheetUI.driver.startsAt - CACurrentMediaTime() <= Motion.searchSheetLongestWait)
         browser.sheetUI.driver.complete()
         #expect(browser.sheetUI.driver.value == 1)
     }
 
-    /// The pictures go while the sheet still waits (a memory warning): the sheet comes then.
+    /// As on a memory warning.
     @Test(arguments: [false, true])
     func picturesLostWhileTheSheetWaitsBringIt(afterAFrame: Bool) async throws {
         let (browser, window) = try await Self.host(private: false)
@@ -204,15 +201,15 @@ import UIKit
         #expect(browser.sheetUI.driver.value == 1 && browser.isEditingAddress)
     }
 
-    /// A new tab while the last search's sheet still shrinks: it turns around at once, and the first tap
-    /// after it is not taken for one that asks for a waiting sheet.
+    /// The first tap after it is not taken for one that asks for a waiting sheet.
     @Test func aNewTabOverAClosingSheetWaitsForNothing() async throws {
         let (browser, window) = try await Self.host(private: false)
         defer { Walk.tearDown(browser, in: window) }
         browser.openNewTab(private: false)
         browser.sheetUI.driver.complete()
-        // The new tab brings the closing spring up to the real time, and on a loaded Mac that was past its
-        // end: slowed, it is still on its way. No other test runs before the speed is back.
+        // The new tab brings the closing spring up to the real time, which on a loaded Mac can be
+        // past its end: slowed, it is still on its way. No other test runs before the speed is
+        // back.
         SpringDriver.debugTimeScale = 0.1
         defer { SpringDriver.debugTimeScale = 1 }
         browser.dismissSearchSheet(.escape)
@@ -232,7 +229,7 @@ import UIKit
         #expect(start.showsButtons)
     }
 
-    /// A finger on the sheet, moved by hand.
+    /// Moved by hand.
     private final class Finger: UIPanGestureRecognizer {
         var stage = UIGestureRecognizer.State.possible, down: CGFloat = 0, speed: CGFloat = 0
         override var state: UIGestureRecognizer.State { get { stage } set { stage = newValue } }
@@ -242,8 +239,8 @@ import UIKit
 
     enum Release: CaseIterable { case down, up, cancelled }
 
-    /// The sheet under a finger: the start screen is whole at every place, does nothing once the sheet
-    /// is let go down, and is under again only when the sheet is back over it.
+    /// The start screen is whole at every place, and under again only when the sheet is back over
+    /// it.
     @Test(arguments: Release.allCases, [false, true])
     func aPulledSheetUncoversAWholeStartScreen(_ release: Release, isPrivate: Bool) async throws {
         let (browser, window) = try await Self.host(private: isPrivate)
@@ -306,7 +303,6 @@ import UIKit
         switch asks {
         case .key: Self.type("p", in: browser)
         case .tap:
-            // Wherever the finger lands: where the field, the mark and the card's rows will be too.
             let field = browser.pill.convert(browser.pill.bounds, to: browser.view)
             for point in [CGPoint(x: field.midX, y: field.midY), CGPoint(x: field.maxX - 20, y: field.midY),
                           CGPoint(x: browser.view.bounds.midX, y: browser.view.bounds.midY)] {
@@ -322,7 +318,6 @@ import UIKit
         #expect(browser.pill.textField.text == (asks == .key ? "p" : ""))
     }
 
-    /// The key can come before the first frame of the new tab.
     @Test func aKeyBeforeTheFirstFrameCounts() async throws {
         let (browser, window) = try await Self.host(private: false)
         defer { Walk.tearDown(browser, in: window) }
@@ -335,7 +330,7 @@ import UIKit
         try await Self.until("under the sheet") { browser.tabsUI.start.reliefForTests.isUnder }
     }
 
-    /// Closed before it was made: a whole start screen, not blank paper.
+    /// Not blank paper.
     @Test(arguments: [false, true]) func closingBeforeItIsMadeLeavesItWhole(isPrivate: Bool) async throws {
         let (browser, window) = try await Self.host(private: isPrivate)
         defer { Walk.tearDown(browser, in: window) }
@@ -348,7 +343,6 @@ import UIKit
         #expect(start.showsButtons && start.takesTouches)
     }
 
-    /// Another new tab while the first one's sheet still waits: its sheet comes at once.
     @Test func aSecondNewTabDoesNotWait() async throws {
         let (browser, window) = try await Self.host(private: false)
         defer { Walk.tearDown(browser, in: window) }
@@ -360,7 +354,6 @@ import UIKit
         #expect(browser.sheetUI.driver.startsAt <= CACurrentMediaTime())
     }
 
-    /// Reduce Motion, Low Power Mode, a hot phone: nothing is pressed and nothing waits.
     @Test func withoutPaperMotionNothingWaits() async throws {
         let (browser, window) = try await Self.host(private: false)
         defer { Walk.tearDown(browser, in: window) }
@@ -370,7 +363,6 @@ import UIKit
         #expect(!browser.tabsUI.start.isImprinted && browser.tabsUI.lastStartMaking == nil)
     }
 
-    /// On a wide screen the sheet does not wait, and the other mode's fold is still the only thing felt.
     @Test func theFoldIsFeltAloneOnAWideScreen() async throws {
         let (browser, window) = try await Self.host(private: false, width: .wide)
         defer { Walk.tearDown(browser, in: window) }
@@ -383,8 +375,7 @@ import UIKit
         #expect(felt.isEmpty, "only the fold is felt: \(felt)")
     }
 
-    /// The swipe past the last tab was felt as its card armed: the start screen goes under unfelt. Search opened
-    /// on it afterwards is felt again.
+    /// It was felt as the swipe's card armed. Search opened on it afterwards is felt again.
     @Test(arguments: [false, true])
     func aTabTheSwipeOpenedIsNotFeltAgain(isPrivate: Bool) async throws {
         let (browser, window) = try await Self.host(private: isPrivate)
@@ -406,7 +397,6 @@ import UIKit
         #expect(felt == ["startIn"], "\(felt)")
     }
 
-    /// A page over the start screen before it is made: nothing is felt there and nothing waits.
     @Test func whatCoversItFirstLeavesNothingToFeel() async throws {
         let (browser, window) = try await Self.host(private: false)
         defer { Walk.tearDown(browser, in: window) }
@@ -420,7 +410,6 @@ import UIKit
         start.isHidden = false
     }
 
-    /// Coming out of the paper is no card picture.
     @Test func aMovingStartScreenIsNotTheCardsPicture() async throws {
         let (browser, window) = try await Self.host(private: false)
         defer { Walk.tearDown(browser, in: window) }
@@ -431,7 +420,7 @@ import UIKit
         #expect(start.isPaperMoving && browser.startScreenPicture() == nil)
     }
 
-    /// Tabs in a row, a wide screen whose card covers it: today's order, no wait.
+    /// The card covers it, so nothing waits.
     @Test func whereItIsNotMadeTheSheetDoesNotWait() async throws {
         let (browser, window) = try await Self.host(private: false)
         browser.openNewTab(private: false)
@@ -449,7 +438,6 @@ import UIKit
         #expect(!wide.sheetUI.waitsForMaking)
     }
 
-    /// The last tab closed: made in full, with no field.
     @Test(arguments: [false, true]) func theLastTabClosedMakesTheStartScreen(isPrivate: Bool) async throws {
         let (browser, window) = try await Self.host(private: isPrivate)
         defer { Walk.tearDown(browser, in: window) }

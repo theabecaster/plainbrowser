@@ -46,7 +46,6 @@ type Recorded struct {
 	Recorded   string `json:"recorded"`
 }
 
-// readGates reads and checks gates.json.
 func readGates(path string) (*Gates, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {

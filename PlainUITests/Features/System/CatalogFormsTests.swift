@@ -1,8 +1,8 @@
 import XCTest
 
 /// The String Catalog as the build compiles it, read from this bundle's own en.lproj and es.lproj
-/// (docs/localization.md): the plural and list forms package tests cannot see, since they run
-/// without the catalog. No app launch.
+/// (docs/localization.md): package tests run without the catalog, so they cannot see its plural and
+/// list forms. No app launch.
 final class CatalogFormsTests: XCTestCase {
     private final class Marker {}
 
@@ -33,8 +33,8 @@ final class CatalogFormsTests: XCTestCase {
         XCTAssertEqual(try line("%lld Photos, %lld Videos", "es", 3, 1), "3 fotos, 1 video")
     }
 
-    /// A group notice that names this account among others keeps the English order and wording
-    /// ("you" where it stands); Spanish marks each name ("a Ben, a ti"), so the sentence brings no "a" of its own.
+    /// This account among others: English keeps the order and wording ("you" where it stands);
+    /// Spanish marks each name ("a Ben, a ti"), so the sentence brings no "a" of its own.
     func testGroupNoticeNamesYouInPlace() throws {
         func list(_ language: String, _ people: [String?]) throws -> String {
             let names = try people.map { name in

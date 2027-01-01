@@ -4,9 +4,6 @@ import PlainSQLite
 import MessagesCore
 import Testing
 
-/// Trust and delivery correctness (docs/research/messages-review-2026-12-05.md package 3): an
-/// accepted key change stays accepted, what waited on it follows, commits wait for a trusted key,
-/// a new chat survives a network blip, and an unsigned server row never erases history.
 @Suite(.serialized) struct TrustDeliveryTests {
     static let base = Pair.base
 
@@ -14,10 +11,9 @@ import Testing
         (try? await d.engine.store?.read { db in try db.int(sql) ?? 0 }) ?? -1
     }
 
-    /// Review B4, M1, M3 and the restore loop: Ana's new phone replaces her key; Ben's held
-    /// message shows after Accept, his own message waits and then reaches her, a relaunch keeps
-    /// the change accepted, and a server restored to her old list leaves her out once, saying so.
-    /// Runs on the live replace path (Pair.replaceKey, review B3).
+    /// Ana's new phone replaces her key. Ben's held message shows after Accept, his own waits and
+    /// then reaches her, and a relaunch keeps the change accepted. A server restored to her old
+    /// list leaves her out once, saying so.
     @Test func anAcceptedKeyChangeHoldsAcrossARelaunch() async throws {
         let server = FakeServer()
         let directory = FileManager.default.temporaryDirectory.appending(path: "plain-messages-\(UUID().uuidString)")
@@ -36,16 +32,15 @@ import Testing
         _ = await ben.send("hello", in: conversation)
         try await eventually("Ana has it") { await ana.texts(in: conversation) == ["hello"] }
         await server.rememberList(of: "ana")
-        // Ben scans Ana's code while her first key is current: verified, so her next key waits
-        // for him ("hold only verified friends").
+        // Verified, so her next key waits for him.
         let firstKey = try #require(try ana.secrets.accountKey(anaAccount))
         let scan = try await ben.engine.check(handle: "ana", k: SafetyNumber.codeFingerprint(accountKey: firstKey.publicKey), scanned: true)
         #expect(scan.state == .contact && scan.verified)
         _ = try await ben.engine.add(scan, n: nil)
         #expect(await ben.engine.pin(of: anaAccount)?.state == .verified)
 
-        // Ana's new phone has no account key: she picks Set Up Again and the server takes the
-        // new key (protocol §6 "Asking first", review B3).
+        // With no account key she picks Set Up Again, and the server takes the new key (protocol §6
+        // "Asking first").
         await ana.engine.setActive(false)
         await ana.probe.stop()
         let ana2 = try await Pair.replaceKey(of: "ana", on: server)
@@ -55,23 +50,22 @@ import Testing
         #expect(await ben.texts(in: conversation) == ["hello"])
         #expect(await ben.engine.pin(of: anaAccount)?.state == .changed)
 
-        // Ben writes meanwhile: it waits, and says who it has not reached (M3).
+        // It waits, and says who it has not reached.
         _ = await ben.send("while changed", in: conversation)
         try await eventually("Not delivered to ana") { await ben.item("while changed", in: conversation)?.notDeliveredTo == ["ana"] }
 
-        // Accept: the held message shows (M1) and the waiting one reaches her (M3).
         await ben.engine.acceptCandidate(anaAccount, verified: false)
         try await eventually("the held message shows") { await ben.texts(in: conversation).contains("new phone") }
         #expect(await count(ben, "SELECT count(*) FROM held_envelope") == 0)
         try await eventually("the waiting message reaches Ana") { await ana2.texts(in: conversation).contains("while changed") }
         try await eventually("delivered to everyone") { await ben.item("while changed", in: conversation)?.notDeliveredTo == [] }
 
-        // Accepted without a code: no longer verified, and a code of her first key no longer matches.
+        // Accepted without a code: no longer verified, and a code of her first key no longer
+        // matches.
         #expect(await ben.engine.pin(of: anaAccount)?.state == .tofu)
         let stale = try await ben.engine.check(handle: "ana", k: SafetyNumber.codeFingerprint(accountKey: firstKey.publicKey), scanned: true)
         #expect(stale.state == .mismatch)
 
-        // Relaunch Ben: the change stays accepted (B4), both ways.
         await ben.engine.setActive(false)
         await ben.probe.stop()
         let again = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x", secrets: benSecrets, directory: directory)
@@ -84,8 +78,8 @@ import Testing
         _ = await ana2.send("and back", in: conversation)
         try await eventually("Ben gets the answer") { await again.texts(in: conversation).contains("and back") }
 
-        // A server restored to before the change shows Ana's first list (operations 7.7): the
-        // send leaves her out and says so, instead of resealing to her until it fails.
+        // A server restored to before the change shows Ana's first list: the send leaves her out
+        // and says so, instead of resealing to her until it fails.
         await server.restoreList(of: "ana")
         let posts = await server.count("POST /v1/bundles")
         _ = await again.send("during restore", in: conversation)
@@ -98,9 +92,67 @@ import Testing
         await ana2.probe.stop()
     }
 
-    /// Review M2: a commit row whose actor device is not trusted at its place in the queue is
-    /// neither applied nor dropped. It waits, the rest of the queue goes on, and it applies when
-    /// the device's list arrives.
+    /// Ana's key changed, so a group message left her out and goes to her as a copy of its own once
+    /// Ben accepts. Unsent before the copy's answer or after it, the copy gets one unsend too.
+    @Test(arguments: [true, false]) func anUnsentGroupMessageIsUnsentForAMemberItLeftOut(_ beforeTheAnswer: Bool) async throws {
+        let bundles = "/v1/bundles"
+        let server = FakeServer()
+        var phones: [TestDevice] = []
+        for name in ["ana", "ben", "cy"] {
+            let d = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x")
+            try await d.signUp(name: name, handle: name)
+            await d.engine.setActive(true)
+            phones.append(d)
+        }
+        let (ana, ben, cy) = (phones[0], phones[1], phones[2])
+        let anaID = await ana.accountID
+        let anaAccount = try #require(ID16(uuidString: anaID))
+        let group = try await ben.engine.createGroup(name: "Trip", memberAccountIDs: [anaID, await cy.accountID])
+        for d in [ana, cy] { try await d.acceptRequest(group) }
+        // Verified, so her next key waits for him.
+        let key = try #require(try ana.secrets.accountKey(anaAccount))
+        let scan = try await ben.engine.check(handle: "ana", k: SafetyNumber.codeFingerprint(accountKey: key.publicKey), scanned: true)
+        _ = try await ben.engine.add(scan, n: nil)
+        await ana.engine.setActive(false)
+        await ana.probe.stop()
+        let ana2 = try await Pair.replaceKey(of: "ana", on: server)
+        try await eventually("Ben sees the change") { await ben.engine.pin(of: anaAccount)?.state == .changed }
+
+        let id = await ben.send("oops", in: group)
+        try await eventually("Not delivered to ana") { await ben.item("oops", in: group)?.notDeliveredTo == ["ana"] }
+        try await eventually("Cy has it") { await cy.texts(in: group).contains("oops") }
+        await server.hold(bundles, of: "ben")
+        await ben.engine.acceptCandidate(anaAccount, verified: false)
+        try await eventually("the copy is on its way") {
+            let sealed = await count(ben, "SELECT count(*) FROM outbox WHERE kind = 0 AND state = 2")
+            let waiting = await server.waitingCount(bundles)
+            return sealed == 1 && waiting > 0
+        }
+        if beforeTheAnswer { try await ben.engine.unsend(messageID: id, conversationID: group) }
+        await server.release(bundles)
+        try await eventually("the copy has its place") { await count(ben, "SELECT count(*) FROM message_exclusion WHERE copy_seq IS NOT NULL") == 1 }
+        if !beforeTheAnswer {
+            try await eventually("Ana has it") { await ana2.texts(in: group).contains("oops") }
+            try await ben.engine.unsend(messageID: id, conversationID: group)
+        }
+        try await eventually("nothing on its way") { await count(ben, "SELECT count(*) FROM outbox") == 0 }
+        let own = UInt64(await count(ben, "SELECT max(seq) FROM message WHERE state = 4"))
+        let copy = UInt64(await count(ben, "SELECT max(copy_seq) FROM message_exclusion"))
+        #expect(await server.acceptedRetracts.sorted() == [own, copy].sorted())
+        for d in [cy, ana2] {
+            try await eventually("unsent") {
+                let texts = await d.texts(in: group)
+                return texts.contains("<unsent>") && !texts.contains("oops")
+            }
+        }
+        for d in [ben, cy, ana2] {
+            await d.engine.setActive(false)
+            await d.probe.stop()
+        }
+    }
+
+    /// Neither applied nor dropped: the rest of the queue goes on, and it applies when the device's
+    /// list arrives.
     @Test func aCommitFromAnUnknownDeviceWaitsForItsList() async throws {
         let pair = try await Pair.make()
         let anaAccount = try #require(ID16(uuidString: await pair.ana.accountID))
@@ -121,13 +173,12 @@ import Testing
         await pair.server.injectCommit(conversation, commit: commit, to: "ben")
         try await eventually("the commit waits") { await count(pair.ben, "SELECT count(*) FROM held_commit") == 1 }
         #expect(await pair.ben.engine.chain(of: conversation)?.receive.count == 1)
-        // The queue goes on; what follows in this conversation waits behind the commit, at its
-        // own place, never checked against the chain as it stood before it.
+        // What follows in this conversation waits behind the commit, at its own place, never
+        // checked against the chain as it stood before it.
         _ = await pair.ana.send("still here", in: pair.conversation)
         try await eventually("the next row waits behind it") { await count(pair.ben, "SELECT count(*) FROM held_envelope WHERE reason = 2") == 1 }
         #expect(await pair.ben.texts(in: pair.conversation) == ["first"])
 
-        // Ana's list now holds the device: the commit applies at its place.
         let accountKey = try #require(try pair.ana.secrets.accountKey(anaAccount))
         let head = try #require(await pair.ben.engine.pin(of: anaAccount)).head
         let next = try SignedDeviceList(
@@ -139,15 +190,14 @@ import Testing
         ], to: "ben")
         try await eventually("applied") { await count(pair.ben, "SELECT count(*) FROM held_commit") == 0 }
         #expect(await pair.ben.engine.chain(of: conversation)?.receive.count == 2)
-        // The envelope behind it was checked at its place: Ana's phone still names the first
-        // create commit, which no longer covers that place (a DM made again, rule 9).
+        // Checked at its place: Ana's phone still names the first create commit, which no longer
+        // covers it (a DM made again, rule 9).
         try await eventually("checked") { await count(pair.ben, "SELECT count(*) FROM held_envelope") == 0 }
         await pair.stop()
     }
 
-    /// Review M2: a commit signed by a device its account removed before the row's place in the
-    /// queue never moves the chain, whatever list it was once in: the conversation says it can't
-    /// be verified.
+    /// Removed before the row's place in the queue: whatever list it was once in, the conversation
+    /// says it can't be verified.
     @Test func aCommitFromARemovedDeviceIsRefused() async throws {
         let pair = try await Pair.make()
         let anaAccount = try #require(ID16(uuidString: await pair.ana.accountID))
@@ -159,7 +209,7 @@ import Testing
         let oldKey = try #require(try pair.ana.secrets.deviceKey())
         let oldDevice = try #require(await pair.ana.engine.own?.device)
 
-        // Ana adds a device, then removes her first one; both lists reach Ben as queue rows.
+        // Both lists reach Ben as queue rows.
         var head = try #require(await pair.ben.engine.pin(of: anaAccount)).head
         for change in [true, false] {
             let list = change
@@ -173,7 +223,6 @@ import Testing
         }
         try await eventually("removed at Ben") { await pair.ben.engine.pin(of: anaAccount)?.head.list.version == 3 }
 
-        // Then a commit signed by the removed device's key.
         let commit = try SignedCommit(
             signing: try Commit(
                 conversationID: conversation, kind: .dm, predVersion: 0, predHash: .zero, op: .create, actorAccount: anaAccount,
@@ -189,8 +238,7 @@ import Testing
         await pair.stop()
     }
 
-    /// Review M6: a new chat whose first row needs a fetch that fails for want of the network
-    /// waits and comes again; it is never dropped.
+    /// Its first row needs a fetch that fails for want of the network.
     @Test func aNewChatSurvivesANetworkBlip() async throws {
         let server = FakeServer()
         let sleep: @Sendable (TimeInterval) async -> Void = { _ in try? await Task.sleep(for: .milliseconds(5)) }
@@ -213,15 +261,14 @@ import Testing
         await ben.probe.stop()
     }
 
-    /// Minor: the server's unsigned `conversation_state` row clears a request, never an accepted
-    /// conversation's history.
+    /// The unsigned `conversation_state` row clears a request only.
     @Test func anUnsignedServerRowNeverErasesHistory() async throws {
         let pair = try await Pair.make()
         _ = await pair.ana.send("keep me", in: pair.conversation)
         try await eventually("Ben has it") { await pair.ben.texts(in: pair.conversation) == ["keep me"] }
         _ = await pair.ben.send("me too", in: pair.conversation)
         try await eventually("Ana has it") { await pair.ana.texts(in: pair.conversation).contains("me too") }
-        // Even as a request first, then deleted (Codex round 1).
+        // Even as a request first, then deleted.
         for state in ["request", "deleted"] {
             await pair.server.inject([
                 "kind": "conversation_state", "at": pair.clock.now, "conversation_id": pair.conversation, "state": state,
@@ -234,9 +281,8 @@ import Testing
         await pair.stop()
     }
 
-    /// Add Friends (add-friends-redesign §3.2), the order that hid requests: Ana's Add makes the DM
-    /// and nothing else yet, and Ben's phone, online, reads the DM before any message. It is a
-    /// request there (never a friend) until Ben accepts; Ana sees it as Requested until then.
+    /// Ana's Add makes the DM and nothing else yet, and Ben's phone reads the DM before any
+    /// message: never a friend there until he accepts.
     @Test func aDMReadBeforeItsFirstMessageIsARequest() async throws {
         let server = FakeServer()
         await server.setDMRequestsAtCreate(true)
@@ -247,7 +293,6 @@ import Testing
         await ana.engine.setActive(true)
         await ben.engine.setActive(true)
         let anaID = await ana.accountID, benID = await ben.accountID
-        // The request's message waits: Ben reads the bare DM first.
         await server.holdBundles(of: "ana", true)
         let check = try await ana.engine.check(handle: "ben", k: nil, scanned: false)
         let conversation = try await ana.engine.add(check, n: nil)
@@ -257,11 +302,9 @@ import Testing
         #expect(await !ben.probe.friends.contains { $0.id == anaID })
         #expect(await !ben.probe.conversations.contains { $0.id == conversation })
         #expect(await ana.probe.requests.contains { $0.id == conversation && $0.direction == .outgoing && $0.from.id == benID })
-        // The request's message arrives: still a request.
         await server.holdBundles(of: "ana", false)
         try await Task.sleep(for: .milliseconds(300))
         #expect(await ben.probe.requests.contains { $0.id == conversation })
-        // Ben accepts: friends both ways.
         try await ben.engine.accept(requestID: conversation)
         try await eventually("Ben's friend") { await ben.probe.friends.contains { $0.id == anaID } }
         try await eventually("Ana is told") { await !ana.probe.requests.contains { $0.id == conversation } }
@@ -271,7 +314,6 @@ import Testing
         await ben.probe.stop()
     }
 
-    /// Minor: a device-list change rewrites the extensions' trust snapshot at once.
     @Test func aDeviceListRowRefreshesTheSnapshot() async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: "plain-trust-snapshot-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -303,7 +345,6 @@ import Testing
         await pair.stop()
     }
 
-    /// Minor: a group name queued before a membership change names the state it is sealed at.
     @Test func aGroupNameNamesTheStateItIsSealedAt() throws {
         let before = Bytes32(Data(repeating: 1, count: 32))!, after = Bytes32(Data(repeating: 2, count: 32))!
         let content = OutboxContent(body: BodyEncoder.groupMeta(commit: before, name: "Trip"), envelopeClass: EnvelopeClass.control.rawValue, audience: .members)
@@ -311,7 +352,6 @@ import Testing
         guard case .groupMeta(let commit, .name(let name, of: _)) = try Body.parse(sealed.body) else { Issue.record("not a name"); return }
         #expect(commit == after)
         #expect(name == "Trip")
-        // A photo too, with its ref and hash as they were queued.
         let hash = Crypto.sha256(Data("photo".utf8))
         let uploaded = MessagesEngine.Uploaded(id: .random(), key: Data(count: 32), sha256: hash, sealedSize: 1040, expiresAt: 9_999_999_999_999)
         let photo = OutboxContent(
@@ -327,7 +367,6 @@ import Testing
         guard case .groupMeta(after, .noPhoto(of: nil)) = try Body.parse(MessagesEngine.sealedContent(none, kind: .control, at: after).body) else {
             Issue.record("not a removal"); return
         }
-        // Anything else is sealed as it was queued.
         let text = OutboxContent(body: BodyEncoder.text("hi"), envelopeClass: EnvelopeClass.message.rawValue, audience: .everyone)
         #expect(MessagesEngine.sealedContent(text, kind: .message, at: after) == text)
         #expect(MessagesEngine.sealedContent(content, kind: .control, at: before) == content)

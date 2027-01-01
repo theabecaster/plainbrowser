@@ -152,7 +152,6 @@ func header(sender *person, sd *device, recipient ids.ID, conv ids.ID, at time.T
 	return headerOf(protocol.ClassMessage, protocol.NotifyNormal, sender, sd, recipient, conv, at, body)
 }
 
-// headerOf is header for another class and notify value.
 func headerOf(class, notify uint8, sender *person, sd *device, recipient ids.ID, conv ids.ID, at time.Time, body []byte) (h, sig []byte) {
 	client := ids.NewV7(at)
 	h = []byte{1, class, notify}
@@ -436,8 +435,8 @@ func TestReportsAndBan(t *testing.T) {
 	}
 	e.clock.Advance(7*24*time.Hour + time.Second)
 	e.run("expire_reports")
-	// The standing ban rests on it (mod-notices: report_holds), at most 180
-	// days after the ban.
+	// The standing ban rests on it (report_holds), at most 180 days after the
+	// ban.
 	if n := e.count(`SELECT count(*) FROM reports`); n != 1 {
 		t.Fatal("a report a ban rests on went")
 	}
@@ -470,10 +469,10 @@ func TestReportsAndBan(t *testing.T) {
 	}
 }
 
-// Review N20: an edit is a control envelope (protocol §8), so its evidence
-// verifies with class control: moderation sees the abusive edit, not only
-// the harmless original, and a ban can rest on it. An edit under a message
-// header, or a text under a control header, never verifies.
+// An edit is a control envelope (protocol §8), so its evidence verifies with
+// class control: moderation sees the abusive edit, not only the harmless
+// original, and a ban can rest on it. An edit under a message header, or a text
+// under a control header, never verifies.
 func TestReportEditedMessage(t *testing.T) {
 	e := newDeviceEnv(t)
 	e.gateOff()
@@ -523,10 +522,9 @@ func TestReportEditedMessage(t *testing.T) {
 	}
 }
 
-// Audit 2026-12-08: every kind a client can report verifies, each on its
-// own as the chosen item, and can support a ban: text, card, media and file
-// (class message) and edit (class control). A file once printed "Could not
-// be verified" whatever its signature.
+// Every kind a client can report verifies, each on its own as the chosen item,
+// and can support a ban: text, card, media and file (class message) and edit
+// (class control).
 func TestReportEveryKind(t *testing.T) {
 	e := newDeviceEnv(t)
 	e.gateOff()
@@ -588,8 +586,8 @@ func TestReportEveryKind(t *testing.T) {
 	}
 }
 
-// Review round 2: a used invite keeps no link to a deleted account. The
-// invitee's deletion clears used_by; the inviter's takes its invites.
+// A used invite keeps no link to a deleted account. The invitee's deletion
+// clears used_by; the inviter's takes its invites.
 func TestDeletionClearsInviteLinks(t *testing.T) {
 	e := newDeviceEnv(t)
 	e.gateOff()
@@ -644,7 +642,7 @@ func TestPendingCase(t *testing.T) {
 	id := body["report_id"].(ids.ID)
 	e.passkeyReauth(anaPK, atok)
 	e.want(e.call("POST", "/v1/account/delete", atok, map[string]any{}), 200, "")
-	// The handle only as its keyed hash (review round 2), never the text.
+	// The handle only as its keyed hash, never the text.
 	m := hmac.New(sha256.New, e.cfg.TombstoneKey)
 	m.Write([]byte("plain-case-handle-v1\x00ana"))
 	handleTag := m.Sum(nil)
@@ -1209,12 +1207,11 @@ func TestBanObjectsReconcile(t *testing.T) {
 	}
 }
 
-// A ban's object always holds the account's standing tombstone tags: a
-// restore rebuilds the tombstones from the objects, so a tag left out of one
-// is lost at the next restore. Two writers used to leave them out: the repair
-// of a live ban's missing object (rewriteBanObject, from the sign-in methods
-// only) and the ban of a deleted account through its pending case (the
-// case's tags only).
+// A ban's object always holds the account's standing tombstone tags: a restore
+// rebuilds the tombstones from the objects, so a tag left out of one is lost at
+// the next restore. Both writers of an object keep them: the repair of a live
+// ban's missing object, and the ban of a deleted account through its pending
+// case.
 func TestBanKeepsStandingTombstones(t *testing.T) {
 	e := newDeviceEnv(t)
 	e.gateOff()
@@ -1285,8 +1282,7 @@ func TestBanKeepsStandingTombstones(t *testing.T) {
 // Two banned accounts whose addresses share one canonical form share its
 // tombstone tag, and each ban owns its own row of it: lifting one ban, before
 // or after a restore step, leaves the other's block standing, and the shared
-// address still cannot sign up (feedback.md, "one tombstone tag shared by two
-// banned accounts").
+// address still cannot sign up.
 func TestSharedTombstoneTag(t *testing.T) {
 	e := newDeviceEnv(t)
 	e.gateOff()
@@ -1472,10 +1468,9 @@ func TestSharedTombstoneTag(t *testing.T) {
 	}
 }
 
-// report-gaps (2026-12-20): a person from People Nearby is reported by what
-// their row showed, with no message; a group's new name or photo is
-// reported by its own signed envelope. Both go the way every report goes:
-// the same limit, queue and owner push.
+// A person from People Nearby is reported by what their row showed, with no
+// message; a group's new name or photo is reported by its own signed envelope.
+// Both go the way every report goes: the same limit, queue and owner push.
 func TestReportProfileAndGroupMeta(t *testing.T) {
 	e := newDeviceEnv(t)
 	e.gateOff()
@@ -1530,8 +1525,8 @@ func TestReportProfileAndGroupMeta(t *testing.T) {
 	if _, err := e.ops("ban", "@ana", "--rule", "4", "--report", id.String()); err == nil {
 		t.Fatal("a ban rested on a profile")
 	}
-	// Signed: a profile changed after signing is refused; so are a second
-	// account, a handle out of shape, and the old manifest.
+	// A profile changed after signing is refused; so are a second account, a
+	// handle out of shape, and an old manifest.
 	tampered := profileReport("ana", "Ana", now.Add(time.Millisecond), nil)
 	tampered["profile"] = map[string]any{"handle": "ana", "name": "Someone"}
 	e.want(e.call("POST", "/v1/reports", btok, tampered), 400, "bad_signature")

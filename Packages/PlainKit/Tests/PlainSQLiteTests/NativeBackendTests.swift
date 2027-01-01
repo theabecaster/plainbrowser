@@ -4,14 +4,13 @@ import SQLite3
 import Synchronization
 import Testing
 
-/// Lane K's backend tests (design sections 2, 3 and 8). The SQL tests at the end pin what SQLite
-/// sees to the statement sequences GRDB 7.12 ran for the same work (recorded on GRDB before its
-/// removal), so the backend keeps GRDB's transaction, schema and error behavior.
+/// The SQL tests at the end pin what SQLite sees to the statement sequences GRDB 7.12 ran for the
+/// same work, so the backend keeps its transaction, schema and error behavior.
 @Suite struct NativeBackendTests {
     // MARK: Cancellation across a handoff (risk R2)
 
-    /// A cancel that lands at the very end of an operation must never interrupt the next one on
-    /// the same connection: `uninstall` runs under the lock before the queue takes the next block.
+    /// A cancel can land at the very end of an operation: `uninstall` runs under the lock before
+    /// the queue takes the next block.
     @Test(arguments: WriterKind.allCases)
     func lateCancelsNeverReachTheNextOperation(_ kind: WriterKind) async throws {
         let database = try TestDatabase(kind)
@@ -22,15 +21,12 @@ import Testing
             if iteration % 2 == 0 { await Task.yield() }
             victim.cancel()
             _ = try? await victim.value
-            // Not cancelled: must never see a CancellationError or SQLITE_INTERRUPT.
             let count = try await writer.read { db in try Int.fetchOne(db, sql: "SELECT count(*) FROM t") }
             #expect(count == 1)
             if count != 1 { break }
         }
     }
 
-    /// A write cancelled at random points either commits whole or not at all, and the next write
-    /// is never interrupted.
     @Test(arguments: WriterKind.allCases)
     func cancelledWritesAreAtomic(_ kind: WriterKind) async throws {
         let database = try TestDatabase(kind)
@@ -57,10 +53,9 @@ import Testing
         #expect(halves == 0)
     }
 
-    /// An in-memory read cancelled while its `PRAGMA query_only = 1` steps. SQLite applies the
-    /// flag when it compiles the pragma, so an interrupt there used to leave `query_only` on, and
-    /// every later write failed with SQLITE_READONLY (seen under load in the fuzz suite). The
-    /// trace callback runs inside the pragma's step, so the cancel lands there every time.
+    /// SQLite applies `PRAGMA query_only = 1` when it compiles it, so an interrupt in its step must
+    /// not leave the flag on, or every later write fails with SQLITE_READONLY. The trace callback
+    /// runs inside the pragma's step, so the cancel lands there every time.
     @Test func aReadCancelledInItsQueryOnlyPragmaLeavesTheDatabaseWritable() async throws {
         let database = try TestDatabase(.memory)
         let writer = database.writer
@@ -91,8 +86,8 @@ import Testing
 
     // MARK: Readers
 
-    /// Design section 8, "Reader open": a WAL database checkpointed with TRUNCATE, closed, with
-    /// `-wal` and `-shm` deleted, opens READONLY readers without SQLITE_CANTOPEN or READONLY_*.
+    /// With `-wal` and `-shm` deleted after a TRUNCATE checkpoint, READONLY readers must open
+    /// without SQLITE_CANTOPEN or READONLY_*.
     @Test func readersOpenAfterTheWALIsGone() async throws {
         let directory = try TestFolders.make("PlainSQLiteTests")
         defer { TestFolders.remove(directory) }
@@ -135,8 +130,8 @@ import Testing
         try await writing.value
     }
 
-    /// A warm reader sees a table the writer dropped (`HistorySearchIndex.finishIfDone`): reads
-    /// compare `PRAGMA schema_version` and clear the schema cache.
+    /// As when `HistorySearchIndex.finishIfDone` drops one: reads compare `PRAGMA schema_version`
+    /// and clear the schema cache.
     @Test func schemaChangesReachAWarmReader() async throws {
         let database = try TestDatabase(.pool)
         try await database.writer.write { db in try db.execute(sql: "CREATE TABLE moving (x); CREATE TABLE kept (y)") }
@@ -152,7 +147,6 @@ import Testing
         #expect(try await database.writer.read { db in try db.tableExists("moving") })
     }
 
-    /// The writer's own schema cache follows its DDL, and a rollback clears it.
     @Test(arguments: WriterKind.allCases)
     func theWritersSchemaCacheFollowsDDLAndRollbacks(_ kind: WriterKind) async throws {
         let database = try TestDatabase(kind)
@@ -167,14 +161,12 @@ import Testing
             results.append(try db.tableExists("t"))
             return results
         }
-        // Design section 5: any rollback clears the schema cache. GRDB 7.12 kept the cache it
-        // filled inside the rolled-back transaction, so it still reported the table as dropped
-        // (recorded difference K3).
+        // Any rollback clears the schema cache. GRDB 7.12 kept the one it filled inside the
+        // rolled-back transaction: a deliberate difference.
         #expect(results == [false, true, false, true])
     }
 
-    /// Design section 8, checkpoint TRUNCATE with readers open: the WAL is emptied once the
-    /// readers are idle, and they keep reading the checkpointed data.
+    /// The WAL is emptied once the readers are idle, and they keep reading the checkpointed data.
     @Test func checkpointTruncateWithIdleReaders() async throws {
         let database = try TestDatabase(.pool)
         try await database.writer.write { db in
@@ -190,9 +182,7 @@ import Testing
 
     // MARK: Main thread (P1)
 
-    // An exit test: macOS only, Swift Testing has none on iOS.
     #if os(macOS)
-    /// Debug builds trap when a file database's bootstrap runs on the main thread.
     @Test func bootstrapOnTheMainThreadTrapsForAPool() async {
         await #expect(processExitsWith: .failure) {
             let directory = FileManager.default.temporaryDirectory
@@ -207,7 +197,7 @@ import Testing
     }
     #endif
 
-    /// In-memory databases are exempt: previews and the in-memory mode build them on main.
+    /// Previews and the in-memory mode build them on main.
     @MainActor @Test func inMemoryBootstrapRunsOnTheMainThread() throws {
         let database = try InMemoryDatabase(label: "PlainSQLiteTests") { _ in }
         let value = try database.bootstrapWrite { db in try Int.fetchOne(db, sql: "SELECT 1") }
@@ -246,7 +236,7 @@ import Testing
         await database.writer.releaseMemory()
     }
 
-    /// `releaseMemory` after `close` must not touch the freed connection (review K-r1).
+    /// It must not touch the freed connection.
     @Test(arguments: WriterKind.allCases)
     func releaseMemoryAfterCloseIsANoOp(_ kind: WriterKind) async throws {
         for _ in 0..<20 {
@@ -259,7 +249,6 @@ import Testing
         }
     }
 
-    /// The same, racing: close and memory release from separate tasks, in both orders.
     @Test(arguments: WriterKind.allCases)
     func releaseMemoryRacingCloseIsSafe(_ kind: WriterKind) async throws {
         for iteration in 0..<200 {
@@ -276,9 +265,9 @@ import Testing
         }
     }
 
-    /// A row whose cursor was a temporary: the row keeps the cursor alive through every borrowed
-    /// access (`withExtendedLifetime(owner)`). Meaningful in an optimized build, where the
-    /// cursor's last use is inside `firstRow`.
+    /// The row keeps the cursor alive through every borrowed access
+    /// (`withExtendedLifetime(owner)`). Meaningful in an optimized build, where the cursor's last
+    /// use is inside `firstRow`.
     @Test(arguments: WriterKind.allCases)
     func aRowOutlivesItsTemporaryCursor(_ kind: WriterKind) async throws {
         let database = try TestDatabase(kind)
@@ -303,8 +292,7 @@ import Testing
         #expect(checks.allSatisfy { $0 })
     }
 
-    /// `tableExists` runs GRDB 7.12's statements in GRDB's order on main, temp and attached
-    /// schemas: the schema list, temp first, each schema read lazily, stopping at a match.
+    /// The schema list, temp first, each schema read lazily, stopping at a match.
     @Test(arguments: WriterKind.allCases)
     func tableExistsTracesLikeGRDB(_ kind: WriterKind) async throws {
         let directory = try TestFolders.make("PlainSQLiteTests-attach")
@@ -351,7 +339,6 @@ import Testing
         try Row.fetchCursor(db, sql: "SELECT id, name FROM t ORDER BY id").next()!
     }
 
-    /// `tableExists` sees tables in every schema: main, temp and attached (C2).
     @Test(arguments: WriterKind.allCases)
     func tableExistsSeesAttachedSchemas(_ kind: WriterKind) async throws {
         let directory = try TestFolders.make("PlainSQLiteTests-attach")
@@ -374,7 +361,6 @@ import Testing
 
     // MARK: SQL as GRDB ran it
 
-    /// Runs `work` on a fresh database of `kind` and returns the traced SQL.
     func traced(_ kind: WriterKind, _ work: @escaping @Sendable (Database) throws -> Void) async throws -> [String] {
         let database = try TestDatabase(kind)
         try database.writer.bootstrapWrite { db in try db.execute(sql: "CREATE TABLE t (id INTEGER PRIMARY KEY, x)") }
@@ -391,8 +377,6 @@ import Testing
         return events.withLock { $0 }
     }
 
-    /// Transactions, multi-statement execute, records' cached statements and errors run GRDB's
-    /// statement sequence.
     @Test(arguments: WriterKind.allCases)
     func writesRunGRDBsSQL(_ kind: WriterKind) async throws {
         let work: @Sendable (Database) throws -> Void = { db in
@@ -417,8 +401,8 @@ import Testing
         ])
     }
 
-    /// Reads: the transaction and schema statements around the body are GRDB's (a pool reader's
-    /// deferred transaction and schema check; the in-memory connection's `query_only` switch).
+    /// The transaction and schema statements around the body: a pool reader's deferred transaction
+    /// and schema check, and the in-memory connection's `query_only` switch.
     @Test(arguments: WriterKind.allCases)
     func readsRunGRDBsSQL(_ kind: WriterKind) async throws {
         let database = try TestDatabase(kind)
@@ -442,8 +426,8 @@ import Testing
         #expect(events.withLock { $0 } == expected)
     }
 
-    /// Errors carry their result code and the statement's SQL. SQLite's own message text is not
-    /// pinned (an OS SQLite update may reword it; nothing in Plain reads it).
+    /// SQLite's own message text is not pinned: an OS update may reword it, and nothing in Plain
+    /// reads it.
     @Test func errorsCarryTheirCodeAndSQL() async throws {
         let cases: [(work: @Sendable (Database) throws -> Void, code: Int32, sql: String?)] = [
             ({ db in try db.execute(sql: "SELEC 1") }, 1, "SELEC 1"),
@@ -472,8 +456,7 @@ import Testing
         }
     }
 
-    /// Z8: `close()` returns once a read in progress has ended and its reader is closed (GRDB's
-    /// pool barrier), so the file opens again at once.
+    /// The reader is closed by then, so the file opens again at once.
     @Test func closeWaitsForAReadInProgress() async throws {
         let database = try TestDatabase(.pool)
         let writer = database.writer

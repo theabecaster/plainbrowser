@@ -4,14 +4,12 @@ import Testing
 import UIKit
 @testable import FeatureUI
 
-/// The reply swipe holds the message it started on, not its row (bug audit W2): a row above
-/// deleted while the finger is down moves every row below up by one, and the swipe still quotes
-/// the message it began on.
+/// A row above deleted while the finger is down moves every row below up by one.
 @MainActor @Suite(.serialized) struct ConversationSwipeReplyTests: ChatGalleryTestSupport {
     @Test func aRowDeletedAboveKeepsTheSwipesMessage() async throws {
         let model = MessagesFixtureModel(.standard)
         let chat = MessagesFixtureModel.Conversation.runClub
-        // A short history all in the window: a deletion never pulls an older message in at the top.
+        // All in the window: a deletion never pulls an older message in at the top.
         model.replaceHistory(Array(model.messages(in: chat).suffix(10)), in: chat)
         let conversation = ConversationViewController(conversation: chat, model: model, host: SwipeHost())
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
@@ -22,7 +20,7 @@ import UIKit
         conversation.view.layoutIfNeeded()
 
         /// The rows are applied on the conversation's own turns: each look follows its rows shown
-        /// or measured (`onRowsShownForTests`, `onMeasureSettledForTests`), 30 s at most.
+        /// or measured, 30 s at most.
         @MainActor func settle(_ what: String, _ done: @escaping @MainActor () -> Bool) async throws {
             conversation.view.layoutIfNeeded()
             if !done() {
@@ -39,15 +37,14 @@ import UIKit
         let history = model.messages(in: chat).filter { $0.kind == .message && !$0.isCovered && $0.delivery != .failed }
         try #require(history.count >= 5)
         let target = history[history.count - 1]
-        // A few messages up: the one just above may leave a name or time row in its place, which
-        // would keep the target in its row.
+        // The one just above may leave a name or time row in its place, which would keep the target
+        // in its row.
         let above = history[history.count - 4]
         try await settle("the newest message on screen") { onScreen(target.id) && conversation.indexByMessage[above.id] != nil }
         let startRow = try #require(conversation.indexByMessage[target.id])
         #expect(conversation.beginSwipe(.reply, on: target.id))
         #expect(conversation.swipe == .reply(target.id))
 
-        // While the finger is down, the row above goes: the target's row moves.
         model.deleteForMeNow(above.id, in: chat)
         try await settle("the row above is gone and the swiped message moved") {
             conversation.indexByMessage[above.id] == nil && conversation.indexByMessage[target.id] != startRow && onScreen(target.id)
@@ -77,7 +74,7 @@ import UIKit
         }
     }
 }
-/// Resumes once `done` holds, looking after each rows shown or measured; 30 s at most.
+/// Looks after each rows shown or measured; 30 s at most.
 @MainActor
 private final class SwipeSettleWaiter {
     private let conversation: ConversationViewController

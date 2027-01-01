@@ -5,8 +5,7 @@ import ObjectiveC
 import Testing
 @testable import FeatureUI
 
-/// The paper frame's way (docs/decisions.md, "Frameless: the frame opens"): what a progress draws
-/// and what is felt with it. The look is checked in films.
+/// docs/decisions.md, "Frameless: the frame opens". The look is checked in films.
 @MainActor @Suite struct FrameFoldTests {
     private func move(from: Double = 0, to: Double, velocity: Double = 0) -> FrameFold.Move {
         FrameFold.Move(from: from, to: to, velocity: velocity, spring: FrameFold.spring(to: to), start: 100)
@@ -42,14 +41,13 @@ import Testing
     }
 
     @Test func theFrameComesAndGoesByMovingAtBothEnds() {
-        // At 60 Hz, a tap too fast for the press to help, and the way back: no frame moves a side by
-        // more than half its width while it slides.
+        // At 60 Hz, for a tap too fast for the press to help, and the way back.
         for way in [move(to: 1), move(from: 1, to: 0)] {
             let places = (0...60).map { FrameFold.arrived(at: way.value(at: way.start + Double($0) / 60)) }
             #expect(zip(places, places.dropFirst()).allSatisfy { abs($1 - $0) <= 0.5 })
             #expect(places.filter { $0 > 0 && $0 < 1 }.count >= 2)
         }
-        // The first side turns before it has come all the way in: one movement, no stop between.
+        // One movement, no stop between.
         #expect(FrameFold.pose(.top, at: FixedChoices.framelessFoldArrives.upperBound).open > 0)
         // Off the page within 0.3 s of the tap back.
         #expect((move(from: 1, to: 0).time(passing: FixedChoices.framelessFoldArrives.lowerBound) ?? 9) < 0.33)
@@ -138,7 +136,6 @@ import Testing
     nonisolated(unsafe) private static var lastHolder: UInt8 = 0
     private static let day = FrameFoldLook(sheet: .day, isFlat: false)
 
-    /// Kept until the look changes or it is given back, and asked for again without making it twice.
     @Test func thePaperIsKeptForItsLook() async {
         let fold = FrameFoldView()
         guard Motion.playsPaper else { return }

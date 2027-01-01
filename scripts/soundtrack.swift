@@ -1,5 +1,5 @@
 // soundtrack.swift: composes, renders and checks Plain's intro soundtrack.
-// See docs/research/intro-sound.md. Run through the wrappers:
+// Run through the wrappers:
 //
 //   scripts/soundtrack-samples.sh DIR      (fetches the sample libraries, builds sfizz)
 //   scripts/make-soundtrack.sh --samples DIR [--audition DIR]
@@ -45,7 +45,7 @@ let framesPerTick = Double(beatFrames) / Double(ppq)
 
 let stemNames = ["guitar", "bass", "brushes", "rhodes", "vibes"]
 
-// MARK: - Levels and budgets (docs/research/intro-sound.md §4)
+// MARK: - Levels and budgets
 
 let fullBandLUFS = -19.0
 let sceneWindow = -22.0 ... -18.0
@@ -465,7 +465,7 @@ func eighth(_ bar: Int, _ position: Double) -> Double { Double(bar * beatsPerBar
 /// One millisecond, in beats, at 96 BPM.
 let msBeats = 0.0016
 
-// MARK: The feel (docs/research/intro-sound.md §2, "Played, not sequenced")
+// MARK: The feel
 
 /// Where a player sits against the grid. Nothing here is random per note except `jitter`: the
 /// same place in the bar is early or late by the same amount every time, as a player's hands are.
@@ -808,7 +808,7 @@ struct OneShot {
 }
 
 func oneShots() -> [OneShot] {
-    // E, F#, A, B: in key over every chord of the loop (docs/research/intro-sound.md §1).
+    // E, F#, A, B: in key over every chord of the loop.
     func figure(_ name: String, _ pitches: [Int], seed: UInt64) -> OneShot {
         var vibes: [Note] = []
         for (index, pitch) in pitches.enumerated() {
@@ -1838,7 +1838,7 @@ func sceneMix(_ loops: [Audio], _ gains: [Double]) -> Audio {
     return mix
 }
 
-/// Decodes what ships and holds it to docs/research/intro-sound.md §4. Returns false on a miss.
+/// Decodes what ships and checks its lengths, loudness and seams. Returns false on a miss.
 func check(_ directory: URL) -> Bool {
     let score = loadScore(directory)
     var ok = true

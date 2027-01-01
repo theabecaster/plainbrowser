@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-// Device details on request (device.go; docs/research/team-assistant-next.md §2).
+// Device details on request (device.go).
 
 var goodDevice = DeviceDetails{Version: "1.3", Build: 2612091530, IOS: "27.2", Model: "iPhone 17 Pro", Lang: "en"}
 
@@ -156,8 +156,8 @@ func TestDeviceAskIsAFixedLineAndCapped(t *testing.T) {
 }
 
 func TestDeviceIsAlwaysOn(t *testing.T) {
-	// No switch (owner, 2026-12-15): a service with no device setting offers the kind to a
-	// build that can show the card, and its instructions carry the device section.
+	// No switch: a service with no device setting offers the kind to a build
+	// that can show the card, and its instructions carry the device section.
 	c := newClock()
 	f := &fakeAnswerer{reply: func(Request) (Reply, error) {
 		return Reply{Kind: KindAnswer, Text: "It fits.", Usage: Usage{In: 1, Out: 1}}, nil

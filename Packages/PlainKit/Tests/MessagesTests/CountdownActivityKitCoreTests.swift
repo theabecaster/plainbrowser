@@ -4,8 +4,8 @@ import MessagesCore
 import PlainShared
 import Testing
 
-/// Controllable ActivityKit handle fake whose `state`/`staleDate` lag behind `update(...)` until
-/// explicitly released, modeling ActivityKit's async XPC state propagation.
+/// A handle whose `state` and `staleDate` lag behind `update(...)` until released, as ActivityKit's
+/// do across XPC.
 private final class LaggingActivityHandle: CountdownActivityHandleLike, @unchecked Sendable {
     private struct Box {
         var live = true
@@ -89,7 +89,6 @@ private final class LaggingActivityHandle: CountdownActivityHandleLike, @uncheck
         }
     }
 
-    /// Simulates a server push advancing `w` ahead of local writes (immediately visible on the handle).
     func simulateNewerPush(state: CountdownActivityAttributes.ContentState, staleDate: Date?) {
         lock.withLock {
             box.pendingState = state
@@ -99,8 +98,8 @@ private final class LaggingActivityHandle: CountdownActivityHandleLike, @uncheck
         }
     }
 
-    /// Simulates a server push advancing `w` ahead of local writes while the handle's visible
-    /// `state`/`staleDate` continue to lag until `releaseUpdates()` is called.
+    /// A server push advances `w`, while the handle's visible state still lags until
+    /// `releaseUpdates()`.
     func simulateLaggingNewerPush(state: CountdownActivityAttributes.ContentState, staleDate: Date?) {
         lock.withLock {
             box.pendingState = state
@@ -108,7 +107,6 @@ private final class LaggingActivityHandle: CountdownActivityHandleLike, @uncheck
         }
     }
 
-    /// Publishes any pending lagging update to `state`/`staleDate`.
     func releaseUpdates() {
         lock.withLock {
             box.visibleState = box.pendingState
@@ -117,13 +115,13 @@ private final class LaggingActivityHandle: CountdownActivityHandleLike, @uncheck
     }
 }
 
-/// Controllable ActivityKit system fake whose `listed()` lags behind `request(...)` (either for
-/// `listedCallsBeforeVisible` calls or until `releaseListing()` is called).
+/// `listed()` lags behind `request(...)`, for `listedCallsBeforeVisible` calls or until
+/// `releaseListing()`.
 private final class LaggingActivitySystem: CountdownActivitySystemLike, @unchecked Sendable {
     private struct Entry {
         var handle: LaggingActivityHandle
-        /// `0` means visible in `listed()`; `> 0` decrements each `listed()` call; `nil` stays
-        /// hidden until `releaseListing()` is called.
+        /// `0`: visible in `listed()`. `> 0`: counts down per call. `nil`: hidden until
+        /// `releaseListing()`.
         var remainingLagCalls: Int?
     }
 
@@ -198,7 +196,7 @@ private final class LaggingActivitySystem: CountdownActivitySystemLike, @uncheck
         }
     }
 
-    /// Seeds a handle already present in the OS list (e.g. surviving a process relaunch).
+    /// As a card that survived a process relaunch.
     @discardableResult
     func seedListedHandle(
         id: String,
@@ -387,8 +385,6 @@ struct CountdownActivityKitCoreTests {
         )
     }
 
-    // (a) Start then verification update while both `listed()` and `handle.state` lag:
-    // the card stays live and verified, and a follow-up pass ends nothing.
     @Test func startAndVerificationUpdateStaysLiveAndVerifiedWhileSystemLags() async throws {
         let h = Self.makeHarness(lagListing: true, listedCallsBeforeVisible: nil, lagUpdates: true)
         defer { Task { await h.runner.stop() } }
@@ -412,7 +408,6 @@ struct CountdownActivityKitCoreTests {
         #expect(isVerified == true)
         #expect(endRulesAfterStart.isEmpty)
 
-        // Follow-up pass while `listed()` and `handle.state` STILL lag must end nothing.
         h.clock.advanceServer(byMs: 500)
         await h.runner.runPassAndWait()
 
@@ -427,7 +422,6 @@ struct CountdownActivityKitCoreTests {
         #expect(handle.endCallCount == 0)
         #expect(endRulesAfterFollowUp.isEmpty)
 
-        // Release both listing and update lag and run one more pass: still the exact same live card.
         h.system.releaseListing()
         h.system.releaseAllUpdates()
         await h.runner.runPassAndWait()
@@ -444,7 +438,6 @@ struct CountdownActivityKitCoreTests {
         #expect(endRulesAfterRelease.isEmpty)
     }
 
-    // (b) Exactly one card while the countdown runs (no second start while `listed()` lags for N calls).
     @Test func exactlyOneCardWhileRunningAndListLags() async throws {
         let h = Self.makeHarness(lagListing: true, listedCallsBeforeVisible: 8, lagUpdates: true)
         defer { Task { await h.runner.stop() } }
@@ -465,7 +458,6 @@ struct CountdownActivityKitCoreTests {
             #expect(h.system.liveOSHandles.count == 1)
         }
 
-        // Once the list catches up, `liveActivities()` deduplicates by ID and keeps exactly one card.
         h.system.releaseListing()
         await h.runner.runPassAndWait()
 
@@ -477,7 +469,6 @@ struct CountdownActivityKitCoreTests {
         #expect(h.system.liveOSHandles.count == 1)
     }
 
-    // (c1) Zero then past settle window ends the card via the kept handle even while `listed()` lags.
     @Test func zeroAndPastSettleEndsCardWhileListLags() async throws {
         let endMs = Self.nowMs + 600_000
         let h = Self.makeHarness(
@@ -494,7 +485,6 @@ struct CountdownActivityKitCoreTests {
         let handle = try #require(startedHandles.first)
         #expect(handle.isLive == true)
 
-        // At zero (inside settle window): card stays live with zero = true.
         h.clock.advanceServer(byMs: 600_000)
         await h.runner.runPassAndWait()
         let liveAtZero = await h.core.liveActivities()
@@ -503,7 +493,6 @@ struct CountdownActivityKitCoreTests {
         #expect(zeroCard.content.zero == true)
         #expect(handle.isLive == true)
 
-        // Past settle window (while `listed()` still returns empty): card ends via kept handle.
         h.clock.advanceServer(byMs: h.config.settleAfterMs + 1_000)
         await h.runner.runPassAndWait()
 
@@ -514,7 +503,6 @@ struct CountdownActivityKitCoreTests {
         #expect(handle.endCallCount == 1)
     }
 
-    // (c2) Cancel ends the card via the kept handle even while `listed()` still lags.
     @Test func cancelEndsCardWhileListLags() async throws {
         let h = Self.makeHarness(lagListing: true, listedCallsBeforeVisible: nil, lagUpdates: true)
         defer { Task { await h.runner.stop() } }
@@ -540,7 +528,6 @@ struct CountdownActivityKitCoreTests {
         #expect(handle.endCallCount == 1)
     }
 
-    // (c3) Delete / remove ends the card via the kept handle even while `listed()` still lags.
     @Test func deleteEndsCardWhileListLags() async throws {
         let h = Self.makeHarness(lagListing: true, listedCallsBeforeVisible: nil, lagUpdates: true)
         defer { Task { await h.runner.stop() } }
@@ -564,7 +551,6 @@ struct CountdownActivityKitCoreTests {
         #expect(handle.endCallCount == 1)
     }
 
-    // (c4) Sign-out ends the card via the kept handle even while `listed()` still lags.
     @Test func signOutEndsCardWhileListLags() async throws {
         let h = Self.makeHarness(lagListing: true, listedCallsBeforeVisible: nil, lagUpdates: true)
         defer { Task { await h.runner.stop() } }
@@ -592,8 +578,7 @@ struct CountdownActivityKitCoreTests {
         #expect(handle.endCallCount == 1)
     }
 
-    // (d) Relaunch with orphan activities (local, pushed, and wrong-account) whose countdowns are
-    // not running: after the first full read pass, zero handles remain live.
+    // Local, pushed and wrong-account cards whose countdowns are not running.
     @Test func relaunchSweepsOrphanActivitiesAfterFirstFullRead() async throws {
         let h = Self.makeHarness(
             lagListing: false,
@@ -640,7 +625,7 @@ struct CountdownActivityKitCoreTests {
             staleDate: stale
         )
 
-        // Simulate the first full queue read advancing `fullReadLc` past `seenLc`.
+        // As the first full queue read does.
         h.facts.setCatchUpHandler { snap in
             let target = snap.nextLc
             snap.readLc = max(snap.readLc, target)
@@ -650,11 +635,8 @@ struct CountdownActivityKitCoreTests {
         }
 
         await h.runner.handleLaunch()
-        // A guard against a hang, never a measurement (docs/testing.md: 30 s for our own
-        // pipelines). Unlike the other bounded waits here, which follow `runPassAndWait()`, this
-        // one holds the whole launch pass (three card ends and the catch-up read): in a loaded,
-        // parallel MessagesTests run this suite's tests took 20-35 s each and the 10 s it had ran
-        // out with the pass still going (flakes-5 jobB 2/5, jobC 3/8; flakes-6).
+        // A guard against a hang, never a measurement: it holds the whole launch pass (three card
+        // ends and the catch-up read), which can take over 10 s in a loaded, parallel run.
         let settled = await h.runner.waitUntilSettled(within: 30)
         #expect(settled == true)
 
@@ -670,8 +652,7 @@ struct CountdownActivityKitCoreTests {
         #expect(h.facts.catchUpRequests >= 1)
     }
 
-    // (e) A newer pushed stamp than the sent stamp is reported not applied (returns the pushed
-    // snapshot with the higher stamp and preserves the prior draw metadata).
+    // The pushed snapshot with the higher stamp comes back, and the earlier draw metadata stays.
     @Test func newerPushedStampIsReportedNotApplied() async throws {
         let clock = FakeClock(serverNowMs: Self.nowMs, sampled: true, bootSession: 1)
         let recordStore = FakeRecordStore()
@@ -714,7 +695,6 @@ struct CountdownActivityKitCoreTests {
         )
         let core = CountdownActivityKitCore(system: system, clock: clock, recordStore: recordStore)
 
-        // First update at stamp 500 succeeds and records draw metadata for "Before".
         let firstSnapOpt = try await core.update(
             cardID: handle.id,
             content: CountdownCardContent(endServerMs: initialEndMs, zero: false, stamp: 500),
@@ -725,7 +705,6 @@ struct CountdownActivityKitCoreTests {
         #expect(firstSnap.content.stamp == 500)
         #expect(firstSnap.drawn?.label == "Before")
 
-        // Record changes to "After", while a newer server push advances `w` to 505 and `e` to +5 min.
         var updatedRecord = initialRecord
         updatedRecord.rev = 2
         updatedRecord.label = "After"
@@ -739,7 +718,6 @@ struct CountdownActivityKitCoreTests {
             staleDate: CountdownActivityMapping.staleDate(forWallMs: pushedEndMs)
         )
 
-        // Sending an older stamp (500) must report the newer pushed stamp (505) and NOT overwrite `metaByID`.
         let rejectedSnapOpt = try await core.update(
             cardID: handle.id,
             content: CountdownCardContent(endServerMs: initialEndMs, zero: false, stamp: 500),
@@ -753,10 +731,9 @@ struct CountdownActivityKitCoreTests {
         #expect(rejectedSnap.drawn?.label == "Before")
     }
 
-    // (f) When a handle lags at 500 while a newer push at 505 already won on the system, a local
-    // update at 503 is rejected by the system yet looks applied while lagging. Once the handle
-    // catches up to 505, `liveActivities()` and `snapshot(...)` drop `lastAppliedByID` (and stale
-    // draw metadata) and report stamp 505 so the runner redraws.
+    // The handle lags at 500 while a push at 505 already won: a local update at 503 looks applied
+    // but was rejected. Once the handle catches up, the cached 503 and its draw metadata go, so the
+    // runner redraws.
     @Test func laggingRejectedUpdateDropsCachedAppliedWhenHandleCatchesUpToNewerPush() async throws {
         let clock = FakeClock(serverNowMs: Self.nowMs, sampled: true, bootSession: 1)
         let recordStore = FakeRecordStore()
@@ -802,7 +779,6 @@ struct CountdownActivityKitCoreTests {
         )
         let core = CountdownActivityKitCore(system: system, clock: clock, recordStore: recordStore)
 
-        // A newer push at 505 won on the system, while the handle's read-back still lags at 500.
         let pushedState = CountdownActivityAttributes.ContentState(
             e: CountdownActivityMapping.unixSeconds(fromMilliseconds: pushedEndMs),
             z: 0,
@@ -811,8 +787,6 @@ struct CountdownActivityKitCoreTests {
         let pushedStale = CountdownActivityMapping.staleDate(forWallMs: pushedEndMs)
         handle.simulateLaggingNewerPush(state: pushedState, staleDate: pushedStale)
 
-        // Local update at 503 is rejected by the system (505 > 503), yet looks applied while
-        // `handle.state` lags at 500 and is cached in `lastAppliedByID`.
         let appliedSnapOpt = try await core.update(
             cardID: handle.id,
             content: CountdownCardContent(endServerMs: initialEndMs, zero: false, stamp: 503),
@@ -828,7 +802,6 @@ struct CountdownActivityKitCoreTests {
         let laggingCard = try #require(laggingLive.first)
         #expect(laggingCard.content.stamp == 503)
 
-        // A lagging snapshot at 500 does not regress from the cached 503 state.
         let laggingEventSnap = await core.snapshot(
             forID: handle.id,
             attributes: handle.attributes,
@@ -837,8 +810,6 @@ struct CountdownActivityKitCoreTests {
         )
         #expect(laggingEventSnap.content.stamp == 503)
 
-        // Once the handle catches up and releases to 505, `liveActivities()` must drop
-        // `lastAppliedByID` (and the rejected update's draw metadata) and report stamp 505.
         handle.releaseUpdates()
         let caughtUpLive = await core.liveActivities()
         try #require(caughtUpLive.count == 1)
@@ -848,8 +819,7 @@ struct CountdownActivityKitCoreTests {
         #expect(caughtUpCard.content.endServerMs == pushedEndMs)
         #expect(caughtUpCard.drawn == nil)
 
-        // Likewise, a content-update event snapshot carrying a stamp higher than a cached applied
-        // update must drop `lastAppliedByID` and report the newer stamp so the runner redraws.
+        // A content-update event with a stamp above the cached one drops it too.
         let nextEndMs = Self.nowMs + 1_200_000
         let nextPushedState = CountdownActivityAttributes.ContentState(
             e: CountdownActivityMapping.unixSeconds(fromMilliseconds: nextEndMs),
@@ -880,9 +850,8 @@ struct CountdownActivityKitCoreTests {
         #expect(eventSnap.drawn == nil)
     }
 
-    // (g) A pushed activity arriving through `activityUpdates` before `Activity.activities` lists
-    // it is adopted into `handlesByID`, so `liveActivities()` reports it live and `end(cardID:)`
-    // ends it rather than missing and leaving an orphan or wrong-account card behind.
+    // It arrives through `activityUpdates` before `Activity.activities` lists it; missing it would
+    // leave an orphan or a wrong-account card.
     @Test func adoptedUnlistedHandleIsReportedLiveAndEnded() async throws {
         let clock = FakeClock(serverNowMs: Self.nowMs, sampled: true, bootSession: 1)
         let recordStore = FakeRecordStore()
@@ -906,7 +875,6 @@ struct CountdownActivityKitCoreTests {
             lagUpdates: false
         )
 
-        // System listing does not contain the pushed handle yet.
         let beforeAdopt = await core.liveActivities()
         #expect(beforeAdopt.isEmpty)
 
@@ -929,9 +897,8 @@ struct CountdownActivityKitCoreTests {
         #expect(unlistedHandle.endCallCount == 1)
     }
 
-    // Owner, 2026-12-15 (countdown replace in place): a card moved in place to countdown B (its
-    // content's `k`) is B's card. A start for B reuses it, never a second request; an update keeps
-    // the pointer; the snapshot names B and remembers the key it started for.
+    // A card moved in place to countdown B (its content's `k`) is B's card: a start for B reuses
+    // it, and the snapshot names B and remembers the key it started for.
     @Test func aCardMovedInPlaceIsTheNewCountdownsCard() async throws {
         let clock = FakeClock(serverNowMs: Self.nowMs, sampled: true, bootSession: 1)
         let system = LaggingActivitySystem(lagListing: false, lagUpdates: false)
@@ -957,7 +924,6 @@ struct CountdownActivityKitCoreTests {
         ))
         #expect(reused.id == "moved-card")
         #expect(system.totalRequests == 0)
-        // Another account's start never takes it.
         _ = try await core.start(CountdownActivityStartRequest(
             accountTag: "acctOther", key: "key-B", endServerMs: endMs, staleWallMs: endMs, initialStamp: 800
         ))
@@ -971,9 +937,8 @@ struct CountdownActivityKitCoreTests {
         #expect(handle.state.k == "key-B")
     }
 
-    // An answer tapped on a card (owner, 2026-12-18: In on a locked phone was taken, the card
-    // never showed it): the card's record changes, and the redraw at the card's own stamp must send
-    // a content state that differs from the one the card shows, each time the answer changes.
+    // ActivityKit draws only a changed content state, so the redraw at the card's own stamp must
+    // differ each time the answer changes.
     @Test func aRedrawAfterAnAnswerSendsANewContentState() async throws {
         let clock = FakeClock(serverNowMs: Self.nowMs, sampled: true, bootSession: 1)
         let system = LaggingActivitySystem(lagListing: false, lagUpdates: false)
@@ -1010,10 +975,9 @@ struct CountdownActivityKitCoreTests {
             #expect(!shown.contains(handle.state))
             shown.append(handle.state)
         }
-        // The snapshot the runner reads is the server's content, the mark left out.
         #expect(try #require(await core.liveActivities().first).content == content)
-        // A server push at a newer stamp (no mark) wins over the marked redraw, and Plain's next
-        // redraw at that stamp marks it again.
+        // A server push at a newer stamp wins over the marked redraw, and Plain's next redraw marks
+        // it again.
         var newer = pushed
         newer.w = 701
         handle.simulateNewerPush(state: newer, staleDate: CountdownActivityMapping.staleDate(forWallMs: endMs))
@@ -1024,9 +988,8 @@ struct CountdownActivityKitCoreTests {
         #expect(handle.state.w == 701 && handle.state.d == shown.last?.d)
     }
 
-    /// A card answer's wait (countdown-answer-pending) is drawn at the card's own stamp, through
-    /// the core so it is ordered with the runner's updates; a lagging read-back still gives the
-    /// next mark the content last drawn, and the runner's next update (from the record) clears it.
+    /// Drawn through the core so it is ordered with the runner's updates; the next mark sees the
+    /// content last drawn even while the read-back lags.
     @Test func anAnswersMarkIsDrawnAtTheCardsStampAndTheRecordClearsIt() async throws {
         let clock = FakeClock(serverNowMs: Self.nowMs, sampled: true, bootSession: 1)
         let system = LaggingActivitySystem(lagListing: false, lagUpdates: false)
@@ -1045,10 +1008,8 @@ struct CountdownActivityKitCoreTests {
         let marked = await core.mark(key: "key-A", accountTag: Self.account) { CountdownCardPending.pending($0, answer: "late", since: 1) }
         #expect(marked?.p == "late" && marked?.w == 700)
         #expect(handle.updateCallCount == 1)
-        // The read-back lags: the next mark still sees the wait.
         let seen = await core.mark(key: "key-A", accountTag: Self.account) { $0.p == "late" ? CountdownCardPending.settled($0) : nil }
         #expect(seen?.p == nil && handle.updateCallCount == 2)
-        // Another account's card, or one with no stamp, is left alone.
         #expect(await core.mark(key: "key-A", accountTag: "other") { CountdownCardPending.pending($0, answer: "in", since: 1) } == nil)
         _ = await core.mark(key: "key-A", accountTag: Self.account) { CountdownCardPending.pending($0, answer: "in", since: 2) }
         handle.releaseUpdates()
@@ -1066,8 +1027,8 @@ struct CountdownActivityKitCoreTests {
         #expect(handle.state.p == nil && handle.state.t == nil && handle.state.w == 700, "the record's draw carries no wait")
     }
 
-    // Old builds (b68 to b76) decode the content state with no `k`: their decoder must read a
-    // state that carries one, and this build must read theirs.
+    // Older builds decode the content state with no `k`: they must read a state that carries one,
+    // and this build must read theirs.
     @Test func theContentStatePointerIsSafeAcrossBuilds() throws {
         struct OldContentState: Codable {
             var e: Double
@@ -1088,18 +1049,16 @@ struct CountdownActivityKitCoreTests {
         #expect(new.k == "2IjN394M6ZDurAcUIrF4gA")
         let attributes = CountdownActivityAttributes(c: "first", a: "acct", o: "p")
         #expect(new.key(for: attributes) == "2IjN394M6ZDurAcUIrF4gA")
-        // A pointer of the wrong shape, or empty, is ignored: the card shows its own countdown.
         for bad in [#"{"e":1,"k":5}"#, #"{"e":1,"k":""}"#, #"{"e":1,"k":null}"#, #"{"e":1}"#] {
             let state = try JSONDecoder().decode(CountdownActivityAttributes.ContentState.self, from: Data(bad.utf8))
             #expect(state.k == nil)
             #expect(state.key(for: attributes) == "first")
         }
-        // A card with no pointer encodes none (what the app writes for its own countdown's card).
         let plain = CountdownActivityMapping.contentState(for: CountdownCardContent(endServerMs: 1_000, zero: false, stamp: 1))
         let json = String(decoding: try JSONEncoder().encode(plain), as: UTF8.self)
         #expect(!json.contains("\"k\""))
         #expect(!json.contains("\"d\""))
-        // The draw mark: read when it is a number, ignored otherwise; old builds read past it.
+        // The draw mark is ignored when it is not a number; older builds read past it.
         let marked = Data(#"{"e":1796401200,"z":0,"w":1796400000,"d":7}"#.utf8)
         #expect(try JSONDecoder().decode(CountdownActivityAttributes.ContentState.self, from: marked).d == 7)
         #expect(try JSONDecoder().decode(OldContentState.self, from: marked).w == 1796400000)

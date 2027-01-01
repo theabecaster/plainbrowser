@@ -6,8 +6,8 @@ import (
 	"unicode/utf8"
 )
 
-// The owner's own turns (2026-12-17) are broad; a question about one thing,
-// or about what is new, is not.
+// A question about Plain as a whole is broad; one about one thing, or about
+// what is new, is not.
 func TestBroadQuestion(t *testing.T) {
 	for _, c := range []struct {
 		q, prev string
@@ -85,8 +85,8 @@ func TestNoSecondQuestionBack(t *testing.T) {
 	}
 }
 
-// GEN-254 (smoke-34, 2026-12-17): a tour that opens with a question back
-// loses that question; the tour itself is sent.
+// GEN-254: a tour that opens with a question back loses that question; the tour
+// itself is sent.
 func TestATourNeverOpensWithAQuestion(t *testing.T) {
 	h := devHelp(t)
 	text := "What would you like to use? I can help with tabs, Reader or Listen to Page, Messages and Site Comments, Favorites, Read Later, and privacy. Ask me about any of them."
@@ -103,7 +103,7 @@ func TestATourNeverOpensWithAQuestion(t *testing.T) {
 	}
 }
 
-// GEN-254 again (smoke-34, 2026-12-17): a tour without its invitation gets it.
+// GEN-254: a tour without its invitation gets it.
 func TestATourEndsWithItsInvitation(t *testing.T) {
 	h := devHelp(t)
 	req := BuildRequest(h, "How do I use it?", "en", []Turn{{Role: "user", Text: "Nice what can you do?"}, {Role: "assistant", Text: "Plain's a fast, simple browser."}})
@@ -117,8 +117,8 @@ func TestATourEndsWithItsInvitation(t *testing.T) {
 	}
 }
 
-// GEN-259-es (smoke-38, 2026-12-17): a Spanish tour may run to
-// MaxSpanishTourChars; an English one keeps MaxReplyChars.
+// GEN-259-es: a Spanish tour may run to MaxSpanishTourChars; an English one
+// keeps MaxReplyChars.
 func TestASpanishTourMayRunLonger(t *testing.T) {
 	h := devHelp(t)
 	es := BuildRequest(h, "¿Qué funciones tiene?", "es", nil)

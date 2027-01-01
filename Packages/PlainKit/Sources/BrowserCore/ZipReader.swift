@@ -2,11 +2,9 @@ import Compression
 import Foundation
 import zlib
 
-/// A minimal ZIP reader for browser exports (docs/decisions.md, "Import from another browser")
-/// and Wallet pass bundles (`.pkpasses`, "Wallet passes"): the central directory, stored and
-/// deflated entries (raw deflate through Apple's Compression), ZIP64 sizes and offsets, and a
-/// CRC-32 check. Nothing is written to disk and entry names are never used as paths. Encrypted or
-/// otherwise unreadable archives throw `Failure.unreadable`.
+/// A minimal ZIP reader for browser exports and Wallet pass bundles (`.pkpasses`): stored and
+/// deflated entries, ZIP64, and a CRC-32 check. Nothing is written to disk and entry names are
+/// never used as paths. Encrypted or otherwise unreadable archives throw `Failure.unreadable`.
 nonisolated package struct ZipReader {
     package enum Failure: Error, Sendable, Equatable {
         /// Not a zip, damaged, encrypted, or a method other than stored or deflate.
@@ -191,8 +189,7 @@ nonisolated package enum CRC32 {
 }
 
 nonisolated extension Data {
-    /// Whether `length` bytes at `offset` are inside the data, without overflowing on hostile
-    /// offsets (a ZIP64 value clamped to `Int.max`).
+    /// Without overflowing on hostile offsets (a ZIP64 value clamped to `Int.max`).
     func fits(_ offset: Int, _ length: Int) -> Bool {
         offset >= 0 && length >= 0 && offset <= count && length <= count - offset
     }

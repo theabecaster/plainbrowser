@@ -6,8 +6,7 @@ import Foundation
 import Testing
 import UIKit
 
-/// The bar under a photo, a video or a file on its way up (owner 2026-12-22): in the row
-/// "Delivered" takes over, so nothing moves when it does.
+/// In the row "Delivered" takes over, so nothing moves when it does.
 @MainActor
 @Suite(.serialized) struct SendingBarTests {
     private let me = ChatPerson(id: MessagesFixtureModel.id(0), name: "Abe", handle: "abe")
@@ -44,14 +43,14 @@ import UIKit
         #expect(statuses([video(1, .sending), video(2, .sending)]) == [.uploading, .waitingTurn])
         #expect(statuses([video(1, .sending), text(2, .sending), text(3, .sending)]) == [.uploading, nil, .waitingTurn])
         #expect(statuses([video(1, .delivered), video(2, .sending)]) == [nil, .uploading])
-        // Alone, a text on its way says nothing, as ever; the tail of a chat knows what is ahead.
+        // The tail of a chat knows what is ahead.
         #expect(statuses([text(1, .sending)]) == [.delivery(.sending)])
         #expect(statuses([text(1, .sending)], uploadAhead: true) == [.waitingTurn])
         #expect(statuses([video(1, .failed)]) == [.failed])
     }
 
-    /// Someone's video: the bar's row stands from the first frame, with the bar while it loads, and
-    /// stays when it is here, so nothing under it moves. The chat opened again has no such row.
+    /// Someone's video: the row stands from the first frame and stays when the video is here, so
+    /// nothing under it moves. The chat opened again has no such row.
     @Test func someonesVideoHasTheBarAndItsRowStays() throws {
         let ana = ChatPerson(id: MessagesFixtureModel.id(1), name: "Ana", handle: "ana"), fonts = ChatFonts(category: .large)
         func theirs(_ state: ChatMedia.State, edited: Bool = false) -> ChatMessage {
@@ -84,12 +83,10 @@ import UIKit
         #expect(bar.alpha == 1 && bar.progress == 0)
         cell.setTransfer(0.5)
         #expect(bar.progress == 0.5)
-        // Failed for the network: the bar goes, never full.
         show(waits, nil)
         #expect(bar.alpha == 0 && bar.progress == 0)
     }
 
-    /// Several of one message share its bar: each that is here counts whole.
     @Test func severalLoadAsOne() {
         var message = video(1, .delivered)
         message.media = (0..<4).map { ChatMedia(id: "1/\($0)", index: $0, kind: .photo, aspect: 1, state: $0 < 2 ? .ready : .loading) }
@@ -97,8 +94,8 @@ import UIKit
         #expect(ChatTimeline.received(message, transfer: 0.5) == 0.625)
     }
 
-    /// An upload that ends above a message still waiting leaves its row for a moment; the message
-    /// after it says that it waits until it is sent, never nothing in between.
+    /// Its row goes for a moment; the message after it says that it waits until it is sent, never
+    /// nothing in between.
     @Test func whatFollowsAnUploadNeverGoesBlank() throws {
         let messages = [video(1, .delivered), text(2, .sending)]
         func kept(_ messages: [ChatMessage]) -> ChatTimeline {
@@ -121,15 +118,14 @@ import UIKit
         #expect(plan.closesSendRow && plan.settles)
     }
 
-    /// A covered message shows no bar: it would say that there is a picture under the cover.
+    /// It would say that there is a picture under the cover.
     @Test func aCoveredMessageShowsNoBar() {
         var hidden = video(1, .sending)
         hidden.isCovered = true
         #expect(statuses([hidden]) == [.delivery(.sending)])
     }
 
-    /// Hide covers a message before its covered layout is measured: no bar stands under the cover,
-    /// and the shorter row shows at once, whatever the finger does (review A1, A2).
+    /// The shorter row shows at once, whatever the finger does.
     @Test func aCoverTakesTheBarAtOnce() throws {
         let fonts = ChatFonts(category: .large)
         let sending = try row([video(1, .sending)], fonts: fonts)
@@ -143,8 +139,7 @@ import UIKit
         }
     }
 
-    /// "Sent" under a text that had no line lifts the chat in the thread's own motion; in a row
-    /// that is there already it changes in place.
+    /// In a row that is there already it changes in place.
     @Test func sentGlidesInWhereThereWasNoLine() throws {
         let fonts = ChatFonts(category: .large)
         func plan(_ old: ChatMessage, _ new: ChatMessage) throws -> ChatRowsPlan {
@@ -155,7 +150,6 @@ import UIKit
         #expect(try !plan(video(1, .sending), video(1, .sent)).lineArrives)
     }
 
-    /// Only a row that can be kept waits for the finger: with no line of its own.
     @Test func onlyARowWithNothingToSayWaitsToClose() throws {
         let fonts = ChatFonts(category: .large)
         func rows(_ messages: [ChatMessage]) -> [ChatRowLayout] {
@@ -167,7 +161,7 @@ import UIKit
         #expect(!ChatRowsPlan.make(old: old, new: rows([video(1, .failed), text(2, .sending)]), basis: 0).closesSendRow)
     }
 
-    /// "Sent" is as tall as the bar: a cell kept off screen still has to be told (review A3).
+    /// "Sent" is as tall as the bar: a cell kept off screen still has to be told.
     @Test func aBarThatGoesReachesTheCellsKeptOffScreen() throws {
         let fonts = ChatFonts(category: .large)
         let sending = try row([video(1, .sending)], fonts: fonts), sent = try row([video(1, .sent)], fonts: fonts)
@@ -182,7 +176,6 @@ import UIKit
         #expect(ChatRowsPlan.make(old: rows(photos), new: rows([video(1, .sent), video(2, .sent)]), basis: 0).changedInPlace.contains(last))
     }
 
-    /// A message that comes in as an upload ends: the row still waits for the finger (review N1).
     @Test func aRowThatClosesIsKnownWhateverElseCame() throws {
         let fonts = ChatFonts(category: .large)
         func rows(_ messages: [ChatMessage]) -> [ChatRowLayout] {
@@ -193,7 +186,7 @@ import UIKit
         #expect(!ChatRowsPlan.make(old: old, new: rows([video(1, .sending), text(2, .sending), text(3, .sending)]), basis: 0).closesSendRow)
     }
 
-    /// Held for an accept, or behind another again: the bar goes, it never fills (review N4).
+    /// Held for an accept, or behind another again.
     @Test(arguments: [ChatDelivery.waitingForAccept, .failed, .sent])
     func theBarFillsOnlyForAMessageThatLeft(delivery: ChatDelivery) throws {
         let fonts = ChatFonts(category: .large)
@@ -246,7 +239,7 @@ import UIKit
         #expect(bar.alpha == 0 && bar.progress == 0)
     }
 
-    /// No fraction from this run (a relaunch, a Retry): the message says that its items are up.
+    /// As after a relaunch or a Retry: the message says that its items are up.
     @Test func theBarStandsNearItsEndOnceEveryItemIsUp() throws {
         let fonts = ChatFonts(category: .large)
         var up = video(1, .sending)
@@ -260,8 +253,7 @@ import UIKit
         #expect(cell.sendingBarForTest?.alpha == 0)
     }
 
-    /// The message and its progress reach the list one after the other, in either order: whatever
-    /// the pair, the row shows the bar or says how the send ended, never nothing.
+    /// In either order the row shows the bar or says how the send ended, never nothing.
     @Test func neverARowWithoutABarOrAWord() throws {
         let fonts = ChatFonts(category: .large)
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 500))
@@ -294,7 +286,7 @@ import UIKit
         }
     }
 
-    /// "Sent" stands where the bar ran, so it comes only once the bar is full and going.
+    /// It stands where the bar ran, so it comes only once the bar is full and going.
     @Test func theWordWaitsForTheBar() throws {
         let fonts = ChatFonts(category: .large), window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
         window.isHidden = false
@@ -311,7 +303,6 @@ import UIKit
         cell.configure(sent, fonts: fonts, pictures: ChatPictures(), media: media)
         let come = try #require(waits(cell).first)
         #expect(come.beginTime > CACurrentMediaTime() && come.fillMode == .backwards)
-        // The cell shows another message meanwhile: its own word is there at once.
         cell.configure(try row([text(2, .sent)], fonts: fonts), fonts: fonts, pictures: ChatPictures(), media: media)
         #expect(waits(cell).isEmpty)
     }

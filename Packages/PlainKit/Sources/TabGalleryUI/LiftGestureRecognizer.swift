@@ -2,30 +2,26 @@
 import UIKit
 import UIKit.UIGestureRecognizerSubclass
 
-/// The finger on a gallery card, measured from the moment it touched down: it begins as soon as
-/// the finger has moved `CardSwipe.lockDistance` points in a lift's direction (`CardSwipe.isLift`)
-/// and fails at once in any other, so a sideways move goes to the gallery's scroll.
+/// The finger on a gallery card: it begins as soon as the finger has moved `CardSwipe.lockDistance`
+/// points in a lift's direction and fails at once in any other, so a sideways move goes to the
+/// gallery's scroll.
 ///
-/// Not a `UIPanGestureRecognizer`: a pan begins only after about 10–25 pt of travel, and its
-/// translation starts there, so a card dragged by one stayed that far behind the finger and a
-/// short flick (over in one or two touch events) never moved it (docs/research/tab-drag-feel.md).
-/// Here the translation and velocity are the finger's own, in `space`'s coordinates.
+/// Not a `UIPanGestureRecognizer`: a pan begins only after about 10–25 pt of travel and its
+/// translation starts there, so the card would stay that far behind the finger and a short flick
+/// would never move it.
 @MainActor
 final class LiftGestureRecognizer: UIGestureRecognizer {
-    /// The view whose coordinates `translation` and `velocity` are in (the card).
     weak var space: UIView?
 
     private weak var tracked: UITouch?
     private var start: CGPoint = .zero
     private var current: CGPoint = .zero
-    /// Recent positions with their times, for the velocity.
     private var samples: [(time: TimeInterval, point: CGPoint)] = []
 
-    /// The finger's travel since it touched down.
     var translation: CGPoint { CGPoint(x: current.x - start.x, y: current.y - start.y) }
 
-    /// The finger's speed over its last `velocityWindow`, in points per second; zero when it has
-    /// stopped for longer than that.
+    /// Over the last `velocityWindow`, in points per second; zero when the finger has stopped for
+    /// longer than that.
     var velocity: CGPoint {
         guard let last = samples.last, let first = samples.first(where: { last.time - $0.time <= Self.velocityWindow }),
               last.time > first.time else { return .zero }
@@ -90,7 +86,6 @@ final class LiftGestureRecognizer: UIGestureRecognizer {
     private func record(_ touch: UITouch) {
         current = location(of: touch)
         samples.append((touch.timestamp, current))
-        // Only the recent past matters.
         if let last = samples.last?.time { samples.removeAll { last - $0.time > Self.velocityWindow * 2 } }
     }
 

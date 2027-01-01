@@ -1,9 +1,9 @@
 import UIKit
 import XCTest
 
-/// AutoFill for addresses and cards (docs/decisions.md, "AutoFill"). Pages come from the local
-/// TestServer; the store is the isolated run's in-memory one, seeded by launch arguments, and its
-/// stand-in for Face ID answers as `-PlainAutoFillAuth` says. Test card numbers only.
+/// docs/decisions.md, "AutoFill". Pages come from the local TestServer; the store is the isolated
+/// run's in-memory one, seeded by launch arguments, and its stand-in for Face ID answers as
+/// `-PlainAutoFillAuth` says. Test card numbers only.
 @MainActor
 final class AutoFillTests: XCTestCase {
     private var server: TestServer!
@@ -81,10 +81,9 @@ final class AutoFillTests: XCTestCase {
     }
 
     /// From the moment the capsule first shows (the keyboard still rising, the page still moving)
-    /// it never sits on the focused field, on the field after it or on the form's Pay button,
-    /// and it is clear again after a turn to landscape and back (docs/decisions.md, "AutoFill's
-    /// capsule at its first show"). On the SE the card number's capsule used to land on the name
-    /// on card and on Pay.
+    /// it never sits on the focused field, the field after it or the form's Pay button, and it is
+    /// clear again after a turn to landscape and back (docs/decisions.md, "AutoFill's capsule at
+    /// its first show").
     func testTheCapsuleLeavesTheFieldAndPayClearFromItsFirstShow() throws {
         try skipIfDuoRotation()
         let app = try launch(seed: "card")
@@ -197,7 +196,6 @@ final class AutoFillTests: XCTestCase {
         open("/checkout-card", in: app)
         let number = field("Card number", in: app)
         number.tap()
-        // No card saved: the field offers to add one.
         XCTAssertTrue(suggestion(in: app).waitFor(timeout: 5))
         XCTAssertEqual(suggestion(in: app).label, "Add Card")
         number.typeText("4242424242424242")
@@ -213,7 +211,6 @@ final class AutoFillTests: XCTestCase {
         app.buttons["toastButton"].tap()
         XCTAssertTrue(app.staticTexts["Saved to AutoFill"].waitFor(timeout: 5))
 
-        // The card is there for the next checkout, and is not offered again.
         open("/checkout-card", in: app)
         field("Card number", in: app).tap()
         XCTAssertTrue(suggestion(in: app).waitFor(timeout: 5))
@@ -245,8 +242,7 @@ final class AutoFillTests: XCTestCase {
         XCTAssertTrue(app.buttons["autoFill.card.4444"].exists)
     }
 
-    /// Settings > AutoFill states the feature and nothing else (owner, 2026-12-09: "too wordy"):
-    /// no line under the lists or the card's fields while everything works.
+    /// No line under the lists or the card's fields while everything works.
     func testSettingsExplainsNothing() throws {
         let app = try launch(seed: "address,card")
         open("/checkout", in: app)
@@ -267,10 +263,8 @@ final class AutoFillTests: XCTestCase {
         XCTAssertFalse(words.matching(explains).firstMatch.exists, "the card's fields have a footer")
     }
 
-    /// A card typed into Settings' editor: the number groups as it is typed (one wrapping field),
-    /// takes the next digits where it ends, the expiry gains its slash without losing a key (it lost
-    /// one under load, "03/9" for "03/29", 2026-12-10), and Save lists the card. (Each filled field's name above
-    /// it is hidden from VoiceOver, which reads the field's label: the matrix shots show it.)
+    /// The number groups as it is typed, takes the next digits where it ends, the expiry gains its
+    /// slash without losing a key, and Save lists the card.
     func testACardTypedInSettingsGroupsItsNumberAndKeepsItsFieldNames() throws {
         let app = try launch(seed: "")
         open("/checkout", in: app)
@@ -298,7 +292,7 @@ final class AutoFillTests: XCTestCase {
         XCTAssertEqual(expiry.value as? String, "0")
         expiry.typeText("329")
         XCTAssertEqual(expiry.value as? String, "03/29")
-        // A fifth digit has no place in MM/YY, and the field shows it was not kept.
+        // A fifth digit has no place in MM/YY.
         expiry.typeText("5")
         XCTAssertEqual(expiry.value as? String, "03/29")
         expiry.typeText(XCUIKeyboardKey.delete.rawValue)
@@ -318,10 +312,9 @@ final class AutoFillTests: XCTestCase {
         XCTAssertEqual(reopened.value as? String, "03/29")
     }
 
-    /// The card fields keep each edit where it was made: a digit typed or deleted in the middle (the
-    /// groups move, the caret stays by the key), Select All with a paste or keys over it, a part
-    /// selected and deleted, and no more digits than the brand has. Keys come from the hardware
-    /// keyboard, as a person with one types them.
+    /// The groups move and the caret stays by the key; Select All with a paste or keys over it, a
+    /// part selected and deleted, and no more digits than the brand has. Keys come from the
+    /// hardware keyboard, as a person with one types them.
     func testCardFieldsKeepEachEditWhereItWasMade() throws {
         let app = try launch(seed: "")
         open("/checkout", in: app)
@@ -371,14 +364,13 @@ final class AutoFillTests: XCTestCase {
         XCTAssertEqual(expiry.value as? String, "12/30")
         expiry.typeText("29")
         XCTAssertEqual(expiry.value as? String, "12/29")
-        // Select All, then a date pasted with a four-digit year.
         UIPasteboard.general.string = "3/2029"
         expiry.typeKey("a", modifierFlags: .command)
         expiry.typeKey("v", modifierFlags: .command)
         XCTAssertEqual(expiry.value as? String, "03/29")
     }
 
-    /// With no passcode cards can't be kept: Add Card dims and one short line says what to do.
+    /// Without a passcode cards can't be kept: Add Card dims and one short line says what to do.
     func testWithoutAPasscodeOneLineSaysWhatToDo() throws {
         let app = try launch(seed: "address", auth: "none")
         open("/checkout", in: app)
@@ -399,18 +391,16 @@ final class AutoFillTests: XCTestCase {
         XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "autoFill.field.number").firstMatch.exists, "the card opened without the ask")
     }
 
-    /// On a long page the keyboard and its bar cover the fields below the focused one, and a
-    /// tap aimed at one of them would land on the keyboard's bar.
+    /// On a long page the keyboard and its bar cover the fields below the focused one, and a tap
+    /// aimed at one of them would land on the bar.
     private func putKeyboardAway(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
         if UIDevice.current.userInterfaceIdiom == .pad {
             // An iPad's keyboard has no Done bar, and a swipe on the page leaves it up: its own
-            // Hide key puts it away. Right after typeText it may not stay away: on the simulator
-            // XCTest types through a virtual hardware keyboard, and while UIKit settles from it,
-            // Hide can shrink the keyboard to its shortcut bar with the field still focused, and
-            // UIKit then brings the whole keyboard back by itself (no call from Plain or WebKit;
-            // traced in lane fix-autofill-private-keyboard, 2026-12-14). A tap on the page's text
-            // does not blur the field. So Hide is tapped again, up to three times, until the
-            // keyboard stays down.
+            // Hide key puts it away. Right after typeText it may not stay away: XCTest types
+            // through a virtual hardware keyboard, and while UIKit settles from it, Hide can shrink
+            // the keyboard to its shortcut bar with the field still focused, and UIKit then brings
+            // the whole keyboard back by itself. A tap on the page's text does not blur the field.
+            // So Hide is tapped again, up to three times, until the keyboard stays down.
             let keyboard = app.keyboards.firstMatch
             let hide = app.keyboards.buttons.matching(NSPredicate(format: "label BEGINSWITH[c] 'hide' OR label BEGINSWITH[c] 'dismiss'")).firstMatch
             for _ in 0..<3 {
@@ -425,7 +415,7 @@ final class AutoFillTests: XCTestCase {
             return
         }
         // A freshly reset simulator's keyboard first shows its slide-to-type introduction over the
-        // keys and the Done bar (iPhone 17, 2026-12-14, lane fix-autofill-private-keyboard).
+        // keys and the Done bar.
         let slide = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Speed up your typing")).firstMatch
         // Its Continue has no identifier.
         let close = app.buttons.matching(NSPredicate(format: "label == %@ AND identifier == %@", "Continue", "")).firstMatch
@@ -438,7 +428,7 @@ final class AutoFillTests: XCTestCase {
         XCTAssertTrue(app.keyboards.firstMatch.waitForAbsence(timeout: 5))
     }
 
-    /// Settings > AutoFill's row, scrolled to on a short screen.
+    /// Scrolled to on a short screen.
     private func autoFillRow(in app: XCUIApplication) -> XCUIElement {
         app.buttons["more"].tap()
         XCTAssertTrue(app.buttons["menu.settings"].waitFor(timeout: 3))
@@ -465,7 +455,7 @@ final class AutoFillTests: XCTestCase {
         // Fill is offered in private.
         field("First name", in: app).tap()
         XCTAssertTrue(suggestion(in: app).waitFor(timeout: 5))
-        // The keyboard covers the card fields: put it away, so the next tap scrolls to them.
+        // The keyboard covers the card fields: once it is away, the next tap scrolls to them.
         putKeyboardAway(app)
         // No card saved: a private tab never offers to add one.
         let number = field("Card number", in: app)

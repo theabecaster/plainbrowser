@@ -11,9 +11,7 @@ nonisolated enum FrameFold {
     /// farthest from it.
     enum Side: Int, CaseIterable, Sendable { case top, left, right, bottom }
 
-    /// One side at one moment.
     struct Pose: Equatable, Sendable {
-        /// How far it has come in from the window's edge, 0 to 1.
         var arrived: Double
         /// How far this side is on its own turn, 0 to 1.
         var open: Double
@@ -115,7 +113,6 @@ nonisolated enum FrameFold {
         })
     }
 
-    /// Where nothing folds (Reduce Motion, Low Power Mode, a hot phone): the one tap that says it.
     @MainActor static func crossfadeFigure(in entering: Bool) -> HapticFigure {
         HapticFigure(entering ? "framelessIn" : "framelessBack", taps: [
             .init(time: 0, style: .medium, intensity: entering ? FixedChoices.framelessHapticLift : FixedChoices.framelessHapticLand),

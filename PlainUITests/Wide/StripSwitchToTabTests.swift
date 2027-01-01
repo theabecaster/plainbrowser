@@ -1,8 +1,6 @@
 import XCTest
 
-/// Switching to an already-open tab from a fresh New Tab ("Switch to Tab") closes the untouched
-/// empty tab and moves the tab strip's selection to the tab shown. Needs a strip: the Duo's inner
-/// screen or an iPad; elsewhere it skips.
+/// Needs a strip: the Duo's inner screen or an iPad; elsewhere it skips.
 @MainActor
 final class StripSwitchToTabTests: XCTestCase {
     private var server: TestServer!
@@ -51,10 +49,8 @@ final class StripSwitchToTabTests: XCTestCase {
         }
     }
 
-    /// Two pages open, a fresh New Tab opened, typing page A's address and picking "Switch to Tab"
-    /// shows page A, closes the empty New Tab and selects page A in the strip.
-    /// Page A is loaded before the switch on purpose so its web view is already alive and the strip
-    /// only follows if the selection change itself reaches it.
+    /// The empty New Tab closes. Page A is loaded before the switch, so its web view is already
+    /// alive and the strip only follows if the selection change itself reaches it.
     func testSwitchToAnOpenTabFromANewTabSelectsItInTheStrip() throws {
         let app = try launch(["/a"])
         lastApp = app

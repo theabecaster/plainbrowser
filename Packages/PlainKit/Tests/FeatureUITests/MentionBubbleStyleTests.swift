@@ -5,8 +5,7 @@ import Testing
 import UIKit
 @testable import FeatureUI
 
-/// A mention of the user in someone else's bubble is semibold, in the accent, with no wash behind
-/// it (owner, 2026-12-10: "keep the styling except the highlighted part").
+/// In the accent, with no wash behind it.
 @MainActor
 @Suite struct MentionBubbleStyleTests {
     private let me = ChatPerson(id: MessagesFixtureModel.id(0), name: "Abe", handle: "abe")

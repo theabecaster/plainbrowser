@@ -19,12 +19,10 @@ const historyLife = 90 * 24 * time.Hour
 // historyBatch bounds one run's work; the job runs daily and catches up.
 const historyBatch = 500
 
-// ExpireHistory is the daily expire_history job (operations 5.4, M19):
+// ExpireHistory is the daily expire_history job (operations 5.4):
 //
 //  1. A conversation goes, with its commits, member rows and counting
-//     rows, once no account that was ever a member exists: every account
-//     in its member list (deleted accounts stay there, protocol §10) and
-//     every former member is gone.
+//     rows, once no account that was ever a member exists.
 //  2. Then a deleted account's identity row, list history and device rows
 //     go once it was deleted more than 90 days ago, signed no remaining
 //     commit, and no report names it.
@@ -52,9 +50,7 @@ func (s *Service) expireConversations(ctx context.Context) error {
 	}
 	for _, conv := range gone {
 		err := db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
-			// Checked again under the conversation's lock: an account id is
-			// never reused, so nobody can join a conversation whose every
-			// member is gone, but the check costs nothing.
+			// Checked again under the conversation's lock.
 			var alive bool
 			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM conversations WHERE id = $1 FOR UPDATE)
 				AND (EXISTS (SELECT 1 FROM conversation_members m JOIN accounts a ON a.id = m.account_id WHERE m.conversation_id = $1)
@@ -77,8 +73,8 @@ func (s *Service) expireConversations(ctx context.Context) error {
 				`DELETE FROM push_rows WHERE conversation_id = $1`,
 				`DELETE FROM push_jobs WHERE conversation_id = $1`,
 				`DELETE FROM typing_marks WHERE conversation_id = $1`,
-				// Its attachment rows stay: section 8 removes their objects
-				// by their own 30-day life.
+				// Its attachment rows stay: their objects go by their own
+				// 30-day life.
 				`DELETE FROM conversations WHERE id = $1`,
 			} {
 				if _, err := tx.Exec(ctx, q, conv); err != nil {
@@ -94,9 +90,8 @@ func (s *Service) expireConversations(ctx context.Context) error {
 	return nil
 }
 
-// expireIdentities walks every candidate in pages by id, so identities
-// that must stay (they signed a remaining commit) never hold later ones
-// back.
+// expireIdentities walks every candidate in pages by id, so identities that
+// must stay never hold later ones back.
 func (s *Service) expireIdentities(ctx context.Context) error {
 	after := ids.Nil
 	for {
@@ -136,9 +131,9 @@ func (s *Service) expirePage(ctx context.Context, candidates []ids.ID) error {
 		}
 		err = db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
 			// A report naming the account may be committing now: SHARE on
-			// reports waits for it and holds new ones back for this short
-			// transaction, so the check below sees every report. Taken
-			// before lock 3; a report never locks an identity row.
+			// reports waits for it and holds new ones back, so the check below
+			// sees every report. Taken before lock 3; a report never locks an
+			// identity row.
 			if _, err := tx.Exec(ctx, `LOCK TABLE reports IN SHARE MODE`); err != nil {
 				return err
 			}
@@ -198,11 +193,9 @@ func (s *Service) signedACommit(ctx context.Context, account ids.ID) (bool, erro
 	return false, rows.Err()
 }
 
-// sweepDeletedRows removes what Delete Account removes in its own
-// transaction but a build before 2026-12-20 left (audit A12): Plain Team's
-// team_dms rows for a DM whose other member is gone, and request_controls
-// rows of a sender or conversation that is gone (written by this build,
-// left by the previous one's delete during a deploy's overlap). Idempotent.
+// sweepDeletedRows removes what an older build's Delete Account leaves behind:
+// Plain Team's team_dms rows for a DM whose other member is gone, and
+// request_controls rows of a sender or conversation that is gone. Idempotent.
 func (s *Service) sweepDeletedRows(ctx context.Context) error {
 	for _, q := range []string{
 		`DELETE FROM team_dms d WHERE (SELECT count(*) FROM conversation_members m JOIN accounts a ON a.id = m.account_id

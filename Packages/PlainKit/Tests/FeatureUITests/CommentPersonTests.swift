@@ -5,9 +5,7 @@ import Foundation
 import Messages
 import Testing
 
-/// A tap on a commenter in Site Comments (docs/decisions.md, "Site Comments: a tap on a person"):
-/// where the tap goes for each reader, and what the person card offers for each relation, with
-/// what reaches the server for each.
+/// docs/decisions.md, "Site Comments: a tap on a person".
 @MainActor @Suite struct CommentPersonTests {
     private static func id(_ n: Int) -> String { String(format: "00000000-0000-7000-8000-%012d", n) }
 
@@ -35,7 +33,7 @@ import Testing
 
     // MARK: The card's action, by relation
 
-    /// Opening a card sends nothing: no lookup, no request. It shows from the phone's own lists.
+    /// It shows from the phone's own lists.
     @Test func openingACardSendsNothing() async {
         let service = service()
         for (handle, n) in [("jules", 31), ("ana", 2), ("leo", 4), ("mira", 32), ("nadia", 33), ("sam_k", 34)] {
@@ -53,16 +51,15 @@ import Testing
         #expect(card.actionTitle == "Add")
         #expect(card.shownName == "@jules")
         #expect(await card.act(n: nil) == nil)
-        // The same two steps as Add by username: a lookup by username, then the ordinary request.
+        // As Add by username: a lookup, then the ordinary request.
         #expect(service.calls == ["check:jules:link", "add:jules:-"])
         #expect(card.action == .message)
         #expect(card.subtitle == "Requested")
-        // A second tap never sends a second request: Message opens the request's conversation.
+        // Message opens the request's conversation.
         #expect(await card.act(n: nil) == "conversation-jules")
         #expect(service.calls.count == 2)
     }
 
-    /// Accepted while the card is open: Friends' Message, no longer "Requested".
     @Test func anAcceptWhileOpenDropsRequested() async {
         let service = service()
         let card = card("jules", 31, on: service)
@@ -102,7 +99,7 @@ import Testing
         #expect(service.calls.isEmpty)
     }
 
-    /// Blocked wins over everything, a request from them too: Unblock, never a request.
+    /// A request from them too.
     @Test func blockedIsUnblockThenAdd() async {
         let service = service()
         service.requests.append(FriendRequest(id: "conversation-nadia", direction: .incoming,
@@ -116,7 +113,6 @@ import Testing
         #expect(card.action == .accept)
     }
 
-    /// A block made while the card is open shows at once.
     @Test func aBlockElsewhereShowsAtOnce() {
         let service = service()
         let card = card("jules", 31, on: service)
@@ -125,7 +121,7 @@ import Testing
         #expect(card.action == .unblock)
     }
 
-    /// An account gone since the thread loaded: a calm line, no button.
+    /// A calm line, no button.
     @Test func aGoneAccountIsCalm() async {
         let service = service()
         let card = card("sam_k", 34, on: service)
@@ -137,7 +133,6 @@ import Testing
         #expect(!service.calls.contains { $0.hasPrefix("add:") })
     }
 
-    /// A username that now belongs to another account is never added.
     @Test func aUsernameThatChangedHandsIsRefused() async {
         let service = service()
         service.script.people["jules"] = PassportCheck(friend: Friend(id: Self.id(77), handle: "jules"), verified: false, state: .new)
@@ -155,7 +150,7 @@ import Testing
         #expect(!service.calls.contains { $0.hasPrefix("add:") })
     }
 
-    /// The server's limits answer in their own words: the lookup's 60 an hour, the requests' day.
+    /// The lookup's 60 an hour, the requests' day.
     @Test func limitsSayTheirWait() async {
         let service = service()
         let card = card("jules", 31, on: service)
@@ -227,7 +222,7 @@ import Testing
         #expect(reader.person == nil && settingUp.person == nil)
     }
 
-    /// Signed out: the sign-in first, then the card the tap asked for.
+    /// The sign-in first, then the card the tap asked for.
     @Test func signedOutSignsInThenOpensTheCard() async {
         let ana = comment("ana", author: Self.id(2))
         let model = model(.signedOut, comments: [ana])
@@ -241,7 +236,7 @@ import Testing
         #expect(model.person?.comment.id == ana.id)
     }
 
-    /// Report… on the card reports the comment, on its own sheet, once the card has gone.
+    /// On its own sheet, once the card has gone.
     @Test func reportFromTheCardOpensTheCommentsReport() {
         let model = model(.signedIn(handle: "robin", hasConversations: false))
         let jules = comment("jules", author: Self.id(31))
@@ -256,7 +251,6 @@ import Testing
         #expect(model.reporting?.id == jules.id)
     }
 
-    /// The menu's Add opens the same card, never a second surface.
     @Test func theMenusAddOpensTheCard() {
         let model = model(.signedIn(handle: "robin", hasConversations: false))
         var addFriends = 0

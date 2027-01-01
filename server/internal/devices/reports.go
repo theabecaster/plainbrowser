@@ -49,8 +49,7 @@ type ReportItem struct {
 }
 
 // ReportProfile is a person as People Nearby showed them to the reporter
-// (moderation 5.1, report-gaps 2026-12-20): the username and the name on
-// their row. The server checks the username against the account's own
+// (moderation 5.1). The server checks the username against the account's own
 // handle when the report is shown; the name is the reporter's word.
 type ReportProfile struct {
 	Handle string `json:"handle"`
@@ -148,8 +147,8 @@ func (r *Report) Check(reporter ids.ID) bool {
 			return false
 		}
 	}
-	// A profile is evidence of its own: a person nearby with no message to
-	// choose is reported by what their row showed.
+	// A person nearby with no message to choose is reported by what their row
+	// showed.
 	least := 1
 	if r.Profile != nil {
 		least = 0
@@ -236,8 +235,8 @@ func (r *Report) Manifest(reporter, device ids.ID) []byte {
 }
 
 // HandleReport is POST /v1/reports (wire §12, moderation 5.2). The first
-// failure answers and stores nothing. Items are not verified at receipt,
-// and the reported accounts are told nothing.
+// failure answers and stores nothing. Items are not verified at receipt, and
+// the reported accounts are told nothing.
 func (s *Service) HandleReport(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	// 1. The session is bound and not banned; shape and sizes.
@@ -301,8 +300,8 @@ func (s *Service) HandleReport(w http.ResponseWriter, r *http.Request) error {
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
-		// An id a purged report's entry, hold or keep still names is not a
-		// new report's (modevents.ReportIDNamed).
+		// An id a purged report's entry, hold or keep still names is not a new
+		// report's.
 		if named, err := modevents.ReportIDNamed(ctx, tx, modevents.ReportMessage, req.ReportID); err != nil {
 			return err
 		} else if named {
@@ -332,8 +331,7 @@ func (s *Service) HandleReport(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	// 6. After the commit, the owner push. A failure here never fails the
-	// report: the owner's daily routine does not rest on the push.
+	//   6. After the commit, the owner push. A failure here never fails the report.
 	if stored {
 		if err := s.ownerPush(context.WithoutCancel(ctx), "New report", true); err != nil {
 			s.Log.Error("report", "kind", "owner_push")
@@ -353,8 +351,7 @@ func (s *Service) OwnerReportPush(ctx context.Context) error {
 }
 
 // ownerPush queues one alert to every device of the moderators' accounts
-// (moderation 6.1): title "Plain", the body, no user data. With limit, at
-// most one per 10 minutes.
+// (moderation 6.1), without user data. With limit, at most one per 10 minutes.
 func (s *Service) ownerPush(ctx context.Context, body string, limit bool) error {
 	return db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
 		return s.ownerPushTx(ctx, tx, body, limit, 1, 0)
@@ -383,10 +380,9 @@ func (s *Service) ownerPushTx(ctx context.Context, tx pgx.Tx, body string, limit
 	return err
 }
 
-// RemindReports is the hourly report_reminder job: one "Report waiting"
-// push for each report still open 20 hours after receipt (each its own job,
-// so several in one hour are several pushes), with reminded_at set in the
-// transaction that claims it, so it is sent at most once.
+// RemindReports is the hourly report_reminder job: one "Report waiting" push
+// for each report still open 20 hours after receipt, with reminded_at set in
+// the transaction that claims it, so it is sent at most once.
 func (s *Service) RemindReports(ctx context.Context) error {
 	return db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
 		now := s.now()
@@ -399,14 +395,14 @@ func (s *Service) RemindReports(ctx context.Context) error {
 	})
 }
 
-// ExpireReports is the daily expire_reports job (moderation 9): reports
-// 90 days after receipt (a held one never; one released from hold 7 days
-// after the release at the earliest), sanctions 12 months after an unban,
-// pending cases that no open report names, ops_log after 12 months.
+// ExpireReports is the daily expire_reports job (moderation 9): reports 90 days
+// after receipt (a held one never; one released from hold 7 days after the
+// release at the earliest), sanctions 12 months after an unban, pending cases
+// that no open report names, ops_log after 12 months.
 func (s *Service) ExpireReports(ctx context.Context) error {
 	now := s.now()
-	// A report a moderation decision rests on (report_holds) stays while
-	// that decision can be appealed (docs/research/mod-notices-design.md §9).
+	// A report a moderation decision rests on (report_holds) stays while that
+	// decision can be appealed.
 	if err := modevents.PurgeReports(ctx, s.Pool, modevents.ReportTables[0], "received_at", now); err != nil {
 		return err
 	}
@@ -423,21 +419,20 @@ func (s *Service) ExpireReports(ctx context.Context) error {
 	if _, err := s.Pool.Exec(ctx, `DELETE FROM ops_log WHERE at < $1`, year); err != nil {
 		return err
 	}
-	// Declined group requests whose account went in a build that did not
-	// know the table (the deploy overlap).
+	// Declined group requests of an account that a build without the table
+	// deleted (the deploy overlap).
 	if _, err := s.Pool.Exec(ctx, `DELETE FROM group_declines g WHERE NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id = g.account_id)
 		OR NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id = g.requester)`); err != nil {
 		return err
 	}
-	// The same for request pushes' pairs (request_push.go). A pair whose sender went (its
-	// id replaced by a random one at Delete Account) still counts in its recipient's day, so it
-	// goes only once that day is over: deleting the asking account never frees the cap.
+	// The same for request pushes' pairs. A pair whose sender went (its id is
+	// then a random one) still counts in its recipient's day, so it goes only
+	// once that day is over: deleting the asking account never frees the cap.
 	if _, err := s.Pool.Exec(ctx, `DELETE FROM request_pushes r WHERE NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id = r.recipient)
 		OR (r.at < $1 AND NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id = r.sender))`, s.now().Add(-24*time.Hour)); err != nil {
 		return err
 	}
-	// A case's handle is kept only as its keyed hash: a row an older build
-	// wrote with the text is hashed here.
+	// A row an older build wrote with the handle's text is hashed here.
 	rows, err := s.Pool.Query(ctx, `SELECT account_id, handle FROM pending_cases WHERE handle IS NOT NULL`)
 	if err != nil {
 		return err

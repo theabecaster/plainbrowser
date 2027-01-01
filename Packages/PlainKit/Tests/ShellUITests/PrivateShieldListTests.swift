@@ -10,17 +10,15 @@ import Testing
 import UIKit
 @testable import WebEngine
 
-/// Under the private shield, up or fading (`isUnderPrivateShield`), the tab row, the sidebar and
-/// the switcher's cards change at once. Most tests put the shield up by hand, so
-/// none needs a device with a passcode. The screen itself is in `PrivateLockTests.testCaptureLeaveMotion`.
+/// Up or fading (`isUnderPrivateShield`). Most tests put the shield up by hand, so none needs a
+/// device with a passcode. The screen itself is in `PrivateLockTests.testCaptureLeaveMotion`.
 @MainActor @Suite(.serialized, .ownMotion, .timeLimit(.minutes(2)))
 struct PrivateShieldListTests {
     enum WayOut: CaseIterable {
         /// Leave Private on the locked screen: over a private page, over the switcher on a private
         /// page, and over the switcher's private list on a regular page.
         case button, buttonOverSwitcher, buttonOverPrivateList
-        /// Every other way (New Tab from outside, a comment notification) ends in a regular tab
-        /// coming on screen.
+        /// New Tab from outside, or a comment notification.
         case regularTab
     }
 
@@ -57,7 +55,7 @@ struct PrivateShieldListTests {
         Self.expectAtOnce(browser)
     }
 
-    /// Gone at once (a return to the front), the rule still covers the tabs-changed pass after it.
+    /// On a return to the front: the rule still covers the tabs-changed pass after it.
     @Test func aShieldGoneAtOnceKeepsTheRuleForTheNextPass() async throws {
         let (browser, window) = try await Self.makeHost(layout: .above)
         defer { Self.tearDown(browser, in: window) }
@@ -86,7 +84,7 @@ struct PrivateShieldListTests {
         #expect(browser.tabsUI.closeCovers.count == 0 && Self.pictures(in: window).isEmpty, "nor in the pass after it")
     }
 
-    /// What is over the page goes with it: a message, a crossfade already running.
+    /// A message, or a crossfade already running.
     @Test func leavingClosesWhatIsOverThePage() async throws {
         let (browser, window) = try await Self.makeHost(layout: .above)
         defer { Self.tearDown(browser, in: window) }
@@ -100,15 +98,13 @@ struct PrivateShieldListTests {
         browser.show(regular[0])
         #expect(browser.tabsUI.toast.isHidden)
         Self.expectAtOnce(browser)
-        // One asked for while the shield fades takes its place at once.
         var changed = false
         Motion.crossfade(browser.view, changes: { changed = true })
         #expect(changed)
         Self.expectAtOnce(browser)
     }
 
-    /// From the moment private is left until the shield is gone, no crossfade runs in any window;
-    /// then they are back.
+    /// In any window; then they are back.
     @Test(arguments: [false, true], [TabLayout.above, .left])
     func noCrossfadeRunsWhileTheShieldLeaves(reducesMotion: Bool, layout: TabLayout) async throws {
         Motion.debugReducesMotion = reducesMotion
@@ -121,7 +117,6 @@ struct PrivateShieldListTests {
         _ = Self.open(3, private: true, in: browser)
         await Self.settle(browser)
         Self.putUpShield(browser)
-        // The whole way: the regular tab, the lists and the search field.
         browser.leavePrivateFromLock()
         var checks = 0
         while browser.isUnderPrivateShield, checks < 500 {
@@ -136,8 +131,7 @@ struct PrivateShieldListTests {
         try await Self.expectCrossfadesAreBack(in: other)
     }
 
-    /// The main thread is busy for longer than the shield takes to leave: the rule still covers the
-    /// work after it.
+    /// The main thread is busy for longer than the shield takes to leave.
     @Test(arguments: [TabLayout.above, .left])
     func aBusyMainThreadDoesNotEndTheRuleEarly(layout: TabLayout) async throws {
         let (browser, window) = try await Self.makeHost(layout: layout)
@@ -162,7 +156,6 @@ struct PrivateShieldListTests {
         try await Self.expectCrossfadesAreBack(in: other)
     }
 
-    /// What can happen while the shield fades.
     enum Interruption: CaseIterable { case lockedAgain, leavesTheFront, windowCloses }
 
     @Test(arguments: Interruption.allCases)
@@ -196,7 +189,7 @@ struct PrivateShieldListTests {
         try await Self.expectCrossfadesAreBack(in: other)
     }
 
-    /// Reader in the side pane never keeps an article of the other mode beside a page that still loads.
+    /// Never beside a page of the other mode that still loads.
     @Test func theSidePaneReaderDropsAnArticleOfTheOtherMode() async throws {
         let (browser, window) = try await Self.makeHost(layout: .above)
         defer { Self.tearDown(browser, in: window) }
@@ -215,7 +208,7 @@ struct PrivateShieldListTests {
         reader.view.removeFromSuperview()
     }
 
-    /// Find in the side pane keeps its query from page to page, but not out of private.
+    /// It keeps its query from page to page, but not out of private.
     @Test func theSidePaneFindDropsAPrivateQuery() async throws {
         let (browser, window) = try await Self.makeHost(layout: .above)
         defer { Self.tearDown(browser, in: window) }
@@ -238,9 +231,9 @@ struct PrivateShieldListTests {
 
     enum SheetCase: CaseIterable { case button, privateListButton, regularTab, lastPageCloses, lastPageClosesInactive, arrivalOverPrivateList }
 
-    /// A sheet over a private page or list (Share, the page sheet, Search Tabs) closes with it, at
-    /// once. The test host has no window scene to finish a real presentation in, so the root says
-    /// what it was asked; real sheets are in `PrivateLockTests` (`testLeavingClosesSearchTabs`, `testLeavingClosesTheShareSheet`).
+    /// Share, the page sheet or Search Tabs. The test host has no window scene to finish a real
+    /// presentation in, so the root says what it was asked; real sheets are in `PrivateLockTests`
+    /// (`testLeavingClosesSearchTabs`, `testLeavingClosesTheShareSheet`).
     @Test(arguments: SheetCase.allCases)
     func leavingClosesASheetAtOnce(_ sheetCase: SheetCase) async throws {
         let root = SheetRoot()
@@ -274,8 +267,8 @@ struct PrivateShieldListTests {
         #expect(root.sheet == nil && root.dismissals == [false])
     }
 
-    /// A sheet that does not close when asked (it is still opening) stays hidden however often it
-    /// refuses, and closes at the first chance. The next sheet is left alone.
+    /// It is still opening. It stays hidden however often it refuses, and the next sheet is left
+    /// alone.
     @Test func aSheetThatRefusesToCloseStaysHiddenAndIsAskedAgain() async throws {
         let root = SheetRoot()
         let (browser, window) = try await Self.makeHost(layout: .above, root: root)
@@ -284,7 +277,7 @@ struct PrivateShieldListTests {
         root.sheet = sheet
         root.dismissals = []
         root.refusals = .max
-        // Two quick tries, so the slow ones come soon.
+        // So the slow tries come soon.
         browser.closeSheetAtOnce(quickTries: 2)
         #expect(sheet.holder.isHidden && root.dismissals == [false])
         for _ in 0..<500 where root.dismissals.count < 6 {
@@ -310,7 +303,7 @@ struct PrivateShieldListTests {
         root.sheet = nil
     }
 
-    /// The other windows' menu names a private page by its mode only, whether private is locked or not.
+    /// Whether private is locked or not.
     @Test func theWindowsMenuNamesAPrivatePageByItsMode() {
         let url = URL(string: "https://example.invalid/page")!
         for title in ["A page", nil] {
@@ -325,8 +318,7 @@ struct PrivateShieldListTests {
         case regularTab, lastPageCloses, lastPageClosesInactive, awayAndBack
     }
 
-    /// While the shield is up the browser's own window draws nothing; it draws again in the turn the
-    /// shield starts to leave, whichever way that is, and neither is animated.
+    /// It draws again in the turn the shield starts to leave, and neither is animated.
     @Test(arguments: ShieldEnd.allCases)
     func theBrowsersWindowDrawsNothingWhileTheShieldIsUp(end: ShieldEnd) async throws {
         let (browser, window) = try await Self.makeHost(layout: .above)
@@ -343,8 +335,8 @@ struct PrivateShieldListTests {
             browser.tabsUI.gallery?.showList(tick: false)
             await Self.settle(browser)
             try #require(browser.isShowingGallery)
-            // Private was left for the regular page, so where the device can ask it is locked, and
-            // its list came up under the locked screen. That goes with the last private page.
+            // Where the device can ask, private is locked and its list came up under the locked
+            // screen; that goes with the last private page.
             #expect((window.alpha == 0) == (browser.privateLockUI.shield != nil))
             browser.session.stores.privateLock.hasPrivatePages = { false }
             try #require(!browser.session.stores.privateLock.isLocked)
@@ -399,7 +391,7 @@ struct PrivateShieldListTests {
 
     enum CoverEnd: CaseIterable { case active, leave, lastPageCloses, backgroundAndBack }
 
-    /// The cover the app puts up itself, in a window of its own, gives the browser's window back.
+    /// The app puts the cover up itself, in a window of its own.
     @Test(arguments: CoverEnd.allCases)
     func theAppsOwnCoverGivesTheWindowBack(end: CoverEnd) async throws {
         let (browser, window) = try await Self.makeHost(layout: .above)
@@ -432,7 +424,6 @@ struct PrivateShieldListTests {
         #expect(cover.isHidden && window.alpha == 1)
     }
 
-    /// One lock for two windows: it hides both, and opening it gives both back.
     @Test(.enabled { await MainActor.run { DeviceOwner.shared.availability().canAsk } })
     func oneLockHidesAndGivesBackBothWindows() async throws {
         let (browser, window) = try await Self.makeHost(layout: .above)
@@ -464,7 +455,7 @@ struct PrivateShieldListTests {
         }
     }
 
-    /// The window that is hidden is always the one the browser is in, and no other.
+    /// And no other.
     @Test func onlyTheBrowsersOwnWindowIsHidden() async throws {
         let (browser, window) = try await Self.makeHost(layout: .above)
         defer { Self.tearDown(browser, in: window) }
@@ -488,8 +479,8 @@ struct PrivateShieldListTests {
         browser.privateLockUI.shield = nil
     }
 
-    /// Inactive with the page still on screen (Control Center, a system alert), in a window of the
-    /// open Duo's size: the cover is up at once, and goes with nothing asked.
+    /// Inactive with the page still on screen (Control Center, a system alert), at the open Duo's
+    /// size.
     @Test func goingInactiveCoversAndGivesBack() async throws {
         let (browser, window) = try await Self.makeHost(layout: .above, size: CGSize(width: 951, height: 669))
         defer { Self.tearDown(browser, in: window) }
@@ -506,7 +497,6 @@ struct PrivateShieldListTests {
         #expect(browser.currentTab === tab)
     }
 
-    /// The field being typed in keeps the keyboard under the cover (Control Center).
     @Test func theFieldKeepsTheKeyboardUnderTheCover() async throws {
         let (browser, window) = try await Self.makeHost(layout: .above)
         defer { Self.tearDown(browser, in: window) }
@@ -522,7 +512,6 @@ struct PrivateShieldListTests {
         field.removeFromSuperview()
     }
 
-    /// An unlock leaves everything as it was.
     @Test func anUnlockKeepsWhatIsOverThePage() async throws {
         let (browser, window) = try await Self.makeHost(layout: .above)
         defer { Self.tearDown(browser, in: window) }
@@ -536,7 +525,7 @@ struct PrivateShieldListTests {
         browser.dismiss(animated: false)
     }
 
-    /// The app leaves the front: a tab row or sidebar on its way out goes at once.
+    /// As the app leaves the front.
     @Test func leavingTheFrontDropsALeavingTabList() async throws {
         let (browser, window) = try await Self.makeHost(layout: .above)
         defer { Self.tearDown(browser, in: window) }
@@ -547,7 +536,6 @@ struct PrivateShieldListTests {
         #expect(picture.superview == nil && browser.duo.leavingTabLists.isEmpty)
     }
 
-    /// With no shield and no lock, a change of mode that does not fold keeps its crossfade.
     @Test func withNoShieldTheListsStillCrossfade() async throws {
         Motion.debugPlaysPaper = false
         defer { Motion.debugPlaysPaper = nil }
@@ -583,7 +571,7 @@ struct PrivateShieldListTests {
             + (layer.sublayers ?? []).flatMap { transitions(in: $0) }
     }
 
-    /// Every picture a `snapshotView` made that is still in `view`.
+    /// Those a `snapshotView` made.
     private static func pictures(in view: UIView) -> [UIView] {
         (String(describing: type(of: view)).contains("Replicant") ? [view] : []) + view.subviews.flatMap { pictures(in: $0) }
     }
@@ -629,7 +617,7 @@ struct PrivateShieldListTests {
         }
     }
 
-    /// Lets the tabs-changed pass (the next main-actor turn) and the layout after it run.
+    /// The tabs-changed pass comes on the next main-actor turn.
     private static func settle(_ browser: BrowserViewController) async {
         for _ in 0..<3 {
             await Task.yield()
@@ -642,7 +630,7 @@ struct PrivateShieldListTests {
 
     // MARK: Host
 
-    /// A window of the Duo's inner size with the tab list on screen, past its launch.
+    /// Past its launch.
     private static func makeHost(
         layout: TabLayout, root: UINavigationController? = nil, stores shared: AppStores? = nil,
         size: CGSize = CGSize(width: 1100, height: 800)
@@ -685,7 +673,7 @@ struct PrivateShieldListTests {
     }
 }
 
-/// A sheet with what holds it on screen, as UIKit makes for one that is presented.
+/// As UIKit makes for one that is presented.
 private final class HeldSheet: UIViewController {
     private final class Holder: UIPresentationController {
         let view = UIView()
@@ -697,11 +685,10 @@ private final class HeldSheet: UIViewController {
     override var presentationController: UIPresentationController? { held }
 }
 
-/// A root that says a sheet is up, and how it was asked to close it.
+/// It says a sheet is up, and how it was asked to close it.
 private final class SheetRoot: UINavigationController {
     var sheet: UIViewController?
     var dismissals: [Bool] = []
-    /// How many times it does not close.
     var refusals = 0
     override var presentedViewController: UIViewController? { sheet }
     override func dismiss(animated: Bool, completion: (() -> Void)? = nil) {

@@ -3,7 +3,7 @@ import Foundation
 import MessagesCore
 import Testing
 
-/// A note with a link or a shared text (review M7): the link stays whole, the note gives way.
+/// The link stays whole; the note gives way.
 struct MessagesNoteTests {
     private let link = "http://example.com/a/very/long/path?with=query&and=more"
 

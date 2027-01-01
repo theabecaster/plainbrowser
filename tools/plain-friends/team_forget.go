@@ -1,9 +1,8 @@
 package main
 
-// The person deleted the Plain Team chat (owner, 2026-12-10, "Delete my copy
-// too"; docs/research/team-assistant-next.md §3). The deleting phone sends
-// team_forget, sealed like every team_* body, and the bot deletes its copy of
-// that chat at once:
+// The person deleted the Plain Team chat. The deleting phone sends team_forget,
+// sealed like every team_* body, and the bot deletes its copy of that chat at
+// once:
 //
 //   - the reading log (chat_log), everything kept for the account up to now;
 //   - the AI thread and the device details kept with it (the assistant's
@@ -14,25 +13,22 @@ package main
 // It stays: the person's AI choice (assist_consent), their reports and the
 // replies to them, the operator's audit (metadata of the owner's reads), the
 // notice and welcome rows (so no second welcome comes), and the DM itself.
-// Nothing is said in the chat. Reading off, the notice is still honoured.
+// Nothing is said in the chat.
 //
-// Only the sender's own chat: the account is the opened envelope's sender,
-// in its own DM (onEnvelope), and the body names nothing else.
+// Only the sender's own chat: the account is the opened envelope's sender, in
+// its own DM (onEnvelope), and the body names nothing else.
 //
-// Work already under way when the delete lands (review r20) never writes or
-// sends the old chat after it. One rule: the delete's transaction moves the
-// account's chat generation on (assist.ForgetChatTx), and each piece of work
-// carries the generation it started under and checks it in the transaction
-// that would make it visible. A question is claimed with its generation
-// (claimQuestion); the assistant checks it before every write of the thread
-// or the device details and before each provider call (assist.ChatCurrent);
-// the answer's own transaction checks it with the claim; the flag log's
-// memory of the last answer checks it before it flags (recentAnswers.take).
-// The outbox's rows are the chat's words themselves: the delete removes them,
-// so a send checks its row is still there, and a send already on its way
-// (sealing, posting) is cancelled once the delete commits (sendsOnTheWay).
-// A post the server already received before that can still land: it left
-// before the delete, as a message sent a moment earlier would.
+// Work already under way when the delete lands never writes or sends the old
+// chat after it. One rule: the delete's transaction moves the account's chat
+// generation on (assist.ForgetChatTx), and each piece of work carries the
+// generation it started under and checks it in the transaction that would make
+// it visible: the question's claim (claimQuestion), every write of the thread
+// or the device details and each provider call (assist.ChatCurrent), the
+// answer's own transaction, and the flag log's memory of the last answer
+// (recentAnswers.take). The outbox's rows are the chat's words themselves: the
+// delete removes them, so a send checks its row is still there, and a send
+// already on its way is cancelled once the delete commits (sendsOnTheWay). A
+// post the server already received before that can still land.
 
 import (
 	"bytes"
@@ -100,7 +96,6 @@ func (s *sendsOnTheWay) add(account string, cancel context.CancelFunc) func() {
 	}
 }
 
-// stop cancels account's sends under way.
 func (s *sendsOnTheWay) stop(account string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

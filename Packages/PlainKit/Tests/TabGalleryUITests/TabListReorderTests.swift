@@ -3,8 +3,7 @@ import UIKit
 import XCTest
 @testable import TabGalleryUI
 
-/// The strip's and sidebar's reorder: what the store is told when UIKit commits a move
-/// (TestFlight 2611280102 crashed applying a snapshot inside that commit).
+/// Applying a snapshot inside UIKit's commit of a move crashes.
 @MainActor
 final class TabListReorderTests: XCTestCase {
     private let a = UUID(), b = UUID(), c = UUID(), d = UUID(), p = UUID(), q = UUID()
@@ -26,7 +25,7 @@ final class TabListReorderTests: XCTestCase {
         TabListReorder.moves(final.itemIdentifiers.difference(from: initial.itemIdentifiers), from: initial, to: final)
     }
 
-    /// Each move, told in order to a list that moves one tab at a time, gives the final order.
+    /// Told in order to a list that moves one tab at a time.
     private func replay(_ moves: [TabListReorder.Move], on lists: [[UUID]]) -> [[UUID]] {
         var lists = lists
         for move in moves {

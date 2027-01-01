@@ -1,26 +1,21 @@
 import Foundation
 
-// Page appearance and its one suggestion, as plain values (docs/decisions.md, "Page appearance";
-// docs/research/dark-pages-optin.md). How websites look, separate from Plain's own Appearance
-// (System, Light, Dark), which only ever colors Plain. The engine darkens; these say what each
-// site gets and whether to ask. Dark and Light are the same thing in two directions: every page
-// shown that way, the site's own design where it has one, Plain's conversion where it doesn't.
+// How websites look, separate from Plain's own Appearance (docs/decisions.md, "Page appearance").
+// The engine converts pages; these say what each site gets and whether to ask.
 
 /// How a website is shown.
 public enum PageAppearance: String, Sendable, Equatable, Codable, CaseIterable {
-    /// As the site made it: a site with a light and a dark design follows Plain's colors, one with
-    /// a single design shows it. Plain changes nothing.
+    /// As the site made it: a site with a light and a dark design follows Plain's colors.
     case off
-    /// Dark: the site's own dark design where it has one, Plain's darkening where it doesn't.
+    /// The site's own dark design where it has one, Plain's darkening where it doesn't.
     case dark
-    /// Light: the site's own light design where it has one, Plain's lightening where it doesn't.
+    /// The site's own light design where it has one, Plain's lightening where it doesn't.
     case light
 }
 
 /// The default for every site, and the sites with a choice of their own.
 public struct PageAppearanceChoices: Sendable, Equatable, Codable {
-    /// The default for every site that has no choice of its own; nil until the user sets one for
-    /// all sites (it then behaves as `.off`).
+    /// Nil until the user sets one for all sites (it then behaves as `.off`).
     public var defaultAppearance: PageAppearance?
     /// Each site's own choice (an exception to the default).
     public var sites: [String: PageAppearance]
@@ -38,41 +33,33 @@ public struct PageAppearanceChoices: Sendable, Equatable, Codable {
     /// Whether `site` has a choice of its own (the control says "This Site").
     public func hasOwnChoice(_ site: String) -> Bool { sites[site] != nil }
 
-    /// A pick from the control on a page of `site` (docs/decisions.md, "Page appearance") is for
-    /// that site only and never changes the default. Picking what the default already is (Off
-    /// with none) clears the site's own choice, so it follows the default again.
+    /// For that site only; never changes the default. Picking what the default already is (Off with
+    /// none) clears the site's own choice, so it follows the default again.
     public mutating func choose(_ appearance: PageAppearance, for site: String) {
         sites[site] = appearance == (defaultAppearance ?? .off) ? nil : appearance
     }
 
-    /// "Use for All Sites": what `site` shows becomes the default. Other sites' own choices stay.
     public mutating func useForAllSites(from site: String) {
         defaultAppearance = appearance(for: site)
         sites[site] = nil
-        // Every other site's own choice stays, even one that now matches: it was the user's
-        // answer for that site, and it must survive the next change of the default.
+        // A site's own choice stays even when it now matches: it must survive the next change of
+        // the default.
     }
 }
 
-/// The one suggestion to choose a page appearance: shown on a page that could use it (a light
-/// page in dark colors suggests Dark, a dark page in light colors suggests Light) until the user
-/// answers it. One answer covers both: it is about Page Appearance, not one direction. Kept in
-/// user defaults (it is not a setting), and kept through Clear History and Data: it records an
-/// answer, not browsing.
+/// The one suggestion to choose a page appearance, until the user answers it. One answer covers
+/// both directions. Kept through Clear History and Data too: it records an answer, not browsing.
 public enum DarkPagesSuggestion: Sendable, Equatable, Codable {
     case neverAsked
-    /// Shown and not answered (it left by itself, or something replaced it), last on `site` in
-    /// app session `session`.
+    /// Shown and not answered (it left by itself, or something replaced it).
     case ignored(site: String, session: Int)
     /// No Thanks.
     case declined
     /// Use Dark or Use Light, a default chosen in Settings, or a page appearance picked by hand.
     case accepted
 
-    /// Whether it may show on a page of `site` now. The page itself (made only the other way from
-    /// the colors it shows in, a regular tab, nothing else up) is the shell's and the engine's to check;
-    /// this is only the answer so far. After being ignored, it waits for another site in a later
-    /// session ("next time"): help shouldn't repeat within a session (NN/g).
+    /// By the answer so far; the page itself is the shell's and the engine's to check. After being
+    /// ignored, it waits for another site in a later session.
     public func mayShow(onSite site: String, session: Int) -> Bool {
         switch self {
         case .neverAsked: true
@@ -118,16 +105,13 @@ public enum DarkPagesSuggestion: Sendable, Equatable, Codable {
         }
     }
 
-    /// Whether the suggestion shows now on a page of `site`. Never in a private tab (the answer
-    /// is app-wide and remembered), never over something else.
+    /// Never in a private tab (the answer is app-wide and remembered), never over something else.
     public func shouldShow(onSite site: String, session: Int, at moment: Moment) -> Bool {
         moment.page == .available && !moment.hasDefault && !moment.isPrivate && moment.settingsLoaded && moment.isBarShowing
             && !moment.isBusy && mayShow(onSite: site, session: session)
     }
 }
 
-/// Where the suggestion's state lives: a user-defaults key (`TestIsolation.defaults` in an
-/// isolated run, so tests never touch the owner's answer).
 public final class DarkPagesSuggestionStore: @unchecked Sendable {
     static let key = "PlainDarkPagesSuggestion"
     private let defaults: UserDefaults
@@ -150,8 +134,8 @@ public final class DarkPagesSuggestionStore: @unchecked Sendable {
 
     static let sessionKey = "PlainDarkPagesSession"
 
-    /// The app session the suggestion counts in: one per launch and per return from the
-    /// background, kept across launches so "a later session" survives a relaunch.
+    /// One per launch and per return from the background, kept across launches so "a later session"
+    /// survives a relaunch.
     public var session: Int { defaults.integer(forKey: Self.sessionKey) }
 
     public func beginSession() {

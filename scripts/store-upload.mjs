@@ -12,7 +12,7 @@
 //           APP_STORE_SEARCH_RESULTS_ASSET placements (group DEFAULT_PROFILE, one each). Not in
 //           the default list: pass it by name. Only the files present are replaced.
 // Needs ASC_KEY_ID, ASC_ISS (scripts/local.env) and STORE_APP_ID (default: TESTFLIGHT_APP_ID).
-// Never touches builds, TestFlight or the submission. docs/app-store-submission.md, "Screenshots".
+// Never touches builds, TestFlight or the submission. docs/app-review-guide.md, "Screenshots".
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';

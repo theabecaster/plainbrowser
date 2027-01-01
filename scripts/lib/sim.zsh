@@ -15,8 +15,9 @@
 # clean copy is primed once per runtime build (skipped for erase when under 25 GB free; restore
 # itself is an APFS clone and needs no free space). Prime or restore failure also falls back to
 # erase. Default set count is 2. On claim, any device of the set left booted by an earlier job is
-# shut down; jobs shut down every device they used on exit (sim_set_release_devices) and never
-# delete simulators.
+# shut down; jobs shut down every device they used on exit and put its clean copy back, which gives
+# the space back at once (sim_set_release_devices), and never delete simulators. A device put back so
+# carries a mark (_sim_set_clean_mark) and is not reset again by the next job.
 #
 # Overrides: PLAIN_SIM_SET=<n> (claim only set n), PLAIN_SIM_SETS=<n> (override set count),
 # PLAIN_SIM_RESET=restore|erase (default restore). docs/development.md, "Simulators".
@@ -51,11 +52,11 @@ SIM_SET_PIN=$HOME/Library/Developer/plain-sim-set.json
 SIM_SET_PIN_LOCK=/tmp/plain-simset-pin.lock
 SIM_SET_MAINT_LOCK=/tmp/plain-simset-maint.lock
 SIM_SET_MAX=8
-unset SIM_SET SIM_SET_FD SIM_SET_USED SIM_SET_EXTRA_FDS _SIM_SET_SHUTDOWN_FAILED
+unset SIM_SET SIM_SET_FD SIM_SET_USED SIM_SET_RUNTIMES SIM_SET_EXTRA_FDS _SIM_SET_SHUTDOWN_FAILED
 typeset -g SIM_SET="" SIM_SET_FD="" _SIM_SET_SHUTDOWN_FAILED=0
 typeset -ga SIM_SET_USED=()
-typeset -gA SIM_SET_EXTRA_FDS=()
-typeset -g +x SIM_SET SIM_SET_FD SIM_SET_USED SIM_SET_EXTRA_FDS _SIM_SET_SHUTDOWN_FAILED
+typeset -gA SIM_SET_EXTRA_FDS=() SIM_SET_RUNTIMES=()
+typeset -g +x SIM_SET SIM_SET_FD SIM_SET_USED SIM_SET_RUNTIMES SIM_SET_EXTRA_FDS _SIM_SET_SHUTDOWN_FAILED
 
 # The udid of the simulator with this exact name, or nothing.
 sim_udid() {
@@ -961,9 +962,111 @@ sim_set_prime() {
   fi
 }
 
+# Puts <udid>'s clean copy in place of its data/ (<name> for messages). The device must be shut down,
+# its stages cleaned and its clean copy good. Returns 0 when done, 1 when the copy failed (data/ is as
+# it was, or missing), 2 when the old data could not be removed or nothing could be tried.
+# Publishes directly in the claiming shell (never a subshell or pipeline): clone plain-clean/ to
+# stage, move live data/ aside, move stage into place, then remove the old copy. Every restore
+# publishes a fresh full copy of plain-clean/, so a device whose data/ is partial or missing after a
+# kill is fully repaired by the next reset.
+_sim_set_restore() {
+  local devdir=$SIM_SET_DEVICES/$1 name=$2
+  local stage="$devdir/data.restore.$$" old="$devdir/data.old.$$" errfile="" err="" restore_ok=1
+  errfile=$(mktemp "${TMPDIR:-/tmp}/plain-simset-err.XXXXXX") || {
+    print -u2 "sim-set: $name: could not create temp file for restore"
+    return 2
+  }
+  if ! cp -cR "$devdir/plain-clean" "$stage" 2>"$errfile"; then
+    restore_ok=0
+  elif [[ -e $devdir/data || -L $devdir/data ]] && ! mv "$devdir/data" "$old" 2>>"$errfile"; then
+    restore_ok=0
+  elif ! mv "$stage" "$devdir/data" 2>>"$errfile"; then
+    restore_ok=0
+  fi
+  if [[ -f $errfile ]]; then
+    err=$(<"$errfile") || err=""
+  fi
+  rm -f "$errfile" 2>/dev/null || true
+  if (( ! restore_ok )); then
+    rm -rf "$stage" 2>/dev/null || true
+    if [[ ! -e $devdir/data && ! -L $devdir/data && ( -e $old || -L $old ) ]]; then
+      mv "$old" "$devdir/data" 2>/dev/null || rm -rf "$old" 2>/dev/null || true
+    else
+      rm -rf "$old" 2>/dev/null || true
+    fi
+    print -u2 "sim-set: $name: restore copy failed (${err:-error})"
+    return 1
+  fi
+  if [[ -e $old || -L $old ]] && ! rm -rf "$old"; then
+    print -u2 "sim-set: $name: failed to remove old data dir ($old)"
+    return 2
+  fi
+  return 0
+}
+
+# The mark of a device put back at the end of a job and not touched since. It lives inside data/, so
+# whatever replaces or erases data/ (an older copy of this file too) takes it away, and it holds the
+# runtime build and when simctl says the device was last used, so a boot by anyone else makes it void.
+_sim_set_clean_mark() { print -r -- "$SIM_SET_DEVICES/$1/data/.plain-clean-now"; }
+
+# Prints "<state>|<last used>" of <udid>; fails when simctl does not say both.
+_sim_device_used() {
+  local json
+  json=$(with_timeout 30 xcrun simctl list devices -j 2>/dev/null) || return 1
+  jq -e -r --arg u "$1" \
+    '[.devices[][] | select(.udid == $u) | select(.state and .lastUsedAt) | "\(.state)|\(.lastUsedAt)"][0] // empty' <<<"$json" 2>/dev/null
+}
+
+# Removes <udid>'s mark. Fails when it is still there.
+_sim_set_unmark() {
+  local mark=$(_sim_set_clean_mark "$1")
+  rm -f -- "$mark" 2>/dev/null
+  [[ ! -e $mark && ! -L $mark ]]
+}
+
+# Returns 0 only when <udid> (<runtime id>) is surely as its clean copy: marked, shut down, not booted
+# since, the same runtime build. The mark is gone afterwards, whatever the answer; one that cannot be
+# removed counts as none.
+_sim_set_take_clean() {
+  local udid=$1 runtime=$2 mark said="" used stamp
+  mark=$(_sim_set_clean_mark "$udid")
+  [[ -f $mark && ! -L $mark ]] || { _sim_set_unmark "$udid"; return 1; }
+  said=$(<"$mark") || said=""
+  _sim_set_unmark "$udid" || return 1
+  _sim_set_clean_ok "$udid" "$runtime" || return 1
+  stamp=$(<"$SIM_SET_DEVICES/$udid/plain-clean-ready") || return 1
+  # Asked last: what else takes time is done, so nothing boots the device unseen meanwhile.
+  used=$(_sim_device_used "$udid") || return 1
+  [[ $used == Shutdown\|?* && $said == "$stamp|${used#*|}" ]]
+}
+
+# Puts <udid> back to its clean copy at the end of a job and marks it. A device without a good clean
+# copy, or not surely shut down, stays as it is, unmarked. Without a "last used" there is no mark.
+_sim_set_put_back() {
+  local udid=$1 runtime=${SIM_SET_RUNTIMES[$1]:-} start=$EPOCHSECONDS name used stamp mark
+  local devdir=$SIM_SET_DEVICES/$udid
+  [[ -n $runtime && $udid =~ '^[0-9A-Fa-f-]+$' && -d $devdir ]] || return 0
+  _sim_set_clean_ok "$udid" "$runtime" 2>/dev/null || return 0
+  name=$(_sim_device_name "$udid" 2>/dev/null) || name=""
+  name=${name:-$udid}
+  _sim_set_clean_stages "$devdir" || return 1
+  if used=$(_sim_device_used "$udid"); then
+    [[ $used == Shutdown\|?* ]] || return 1
+  else
+    used=""
+    [[ $(_sim_device_state "$udid") == Shutdown ]] || return 1
+  fi
+  _sim_set_restore "$udid" "$name" || return 1
+  if [[ -n $used ]]; then
+    mark=$(_sim_set_clean_mark "$udid")
+    { stamp=$(<"$devdir/plain-clean-ready") && print -r -- "$stamp|${used#*|}" >"$mark"; } || { _sim_set_unmark "$udid"; return 1; }
+  fi
+  print -u2 "sim-set: $name: put back in $(( EPOCHSECONDS - start )) s"
+}
+
 # Resets <udid> (<runtime id>) before a job boots it: restores its saved clean copy (priming once
 # per runtime build), or erases when PLAIN_SIM_RESET=erase, when priming is needed with under
-# 25 GB free, or on prime/restore error.
+# 25 GB free, or on prime/restore error. A device the last job put back (its mark) is clean already.
 sim_set_reset() {
   local udid=$1 runtime=$2
   [[ -n $udid && $udid =~ '^[0-9A-Fa-f-]+$' && -d $SIM_SET_DEVICES/$udid ]] || {
@@ -971,6 +1074,7 @@ sim_set_reset() {
     return 1
   }
   (( ${SIM_SET_USED[(Ie)$udid]} )) || SIM_SET_USED+=($udid)
+  SIM_SET_RUNTIMES[$udid]=$runtime
 
   local mode=${PLAIN_SIM_RESET:-restore}
   [[ $mode == (restore|erase) ]] || {
@@ -988,6 +1092,12 @@ sim_set_reset() {
   [[ -n $name ]] || name=$udid
   set_num=$(_sim_set_of_udid "$udid") || return 1
   [[ -n $set_num ]] || set_num=${SIM_SET:-?}
+
+  # The mark goes here, before anything can boot the device: from now on it is in doubt.
+  if _sim_set_take_clean "$udid" "$runtime" && [[ $mode == restore ]]; then
+    print -u2 "sim-set: $name (set $set_num): clean since its last job, checked in $(( EPOCHSECONDS - start )) s"
+    return 0
+  fi
 
   _sim_set_shutdown "$udid" || return 1
 
@@ -1024,41 +1134,13 @@ sim_set_reset() {
       fi
     fi
     if [[ $used_mode == restore ]]; then
-      local stage="$devdir/data.restore.$$" old="$devdir/data.old.$$" errfile="" err="" restore_ok=1
-      errfile=$(mktemp "${TMPDIR:-/tmp}/plain-simset-err.XXXXXX") || {
-        print -u2 "sim-set: $name: could not create temp file for restore"
-        return 1
-      }
-      # Publish directly in the claiming shell (never a subshell or pipeline): clone plain-clean/
-      # to stage, move live data/ aside, move stage into place, then remove the old copy. Every
-      # reset publishes a fresh full copy of plain-clean/, so a device whose data/ is partial or
-      # missing after a kill is fully repaired by the next reset.
-      if ! cp -cR "$devdir/plain-clean" "$stage" 2>"$errfile"; then
-        restore_ok=0
-      elif [[ -e $devdir/data || -L $devdir/data ]] && ! mv "$devdir/data" "$old" 2>>"$errfile"; then
-        restore_ok=0
-      elif ! mv "$stage" "$devdir/data" 2>>"$errfile"; then
-        restore_ok=0
-      fi
-      if [[ -f $errfile ]]; then
-        err=$(<"$errfile") || err=""
-      fi
-      rm -f "$errfile" 2>/dev/null || true
-      if (( ! restore_ok )); then
-        rm -rf "$stage" 2>/dev/null || true
-        if [[ ! -e $devdir/data && ! -L $devdir/data && ( -e $old || -L $old ) ]]; then
-          mv "$old" "$devdir/data" 2>/dev/null || rm -rf "$old" 2>/dev/null || true
-        else
-          rm -rf "$old" 2>/dev/null || true
-        fi
-        print -u2 "sim-set: $name: restore copy failed (${err:-error}); erasing and dropping clean copy"
+      local restore_rc=0
+      _sim_set_restore "$udid" "$name" || restore_rc=$?
+      (( restore_rc == 2 )) && return 1
+      if (( restore_rc != 0 )); then
+        print -u2 "sim-set: $name: erasing and dropping clean copy"
         _sim_set_drop_clean "$devdir" 2>/dev/null || true
         used_mode=erase
-      elif [[ -e $old || -L $old ]]; then
-        if ! rm -rf "$old"; then
-          print -u2 "sim-set: $name: failed to remove old data dir ($old)"
-          return 1
-        fi
       fi
     fi
   fi
@@ -1070,17 +1152,24 @@ sim_set_reset() {
   print -u2 "sim-set: $name (set $set_num): reset by $used_mode in $(( EPOCHSECONDS - start )) s"
 }
 
-# Shuts down every device this shell reset in this job (for EXIT traps). Never deletes.
-# Reports any device that did not shut down on stderr and returns 0 so EXIT traps keep the
-# job's exit status.
+# Shuts down every device this shell reset in this job, then puts each back to its clean copy (for
+# EXIT traps). Never deletes. All are shut down first: a job that is being killed gets that far.
+# Reports what failed on stderr and returns 0 so EXIT traps keep the job's exit status; a device not
+# put back has no mark, so the next job resets it.
 sim_set_release_devices() {
   (( ${+SIM_SET_USED} )) || return 0
   local u
+  local -a down=()
   for u in $SIM_SET_USED; do
     [[ -n $u ]] || continue
-    if ! _sim_set_shutdown "$u"; then
+    if _sim_set_shutdown "$u"; then
+      down+=($u)
+    else
       print -u2 "sim-set: release failed to shut down $u"
     fi
+  done
+  for u in $down; do
+    _sim_set_put_back "$u" || print -u2 "sim-set: $u was not put back; the next job resets it"
   done
   return 0
 }

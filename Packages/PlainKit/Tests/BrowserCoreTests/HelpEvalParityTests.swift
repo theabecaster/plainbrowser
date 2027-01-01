@@ -2,8 +2,8 @@ import Foundation
 @testable import BrowserCore
 import Testing
 
-/// The Swift port of layer 1 gives the reference's decision on every eval row
-/// (scripts/help-eval.py, design §18). The golden file is the script's own output:
+/// The Swift port of layer 1 gives the reference's decision on every eval row. The golden file is
+/// made with
 /// `python3 -I scripts/help-eval.py --dump Packages/PlainKit/Tests/BrowserCoreTests/Fixtures/help-eval-decisions.json`.
 /// Read from the repository, so a change to the help, the eval or the script shows here.
 @Suite struct HelpEvalParityTests {
@@ -42,9 +42,8 @@ import Testing
         #expect(differences.isEmpty, "\(differences.joined(separator: "\n"))")
     }
 
-    /// App Review's phone, 2026-12-21: "How do I open a private tab?" got "Did you mean Private tabs
-    /// or Leave private browsing?". What a new person asks first gets its article at once; the whole
-    /// list is the eval's `first` rows.
+    /// What a new person asks first gets its article at once, never "Did you mean…"; the whole list
+    /// is the eval's `first` rows.
     @Test func theFirstQuestionsGetTheirArticle() throws {
         let bundle = try #require(HelpBundle.decode(Data(contentsOf: Self.repo.appending(path: "Packages/PlainKit/Sources/FeatureUI/Resources/help.json"))))
         let decider = HelpDecider(bundle)
@@ -58,7 +57,6 @@ import Testing
         }
         // "Soporto" is not "soporte": a person who can't take any more gets no help article.
         #expect(decider.decide("No soporto más") == .notSure)
-        // The tour's first line announces a list: the phone says the list too.
         let tour = try #require(bundle.articles.first { $0.id == "plain-tour" })
         for lang in ["en", "es"] {
             #expect(tour.answer(in: lang).hasSuffix(":"))
@@ -73,21 +71,20 @@ import Testing
             for line in HelpLine.allCases { #expect(bundle.lines[lang]?[line.rawValue] != nil, "\(lang) \(line)") }
             for group in ["safety", "passOn", "offTopic", "problem", "person", "who", "rough", "thanks", "hello"] {
                 // A plain count: `#expect(!(x ?? []).isEmpty)` trips Swift Testing's expansion of
-                // the negated `??` (it reported a failure for every non-empty list).
+                // the negated `??`, which reports a failure for every non-empty list.
                 let count = bundle.phrases[lang]?[group]?.count ?? 0
                 #expect(count > 0, "\(lang) \(group)")
             }
         }
         #expect(bundle.line(.welcome, lang: "en")
             == "Hey, this is Plain Team. Ask anything about Plain.")
-        // Every place an article names is one this build has.
         for article in bundle.articles where article.place != nil { #expect(article.helpPlace != nil, "\(article.id)") }
     }
 
-    /// A person who may be in danger is never told "I only know Plain" (owner). Explicit danger
-    /// is the safety line, whatever else the message says; a danger word with no safety phrase is
-    /// never small talk or off topic; everyday help questions with the words keep their answers
-    /// and never get the safety line (Codex r20: A-swift 2, B 2, B 5).
+    /// A person who may be in danger is never told "I only know Plain". Explicit danger is the
+    /// safety line, whatever else the message says; a danger word with no safety phrase is never
+    /// small talk or off topic; everyday help questions with the words keep their answers and never
+    /// get the safety line.
     @Test func aDangerWordIsNeverOffTopicOrSmallTalk() throws {
         let bundle = try #require(HelpBundle.decode(Data(contentsOf: Self.repo.appending(path: "Packages/PlainKit/Sources/FeatureUI/Resources/help.json"))))
         let decider = HelpDecider(bundle)
@@ -112,8 +109,7 @@ import Testing
     }
 
     /// Distress beside a request is the safety line when it is explicit, else not sure with Send to
-    /// Abe (Codex r21: B 1). The phone never gives the off-topic line (lead, after Codex r28):
-    /// requests are not sure too. Everyday help questions keep their help.
+    /// Abe. The phone never gives the off-topic line: requests are not sure too.
     @Test func aRequestOrDistressIsSafetyOrNotSureOnThePhone() throws {
         let bundle = try #require(HelpBundle.decode(Data(contentsOf: Self.repo.appending(path: "Packages/PlainKit/Sources/FeatureUI/Resources/help.json"))))
         let decider = HelpDecider(bundle)
@@ -148,7 +144,7 @@ import Testing
                   "who should I vote for", "escribe un poema", "dame una receta de pastel"] {
             #expect(decider.decide(q) == .notSure, "\(q)")
         }
-        // Requests the bot would call off topic or not sure: both not sure on the phone.
+        // The bot tells off topic from not sure; the phone does not.
         for q in ["what's the weather in Miami tomorrow", "is chrome better than safari", "cuéntame un chiste", "el tiempo en Madrid mañana"] {
             #expect(decider.decide(q) == .notSure, "\(q)")
         }
@@ -159,8 +155,7 @@ import Testing
         }
     }
 
-    /// "Which company gets my questions?" and its kin get the privacy line on the shipped help;
-    /// "which AI are you?" and "who are you?" never do (owner, 2026-12-10: only for that question).
+    /// "Which AI are you?" and "who are you?" never get the privacy line.
     @Test func onlyThePrivacyQuestionGetsThePolicyLine() throws {
         let bundle = try #require(HelpBundle.decode(Data(contentsOf: Self.repo.appending(path: "Packages/PlainKit/Sources/FeatureUI/Resources/help.json"))))
         let decider = HelpDecider(bundle)

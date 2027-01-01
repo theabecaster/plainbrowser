@@ -45,10 +45,9 @@ class SavedPages: URLProtocol, @unchecked Sendable {
     private static let defaultStore = Store()
     class var store: Store { defaultStore }
 
-    /// Requests that carried a `Cookie` header, ever.
     class var requestsWithCookies: Int { self.store.requestsWithCookies }
 
-    /// Sets what each address (without its query) answers, and forgets what was asked.
+    /// `routes`: what each address (without its query) answers. Forgets what was asked before.
     class func serve(_ routes: [String: Answer]) { self.store.serve(routes) }
 
     class var requested: [URL] { self.store.requested }
@@ -61,7 +60,7 @@ class SavedPages: URLProtocol, @unchecked Sendable {
         guard let url = request.url else { return }
         var key = URLComponents(url: url, resolvingAgainstBaseURL: false)
         key?.query = nil
-        // The fetch never carries cookies (docs/research/post-previews.md, privacy).
+        // The fetch never carries cookies.
         let hadCookie = request.value(forHTTPHeaderField: "Cookie") != nil
         let answer = type(of: self).store.answer(for: url, key: key?.string ?? "", hadCookie: hadCookie)
         Task {
@@ -86,12 +85,12 @@ class SavedPages: URLProtocol, @unchecked Sendable {
     override func stopLoading() {}
 }
 
-/// The card builder against each platform's saved answers (docs/research/post-previews.md):
-/// which addresses it asks, what card comes back, and what it never asks.
+/// The card builder against each platform's saved answers: which addresses it asks, what card comes
+/// back, and what it never asks.
 @Suite(.serialized) struct CardBuilderPlatformTests {
-    /// What is read, not how fast: the production budget (`LinkFetchRules.totalSeconds`, 8 s) ran
-    /// out in full test runs on loaded Macs (a reel's build took 11.8 s, its picture never asked).
-    /// The budget itself is tested where a build must stop (`within:` below, `CardBuilderTests`).
+    /// Far above the production budget (`LinkFetchRules.totalSeconds`), which loaded Macs exceed:
+    /// these tests check what is read, not how fast. `within:` below and `CardBuilderTests` test
+    /// the budget.
     static let budget: Double = 60
 
     static func fixture(_ name: String) throws -> Data {
@@ -133,7 +132,6 @@ class SavedPages: URLProtocol, @unchecked Sendable {
         #expect(build.card.imageData != nil && build.card.imageAspect == 9.0 / 16.0)
         // The text was ready before the picture, already as the reel's card.
         #expect(texts.all.first?.platform == .instagram && texts.all.first?.imageData == nil)
-        // Only the link's own site and the picture it named were asked.
         #expect(SavedPages.requestedHosts == ["www.instagram.com", "scontent-mia5-2.cdninstagram.com"])
         #expect(SavedPages.requestsWithCookies == 0)
         // What the message carries: the canonical address, never the share link.
@@ -154,15 +152,14 @@ class SavedPages: URLProtocol, @unchecked Sendable {
 
     @Test func aLoginPageIsNeverReadIntoTheCard() async throws {
         SavedPages.serve([
-            // A video's card reads its canonical address, `/watch/?v=<id>` (Post View's recognizer,
-            // 2026-12-08); routes match without the query.
+            // A video's card reads its canonical address, `/watch/?v=<id>`; routes match without
+            // the query.
             "https://www.facebook.com/watch/": .init(redirect: "https://m.facebook.com/login/?next=x"),
             "https://m.facebook.com/login/": .init(body: try Self.fixture("facebook-login.html")),
         ])
         let build = await CardBuilder(protocols: [SavedPages.self], budgetSeconds: Self.budget).build(URL(string: "https://www.facebook.com/NASA/videos/10155497958441772/")!)
         #expect(build.source == "wall" && build.card.isFallback && build.card.site?.key == .facebook)
         #expect(build.card.url.absoluteString == "https://www.facebook.com/watch/?v=10155497958441772" && build.card.isVideo)
-        // What the sharing app handed over still makes a card of it.
         let shared = await MessagesService.shareCard(
             .init(url: build.card.url, title: "NASA | Launch day", text: nil, picture: try Self.picture(width: 640, height: 360)),
             builder: CardBuilder(protocols: [SavedPages.self], budgetSeconds: Self.budget)

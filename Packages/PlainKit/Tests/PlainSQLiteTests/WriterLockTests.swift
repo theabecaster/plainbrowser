@@ -4,10 +4,9 @@ import SQLite3
 import Testing
 
 /// The writer's busy timeout (`writerBusyTimeoutMilliseconds`). A READONLY reader holds SQLite's
-/// WAL write lock for a moment while it re-reads a torn WAL index header; a write that starts
-/// then must wait for it, not fail. Here a second connection holds the lock on purpose.
+/// WAL write lock for a moment while it re-reads a torn WAL index header; a write that starts then
+/// must wait for it, not fail.
 @Suite struct WriterLockTests {
-    /// A file pool and a second, raw connection on the same file.
     final class Files: Sendable {
         let directory: URL
         let pool: NativeDatabasePool
@@ -30,7 +29,6 @@ import Testing
         }
     }
 
-    /// Holds the WAL write lock from another connection (`BEGIN IMMEDIATE`) until `release`.
     final class LockHolder: @unchecked Sendable {
         private let raw: RawSQLite
 
@@ -43,14 +41,11 @@ import Testing
             try raw.execute("COMMIT TRANSACTION")
         }
 
-        /// Releases the lock `seconds` from now, from another thread.
         func release(after seconds: Double) {
             DispatchQueue.global().asyncAfter(deadline: .now() + seconds) { try? self.release() }
         }
     }
 
-    /// The lock frees after 0.3 s: the write waits for it and commits. Without a busy timeout it
-    /// failed at once with "database is locked".
     @Test func aWriteWaitsForALockHeldBriefly() async throws {
         let files = try Files()
         let holder = try LockHolder(path: files.path)
@@ -61,7 +56,7 @@ import Testing
         #expect(try await files.rows() == [1])
     }
 
-    /// The same for a write outside a transaction: its statement's own transaction waits too.
+    /// Its statement's own transaction waits too.
     @Test func anAutocommitWriteWaitsForALockHeldBriefly() async throws {
         let files = try Files()
         let holder = try LockHolder(path: files.path)
@@ -72,8 +67,8 @@ import Testing
         #expect(try await files.rows() == [2])
     }
 
-    /// A lock held past the limit fails the write with SQLITE_BUSY after about the limit: an
-    /// error the caller sees, never a hang and never a write that returns without committing.
+    /// SQLITE_BUSY after about the limit: an error the caller sees, never a hang and never a write
+    /// that returns without committing.
     @Test func aLockHeldPastTheLimitFailsTheWrite() async throws {
         let files = try Files(writerBusyTimeout: 200)
         let holder = try LockHolder(path: files.path)
@@ -88,13 +83,11 @@ import Testing
         #expect(waited >= .milliseconds(150) && waited < .seconds(5), "waited \(waited)")
         try holder.release()
         #expect(try await files.rows() == [], "the failed write left a row")
-        // The writer is fine afterwards.
         try await files.pool.write { db in try db.execute(sql: "INSERT INTO t VALUES (4)") }
         #expect(try await files.rows() == [4])
     }
 
-    /// A TRUNCATE checkpoint that a reader's snapshot blocks still answers SQLITE_BUSY at once
-    /// (its callers retry later); it never holds the writer queue for the busy timeout.
+    /// Its callers retry later; it never holds the writer queue for the busy timeout.
     @Test func aBlockedCheckpointDoesNotWait() async throws {
         let files = try Files()
         try await files.pool.write { db in try db.execute(sql: "INSERT INTO t VALUES (5)") }
@@ -108,7 +101,6 @@ import Testing
         }
         #expect(ContinuousClock.now - start < .seconds(1), "the checkpoint waited for the reader")
         try reader.execute("COMMIT TRANSACTION")
-        // The writer's own busy timeout is back after the checkpoint.
         let holder = try LockHolder(path: files.path)
         let waitStart = ContinuousClock.now
         holder.release(after: 0.3)

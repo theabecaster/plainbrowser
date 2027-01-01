@@ -4,41 +4,21 @@ import DesignSystem
 import TabGalleryUI
 import UIKit
 
-/// The ground of the system's vertical bar (the Duo's outer screen): the full-height column beside
-/// the page that holds the status items and the page buttons' group, which the system draws.
+/// The ground of the system's vertical bar (the Duo's outer screen), behind which the system draws nothing: a veil of the theme's color over the
+/// page's own edge color, with a little more of that color let through beside the page.
 ///
-/// The system draws nothing behind the bar's items, so the column showed Plain's root background,
-/// a flat slab cut straight against the page. A floating glass panel stood there for a day; owner,
-/// 2026-11-29: "that background is not proper ... it's kind of pointless. It got added because I
-/// asked you to make the actual sidebar background more translucent in the color it currently
-/// shows in each respective theme. Make it a better feel than the solid color". So the column
-/// itself is the surface now, edge to edge (the screen rounds its own corners), and it is
-/// translucent in the theme's color: Paper by day, Deep Lagoon by night, Coal in a private tab,
-/// each as a veil at partial alpha over the page's own edge color (what WebKit shows past the
-/// page's end), with a little more of the page's color let through beside the page. Over a white
-/// page the paper reads lighter and softer, over a dark page a shade deeper, and the page meets a
-/// short ramp instead of a hard step. The hue stays the theme's.
-///
-/// The page never runs under the column (owner): only its color does. Nothing moves behind the
-/// veil, so there is no blur to pay for: one flat layer, one blended veil and a fixed gradient,
-/// changed only when the page's color, the theme or the column does. Under Increase Contrast or
-/// Reduce Transparency the veil is solid.
+/// The page never runs under the column, so there is no blur to pay for. Under Increase Contrast or Reduce Transparency the veil is solid.
 final class VerticalBarGround: UIView {
-    /// The theme's color over the page's: textured Paper (Deep Lagoon by night), or Coal.
     private let veil = UIView()
-    /// More of the page's color beside the page, fading into the column.
     private let seam = CAGradientLayer()
-    /// The start screen's wash carried under the column, so it does not stop in a hard line at
-    /// the page's edge: over the veil, at the start screen's height (`setStartWash`).
+    /// The start screen's wash carried under the column, so it does not stop in a hard line at the page's edge.
     private let wash = CAGradientLayer()
-    /// The start screen's top and bottom in the column; nil where none shows.
+    /// Nil where no start screen shows.
     private var washSpan: ClosedRange<CGFloat>?
     private var isPrivate = false
     private var pageColor: UIColor?
-    /// How much of `pageColor` the seam starts at (`FixedChoices.verticalBarSeam`, or the
-    /// start screen's full ramp, `verticalBarStartSeamBleed`).
+    /// How much of `pageColor` the seam starts at.
     private var bleed = CGFloat(FixedChoices.verticalBarSeam.bleed)
-    /// The page is on the column's leading (left) side.
     private var pageOnLeft = true
 
     override init(frame: CGRect) {
@@ -50,7 +30,7 @@ final class VerticalBarGround: UIView {
         veil.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         Paper.apply(to: veil)
         addSubview(veil)
-        // No actions of its own: it is laid out, and its colors change with the ground's (`apply`).
+        // Its colors change with the ground's (`apply`).
         seam.actions = [
             "bounds": NSNull(), "position": NSNull(), "startPoint": NSNull(), "endPoint": NSNull(),
             "colors": NSNull(), "hidden": NSNull(),
@@ -76,12 +56,11 @@ final class VerticalBarGround: UIView {
 
     @objc private func reduceTransparencyChanged() { apply() }
 
-    /// The veil is solid: nothing of the page's color shows (Increase Contrast, Reduce Transparency).
+    /// Increase Contrast, Reduce Transparency.
     var isSolid: Bool {
         traitCollection.accessibilityContrast == .high || UIAccessibility.isReduceTransparencyEnabled
     }
 
-    /// How much of the theme's color the veil is (`FixedChoices.verticalBarVeil`); 1 when solid.
     var veilAlpha: CGFloat {
         guard !isSolid else { return 1 }
         let veil = FixedChoices.verticalBarVeil
@@ -89,7 +68,6 @@ final class VerticalBarGround: UIView {
         return CGFloat(traitCollection.userInterfaceStyle == .dark ? veil.dark : veil.light)
     }
 
-    /// Fills `column`, the bar's side of the screen; the page is on its left or its right.
     func place(column: CGRect, pageOnLeft: Bool) {
         if frame != column { frame = column }
         guard pageOnLeft != self.pageOnLeft else { return }
@@ -97,15 +75,13 @@ final class VerticalBarGround: UIView {
         setNeedsLayout()
     }
 
-    /// Paper (Deep Lagoon by night), or Coal while a private tab is on screen.
     func setPrivate(_ isPrivate: Bool) {
         guard isPrivate != self.isPrivate else { return }
         self.isPrivate = isPrivate
         apply()
     }
 
-    /// The color at the page's edge, or nil where no page shows (the start screen, the switcher):
-    /// the ground is then the theme's alone. `bleed`: how much of it the seam starts at.
+    /// Nil where no page shows: the ground is then the theme's alone. `bleed`: how much of the color the seam starts at.
     func setPageColor(_ color: UIColor?, bleed: Double = FixedChoices.verticalBarSeam.bleed) {
         guard color != pageColor || CGFloat(bleed) != self.bleed else { return }
         pageColor = color
@@ -113,8 +89,7 @@ final class VerticalBarGround: UIView {
         apply()
     }
 
-    /// The start screen shows beside the column over `span` (its top and bottom in the column's
-    /// coordinates): its wash continues under the column. Nil: no start screen beside it.
+    /// `span`: the start screen's top and bottom in the column's coordinates; nil: none beside it.
     func setStartWash(_ span: ClosedRange<CGFloat>?) {
         guard span != washSpan else { return }
         let shown = span != nil, wasShown = washSpan != nil
@@ -123,8 +98,7 @@ final class VerticalBarGround: UIView {
         if shown != wasShown { apply() }
     }
 
-    /// `color` over white, the web view's own backing: a page with a clear or translucent
-    /// background shows as WebKit paints it.
+    /// Over white, the web view's own backing.
     static func opaque(_ color: UIColor) -> UIColor {
         var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
         guard color.getRed(&red, green: &green, blue: &blue, alpha: &alpha) else { return .white }
@@ -154,19 +128,16 @@ final class VerticalBarGround: UIView {
         let ground = isPrivate ? Paper.privateBackground : Paper.background
         if veil.backgroundColor !== ground { veil.backgroundColor = ground }
         veil.alpha = veilAlpha
-        // Under the veil: the page's color, or the theme's own where no page shows.
         // Resolved here, so a dynamic color follows a change of appearance.
         let page = solid ? nil : pageColor.map { Self.opaque($0.resolvedColor(with: traitCollection)) }
         backgroundColor = solid ? nil : page ?? (isPrivate ? Palette.privateBarGround : Palette.background)
         seam.isHidden = page == nil
-        // The start screen's own glow, as it draws it (Coal's in a private tab).
         wash.isHidden = washSpan == nil
         if washSpan != nil { wash.colors = EmptyTabView.glowColors(private: isPrivate, traits: traitCollection) }
         guard let page else { return }
-        // An eased ramp: most of the bleed is in the first few points beside the page.
+        // Eased: most of the bleed is in the first few points beside the page.
         let colors = [1, 0.42, 0.12, 0].map { page.withAlphaComponent(bleed * $0).cgColor }
-        // With the ground: inside a UIKit animation the seam's colors take its duration, so the
-        // seam never shows the last page's color after the ground has changed.
+        // With the ground's duration, so the seam never shows the last page's color after the ground has changed.
         let duration = UIView.inheritedAnimationDuration
         if duration > 0, let old = seam.colors, window != nil {
             let fade = CABasicAnimation(keyPath: "colors")

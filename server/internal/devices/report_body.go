@@ -12,12 +12,10 @@ import (
 	"plainbrowser.com/server/internal/ids"
 )
 
-// Body validation for report items (protocol §9, §12). Only the kinds a
-// report can show are accepted: text, card, media, file, edit, reaction, a
-// group's new name or photo (group_meta) and Plain Team's answers (team_a,
-// team_shown). Every other
-// kind, and every body that breaks a rule of its kind, is "Could not be
-// verified": it is never shown as text and never supports a ban.
+// Body validation for report items (protocol §9, §12). Only the kinds a report
+// can show are accepted. Every other kind, and every body that breaks a rule of
+// its kind, is "Could not be verified": it is never shown as text and never
+// supports a ban.
 
 // teamTextMax is the longest answer of Plain Team's the app shows, in
 // scalars (TeamAnswer.parse).
@@ -28,9 +26,9 @@ type bodyCheck struct {
 	ok bool
 }
 
-// str reads a string member of min to max scalars. Controls and bidi
-// controls are not an error (a recipient strips them); the owner's output
-// escapes them.
+// str reads a string member of min to max scalars. Controls and bidi controls
+// are not an error: a recipient strips them, and the owner's output escapes
+// them.
 func (c *bodyCheck) str(name string, required bool, min, max int) string {
 	v, has := c.m[name]
 	if !has {
@@ -94,7 +92,6 @@ func b64Len(v any, n int) bool {
 	return err == nil && len(raw) == n
 }
 
-// attachmentRef checks one attachment ref.
 func attachmentRef(v any) bool {
 	m, isObject := v.(map[string]any)
 	if !isObject {
@@ -129,9 +126,8 @@ func attachmentRef(v any) bool {
 	return c.ok && isID(m["id"]) && b64Len(m["key"], 32) && b64Len(m["sha256"], 32)
 }
 
-// groupPhotoMax is the sealed size of the largest group photo: a JPEG or
-// PNG of at most 65,536 bytes (protocol §9 group_meta), one chunk, plus its
-// 16-byte tag.
+// groupPhotoMax is the sealed size of the largest group photo: 65,536 bytes
+// (protocol §9 group_meta), one chunk, plus its 16-byte tag.
 const groupPhotoMax = 65536 + 16
 
 // groupPhotoRef is an attachment ref that can be a group's photo: a JPEG
@@ -148,8 +144,8 @@ func groupPhotoRef(v any) bool {
 }
 
 // fileRef checks a file ref (protocol §9 "File ref"): an attachment ref's
-// id, key, sha256, size and expires_at; a lowercase RFC 6838 type; a name
-// a recipient can show. The rules are the app's FileRef (MessagesCore).
+// members, a lowercase RFC 6838 type, and a name a recipient can show. The
+// rules are the app's FileRef (MessagesCore).
 func fileRef(v any) bool {
 	m, isObject := v.(map[string]any)
 	if !isObject {
@@ -179,11 +175,11 @@ func mimeType(s string) bool {
 	return true
 }
 
-// fileName: after the app's MessageText.sanitized (C0 and C1 controls
-// but U+000A, and the bidi controls, removed; then NFC), 1 to 255 scalars,
-// no '/', '\\', ':' or line feed, no leading '.', and no space or tab at
-// either end. U+007F and U+FEFF stay, as in the app; the terminal output
-// escapes them separately (Safe).
+// fileName: after the app's MessageText.sanitized (C0 and C1 controls but
+// U+000A, and the bidi controls, removed; then NFC), 1 to 255 scalars, no '/',
+// '\\\\', ':' or line feed, no leading '.', and no space or tab at either
+// end. U+007F and U+FEFF stay, as in the app; the terminal output escapes them
+// (Safe).
 func fileName(s string) bool {
 	if !utf8.ValidString(s) {
 		return false
@@ -241,9 +237,8 @@ func (c *bodyCheck) card() {
 	}
 }
 
-// validBody reports whether body, already parsed with the strict JSON
-// rules, is a text, card, media, file, edit, reaction, group_meta change or
-// Plain Team answer that keeps every rule of its kind.
+// validBody reports whether body, already parsed with the strict JSON rules, is
+// of a kind a report can show and keeps every rule of that kind.
 func validBody(body map[string]any) bool {
 	c := bodyCheck{m: body, ok: true}
 	switch kind, _ := body["t"].(string); kind {
@@ -280,8 +275,8 @@ func validBody(body map[string]any) bool {
 		}
 		c.str("text", false, 0, 4000)
 	case "reaction":
-		// A reaction can be reported (App Review 1.2): one emoji, at most 32
-		// bytes (protocol §9), on a message named by its client id and author.
+		// One emoji, at most 32 bytes (protocol §9), on a message named by its
+		// client id and author.
 		if !isID(body["target"]) || !isID(body["target_author"]) {
 			return false
 		}
@@ -299,9 +294,9 @@ func validBody(body map[string]any) bool {
 			}
 		}
 	case "group_meta":
-		// A group's new name or photo can be reported (report-gaps, 2026-12-20):
-		// a change only, as the group's line showed it. A repeat (`of`) and an
-		// ask (`want_photo`) are never a line, so never reported.
+		// A group's new name or photo: a change only, as the group's line
+		// showed it. A repeat (`of`) and an ask (`want_photo`) are never a
+		// line, so never reported.
 		if !b64Len(body["commit"], 32) {
 			return false
 		}
@@ -311,8 +306,8 @@ func validBody(body map[string]any) bool {
 		if _, has := body["want_photo"]; has {
 			return false
 		}
-		// A photo beside a name or a removal is still an attachment ref
-		// (the app refuses the body otherwise); only a photo change's is read.
+		// A photo beside a name or a removal must still be an attachment ref,
+		// as in the app; only a photo change's is read.
 		if photo, has := body["photo"]; has && !attachmentRef(photo) {
 			return false
 		}
@@ -331,7 +326,7 @@ func validBody(body map[string]any) bool {
 	case "team_a":
 		// Plain Team's answer, by the app's own rules (TeamAnswer.parse): what
 		// the app would not show is not an answer. The account's AI choice
-		// (`consent`) travels as one and is never shown, so never reported.
+		// (`consent`) is never shown, so never reported.
 		if body["v"] != float64(1) {
 			return false
 		}
@@ -349,8 +344,7 @@ func validBody(body map[string]any) bool {
 			}
 		}
 	case "team_shown":
-		// Exactly these members: nothing travels here that the reporter's
-		// sheet did not show.
+		// Nothing travels here that the reporter's sheet did not show.
 		if _, has := body["ai"]; !has || len(body) != 4 || body["v"] != float64(1) {
 			return false
 		}
@@ -375,8 +369,8 @@ func validBody(body map[string]any) bool {
 }
 
 // emojiOnly reports whether s carries no words: no letter, space or control,
-// and a digit, # or * only as a keycap's base. The app shows a reaction's
-// first emoji only, so a report must not carry words its reporter never saw.
+// and a digit, # or * only as a keycap's base. The app shows a reaction's first
+// emoji only, so a report must not carry words its reporter never saw.
 func emojiOnly(s string) bool {
 	runes := []rune(s)
 	for i, r := range runes {

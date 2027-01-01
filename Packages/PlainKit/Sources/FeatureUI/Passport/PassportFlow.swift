@@ -7,17 +7,14 @@ import Observation
 import os
 import PerfSignposts
 
-/// The system sheet Passport needs: Sign in with Apple (docs/messages-auth.md §4.1). The app's
-/// is `PassportAuthorizer`; tests script one. A sheet the user closes throws
-/// `PassportFailure.cancelled`. Apple is the only way in (decisions, 2026-12-05): the engine
-/// keeps its passkey calls for phase 2, and no screen uses them.
+/// The system sheet Passport needs: Sign in with Apple. A sheet the user closes throws
+/// `PassportFailure.cancelled`. The engine keeps its passkey calls, but no screen uses them.
 @MainActor
 public protocol PassportAuthorizing: AnyObject {
     func apple(nonce: String) async throws -> AppleCredential
 }
 
-/// The music of one Passport sign-up (docs/research/intro-sound.md §7): the offer, the handle,
-/// the print and its stamp. The app's plays the intro's soundtrack; tests record the cues.
+/// The music of one Passport sign-up: the handle, the print and its stamp.
 @MainActor
 public protocol PassportMusic: AnyObject {
     func offer()
@@ -30,8 +27,8 @@ public protocol PassportMusic: AnyObject {
     func fade()
 }
 
-/// Whether the phone has a connection, to tell "You're offline." from a server that did not
-/// answer. Read off the main thread by the system; this only keeps the last answer.
+/// Tells "You're offline." from a server that did not answer. Read off the main thread by the
+/// system; this only keeps the last answer.
 nonisolated final class PassportReachability: Sendable {
     static let shared = PassportReachability()
     private let monitor = NWPathMonitor()
@@ -53,7 +50,6 @@ nonisolated enum PassportWords {
     static let accountLineInTwo = String(localized: "Message friends and\ncomment on any site.")
 }
 
-/// A lock around one value.
 nonisolated final class OSAllocatedUnfairLockBox<Value: Sendable>: @unchecked Sendable {
     private let lock = NSLock()
     private var value: Value
@@ -62,12 +58,9 @@ nonisolated final class OSAllocatedUnfairLockBox<Value: Sendable>: @unchecked Se
     func set(_ new: Value) { lock.withLock { value = new } }
 }
 
-/// Signing in and signing up: the offer, the handle and the print
-/// (docs/research/messages-placement.md §5, "Sign in or sign up"; docs/messages-auth.md).
-/// Continue with Apple is the one way in, and sign-up is open: no invite step (decisions,
-/// 2026-12-05).
-/// The screen is a function of `stage`; the engine's account state decides it, except the print,
-/// which this flow shows once after a new account's handle is set.
+/// Signing in and signing up: the offer, the handle and the print. The screen is a function
+/// of `stage`; the engine's account state decides it, except the print, which this flow shows
+/// once after a new account's handle is set.
 @MainActor
 @Observable
 public final class PassportFlow {
@@ -79,15 +72,12 @@ public final class PassportFlow {
         case email
         /// A new account: its name and username.
         case handle
-        /// A returning account whose profile could not be restored (its account key was
-        /// replaced, or it never saved one): its name, asked once (protocol §9A).
+        /// A returning account whose profile could not be restored: its name, asked once.
         case name
-        /// Once, after sign-up.
         case print
-        /// Once per device, after a sign-up's print or a sign-in, while iOS has never asked:
-        /// Plain's Turn On card for notifications (`PassportNotificationsAsk`).
+        /// Once per device, after a sign-up's print or a sign-in, while iOS has never asked: Plain's
+        /// Turn On card.
         case notifications
-        /// Signed in: the Passport.
         case home
         /// The server refuses this build, or the account is banned: one line, no controls.
         case stopped(String)
@@ -122,7 +112,6 @@ public final class PassportFlow {
     public private(set) var busy: Busy?
     /// The line under the controls of the current stage.
     public private(set) var failure: PassportFailure?
-    // Email.
     public private(set) var emailStep = EmailStep.address
     public private(set) var emailText = ""
     public private(set) var codeText = ""
@@ -135,22 +124,19 @@ public final class PassportFlow {
     /// "New code sent.", after a resend, until the code is typed.
     public private(set) var codeResent = false
 
-    // The profile: the name (optional) and the username.
     public private(set) var nameText = ""
     public private(set) var handleText = ""
     public private(set) var handleStatus = HandleStatus.empty
 
-    /// The print's handle and numbers, kept for the card after the account is ready.
     public var account: MessagesAccount? { service.account.account }
 
-    /// A new account finished its print: the host opens Messages. An existing account signing
-    /// in calls `onSignedIn`.
+    /// A new account finished its print. An existing account signing in calls `onSignedIn`.
     @ObservationIgnored public var onSignedUp: (() -> Void)?
     @ObservationIgnored public var onSignedIn: (() -> Void)?
-    /// Synchronous capture hooks run when the person's sign-in or sign-up action starts, BEFORE
-    /// any async authentication, readiness wait, notification permission, or Passport dismissal.
-    /// The returned delivery closure is carried through those waits and delivered via
-    /// `onDeliverPreparedSignedIn` / `onDeliverPreparedSignedUp` (or called directly when unset).
+    /// Synchronous capture hooks run when the person's sign-in or sign-up action starts, before
+    /// any async wait or dismissal. The returned delivery closure is carried through and
+    /// delivered via `onDeliverPreparedSignedIn` / `onDeliverPreparedSignedUp` (or called
+    /// directly when unset).
     @ObservationIgnored public var prepareSignedUp: (() -> (@MainActor () -> Void)?)?
     @ObservationIgnored public var prepareSignedIn: (() -> (@MainActor () -> Void)?)?
     @ObservationIgnored public var onDeliverPreparedSignedUp: ((@escaping @MainActor () -> Void) -> Void)?
@@ -160,7 +146,6 @@ public final class PassportFlow {
     @ObservationIgnored let authorizer: any PassportAuthorizing
     @ObservationIgnored let environment: PassportEnvironment
     @ObservationIgnored private let music: (any PassportMusic)?
-    /// This sign-up plays music: its header shows the music glyph only then.
     var hasMusic: Bool { music != nil }
     @ObservationIgnored private let isOnline: @Sendable () -> Bool
     /// The account whose print is showing; nil when none is.
@@ -179,24 +164,19 @@ public final class PassportFlow {
     @ObservationIgnored private var isClosed = false
     @ObservationIgnored private var handleCheck: Task<Void, Never>?
     @ObservationIgnored private var handleCheckInterval: OSSignpostIntervalState?
-    /// Return was pressed on the username while it was being checked: Continue runs once the
-    /// check says it is free.
+    /// Return was pressed on the username while it was being checked: Continue runs once it is free.
     @ObservationIgnored private(set) var continuesWhenChecked = false
     @ObservationIgnored private var suggestedHandle: String?
     @ObservationIgnored private var suggestedName: String?
     /// Whose remembered Apple name to forget once the engine has it.
     @ObservationIgnored private var appleUser: String?
-    /// The person typed in the username field: the name no longer fills it.
     @ObservationIgnored private var handleEdited = false
-    /// Continue with Email is open: signed out shows the email step, not the offer.
     @ObservationIgnored private var emailOpen = false
     @ObservationIgnored private var musicStage: Stage?
-    /// Where Apple's name waits for a sign-in that failed before any account existed
-    /// (`AppleNameMemory`).
+    /// Where Apple's name waits (`AppleNameMemory`).
     @ObservationIgnored private let defaults: UserDefaults
     /// How long a sign-in waits for the engine's account event (`accountArrived`).
     @ObservationIgnored private let sessionWait: Duration
-    /// The account the profile's fields were filled for: another account starts them afresh.
     @ObservationIgnored private var profileAccount: String?
     /// This flow's sign-in worked and its account has not shown up yet: when it does, as an
     /// existing account, `onSignedIn` is called (once), however late the event.
@@ -248,7 +228,6 @@ public final class PassportFlow {
 
     // MARK: Stage
 
-    /// Follows the engine's account state for as long as the flow lives.
     private func follow() {
         withObservationTracking {
             _ = service.account
@@ -263,8 +242,8 @@ public final class PassportFlow {
     }
 
     private func sync() {
-        // "Sign in again" offers the way the person signed in before first (review M10): an
-        // email account opens on the email step, once; Back still reaches Apple.
+        // "Sign in again" offers the way the person signed in before first: an email account opens on
+        // the email step, once.
         if service.account == .signInAgain {
             if service.signInMethod == .email, !openedForAgain {
                 openedForAgain = true
@@ -288,9 +267,8 @@ public final class PassportFlow {
                 next = .name
             } else if !service.account.isReady, account.handle != nil, awaitingSignIn, busy != nil,
                       stage == .offer || stage == .email || stage == .loading {
-                // This flow's sign-in of a returning account: the form stays, busy, while the
-                // keys are made and the profile restored, so the home never flashes before the
-                // name step.
+                // The form stays, busy, while a returning account's keys are made and its profile restored,
+                // so the home never flashes before the name step.
                 next = stage
             } else {
                 next = .home
@@ -303,21 +281,18 @@ public final class PassportFlow {
             printingAccount = nil
             askingNotifications = nil
             if stage == .home || stage == .name {
-                // Terminal account transition after an account had arrived (sign-out / session
-                // ended): stop waiting and drop any prepared sign-in delivery.
+                // Signed out after an account had arrived: drop any prepared sign-in delivery.
                 awaitingSignIn = false
             }
             if busy == nil {
-                // Keep a prepared sign-in delivery while `awaitingSignIn` is true so an account
-                // event arriving past `sessionWait` still uses the original ticket.
+                // While `awaitingSignIn`, an account event arriving past `sessionWait` still uses the
+                // original ticket.
                 if !awaitingSignIn { pendingSignInDelivery = nil }
                 pendingSignUpDelivery = nil
             }
         }
-        // Signed in, however late the event: the email part is done (signed out later, the
-        // start shows, not an old code).
+        // Signed in, however late the event: signed out later, the start shows, not an old code.
         if service.account.account != nil, emailOpen { closeEmailState() }
-        // A username saved keeps Continue busy until its account event lands (`setHandle`).
         if busy == .handle, next != .handle { busy = nil }
         guard next != stage else { return signedInIfDone() }
         stage = next
@@ -327,9 +302,8 @@ public final class PassportFlow {
         signedInIfDone()
     }
 
-    /// An existing account that this flow signed in has arrived: straight to its conversations.
-    /// A new account goes on to the profile instead; one that never comes (a session ended
-    /// meanwhile) says nothing.
+    /// An existing account that this flow signed in has arrived: straight to its conversations. A
+    /// new account goes on to the profile instead.
     private func signedInIfDone() {
         guard awaitingSignIn, busy == nil else { return }
         switch stage {
@@ -340,7 +314,6 @@ public final class PassportFlow {
             let delivery = pendingSignInDelivery
             pendingSignInDelivery = nil
             guard !isClosed else { return }
-            // A sign-in makes Messages real on this device too: the Turn On card first, once.
             offerNotifications(then: .signedIn, delivery: delivery) { [weak self] in
                 guard let self, !self.isClosed, self.service.account.account != nil else { return }
                 self.deliverSignedIn(delivery)
@@ -349,7 +322,7 @@ public final class PassportFlow {
             awaitingSignIn = false
             pendingSignInDelivery = nil
         case .home, .name, .loading, .offer, .email:
-            // Not here yet (an event past the wait): it finishes when it lands.
+            // An event past the wait: it finishes when it lands.
             return
         }
     }
@@ -357,11 +330,8 @@ public final class PassportFlow {
     /// Which part of the one sign-in page shows (`PassportSignInForm`): the stage, with the email
     /// step's two parts told apart.
     public enum FormPhase: Equatable, Sendable {
-        /// Continue with Apple and Continue with Email (and while the account state loads).
         case start
-        /// The email field is open.
         case email
-        /// The code field is open under the address.
         case code
         /// Name and username, for a new account; or the name alone (`Stage.name`).
         case profile
@@ -381,20 +351,16 @@ public final class PassportFlow {
         }
     }
 
-    /// What the top of the sign-in page shows (`PassportSignUpView`).
     public enum Art: Equatable, Sendable {
         /// No account: a short conversation, what Messages is.
         case conversation
-        /// An account to print on the card: its username as it is written, the print, the home.
+        /// An account to print on the card.
         case card
     }
 
-    /// The card is the account's (owner, 2026-12-08: an empty card "shouldn't show at all on the
-    /// logged out views"). It shows only once the engine holds an account and the stage is one
-    /// that writes on it; every state without one (never signed in, signed out, the session
-    /// ended, the email and code, an update to make, banned, still loading) shows the
-    /// conversation. A returning account's sign-in keeps the form busy at the offer until its
-    /// keys are made (`sync`): no card there, since nothing would be written on it yet.
+    /// The card shows only once the engine holds an account and the stage is one that writes on
+    /// it; every state without one shows the conversation. A returning account's sign-in keeps
+    /// the form busy at the offer until its keys are made: no card there.
     public var art: Art {
         guard service.account.account != nil else { return .conversation }
         switch stage {
@@ -403,23 +369,20 @@ public final class PassportFlow {
         }
     }
 
-    /// The account is banned: the intro's step ends instead of showing the line.
+    /// The intro's step ends instead of showing the line.
     public var isBanned: Bool { service.account == .banned }
-    /// Where setting up this phone stands, publishing included; nil once ready or signed out
-    /// (review N4: the intro says it too, not only the Passport).
+    /// Where setting up this phone stands, publishing included; nil once ready or signed out.
     public var setup: ChatSetup? {
         guard case .settingUp = service.account else { return nil }
         return ChatSetup(service.setupStep)
     }
 
-    /// Start Fresh is running, and whether its last run failed (the intro's Messages step).
     public private(set) var isStartingFresh = false
     public private(set) var startFreshFailed = false
     /// The failure was a sign-in too old for an emailed-code account: the Passport's Start Fresh
-    /// asks for the code, so the line sends the person on instead of to the same button.
+    /// asks for the code, so the line sends the person on.
     public private(set) var startFreshNeedsPassport = false
-    /// The intro's own code alert for an emailed-code account (key-recovery-design §8.1 f): the
-    /// sign-in is proved again in place, never "go to the Passport".
+    /// The intro's own code alert for an emailed-code account: the sign-in is proved again in place.
     public var introAsksCode = false
     public var introCodeText = ""
     @ObservationIgnored private var introCodeAnswer: CheckedContinuation<String?, Never>?
@@ -433,8 +396,7 @@ public final class PassportFlow {
     }
 
     /// Start Fresh, confirmed, from the intro's Messages step: a new account key. The sign-in
-    /// that led here is its fresh proof; when it is not (the step sat open), the line says to
-    /// try again and the Passport's own Start Fresh asks for the code.
+    /// that led here is its fresh proof; when it is too old, it is proved again here.
     public func startFresh() async {
         guard !isStartingFresh else { return }
         isStartingFresh = true
@@ -443,10 +405,8 @@ public final class PassportFlow {
         let interval = Signposts.signposter.beginInterval(Signposts.passportSetUp, "startFresh")
         do {
             do { try await service.replaceAccountKey() } catch MessagesError.reauthRequired {
-                // The step sat open past the sign-in's five minutes: Apple's sheet, or an emailed
-                // code in the intro's own alert, proves it again here.
-                // The choice was made for this account: one that changed meanwhile is never
-                // started fresh on its behalf.
+                // The choice was made for this account: one that changed meanwhile is never started fresh on
+                // its behalf.
                 let chosen = service.account.account?.id
                 switch service.signInMethod {
                 case .apple?, .passkey?:
@@ -454,8 +414,7 @@ public final class PassportFlow {
                     try await service.reauthenticateWithApple(try await authorizer.apple(nonce: nonce))
                 case .email?:
                     try await service.emailReauthStart()
-                    // Left while the code was asked for: no alert on a screen that is gone, and
-                    // nothing waits for an answer that cannot come (review final32).
+                    // Left while the code was asked for: no alert on a screen that is gone.
                     guard !isClosed else { throw PassportFailure.cancelled }
                     introCodeText = ""
                     introAsksCode = true
@@ -484,7 +443,6 @@ public final class PassportFlow {
         service.retrySetup()
     }
 
-    /// The server refuses this build: the stop line has Update Plain under it.
     public var isUpdateRequired: Bool { service.account == .updateRequired }
 
     /// The offer's own line: the session ended, or what Messages is.
@@ -498,8 +456,8 @@ public final class PassportFlow {
         }
     }
 
-    /// Only the lines that say why a session ended (shown over the email step too). Chosen by
-    /// the session's state, never by comparing the words (they are in the person's language).
+    /// Only the lines that say why a session ended. Chosen by the session's state, never by
+    /// comparing the words (they are in the person's language).
     public var endLine: String? {
         switch (service.account, service.sessionEnd) {
         case (.signInAgain, .replaced?), (.signInAgain, .removed?), (.signedOut, .accountDeleted?): offerLine
@@ -507,8 +465,8 @@ public final class PassportFlow {
         }
     }
 
-    /// The offer's line when it says more than what Messages is (the heading over the form says
-    /// that): a session ended, or Messages asks to sign in again.
+    /// The offer's line when it says more than what Messages is: a session ended, or Messages
+    /// asks to sign in again.
     public var offerNote: String? {
         switch (service.account, service.sessionEnd) {
         case (.signInAgain, _), (.signedOut, .accountDeleted?): offerLine
@@ -518,7 +476,7 @@ public final class PassportFlow {
 
     /// "Sign in again" found no account for that sign-in, and the person wants a new one: this
     /// device's Messages data for the old account goes first (they confirmed), then the offer
-    /// signs in or up as on a new phone (review M10: never without asking).
+    /// signs in or up as on a new phone.
     public func startNewAccount() async {
         guard failure == .noAccount, busy == nil else { return }
         failure = nil
@@ -526,8 +484,8 @@ public final class PassportFlow {
         sync()
     }
 
-    /// "Sign in again" reached another account (review M10): the Passport asks before this
-    /// device's messages for the old one are erased.
+    /// "Sign in again" reached another account: the Passport asks before this device's messages
+    /// for the old one are erased.
     public var asksAccountSwitch: Bool { failure == .differentAccount }
 
     public func confirmAccountSwitch(preparedDelivery: (@MainActor () -> Void)? = nil) async {
@@ -561,13 +519,12 @@ public final class PassportFlow {
         musicStage = stage
     }
 
-    /// The sheet is closing: whatever plays fades.
     public func closing() {
         isClosed = true
         // A code alert still waiting is answered with Cancel: nothing waits on a screen that left.
         if introAsksCode || introCodeAnswer != nil { answerIntroCode(nil) }
-        // A name typed on the profile is the account's (the engine keeps it until the keys
-        // exist). Left empty on the name step: Not Now, not asked again.
+        // A name typed on the profile is the account's. Left empty on the name step: Not Now, not
+        // asked again.
         if stage == .handle || stage == .name, busy == nil {
             let name = nameText.trimmingCharacters(in: .whitespacesAndNewlines)
             let service = service
@@ -582,8 +539,7 @@ public final class PassportFlow {
         awaitingSignIn = false
         pendingSignInDelivery = nil
         pendingSignUpDelivery = nil
-        // Closed on the Turn On card: no answer is counted, and nothing more is asked here.
-        // The conversation's line is the second chance.
+        // Closed on the Turn On card: no answer is counted. The conversation's line is the second chance.
         if stage == .notifications {
             askingNotifications = nil
             sync()
@@ -610,8 +566,8 @@ public final class PassportFlow {
 
     // MARK: The fields
 
-    /// The username field's text, as typed: lowercase, no `@`, no spaces, at most 20. Each change
-    /// asks again, and the name stops filling it.
+    /// As typed: lowercase, no `@`, no spaces, at most 20. Each change asks again, and the name
+    /// stops filling it.
     public func setHandleText(_ typed: String) {
         // The username being saved stays as it was sent.
         guard busy != .handle else { return }
@@ -647,7 +603,7 @@ public final class PassportFlow {
         if failure == .emailInvalid { failure = nil }
     }
 
-    /// The code field: digits only, at most 6. The sixth digit sends it.
+    /// Digits only, at most 6. The sixth digit sends it.
     public func setCodeText(_ typed: String) {
         // The code being checked stays as it was sent: its answer is about those digits.
         guard busy != .code else { return }
@@ -672,8 +628,7 @@ public final class PassportFlow {
         return prepareSignedIn?()
     }
 
-    /// Synchronously prepares the sign-up delivery for Return on the username field before
-    /// scheduling a `Task`. Returns `nil` when Return will not submit.
+    /// As `prepareSignInDelivery`, for Return on the username field. Nil when Return will not submit.
     func prepareSubmitHandleDelivery() -> (@MainActor () -> Void)? {
         guard busy == nil else { return nil }
         switch handleStatus {
@@ -684,15 +639,14 @@ public final class PassportFlow {
         }
     }
 
-    /// Synchronously prepares the sign-up delivery for Continue on the username step before
-    /// scheduling a `Task`. Returns `nil` when Continue cannot run.
+    /// As `prepareSignInDelivery`, for Continue on the username step. Nil when Continue cannot run.
     func prepareSetHandleDelivery() -> (@MainActor () -> Void)? {
         guard canSetHandle else { return nil }
         return pendingSignUpDelivery ?? prepareSignedUp?()
     }
 
-    /// Synchronously prepares the sign-in delivery for Continue on the name step when sign-in is
-    /// waiting and no delivery is already held.
+    /// As `prepareSignInDelivery`, for Continue on the name step, when sign-in is waiting and no
+    /// delivery is already held.
     func prepareSaveNameDelivery() -> (@MainActor () -> Void)? {
         guard stage == .name, canSaveName, awaitingSignIn, pendingSignInDelivery == nil else { return nil }
         return prepareSignedIn?()
@@ -714,8 +668,7 @@ public final class PassportFlow {
         let wasNew = service.account.account == nil
         awaitingSignIn = false
         if kind != .apple {
-            // A name from an earlier Apple sheet is not this sign-in's (an email account may be
-            // someone else's).
+            // A name from an earlier Apple sheet is not this sign-in's.
             suggestedName = nil
             suggestedHandle = nil
             appleUser = nil
@@ -724,12 +677,10 @@ public final class PassportFlow {
             try await work()
             awaitingSignIn = wasNew
             if !wasNew { pendingSignInDelivery = nil }
-            // The engine has Apple's name now, with the session (a new account's profile):
-            // nothing waits for it here any more.
+            // The engine has Apple's name now, with the session.
             if let appleUser { AppleNameMemory.forget(user: appleUser, defaults: defaults) }
             await accountArrived { $0.account != nil }
-            // A returning account restores its profile before it is ready (protocol §9A): the
-            // sign-in waits for that too, to go straight in or to the name step.
+            // A returning account restores its profile before it is ready: the sign-in waits for that too.
             if service.account.account?.handle != nil { await accountArrived { $0.isReady || $0.account == nil } }
             Signposts.signposter.endInterval(Signposts.passportSignIn, interval, "ok")
         } catch {
@@ -739,15 +690,12 @@ public final class PassportFlow {
         }
         busy = nil
         if service.account.account != nil { closeEmailState() }
-        // Past the wait, the event can still land: `sync` then finishes the sign-in.
         sync()
         signedInIfDone()
     }
 
     /// The engine's new account reaches the service as an event, after the sign-in call has
-    /// returned. Read too soon, it still looked signed out and the offer came back as if nothing
-    /// had happened: a second tap was needed to reach the profile (owner's Duo, 2026-12-05).
-    /// A username saved has the same lag: the account moves on to setting up after the call.
+    /// returned: read too soon, it still looks signed out. A username saved has the same lag.
     /// Past the wait, the flow follows the event whenever it lands (`follow`).
     private func accountArrived(_ arrived: (MessagesAccountState) -> Bool) async {
         let deadline = ContinuousClock.now + sessionWait
@@ -760,8 +708,8 @@ public final class PassportFlow {
         await signIn(.apple, "apple", preparedDelivery: preparedDelivery) {
             let nonce = try await service.appleNonce(.signIn)
             try stillOpen()
-            // Apple sends the name only on this app's first sign-in with that Apple Account: kept
-            // until a sign-in carries it to the engine, so a failed try still fills the next.
+            // Apple sends the name only on this app's first sign-in with that Apple Account: a failed try
+            // still fills the next.
             let credential = AppleNameMemory.fill(try await authorizer.apple(nonce: nonce), defaults: defaults)
             suggestedHandle = HandleRules.suggestion(givenName: credential.givenName, familyName: credential.familyName)
             suggestedName = credential.fullName
@@ -772,8 +720,8 @@ public final class PassportFlow {
 
     // MARK: Continue with Email
 
-    /// What survives the sheet closing while a code is out (the person went to read their
-    /// email): the address and when the code went, for the next Passport this launch.
+    /// What survives the sheet closing while a code is out (the person went to read their email),
+    /// for the next Passport this launch.
     public struct EmailDraft: Sendable, Equatable {
         public let email: String
         public let sentAt: Date
@@ -796,7 +744,6 @@ public final class PassportFlow {
         sync()
     }
 
-    /// Continue with Email: the address field (or the code, when one is out).
     public func startEmail() {
         guard busy == nil else { return }
         emailOpen = true
@@ -828,7 +775,7 @@ public final class PassportFlow {
         setEmailText(emailSuggestion)
     }
 
-    /// Whether the text looks like an address: the server has the last word.
+    /// The server has the last word.
     public var canSendCode: Bool { busy == nil && Self.looksLikeEmail(emailText) }
 
     static func looksLikeEmail(_ text: String) -> Bool {
@@ -853,7 +800,6 @@ public final class PassportFlow {
         await send(resend: true)
     }
 
-    /// Resend Code is on 30 seconds after the last send.
     public func canResend(now: Date = Date()) -> Bool { resendAt.map { now >= $0 } ?? true }
 
     private func send(resend: Bool) async {
@@ -882,7 +828,6 @@ public final class PassportFlow {
         busy = nil
     }
 
-    /// Change Email: the address again, as it was typed.
     public func changeEmail() {
         guard busy == nil else { return }
         emailStep = .address
@@ -909,7 +854,6 @@ public final class PassportFlow {
         setCodeText(code)
     }
 
-    /// Plain Dev against the dev server: an account without Apple, for the simulator.
     public func signInForDevelopment(preparedDelivery: (@MainActor () -> Void)? = nil) async {
         guard service.allowsDevelopmentSignIn else { return }
         await signIn(.development, "development", preparedDelivery: preparedDelivery) {
@@ -917,8 +861,7 @@ public final class PassportFlow {
         }
     }
 
-    /// The launch's arguments in Debug builds; none in Release, which never reads
-    /// `-PlainDevAccount` (App Store audit A13).
+    /// Empty in Release builds, which never read `-PlainDevAccount`.
     private static var launchArguments: [String] {
         #if DEBUG
         ProcessInfo.processInfo.arguments
@@ -928,8 +871,7 @@ public final class PassportFlow {
     }
 
     /// The dev server's account is its name: `-PlainDevAccount <name>` picks one (a fresh name is
-    /// a new account, for a sign-up walk), "tester" without it. Lowercased: the server takes only
-    /// `[a-z0-9_]` (review round 2: "Tester" was refused).
+    /// a new account), "tester" without it. Lowercased: the server takes only `[a-z0-9_]`.
     static func developmentAccountName(arguments: [String] = launchArguments) -> String {
         guard let index = arguments.firstIndex(of: "-PlainDevAccount"), arguments.indices.contains(index + 1),
               !arguments[index + 1].isEmpty else { return "tester" }
@@ -942,8 +884,7 @@ public final class PassportFlow {
         failure = nil
         let id = service.account.account?.id
         if id != profileAccount {
-            // Another account's profile (a session ended and another signed in): nothing of the
-            // last one's fields carries over.
+            // Another account's profile: nothing of the last one's fields carries over.
             if profileAccount != nil {
                 nameText = ""
                 handleEdited = false
@@ -952,8 +893,7 @@ public final class PassportFlow {
             }
             profileAccount = id
         }
-        // The profile's name as the engine keeps it: Apple's for a new account, or what was
-        // typed before Not Now, a swipe or a restart.
+        // Apple's for a new account, or what was typed before Not Now, a swipe or a restart.
         let kept = service.profile.name
         if nameText.isEmpty, suggestedName?.isEmpty ?? true, !kept.isEmpty {
             suggestedName = kept
@@ -1045,7 +985,6 @@ public final class PassportFlow {
         }
     }
 
-    /// Asks again after a failed check ("You're offline.").
     public func retryHandleCheck() { handleChanged() }
 
     public var canSetHandle: Bool { busy == nil && handleStatus == .available }
@@ -1063,8 +1002,7 @@ public final class PassportFlow {
         let interval = Signposts.signposter.beginInterval(Signposts.passportHandleSet)
         let account = service.account.account?.id
         do {
-            // The name is the account's: the engine keeps it with the session and saves it to the
-            // account once the keys are made (protocol §9A).
+            // The engine keeps the name with the session and saves it to the account once the keys are made.
             let name = nameText.trimmingCharacters(in: .whitespacesAndNewlines)
             if name != service.profile.name {
                 try await service.setProfile(MessagesProfile(name: name, photoJPEG: service.profile.photoJPEG))
@@ -1076,8 +1014,6 @@ public final class PassportFlow {
             // second tap can't send the username again.
             await accountArrived { $0.account?.handle != nil || $0.account == nil }
             if service.account.account != nil, service.account.account?.handle == nil {
-                // Saved, and its event later than the wait: Continue stays busy until it lands
-                // (`sync`), so the username is never sent twice.
                 Signposts.signposter.endInterval(Signposts.passportHandleSet, interval)
                 return
             }
@@ -1099,8 +1035,6 @@ public final class PassportFlow {
 
     // MARK: The name step
 
-    /// A returning account with no profile to restore: the field starts with whatever the
-    /// engine holds (nothing, as a rule).
     private func seedName() {
         failure = nil
         profileAccount = service.account.account?.id
@@ -1109,8 +1043,8 @@ public final class PassportFlow {
 
     public var canSaveName: Bool { busy == nil }
 
-    /// Continue on the name step: the name (empty is an answer too) becomes the account's
-    /// profile, and the account goes on to its conversations.
+    /// The name (empty is an answer too) becomes the account's profile, and the account goes on
+    /// to its conversations.
     public func saveName(preparedDelivery: (@MainActor () -> Void)? = nil) async {
         guard stage == .name, canSaveName else { return }
         if awaitingSignIn, pendingSignInDelivery == nil {
@@ -1135,7 +1069,6 @@ public final class PassportFlow {
     /// The stamp landed.
     public func stamped() { music?.stamp() }
 
-    /// Done on the print: the Passport, and the host learns a new account is in.
     public func finishPrint() {
         guard printingAccount != nil else { return }
         printingAccount = nil
@@ -1168,7 +1101,6 @@ public final class PassportFlow {
 
     // MARK: Notifications
 
-    /// What the Turn On card's answer leads to: the host's sign-up or sign-in ending.
     enum NotificationsNext { case signedUp, signedIn }
 
     /// iOS's answer, read as the flow opens, so the card's decision after the sign-in is fresh.
@@ -1178,7 +1110,7 @@ public final class PassportFlow {
     }
 
     /// Shows the Turn On card when the rules allow it, else runs `otherwise`. iOS's answer not
-    /// read yet (the read started as the flow opened is still out): read first, then decide.
+    /// read yet: read first, then decide.
     private func offerNotifications(
         then next: NotificationsNext, delivery: (@MainActor () -> Void)?, otherwise: @escaping @MainActor () -> Void
     ) {
@@ -1194,7 +1126,7 @@ public final class PassportFlow {
         if !showNotificationsCard(then: next, delivery: delivery) { otherwise() }
     }
 
-    /// The card, when the rules allow it: true when it shows.
+    /// True when it shows.
     private func showNotificationsCard(then next: NotificationsNext, delivery: (@MainActor () -> Void)?) -> Bool {
         guard !isClosed, notifications.offersStep, let account = service.account.account?.id else { return false }
         askingNotifications = (account, next, delivery)
@@ -1202,7 +1134,7 @@ public final class PassportFlow {
         return stage == .notifications
     }
 
-    /// Turn On on the card: iOS's question, and whatever the answer, the flow goes on.
+    /// Whatever the answer to iOS's question, the flow goes on.
     public func turnOnNotifications() async {
         guard stage == .notifications, !isAskingNotifications else { return }
         isAskingNotifications = true
@@ -1211,7 +1143,7 @@ public final class PassportFlow {
         finishNotifications()
     }
 
-    /// Not Now on the card: an answer, never asked again on a timer.
+    /// An answer: never asked again on a timer.
     public func notificationsNotNow() {
         guard stage == .notifications, !isAskingNotifications else { return }
         notifications.notNow()

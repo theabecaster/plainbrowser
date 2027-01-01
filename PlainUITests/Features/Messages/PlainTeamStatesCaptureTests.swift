@@ -1,11 +1,10 @@
 #if DEBUG
 import XCTest
 
-/// Plain Team's chat between states, for the lead's eye (lead, 2026-12-16), on the made-up data:
-/// the first frame as the chat opens (nothing pops in after), a Plain Team whose key is not the
-/// shipped one (its labels, the changed-key notice), no network (the unavailable line with Send to
-/// the Team, at once, no dots), a question asked before the trust is known (dots, then the AI's
-/// answer), and a Spanish question's answer. Runs in the matrix's rows.
+/// On the made-up data, to be read by eye: the first frame as the chat opens (nothing pops in
+/// after), a Plain Team whose key is not the shipped one, no network (the unavailable line at once,
+/// no dots), a question asked before the trust is known (dots, then the AI's answer), and a Spanish
+/// question's answer. Runs in the matrix's rows.
 @MainActor
 final class PlainTeamStatesCaptureTests: XCTestCase {
     override func setUp() async throws {
@@ -57,7 +56,7 @@ final class PlainTeamStatesCaptureTests: XCTestCase {
         let app = launch("team-ai")
         XCTAssertTrue(openPlainTeam(app), "Plain Team opens")
         ask("¿por qué una web se ve distinta en el lector que en mi portátil?", in: app)
-        // The AI card speaks the question's language (team-ai-consent, 2026-12-20).
+        // The AI card speaks the question's language.
         let title = app.descendants(matching: .any).matching(identifier: "team.ai.title").firstMatch
         XCTAssertTrue(title.waitFor(timeout: 8), "the AI card")
         XCTAssertEqual(title.label, "¿Responder con la IA de Plain?")
@@ -68,9 +67,8 @@ final class PlainTeamStatesCaptureTests: XCTestCase {
         shot("team-spanish-answer")
     }
 
-    /// App Review's phone, 2026-12-21: after Not Now, a first question gets its article at once,
-    /// with one card, never "Did you mean" and the same card twice; "What can Plain do?" gets the
-    /// tour with its list.
+    /// It gets its article at once, with one card, never "Did you mean" and the same card twice;
+    /// "What can Plain do?" gets the tour with its list.
     func testCaptureTheFirstQuestionAfterNotNow() throws {
         let app = launch("team-ai")
         XCTAssertTrue(openPlainTeam(app), "Plain Team opens")

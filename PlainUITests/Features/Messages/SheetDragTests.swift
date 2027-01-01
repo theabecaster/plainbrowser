@@ -1,14 +1,11 @@
 #if DEBUG
 import XCTest
 
-/// The Passport's sheet dragged with the keyboard up moves as one picture (owner, 2026-12-09:
-/// the signed-out sign-in "stutters a bunch as I drag the dialog up and down with the keyboard
-/// out"). While the sheet moves its content keeps its height and no body of the page runs: the
-/// sheet used to end at the keyboard's top, so every frame of the drag gave the page a new height
-/// and the whole form laid out again (docs/decisions.md, "The keyboard sheet holds still while it
-/// is dragged"). The app's trace (`-PlainSheetTrace`, Debug builds) counts both per drag; the
-/// counts hold on any Mac, loaded or not, where frame times would not. Each scene's keyboard is
-/// the software one (an isolated run never minimizes it, `Plain/TestKeyboard.swift`).
+/// docs/decisions.md, "The keyboard sheet holds still while it is dragged": while the sheet moves
+/// its content keeps its height and no body of the page runs. The app's trace (`-PlainSheetTrace`,
+/// Debug builds) counts both per drag; the counts hold on any Mac, loaded or not, where frame times
+/// would not. Each scene's keyboard is the software one (an isolated run never minimizes it,
+/// `Plain/TestKeyboard.swift`).
 @MainActor
 final class SheetDragTests: XCTestCase {
     override func setUp() {
@@ -17,8 +14,7 @@ final class SheetDragTests: XCTestCase {
 
     /// The signed-out sign-in with the email field open, the code's number pad, a new account's
     /// username, and Add Friends' search on the signed-in Passport. Not Edit Profile: on its pushed
-    /// screen the sheet held still under the same drag (2026-12-09, before and after this change),
-    /// so there is no drag to trace.
+    /// screen the sheet holds still under the same drag, so there is no drag to trace.
     func testSheetDragsWithTheKeyboardUpWithoutRelayout() throws {
         for scene in ["email", "email-code", "handle", "add"] {
             try dragScene(scene)
@@ -64,8 +60,8 @@ final class SheetDragTests: XCTestCase {
             // At most two scroll-only drags and one undersampled drag before the sheet's own.
             for attempt in 0..<4 {
                 if attempt > 0 { label = "\(name)-again\(attempt)" }
-                // A drag that springs the sheet back can end the editing (it did before this lane's
-                // change as well): each drag starts with the keyboard up.
+                // A drag that springs the sheet back can end the editing: each drag starts with the
+                // keyboard up.
                 if !keyboard.exists {
                     field.tap()
                     XCTAssertTrue(keyboard.waitFor(timeout: 10), "\(scene) \(label): the keyboard is up again")
@@ -76,15 +72,14 @@ final class SheetDragTests: XCTestCase {
                 // it starts within a moment of the keyboard's rest, and the wait for idle below
                 // lets it end before the drag's run is counted.
                 _ = XCTWaiter().wait(for: [XCTestExpectation(description: "settle")], timeout: 0.6)
-                // No run under way (the keyboard's own scroll or a form sheet's rise), so the
-                // last one is final: a form sheet that rose for the keyboard (a wide screen) was a
-                // run of its own.
+                // No run under way (the keyboard's own scroll or a form sheet's rise), so the last
+                // one is final.
                 XCTAssertTrue(waitForIdle(state), "\(scene) \(label): the trace never came to rest before the drag")
                 let run = trace.exists ? Summary(line: (trace.value as? String) ?? "", text: "").value("run") : 0
                 // From the window, not the app: on the Duo's inner screen (a second display in the
-                // simulator) a point of the app's own coordinate reached no view, not even as a tap,
-                // while one of the window or of an element did (2026-12-10). Where the header is
-                // now: a form sheet stands lower once the keyboard has gone (a wide screen).
+                // simulator) a point of the app's own coordinate reaches no view, while one of the
+                // window or of an element does. Where the header is now: a form sheet stands lower
+                // once the keyboard has gone (a wide screen).
                 let frame = window.frame
                 let start = window.coordinate(withNormalizedOffset: .zero)
                     .withOffset(CGVector(dx: frame.width / 2, dy: (done.exists ? done.frame.midY : frame.minY + 80) - frame.minY))
@@ -98,7 +93,7 @@ final class SheetDragTests: XCTestCase {
                 guard let summary else { break }
                 // Checked first, so a run that the keyboard cut short is never only retried.
                 XCTAssertLessThanOrEqual(summary.value("keyboardMoved"), 1, "\(scene) \(label): the keyboard moved during the drag: \(summary.line)")
-                // Too few frames to tell (a starved Mac delivered under 3 while it moved): the
+                // Too few frames to tell (a starved Mac can deliver under 3 while it moves): the
                 // same drag again, once. Never a pass on its own.
                 if summary.value("frames") < 3 {
                     print("SHEETTRACE \(scene)-\(label) undersampled \(summary.line)")
@@ -115,10 +110,9 @@ final class SheetDragTests: XCTestCase {
                 }
                 XCTAssertGreaterThan(summary.value("scrollTravel"), 0, "\(scene) \(label): neither the sheet nor the page moved: \(summary.line)")
                 // Only a page that stood scrolled takes a drag before the sheet: from its top, the
-                // sheet moves. A drag that a starved Mac cut short can leave the page part way
-                // (2026-12-10, the closed Duo: 103 to 42 pt, then the next drag took it to its top
-                // and past, as UIKit's scroll view keeps a drag it began), so a second one may too.
-                // Where the page stood as the drag began (the trace's last still frame before it).
+                // sheet moves. A drag that a starved Mac cut short can leave the page part way, so
+                // a second one may too. Where the page stood as the drag began is the trace's last
+                // still frame before it.
                 let began = summary.value("scrollFrom")
                 XCTAssertGreaterThan(began, 0.5, "\(scene) \(label): the sheet stayed under a drag from the page's top: \(summary.line)")
                 XCTAssertLessThan(scrolls, 2, "\(scene) \(label): the sheet stayed under a third drag: \(summary.line)")
@@ -163,7 +157,7 @@ final class SheetDragTests: XCTestCase {
         }
     }
 
-    /// The trace of drag `number`, once the sheet is back at rest.
+    /// Once the sheet is back at rest.
     private func traceRun(_ trace: XCUIElement, number: Int) -> Summary? {
         let ended = NSPredicate { object, _ in
             ((object as? XCUIElement)?.value as? String)?.hasPrefix("run=\(number) ") == true

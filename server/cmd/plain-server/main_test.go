@@ -14,9 +14,8 @@ import (
 	"plainbrowser.com/server/internal/wordlist"
 )
 
-// N1: a key that does not parse stops the start before the database is
-// touched. The old order ran every migration, then failed on the key, and
-// left the previous build serving a schema it could no longer start on.
+// Failing after the migrations would leave the previous build serving a schema
+// it can no longer start on.
 func TestBadKeyStopsBeforeMigrating(t *testing.T) {
 	url := testpg.EmptyURL(t)
 	key := "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" // 32 zero bytes
@@ -50,8 +49,8 @@ func TestBadKeyStopsBeforeMigrating(t *testing.T) {
 	}
 }
 
-// check-config runs Load alone: a bad key exits 2, a good configuration 0, and neither opens
-// the database (DATABASE_URL here points nowhere).
+// check-config runs Load alone: a bad key exits 2, a good configuration 0, and
+// neither opens the database (DATABASE_URL here points nowhere).
 func TestCheckConfig(t *testing.T) {
 	key := "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
 	for k, v := range map[string]string{
@@ -74,11 +73,9 @@ func TestCheckConfig(t *testing.T) {
 	}
 }
 
-// words encode: a list in, the value out on stdout, the count and hash on
-// stderr; it reads no environment (PLAIN_ENV unset, nothing else set) and
-// opens no database. A refused list exits 1 naming a line, never a word; a
-// usage error exits 2. The value round-trips through config.Load, and
-// check-config prints the same hash line.
+// words encode reads no environment and opens no database. A refused list exits
+// 1 naming a line, never a word; a usage error exits 2. The value round-trips
+// through config.Load, and check-config prints the same hash line.
 func TestWordsEncode(t *testing.T) {
 	t.Setenv("PLAIN_ENV", "")
 	t.Setenv("DATABASE_URL", "")
@@ -139,8 +136,8 @@ func TestWordsEncode(t *testing.T) {
 }
 
 // check-config refuses a Plain Team without its provider and processor name
-// (exit 2, naming the variable; no switch, lead ruling 2026-12-15) and with
-// both prints the provider, never the company. Without the account, no line.
+// (exit 2, naming the variable) and with both prints the provider, never the
+// company. Without the account, no line.
 func TestCheckConfigNeedsTheTeamProvider(t *testing.T) {
 	key := "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
 	vars := map[string]string{"PLAIN_ENV": "dev", "DATABASE_URL": "postgres://nobody@127.0.0.1:1/none",
@@ -163,9 +160,8 @@ func TestCheckConfigNeedsTheTeamProvider(t *testing.T) {
 	}
 }
 
-// team status prints the provider the service runs with, as the app's
-// account status does, never "articles" while Plain Team has one, and never
-// the processor's name.
+// team status prints the provider the service runs with, never the processor's
+// name.
 func TestTeamStatusNamesTheProvider(t *testing.T) {
 	key := "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
 	env := map[string]string{"PLAIN_ENV": "dev", "DATABASE_URL": testpg.URL(t), "PLAIN_RATE_KEY": key, "PLAIN_TOMBSTONE_KEY": key,
@@ -178,8 +174,8 @@ func TestTeamStatusNamesTheProvider(t *testing.T) {
 	}
 }
 
-// check-config knows the agents' sign-in: off with neither variable, on
-// with both, refused (exit 2, naming the variables) with one; never a value.
+// The agents' sign-in: off with neither variable, on with both, refused (exit
+// 2, naming the variables) with one; never a value.
 func TestCheckConfigAgentSignIn(t *testing.T) {
 	key := "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
 	hash := "CQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQk"
@@ -211,9 +207,8 @@ func TestCheckConfigAgentSignIn(t *testing.T) {
 	}
 }
 
-// With --json anywhere, --database never takes a flag as its URL: the
-// refusal is the JSON error object, before the configuration or a
-// database.
+// With --json anywhere, --database never takes a flag as its URL: the refusal
+// is the JSON error object.
 func TestDatabaseValueIsNeverAFlag(t *testing.T) {
 	token := time.Now().UTC().Format("20060102") + "-database00000000"
 	none := func(string) string { return "" }
@@ -225,7 +220,7 @@ func TestDatabaseValueIsNeverAFlag(t *testing.T) {
 	}
 	out.Reset()
 	errOut.Reset()
-	// Without --json, --database takes its value as it always did (here the
+	// Without --json, --database takes the next argument as its value (here the
 	// configuration fails first).
 	code = command([]string{"log", "--database", "--limit", "3"}, none, &out, &errOut)
 	if code != 1 || out.Len() != 0 || strings.Contains(errOut.String(), "needs a value") || !strings.HasPrefix(errOut.String(), "plain-server: ") {
@@ -233,9 +228,9 @@ func TestDatabaseValueIsNeverAFlag(t *testing.T) {
 	}
 }
 
-// Without a bucket a ban or an unban is refused at the command's words,
-// whatever the flag order, in both modes; reads still run. Outside dev no
-// stand-in exists: production's configuration refuses to load without one.
+// Without a bucket a ban or an unban is refused, whatever the flag order, in
+// both modes; reads still run. Production's configuration refuses to load
+// without one.
 func TestNoBucketAtTheEntryPoint(t *testing.T) {
 	key := "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
 	env := map[string]string{"PLAIN_ENV": "dev", "DATABASE_URL": testpg.URL(t), "PLAIN_RATE_KEY": key, "PLAIN_TOMBSTONE_KEY": key}

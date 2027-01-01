@@ -11,8 +11,7 @@ extension MessagesEngine {
 }
 
 extension MessagesEngine {
-    /// The pin of `account` held for review, as when the account verified a key none of its
-    /// lists holds (`ContactTrust.holdForReview`).
+    /// As when the account verified a key none of its lists holds (`ContactTrust.holdForReview`).
     func holdPinForReview(_ account: ID16) async {
         guard var t = trust[account] else { return }
         t.holdForReview(source: .outOfBand(nowMs: nowMs))
@@ -20,10 +19,10 @@ extension MessagesEngine {
     }
 }
 
-/// An accept is proved by the friend's phone (protocol §10A, api §8 "Accept proofs"; owner
-/// 2026-12-08). Ana asks Ben. Her phone ends the wait, counts him a friend and sends him her name
-/// only on his device's signed word: his accept statement, or a message he wrote her. The
-/// server's bare word counts until the cut-over and never after.
+/// An accept is proved by the friend's phone (protocol §10A, api §8 "Accept proofs"). Ana asks Ben.
+/// Her phone ends the wait and sends him her name only on his device's signed word: his accept
+/// statement, or a message he wrote her. The server's bare word counts until the cut-over and never
+/// after.
 @Suite(.serialized) struct AcceptProofTests {
     let server = FakeServer()
     static let base = URL(string: "https://fake.invalid")!
@@ -56,7 +55,7 @@ extension MessagesEngine {
         }) ?? nil
     }
 
-    /// `waits`: as the engine works it out now (`waitsSQL`), not a stored column.
+    /// `waits` is worked out by the engine (`waitsSQL`), not a stored column.
     private func flags(_ d: TestDevice, _ conversation: String) async -> String {
         let store = await d.engine.store, waits = await d.engine.waitsSQL()
         let text = (try? await store?.read { db -> String? in
@@ -70,7 +69,6 @@ extension MessagesEngine {
         await d.probe.conversations.first { $0.id == conversation }?.isWaitingForAccept
     }
 
-    /// Ana ("Ana Lopez") has added Ben ("Ben Ortiz"): a request he has not answered.
     private typealias Asked = (ana: TestDevice, ben: TestDevice, conversation: String, anaID: String, benID: String, cloud: InMemorySecretStore)
 
     private func asked(proofsFrom: UInt64 = 0) async throws -> Asked {
@@ -87,7 +85,6 @@ extension MessagesEngine {
         return (ana, ben, conversation, await ana.accountID, await ben.accountID, cloud)
     }
 
-    /// Nothing of an accept happened on Ana's phone: she waits, Ben has no name of hers.
     /// `name`: false where Ana wrote Ben something meanwhile, which carries her name by design.
     private func expectStillAsked(_ t: Asked, name checksName: Bool = true) async throws {
         try await Task.sleep(for: .milliseconds(400))
@@ -98,8 +95,6 @@ extension MessagesEngine {
 
     // MARK: A real accept
 
-    /// Ben taps Accept: his phone signs, the server keeps and hands on the statement, and Ana's
-    /// phone ends the wait on it and sends her name. Past the cut-over.
     @Test func anAcceptWithItsStatementEndsTheWait() async throws {
         let t = try await asked()
         try await t.ben.acceptRequest(t.conversation)
@@ -113,8 +108,7 @@ extension MessagesEngine {
         await stop(t.ana, t.ben)
     }
 
-    /// The row never came: the connect reads the statement with the conversation and ends the
-    /// wait on it.
+    /// The row never came: the connect reads the statement with the conversation.
     @Test func aLostNoticeIsHealedByTheStatementAtTheConnect() async throws {
         let t = try await asked()
         await server.loseRequestAccepted(true)
@@ -130,8 +124,8 @@ extension MessagesEngine {
 
     // MARK: Forgery
 
-    /// A server that says Ben accepted, by a row and by the state it reports, with no statement:
-    /// past the cut-over nothing happens. A held photo stays held, though the server would take it.
+    /// By a row and by the state the server reports, with no statement, past the cut-over. A held
+    /// photo stays held.
     @Test func aForgedAcceptIsRefused() async throws {
         let t = try await asked()
         // The row alone, first: nothing of Ana's goes to Ben.
@@ -157,7 +151,6 @@ extension MessagesEngine {
         #expect(await t.ana.engine.peerAccepted(accountID: t.benID) == false)
         #expect(await held())
         #expect(await server.count("POST /v1/attachments") == reserves)
-        // Ben still holds a request, and accepting it for real works.
         await server.pretendRequest(id, member: benID, from: anaID)
         try await t.ben.acceptRequest(t.conversation)
         try await eventually("Ana no longer waits", seconds: 30) { await waits(t.ana, t.conversation) == false }
@@ -165,8 +158,8 @@ extension MessagesEngine {
         await stop(t.ana, t.ben)
     }
 
-    /// A statement that is there and wrong is never an accept, before the cut-over too: garbage,
-    /// one signed by Ana's own device, and Ben's real statement for another conversation.
+    /// Before the cut-over too: garbage, one signed by Ana's own device, and Ben's real statement
+    /// for another conversation.
     @Test(arguments: ["garbage", "own", "elsewhere"]) func aStatementThatDoesNotHoldIsRefused(_ kind: String) async throws {
         let t = try await asked(proofsFrom: .max)
         let id = try #require(ID16(uuidString: t.conversation)), benID = try #require(ID16(uuidString: t.benID)), anaID = try #require(ID16(uuidString: t.anaID))
@@ -174,7 +167,6 @@ extension MessagesEngine {
         var cat: TestDevice?
         switch kind {
         case "own":
-            // Ana's device key, the right DM and request, Ben named as the one who accepts.
             let create = try #require(await t.ana.engine.chain(of: id)?.receive.first?.commit)
             let own = try #require(await t.ana.engine.own), key = try #require(await t.ana.engine.deviceKey)
             let signed = try SignedAccept(
@@ -186,7 +178,7 @@ extension MessagesEngine {
             )
             proof = FakeServer.Proof(ap: Base64URL.encode(signed.ap), sig: Base64URL.encode(signed.sig))
         case "elsewhere":
-            // Cat asks Ben too, and Ben accepts her: a real statement of Ben's, for her DM.
+            // A real statement of Ben's, for Cat's DM.
             let c = try await signUp("cat", name: "Cat")
             cat = c
             let other = try await c.engine.add(try await c.engine.check(handle: "ben", k: nil, scanned: false), n: nil)
@@ -212,7 +204,6 @@ extension MessagesEngine {
         try await expectStillAsked(t, name: false)
         #expect(await server.count("POST /v1/attachments") == reserves)
         #expect(await t.ana.engine.peerAccepted(accountID: t.benID) == false)
-        // A new phone of Ana's reads the same answer when it first learns of the DM: it waits.
         let new = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x", cloud: t.cloud)
         await new.engine.setAcceptProofFrom(.max)
         try await new.engine.signInForDevelopment(name: "ana")
@@ -227,7 +218,7 @@ extension MessagesEngine {
 
     // MARK: Builds and servers from before proofs
 
-    /// Before the cut-over a bare accept counts, as a friend's older build sends it.
+    /// As a friend's older build sends it.
     @Test func aBareAcceptCountsBeforeTheCutOver() async throws {
         let t = try await asked(proofsFrom: .max)
         await server.setStripsProofs(true)
@@ -238,8 +229,7 @@ extension MessagesEngine {
         await stop(t.ana, t.ben)
     }
 
-    /// Past it a bare accept counts for nothing (a stripped statement, an older build's accept),
-    /// by the row or at a connect. When Ben writes, his message is his device's signed word.
+    /// By the row or at a connect. When Ben writes, his message is his device's signed word.
     @Test func pastTheCutOverABareAcceptWaitsForTheFriendsOwnWord() async throws {
         let t = try await asked()
         await server.setStripsProofs(true)
@@ -255,9 +245,8 @@ extension MessagesEngine {
         await stop(t.ana, t.ben)
     }
 
-    /// The cut-over itself: an accept taken on the server's word before it waits again after it
-    /// (nothing is rewritten: the wait is worked out), and stays so when the phone's clock goes back. The statement, once the server hands it
-    /// over, ends the wait.
+    /// An accept taken on the server's word before the cut-over waits again after it, also when the
+    /// phone's clock goes back.
     @Test func theCutOverAsksAgainForAcceptsNeverProved() async throws {
         let t = try await asked(proofsFrom: .max)
         let id = try #require(ID16(uuidString: t.conversation)), benID = try #require(ID16(uuidString: t.benID)), anaID = try #require(ID16(uuidString: t.anaID))
@@ -274,7 +263,6 @@ extension MessagesEngine {
         try await eventually("connected again") { await t.ana.probe.connection == .connected }
         try await Task.sleep(for: .milliseconds(300))
         #expect(await waits(t.ana, t.conversation) == true)
-        // Ben accepts for real.
         await server.pretendRequest(id, member: benID, from: anaID)
         try await t.ben.acceptRequest(t.conversation)
         try await eventually("Ana no longer waits", seconds: 30) { await waits(t.ana, t.conversation) == false }
@@ -283,7 +271,7 @@ extension MessagesEngine {
     }
 
     /// A server from before proofs answers 204: the statement stays owed and goes at a later
-    /// connect, and Ana's phone, which took the bare accept, then holds the proof.
+    /// connect.
     @Test func aStatementAnOlderServerDroppedGoesAgain() async throws {
         let t = try await asked(proofsFrom: .max)
         await server.setKeepsProofs(false)
@@ -298,8 +286,6 @@ extension MessagesEngine {
         await stop(t.ana, t.ben)
     }
 
-    /// Past the cut-over, a new phone of Ana's that first learns of the DM does not take the
-    /// server's "Ben accepted" as an accept: it waits.
     @Test func aNewPhoneTakesNoBareAcceptPastTheCutOver() async throws {
         let t = try await asked()
         let id = try #require(ID16(uuidString: t.conversation)), benID = try #require(ID16(uuidString: t.benID))
@@ -316,8 +302,8 @@ extension MessagesEngine {
         await stop(t.ana, t.ben, new)
     }
 
-    /// The cut-over is the phone's, not the account's: Sign Out removes the account's data and
-    /// leaves the mark, so a clock set back before the next sign-in changes nothing.
+    /// The cut-over is the phone's, not the account's: Sign Out leaves the mark, so a clock set
+    /// back before the next sign-in changes nothing.
     @Test func signOutKeepsTheCutOver() async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: "plain-accept-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -332,12 +318,10 @@ extension MessagesEngine {
         await first.engine.leavingTask?.value
         await first.engine.setActive(false)
         await first.probe.stop()
-        // Plain starts again with its clock set back, and someone signs up.
         let again = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x", directory: directory)
         await again.engine.setAcceptProofFrom(.max)
         try await again.signUp(name: "cat", handle: "cat")
         #expect(await again.engine.acceptNeedsProof())
-        // Another phone, never past the date: not yet.
         let other = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x")
         try await other.signUp(name: "dan", handle: "dan")
         await other.engine.setAcceptProofFrom(.max)
@@ -345,7 +329,6 @@ extension MessagesEngine {
         await stop(again, other)
     }
 
-    /// A statement still owed is not sent once Ben blocked Ana: the Accept is taken back.
     @Test func anOwedStatementIsDroppedByABlock() async throws {
         let t = try await asked(proofsFrom: .max)
         await server.setKeepsProofs(false)
@@ -364,15 +347,12 @@ extension MessagesEngine {
         await stop(t.ana, t.ben)
     }
 
-    /// The one gate (`mayPost`). Ana's name was queued on a forged bare accept before the
-    /// cut-over and has not gone when the date comes. Whatever state its outbox item is in, it is
-    /// not posted after: ready (1), sealed (2), held for the accept and let go again at each
-    /// connect (0), failed for want of an answer and revived at the connect (3; review round 7),
-    /// or not queued at all and owed (-1). It is never deleted: it waits, and goes on Ben's proof.
+    /// Ana's name was queued on a forged bare accept before the cut-over. Whatever state its outbox
+    /// item is in, it is not posted after: ready (1), sealed (2), held (0), failed and revived at
+    /// the connect (3), or not queued and owed (-1). It is never deleted: it goes on Ben's proof.
     @Test(arguments: [Int64(1), 2, 0, 3, -1]) func aQueuedNameCrossesTheCutOverInNoOutboxState(_ state: Int64) async throws {
         let t = try await asked(proofsFrom: .max)
         let id = try #require(ID16(uuidString: t.conversation)), benID = try #require(ID16(uuidString: t.benID))
-        // Offline, with the forged accept taken and the profile in the queue.
         await t.ana.engine.setActive(false)
         let store = try #require(await t.ana.engine.store)
         let now = await t.ana.engine.nowMs
@@ -404,7 +384,6 @@ extension MessagesEngine {
             await t.ana.engine.setActive(false)
             try await eventually("offline") { await t.ana.probe.connection != .connected }
         }
-        // Ben accepts for real: the name that waited goes.
         try await connect(t.ana)
         try await t.ben.acceptRequest(t.conversation)
         try await eventually("Ben knows Ana's name", seconds: 30) { await name(t.ben, of: t.anaID) == "Ana Lopez" }
@@ -412,8 +391,7 @@ extension MessagesEngine {
         await stop(t.ana, t.ben)
     }
 
-    /// A name that goes with a message Ana writes is the request's own (a request shows who
-    /// wrote): the gate lets it through while the DM waits, past the cut-over too.
+    /// Past the cut-over too: a request shows who wrote.
     @Test func aNameWithAMessageStillGoesWithTheRequest() async throws {
         let t = try await asked()
         _ = await t.ana.send("hello", in: t.conversation)
@@ -422,8 +400,7 @@ extension MessagesEngine {
         await stop(t.ana, t.ben)
     }
 
-    /// Ben's real statement, while Ana's phone holds his whole pin for review (a verified key
-    /// none of his lists holds): nothing from that pin proves anything.
+    /// Ana's phone holds Ben's whole pin for review: nothing from that pin proves anything.
     @Test func aPinHeldForReviewProvesNothing() async throws {
         let t = try await asked()
         let id = try #require(ID16(uuidString: t.conversation)), benID = try #require(ID16(uuidString: t.benID))
@@ -439,9 +416,8 @@ extension MessagesEngine {
         await stop(t.ana, t.ben)
     }
 
-    /// Ben accepted on a phone he has since replaced. Ana's new phone knows only his newest
-    /// list: it fetches his earlier lists, finds the phone that signed, and does not wait. Past
-    /// the cut-over, with no message of Ben's to prove it otherwise.
+    /// Ana's new phone knows only Ben's newest list: it fetches his earlier lists and finds the
+    /// phone that signed.
     @Test func aStatementSignedOnAReplacedPhoneIsCheckedAgainstEarlierLists() async throws {
         await server.setDMRequestsAtCreate(true)
         let anaCloud = InMemorySecretStore(), benCloud = InMemorySecretStore()
@@ -451,7 +427,6 @@ extension MessagesEngine {
         let conversation = try await ana.engine.add(try await ana.engine.check(handle: "ben", k: nil, scanned: false), n: nil)
         try await ben.acceptRequest(conversation)
         try await eventually("Ana no longer waits") { await waits(ana, conversation) == false }
-        // Ben's phone is replaced: the old one signs out and leaves his list.
         try await ben.engine.signOut()
         await ben.engine.leavingTask?.value
         await stop(ben)
@@ -459,7 +434,6 @@ extension MessagesEngine {
         try await ben2.engine.signInForDevelopment(name: "ben")
         try await eventually("Ben's new phone is ready", seconds: 30) { await ben2.probe.account.isReady }
         try await connect(ben2)
-        // Ana's phone is replaced too.
         try await ana.engine.signOut()
         await ana.engine.leavingTask?.value
         await stop(ana)
@@ -474,9 +448,8 @@ extension MessagesEngine {
         await stop(ana2, ben2)
     }
 
-    /// Ben taps Accept and the answer is lost: the Accept fails for him, nothing is owed, and
-    /// no connect finishes it for him, whatever the server says the conversation is. The request
-    /// still shows, and he taps again.
+    /// Nothing is owed, and no connect finishes the Accept for him, whatever the server says. The
+    /// request still shows.
     @Test func anAcceptWhoseAnswerWasLostIsTappedAgain() async throws {
         let t = try await asked()
         try await eventually("Ben's request") { await t.ben.probe.requests.contains { $0.id == t.conversation } }
@@ -496,7 +469,7 @@ extension MessagesEngine {
     }
 
     /// A quit while the Accept was on its way leaves its mark, and the server then calls the
-    /// request accepted: the connect signs nothing for an Accept that never finished here.
+    /// request accepted.
     @Test func anAcceptThatNeverFinishedIsNotSignedAtAConnect() async throws {
         let t = try await asked()
         try await eventually("Ben's request") { await t.ben.probe.requests.contains { $0.id == t.conversation } }
@@ -515,8 +488,6 @@ extension MessagesEngine {
         await stop(t.ana, t.ben)
     }
 
-    /// Ben deletes the request while his Accept's answer is on its way: the late answer
-    /// finishes nothing, and nothing is owed.
     @Test func anAcceptDeletedWhileItsAnswerIsOnTheWayIsNotFinished() async throws {
         let t = try await asked()
         try await eventually("Ben's request") { await t.ben.probe.requests.contains { $0.id == t.conversation } }
@@ -541,9 +512,7 @@ extension MessagesEngine {
         await stop(t.ana, t.ben)
     }
 
-    /// Review round 8. Ben deletes the request while his Accept's answer is on its way, and the
-    /// delete itself is still unanswered when that answer comes: the delete was stored before
-    /// it was sent, so the Accept finishes nothing.
+    /// The delete is stored before it is sent, so the Accept's late answer finishes nothing.
     @Test func anAcceptIsNotFinishedWhileItsDeleteIsStillOnTheWay() async throws {
         let t = try await asked()
         try await eventually("Ben's request") { await t.ben.probe.requests.contains { $0.id == t.conversation } }
@@ -565,9 +534,8 @@ extension MessagesEngine {
         await stop(t.ana, t.ben)
     }
 
-    /// Review round 8. No statement is signed for a blocked account, whatever asks for the
-    /// Accept (a reply's upload that the server answered late, too): the block is read in the
-    /// write that marks the Accept, just before it goes.
+    /// The block is read in the write that marks the Accept, just before it goes, so it holds for a
+    /// reply's late upload too.
     @Test func noAcceptIsSignedForABlockedAccount() async throws {
         let t = try await asked()
         try await eventually("Ben's request") { await t.ben.probe.requests.contains { $0.id == t.conversation } }
@@ -578,8 +546,7 @@ extension MessagesEngine {
         await stop(t.ana, t.ben)
     }
 
-    /// Review round 8. A photo held for the accept and let go on a forged bare accept before
-    /// the cut-over has not gone up when the date comes: it is held again, and never asks.
+    /// It is held again, and never asks.
     @Test func aPhotoLetGoOnABareAcceptDoesNotCrossTheCutOver() async throws {
         let t = try await asked(proofsFrom: .max)
         let picks = MediaTests.Picks()
@@ -594,7 +561,6 @@ extension MessagesEngine {
         let reserves = await server.count("POST /v1/attachments")
         let id = try #require(ID16(uuidString: t.conversation)), benID = try #require(ID16(uuidString: t.benID))
         let now = await t.ana.engine.nowMs
-        // The forged accept, taken before the date: the photo is let go, and does not get out.
         try await store.write { db in
             try MessagesEngine.applyAccept(conversationRow: try #require(try db.conversationRowID(id)), by: benID, nowMs: now, in: db)
         }
@@ -604,22 +570,18 @@ extension MessagesEngine {
         try await eventually("the photo is held again") { await mark() == MessagesEngine.uploadHeld }
         try await Task.sleep(for: .milliseconds(400))
         #expect(await server.count("POST /v1/attachments") == reserves)
-        // Ben accepts for real: it goes.
         try await t.ben.acceptRequest(t.conversation)
         try await eventually("the photo went", seconds: 30) { await mark() == nil }
         #expect(await server.count("POST /v1/attachments") > reserves)
         await stop(t.ana, t.ben)
     }
 
-    /// Review round 9. A photo whose upload finished on a bare accept before the cut-over, its
-    /// message ready in the queue, is not posted after the date: the gate holds the message
-    /// (its bundle carries the photo's key) until Ben's proof.
+    /// The gate holds the message, whose bundle carries the photo's key, until Ben's proof.
     @Test func aPhotoUploadedOnABareAcceptIsNotPostedPastTheCutOver() async throws {
         let t = try await asked(proofsFrom: .max)
         let id = try #require(ID16(uuidString: t.conversation)), benID = try #require(ID16(uuidString: t.benID))
         let store = try #require(await t.ana.engine.store)
         let now = await t.ana.engine.nowMs
-        // The forged accept, taken before the date; Ana's bundles do not leave her phone yet.
         await server.holdBundles(of: "ana", true)
         await server.pretendAccepted(id, member: benID)
         try await store.write { db in
@@ -643,17 +605,48 @@ extension MessagesEngine {
         try await Task.sleep(for: .milliseconds(400))
         #expect(await item() == "0 request_pending")
         #expect(await t.ben.texts(in: t.conversation).isEmpty)
-        // Ben writes: his message is the proof, and the photo's message goes.
         _ = await t.ben.send("hi", in: t.conversation)
         try await eventually("the photo's message went", seconds: 30) { await item() == "gone" }
         await stop(t.ana, t.ben)
     }
 
+    /// Ben has the photo, its answer was lost, and Ana unsent it before the cut-over: held here, it
+    /// is not dropped, or Ben would keep it.
+    @Test func anUnsentPhotoWithNoAnswerIsStillUnsentPastTheCutOver() async throws {
+        let t = try await asked(proofsFrom: .max)
+        let id = try #require(ID16(uuidString: t.conversation)), benID = try #require(ID16(uuidString: t.benID))
+        let store = try #require(await t.ana.engine.store)
+        let now = await t.ana.engine.nowMs
+        await server.pretendAccepted(id, member: benID)
+        try await store.write { db in
+            try MessagesEngine.applyAccept(conversationRow: try #require(try db.conversationRowID(id)), by: benID, nowMs: now, in: db)
+        }
+        await server.setHoldSelfCopies(of: "ana", true)
+        await server.loseAnswer("POST /v1/bundles", times: .max)
+        let picks = MediaTests.Picks()
+        let photo = await media.send([OutgoingAttachment(kind: .photo, file: picks.photo())], from: t.ana, in: t.conversation)
+        try await eventually("Ben has the photo", seconds: 30) {
+            await t.ben.engine.messages(conversationID: t.conversation, limit: 10).items.contains { $0.id == photo }
+        }
+        try await t.ana.engine.unsend(messageID: photo, conversationID: t.conversation)
+        await t.ana.engine.setActive(false)
+        try await eventually("offline") { await t.ana.probe.connection != .connected }
+        await t.ana.engine.setAcceptProofFrom(0)
+        await server.loseAnswer("POST /v1/bundles", times: 0)
+        let attempts: @Sendable () async -> Int64? = {
+            (try? await store.read { db in try db.int("SELECT attempts FROM outbox WHERE kind = 0 AND state = 2") }) ?? nil
+        }
+        let before = try #require(await attempts())
+        try await connect(t.ana)
+        try await eventually("held") { (await attempts() ?? 0) > before }
+        _ = await t.ben.send("hi", in: t.conversation)
+        try await eventually("unsent on Ben's", seconds: 30) { await t.ben.texts(in: t.conversation).contains("<unsent>") }
+        await stop(t.ana, t.ben)
+    }
+
     // MARK: Accepted before, in a group
 
-    /// Ben accepted Ana's group, on his phone. When Ana later opens a DM with him, the server
-    /// lists it as accepted and shows Ben no request: his phone signs for the DM by itself, and
-    /// Ana's, past the cut-over, does not wait.
+    /// Ana opens a DM later, and the server shows Ben no request for it.
     @Test func aFriendAcceptedInAGroupSignsForTheDMByItself() async throws {
         await server.setDMRequestsAtCreate(true)
         let ana = try await signUp("ana", name: "Ana Lopez")
@@ -671,9 +664,7 @@ extension MessagesEngine {
         await stop(ana, ben)
     }
 
-    /// Ana's DM request is still pending on Ben's phone when he accepts her group: the DM stays
-    /// a request there (the server changes nothing about it), nothing is signed for it by
-    /// itself, and Ben taps Accept on it.
+    /// Nothing is signed for the DM by itself: Ben taps Accept on it.
     @Test func aPendingDMStaysARequestWhenItsSendersGroupIsAccepted() async throws {
         let t = try await asked()
         let group = try await t.ana.engine.createGroup(name: "Trip", memberAccountIDs: [t.benID])
@@ -686,8 +677,7 @@ extension MessagesEngine {
         await stop(t.ana, t.ben)
     }
 
-    /// The server says Ben accepted Ana before (a group that Ben's phone does not hold): the DM
-    /// reaches Ben as accepted, and his phone signs nothing. Ana's phone waits.
+    /// The server names a group that Ben's phone does not hold. Ana's phone waits.
     @Test func aGroupOnlyTheServerKnowsSignsNothing() async throws {
         await server.setDMRequestsAtCreate(true)
         let ana = try await signUp("ana", name: "Ana Lopez")
@@ -707,8 +697,7 @@ extension MessagesEngine {
         await stop(ana, ben)
     }
 
-    /// Ben deleted Ana's DM request, then accepted her group. Whatever the server later says of
-    /// the DM, his phone signs nothing for it; nor for a DM with someone he blocked.
+    /// Ben deleted Ana's DM request, then accepted her group.
     @Test func aDeletedOrBlockedDMIsNeverSignedByItself() async throws {
         let t = try await asked()
         try await eventually("Ben's request") { await t.ben.probe.requests.contains { $0.id == t.conversation } }
@@ -717,7 +706,6 @@ extension MessagesEngine {
         try await t.ben.acceptRequest(group)
         let id = try #require(ID16(uuidString: t.conversation))
         #expect(await groupRecord(t.ben, group) == "here=1 refused=0")
-        // The server calls the deleted DM accepted.
         await server.inject([
             "kind": "conversation_state", "at": UInt64(Date().timeIntervalSince1970 * 1000), "conversation_id": t.conversation, "state": "accepted",
             "generation": 1, "muted_until": NSNull(),
@@ -739,8 +727,8 @@ extension MessagesEngine {
         await stop(t.ana, t.ben, cat)
     }
 
-    /// Ben declined Ana's group (his own leave). Ana adds him again and the server calls both the
-    /// group and her DM accepted: his phone still signs nothing.
+    /// Ana adds Ben again to the group he declined, and the server calls both the group and her DM
+    /// accepted.
     @Test func aDeclinedGroupSignsNothing() async throws {
         await server.setDMRequestsAtCreate(true)
         let ana = try await signUp("ana", name: "Ana Lopez")
@@ -754,10 +742,9 @@ extension MessagesEngine {
         try await eventually("Ana sees him gone", seconds: 30) { await ana.engine.chain(of: groupID)?.receiveState.members.count == 1 }
         await server.pretendHasAccepted(try #require(ID16(uuidString: benID)), anaID)
         try await ana.engine.changeGroup(conversationID: group, change: .add([benID]))
-        // However his phone shows the group after that (a conversation again, or still left).
         try? await eventually("Ben's phone has the add", seconds: 5) { await ben.engine.chain(of: groupID)?.receiveState.members.count == 2 }
         #expect(await groupRecord(ben, group) == "here=0 refused=1")
-        // He accepts the group this time. It was declined once on this phone: still no evidence.
+        // Declined once on this phone: accepting it now is still no evidence.
         if await ben.probe.requests.contains(where: { $0.id == group }) { try await ben.engine.accept(requestID: group) }
         #expect(await groupRecord(ben, group).hasSuffix("refused=1"))
         let conversation = try await ana.engine.add(try await ana.engine.check(handle: "ben", k: nil, scanned: false), n: nil)
@@ -776,10 +763,8 @@ extension MessagesEngine {
         }) ?? nil) ?? "none"
     }
 
-    /// Review round 7, first finding. Ben accepted Ana's group, then leaves it; the server never
-    /// takes or echoes the leave, and Plain starts again. The leave was stored on his phone the
-    /// moment he left, so the group is no evidence: Ana's DM, which the server calls accepted,
-    /// gets no statement.
+    /// The server never takes or echoes the leave, and Plain starts again. The leave was stored the
+    /// moment he left, so the group is no evidence.
     @Test func aGroupLeftBeforeARestartSignsNothing() async throws {
         await server.setDMRequestsAtCreate(true)
         let directory = FileManager.default.temporaryDirectory.appending(path: "plain-accept-\(UUID().uuidString)")
@@ -797,7 +782,6 @@ extension MessagesEngine {
         await server.fail("/conversations/\(group)/commits", times: 100, of: "ben")
         await #expect(throws: (any Error).self) { try await ben.engine.changeGroup(conversationID: group, change: .leave) }
         #expect(await groupRecord(ben, group) == "here=0 refused=1")
-        // Plain is killed and starts again.
         await stop(ben)
         let back = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x", secrets: secrets, directory: directory)
         await back.engine.setAcceptProofFrom(0)
@@ -815,10 +799,9 @@ extension MessagesEngine {
         await stop(ana, back)
     }
 
-    /// Review round 7, second finding. No set of groups is read ahead for several DMs: each
-    /// statement reads the group record again just before it goes. Ana's and Cat's groups are
-    /// both accepted; Ana's DM is signed and its answer never comes, then Ben leaves both groups.
-    /// Cat's DM, which comes after, gets nothing; nor does a retry for Ana's.
+    /// No set of groups is read ahead for several DMs: each statement reads the group record again
+    /// just before it goes. Ben leaves both groups while Ana's DM waits for its answer, so Cat's DM
+    /// gets nothing; nor does a retry for Ana's.
     @Test func aGroupLeftWhileAnotherDMIsSignedSignsNoMore() async throws {
         await server.setDMRequestsAtCreate(true)
         let ana = try await signUp("ana", name: "Ana Lopez")
@@ -830,7 +813,6 @@ extension MessagesEngine {
         try await ben.acceptRequest(trip)
         let two = try await cat.engine.createGroup(name: "Two", memberAccountIDs: [benID])
         try await ben.acceptRequest(two)
-        // Ana's DM: the statement goes, and its answer never comes.
         await server.loseAnswer("/accept", times: 1)
         let first = try await ana.engine.add(try await ana.engine.check(handle: "ben", k: nil, scanned: false), n: nil)
         try await eventually("the first statement went", seconds: 30) { await server.count("/conversations/\(first)/accept") == 1 }
@@ -847,7 +829,7 @@ extension MessagesEngine {
         await stop(ana, ben, cat)
     }
 
-    /// A group Ben made himself, or wrote in, is no record of an Accept: nothing is signed on it.
+    /// Such a group is no record of an Accept.
     @Test func aGroupBenMadeOrWroteInSignsNothing() async throws {
         await server.setDMRequestsAtCreate(true)
         let ana = try await signUp("ana", name: "Ana Lopez")
@@ -867,8 +849,7 @@ extension MessagesEngine {
 
     // MARK: Several phones
 
-    /// Ana has two phones: both hear the accept and check it. A third, set up after, reads the
-    /// statement with the conversation and does not wait.
+    /// A third phone, set up after, reads the statement with the conversation and does not wait.
     @Test func everyPhoneOfTheOneWhoAskedChecksTheStatement() async throws {
         await server.setDMRequestsAtCreate(true)
         let cloud = InMemorySecretStore()
@@ -899,8 +880,8 @@ extension MessagesEngine {
         await stop(ana, ben, second, third)
     }
 
-    /// A new phone of Ana's with no statement to read (stripped) waits, past the cut-over, until
-    /// the history log brings a message Ben wrote her: his device's signed word.
+    /// The new phone has no statement to read (stripped): it waits until the history log brings a
+    /// message Ben wrote.
     @Test func aNewPhoneTakesTheFriendsMessageFromHistoryAsProof() async throws {
         await server.setDMRequestsAtCreate(true)
         let cloud = InMemorySecretStore()
@@ -927,8 +908,6 @@ extension MessagesEngine {
 
     // MARK: Only where the person acted, and never after a block
 
-    /// Ben's second phone hears that the account accepted (a row, the server's word): it signs
-    /// nothing.
     @Test func aPhoneThatOnlyHeardOfTheAcceptSignsNothing() async throws {
         await server.setDMRequestsAtCreate(true)
         let cloud = InMemorySecretStore()
@@ -955,7 +934,6 @@ extension MessagesEngine {
         await stop(ana, ben, second)
     }
 
-    /// Ana blocked Ben after she asked. His accept, however well proved, gets none of her name.
     @Test func anAcceptAfterABlockSendsNothing() async throws {
         let t = try await asked()
         try await t.ana.engine.setBlocked(true, accountID: t.benID)

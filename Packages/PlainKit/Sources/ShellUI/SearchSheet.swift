@@ -7,41 +7,34 @@ import UIKit
 import UniformTypeIdentifiers
 import WebEngine
 
-/// What a row or tile in the search sheet opens.
 enum SearchPick: Equatable {
     case page(URL)
     case search(String)
-    /// "Open Copied Link": the address, when Plain knows it without reading the pasteboard.
+    /// The address, when Plain knows it without reading the pasteboard.
     case copiedLink(URL?)
-    /// A recently closed batch, reopened where it was.
+    /// A recently closed batch.
     case reopen(UUID)
-    /// An open tab ("Switch to Tab"): shown, here or in its window, instead of loading its page
-    /// again.
+    /// "Switch to Tab": shown, here or in its window, instead of loading its page again.
     case openTab(UUID)
-    /// A later default-browser ask: iOS Settings, with the sheet kept for the way back.
+    /// Opens iOS Settings, with the sheet kept for the way back.
     case defaultBrowser
 }
 
-/// One row of the search sheet: a suggestion while typing, or what the focused field offers
-/// before typing (docs/decisions.md, "Address focus"). Rows are matched across updates by
-/// `SuggestionRow.identity(of:)`, so a recent page that is also a suggestion keeps its row when
-/// typing starts.
+/// One row of the search sheet: a suggestion while typing, or what the focused field offers before typing (docs/decisions.md,
+/// "Address focus"). Rows are matched across updates by `SuggestionRow.identity(of:)`.
 enum SheetItem: Hashable {
     case suggestion(AddressBarSuggestion)
-    /// A web address on the pasteboard; the address itself only when Plain copied it.
+    /// The address only when Plain copied it.
     case copiedLink(URL?)
-    /// A recently closed batch: its first tab's title and address, and how many tabs it holds.
+    /// The first tab's title and address, and how many tabs it holds.
     case closed(batch: UUID, url: URL?, title: String?, count: Int)
-    /// One sentence when there is nothing else to show (first run).
+    /// When there is nothing else to show (first run).
     case hint(String, isPrivate: Bool = false)
-    /// An open tab that matches what is typed: "Switch to Tab" (docs/state-rules.md, "Search
-    /// field"). `isInOtherWindow`: the tab is in another window, which a pick brings forward.
+    /// "Switch to Tab" (docs/state-rules.md, "Search field").
     case openTab(id: UUID, url: URL, title: String?, isInOtherWindow: Bool)
-    /// A later default-browser ask, with its close button; `done`: the trip it sent the person on
-    /// made Plain the default (`+DefaultAsk`).
+    /// `done`: the trip it sent the person on made Plain the default (`+DefaultAsk`).
     case defaultBrowser(done: Bool)
 
-    /// A visited page offered before typing: the same row a page suggestion uses.
     static func recent(url: URL, title: String?) -> SheetItem {
         .suggestion(.page(url: url, title: title, isFavorite: false))
     }
@@ -49,7 +42,6 @@ enum SheetItem: Hashable {
     /// The address key of the page a page or tab row opens (`AddressBarSuggestions.addressKey`).
     var pageKey: String? { pageURL.map(AddressBarSuggestions.addressKey) }
 
-    /// The page a page or tab row opens.
     var pageURL: URL? {
         switch self {
         case .suggestion(.page(let url, _, _, _)), .openTab(_, let url, _, _): url
@@ -58,126 +50,101 @@ enum SheetItem: Hashable {
     }
 }
 
-/// Where the open search sheet sits, in the sheet's own coordinates (the root view's). The shell
-/// works it out from the bounds, the safe area and the pill's two frames before a layout pass;
-/// the sheet only places what it is told (docs/research/arc-address-expand.md).
+/// Where the open search sheet sits, in the root view's coordinates. The shell works it out before a layout pass; the sheet only
+/// places what it is told.
 struct SheetPlacement: Equatable {
     enum Style: Equatable {
-        /// The bottom bar grows up into a sheet: the card and the field ride up together, and
-        /// the card runs to the bottom edge behind the keyboard (Arc Search).
+        /// The bottom bar grows up into a sheet: the card and the field ride up together, and the card runs to the bottom edge behind the
+        /// keyboard.
         case sheet
-        /// The top bar's field stays where it is and the card grows down from it (a wide
-        /// screen's top bar).
+        /// The top bar's field stays where it is and the card grows down from it.
         case dropdown
     }
 
     var style: Style
-    /// The open card.
     var card: CGRect
-    /// The open field (the pill), which the rows start under.
+    /// The pill, which the rows start under.
     var field: CGRect
-    /// `.sheet`: how far below its open place the card rests while closed (the field's travel).
+    /// `.sheet`: how far below its open place the card rests while closed.
     var travel: CGFloat
-    /// `.dropdown`: the card's height while closed (around the resting field).
+    /// `.dropdown`: around the resting field.
     var closedHeight: CGFloat
-    /// `.dropdown`: Cancel beside the field, inside the card.
+    /// `.dropdown`: beside the field, inside the card.
     var showsCancel: Bool
 }
 
-/// The search sheet the URL pill grows into: a paper card over the dimmed page, the field at its
-/// top (the pill itself, which the shell moves there) and the rows top-down right under it, best
-/// first; favorites sit between the field and the rows while the field is empty.
+/// The search sheet the URL pill grows into: a paper card over the dimmed page, the field at its top (the pill itself, which the
+/// shell moves there) and the rows under it, best first.
 ///
-/// Opening and closing are one progress value (0 closed, 1 open) the shell drives frame by frame
-/// (`setProgress`): the card and everything on it are laid out once at their open place, and the
-/// progress only translates, fades and (for a dropdown) resizes the card's clip, so no frame of
-/// the motion lays anything out.
+/// Opening and closing are one progress value (0 closed, 1 open) the shell drives frame by frame (`setProgress`): everything is laid
+/// out once at its open place, and no frame of the motion lays anything out.
 ///
-/// Typing changes the list on every keystroke, so it changes calmly (docs/plan.md, motion table,
-/// "Suggestions change"):
-/// - Each row belongs to one suggestion (a page's address or a search's text). A suggestion that
-///   stays in its place keeps its row untouched, so its text and icon never blink.
-/// - Nothing slides while typing: a new suggestion fades in where it lands, one that goes fades
-///   out where it stood, and one that changes place crossfades there. Every place on screen only
-///   ever crossfades from one text to the next.
-/// - Lists that arrive in the same run loop turn are applied once, the latest, just before Core
-///   Animation commits, so the first list for a keystroke still shows on the next frame.
+/// Typing changes the list on every keystroke, so it changes calmly:
+/// - Each row belongs to one suggestion. One that stays in its place keeps its row untouched, so its text and icon never blink.
+/// - Nothing slides while typing: every place on screen only crossfades from one text to the next.
+/// - Lists that arrive in the same run loop turn are applied once, the latest, just before Core Animation commits.
 /// - Every change starts from what is on screen, so a keystroke mid-animation retargets it.
 /// - Reduce Motion: the whole list crossfades at once.
 final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelegate {
-    /// How the sheet was asked to close, for the signpost.
+    /// For the signpost.
     enum Dismissal: String { case outside, grabber, cancel, swipe, escape, messages }
 
-    /// The rows' container, under the field.
     let content = UIView()
     var onPick: (SearchPick) -> Void = { _ in }
-    /// A tap on the dimmed page outside the card, the grabber or Cancel: close the sheet.
     var onDismiss: (Dismissal) -> Void = { _ in }
-    /// Laid out open but not seen yet (a new tab's start screen is made first): every touch is the
-    /// background's.
+    /// Laid out open but not seen yet: every touch is the background's.
     var isStillToCome: () -> Bool = { false }
-    /// A drag on the card (`.sheet`): the shell moves the progress with the finger.
+    /// `.sheet` only: the shell moves the progress with the finger.
     var onPan: (UIPanGestureRecognizer) -> Void = { _ in }
-    /// Browse for Me for what is typed (the row under the field).
     var onBrowse: (String) -> Void = { _ in }
-    /// The default-browser row's close button.
     var onCloseDefaultBrowser: () -> Void = {}
-    /// A scroll of the rows came to rest.
     var onRowsRested: () -> Void = {}
-    /// A point (in the sheet's own coordinates) the sheet lets through to what is under it: the
-    /// side pane beside the card on a wide screen.
+    /// A point (in the sheet's own coordinates) the sheet lets through to what is under it: the side pane beside the card.
     var passesTouch: (CGPoint) -> Bool = { _ in false }
-    /// "Edit Favorites" from a long press on the favorites strip.
     var onEditFavorites: () -> Void = {} {
         didSet { favoritesStrip.onEdit = onEditFavorites }
     }
-    /// The favorites' site icons (the shell's `FaviconService`): a favorite shows its site's icon
-    /// once the site has one, its letter until then.
+    /// A favorite shows its site's icon once the site has one, its letter until then.
     var favoriteIcons: FavoriteIcons? {
         didSet { favoritesStrip.icons = favoriteIcons }
     }
 
-    /// Bumped each time the field opens or closes (the shell), so an answer that arrives late
-    /// (the Paste button's) is only taken by the field it was for.
+    /// Bumped by the shell each time the field opens or closes, so an answer that arrives late (the Paste button's) is only taken by the
+    /// field it was for.
     var session = 0
-    /// The card: the one surface the field and the rows sit on. It clips its content to its
-    /// rounded top, and a dropdown's growth is its height.
+    /// It clips its content to its rounded top, and a dropdown's growth is its height.
     let card = UIView()
     private let material = UIVisualEffectView(effect: UIBlurEffect(style: .systemMaterial))
     private let tint = UIView()
-    /// The sheet's handle: it says "pull me down", and a tap on it closes too.
+    /// The sheet's handle; a tap on it closes too.
     private let grabber = UIButton(type: .custom)
     private let grabberBar = UIView()
     private let cancelButton = UIButton(type: .system)
     let pan: UIPanGestureRecognizer
-    /// Follows the keyboard's top, so the sheet lays out again when the keyboard moves.
+    /// Follows the keyboard's top.
     private let keyboardProbe = UIView()
-    /// The on-screen keyboard is up. Not a hardware keyboard's shortcuts bar, which is far lower.
+    /// Not a hardware keyboard's shortcuts bar, which is far lower.
     var keyboardIsUp: Bool {
         bounds.maxY - safeAreaInsets.bottom - keyboardLayoutGuide.layoutFrame.minY > Metrics.tapTarget * 3
     }
     private(set) var placement: SheetPlacement?
     private(set) var progress: CGFloat = 0
     let rowsScroll = SearchRowsScrollView()
-    /// Top of the scroll content, above `rowsStack`: holds the favorites strip and Browse for Me
-    /// so they scroll with the suggestions.
+    /// The favorites strip and Browse for Me, above `rowsStack` so they scroll with the suggestions.
     let header = UIView()
     private let rowsStack = UIStackView()
-    /// The rows on screen, best first.
+    /// Best first.
     private(set) var shownRows: [SuggestionRow] = []
-    /// Rows fading out where they stood, outside the stack.
+    /// Fading out where they stood, outside the stack.
     private var leavingRows: [SuggestionRow] = []
-    /// Rows ready for reuse.
     private var spareRows: [SuggestionRow] = []
-    /// The list waiting for the end of this run loop turn, and the observer that applies it.
+    /// Applied at the end of this run loop turn.
     private var pending: [SheetItem]?
     private var flushObserver: CFRunLoopObserver?
-    /// The next list closes the gap of a row that leaves (`closesGap`).
     private var closesGapOnNextList = false
     private var current: [SheetItem] = []
     let favoritesStrip = FavoritesStrip()
     let browseRow = BrowseForMeRow()
-    /// Header height and placement inside `rowsScroll`: empty, favorites, or Browse for Me.
     private var headerEmpty: NSLayoutConstraint!
     private var headerFavorites: NSLayoutConstraint!
     private var headerBrowse: NSLayoutConstraint!
@@ -192,31 +159,26 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
     private var browseQuery: String?
     private var browseToken = 0
     private var isBrowseLeaving = false
-    /// True while `update` lays out, so `layoutSubviews` leaves the rows to it.
+    /// `update` is laying out, so `layoutSubviews` leaves the rows to it.
     private var isApplying = false
     private var isToppingUp = false
     private var keepsSpareRows = false
     private var didWarmRows = false
 
-    /// The card's corner radius as a sheet (Arc Search's, about 33 pt) and around a top bar's
-    /// field (the field's capsule plus the card's margin, so the two curves are concentric).
+    /// The card's corner radius as a sheet. Around a top bar's field it is the field's capsule plus the card's margin, so the two curves
+    /// are concentric.
     static let sheetRadius: CGFloat = 32
-    /// The card's margin around a top bar's field.
+    /// Around a top bar's field.
     static let dropdownMargin: CGFloat = Spacing.s
-    /// The field's distance under the sheet's top edge (Arc Search: 16 pt); the grabber sits in it.
+    /// Under the sheet's top edge; the grabber sits in it.
     static let fieldInset: CGFloat = Spacing.l
-    /// Between the field and the first row.
     private static let fieldGap: CGFloat = Spacing.s
-    /// The rows' inset from the card's sides.
     private static let rowsInset: CGFloat = Spacing.s
     private static let grabberSize = CGSize(width: 36, height: 5)
-    /// Over and under a row's text.
     static let rowTextInset: CGFloat = 5
 
-    /// The card's look: Paper over the blur, or Coal drawn dark while private, as the field on
-    /// it and the keyboard under it, so typing in a private tab looks private from edge to edge
-    /// (docs/decisions.md, "Private as a clear mode on wide screens"). Set inside the chrome's
-    /// mode change.
+    /// Paper over the blur, or Coal drawn dark while private (docs/decisions.md, "Private as a clear mode on wide screens"). Set inside the
+    /// chrome's mode change.
     private(set) var isPrivate = false
 
     func setPrivate(_ isPrivate: Bool) {
@@ -244,8 +206,6 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
         addSubview(card)
         material.isUserInteractionEnabled = false
         card.addSubview(material)
-        // Paper over the blur: the card reads as Plain's paper with the page's colors faintly
-        // through it, by day and by night.
         tint.isUserInteractionEnabled = false
         tint.backgroundColor = Palette.sheetTint
         card.addSubview(tint)
@@ -277,8 +237,6 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
         rowsScroll.translatesAutoresizingMaskIntoConstraints = false
         content.addSubview(rowsScroll)
 
-        // First in the scroll content, above the suggestions: favorites while the field is empty,
-        // Browse for Me while typing a search.
         header.translatesAutoresizingMaskIntoConstraints = false
         rowsScroll.addSubview(header)
 
@@ -346,12 +304,11 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
         pan.addTarget(self, action: #selector(panned))
         pan.delegate = self
         card.addGestureRecognizer(pan)
-        // Pull-to-close runs first at the top of the rows on a downward drag; everywhere else `pan`
-        // fails at once and the rows (or the favorites strip sideways) scroll without delay.
+        // Pull-to-close runs first at the top of the rows on a downward drag; everywhere else `pan` fails at once.
         rowsScroll.panGestureRecognizer.require(toFail: pan)
         favoritesStrip.panGestureRecognizer.require(toFail: pan)
 
-        // A full list's rows are made now, not on the first keystroke's frame.
+        // Now, not on the first keystroke's frame.
         spareRows = (0..<FixedChoices.maxAddressBarSuggestions).map { _ in makeRow() }
     }
 
@@ -360,27 +317,24 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
 
     // MARK: Placement and progress
 
-    /// Where the open sheet sits. The card and its content take their open frames in the next
-    /// layout pass (the caller's, before the frame that shows them).
+    /// Takes effect in the next layout pass.
     func place(_ placement: SheetPlacement) {
         guard placement != self.placement else { return }
         self.placement = placement
         setNeedsLayout()
     }
 
-    /// What `setProgress` moves and fades, for the render server (`RenderedMotion`).
+    /// For the render server (`RenderedMotion`).
     var movingLayers: [CALayer] { [card, content, grabber, cancelButton].map(\.layer) }
-    /// The open card, as placed.
     var placedCard: CGRect { placement?.card ?? .zero }
 
-    /// How open the sheet is: 0 closed (nothing of it shows), 1 open. Transform and alpha only,
-    /// plus the card's own height for a dropdown, whose content is pinned to its top and does not
-    /// lay out with it.
+    /// How open the sheet is: 0 closed, 1 open. Transform and alpha only, plus the card's own height for a dropdown, whose content is
+    /// pinned to its top and does not lay out with it.
     func setProgress(_ progress: CGFloat) {
         self.progress = progress
         guard let placement else { return }
         let p = min(max(progress, 0), 1)
-        // The surface is there almost at once (Arc: the bar turns to material in ~4 frames).
+        // The surface is there almost at once.
         card.alpha = min(1, p / 0.15)
         let inner = min(1, max(0, (p - 0.05) / 0.3))
         content.alpha = inner
@@ -398,8 +352,7 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
         }
     }
 
-    /// The card's frame at `progress`, its transform aside: the open frame for a sheet (which
-    /// only translates), the grown part of it for a dropdown.
+    /// Its transform aside: the open frame for a sheet, the grown part of it for a dropdown.
     private func cardFrame(_ placement: SheetPlacement, progress: CGFloat) -> CGRect {
         guard placement.style == .dropdown else { return placement.card }
         var frame = placement.card
@@ -411,7 +364,7 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
         super.layoutSubviews()
         guard let placement else { return }
         let frame = placement.card
-        // The card as it stands at this progress, so a layout pass mid-motion changes nothing.
+        // So a layout pass mid-motion changes nothing.
         let shown = cardFrame(placement, progress: min(max(progress, 0), 1))
         let transform = card.transform
         card.transform = .identity
@@ -428,7 +381,7 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
             material.frame = surface
             tint.frame = surface
         }
-        // The handle, centered in the band over the field; its tap target is the whole band.
+        // Its tap target is the whole band over the field.
         grabber.isHidden = !isSheet
         grabber.frame = CGRect(x: frame.width / 2 - 44, y: 0, width: 88, height: Self.fieldInset)
         grabberBar.frame = CGRect(
@@ -448,7 +401,6 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
             }
             if cancelButton.frame != target { cancelButton.frame = target }
         }
-        // The rows: under the field, down to the keyboard (or the bottom edge without one).
         let top = field.maxY + Self.fieldGap
         let keyboardTop = keyboardProbe.frame.minY - frame.minY
         let bottom = min(frame.height, keyboardTop) - Spacing.xxs
@@ -463,19 +415,17 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
         setProgress(progress)
     }
 
-    /// The width Cancel needs beside a top bar's field.
+    /// Beside a top bar's field.
     var cancelWidth: CGFloat {
         ceil(cancelButton.sizeThatFits(CGSize(width: 400, height: Metrics.tapTarget)).width)
     }
 
-    /// True while the rows are scrolled to their top (or bouncing above it).
     var isRowsAtTop: Bool {
         rowsScroll.contentOffset.y <= -rowsScroll.adjustedContentInset.top + 0.5
     }
 
-    /// Keeps `rowsScroll.contentOffset.y` within its scrollable range, shifting leaving rows so
-    /// they stay put on screen. Not while a finger holds the rows or they glide or bounce: the
-    /// scroll view settles itself.
+    /// Keeps `rowsScroll.contentOffset.y` within its scrollable range. Not while a finger holds the rows or they glide or bounce: the scroll
+    /// view settles itself.
     private func clampRowsOffset() {
         guard !rowsScroll.isTracking, !rowsScroll.isDragging, !rowsScroll.isDecelerating else { return }
         let topOffset = -rowsScroll.adjustedContentInset.top
@@ -489,8 +439,7 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
         setRowsOffset(clamped)
     }
 
-    /// Sets `rowsScroll.contentOffset.y` programmatically and shifts `leavingRows` (and any header
-    /// view still fading out) by the same delta so leaving items stay where they were on screen.
+    /// Shifts `leavingRows` (and any header view still fading out) by the same delta, so leaving items stay where they were on screen.
     private func setRowsOffset(_ newOffset: CGFloat) {
         let oldOffset = rowsScroll.contentOffset.y
         guard newOffset != oldOffset else { return }
@@ -510,11 +459,9 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
     override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         guard gestureRecognizer === pan else { return true }
         guard placement?.style == .sheet else { return false }
-        // Pull-to-close from inside the rows only starts at the top; while scrolled down, dragging
-        // down scrolls the rows back up instead.
+        // Scrolled down, dragging down scrolls the rows back up instead.
         let inRows = rowsScroll.bounds.contains(pan.location(in: rowsScroll))
         guard !inRows || isRowsAtTop else { return false }
-        // A drag down, more down than sideways (the favorites scroll sideways).
         let velocity = pan.velocity(in: self)
         return velocity.y > 0 && velocity.y > abs(velocity.x)
     }
@@ -530,44 +477,36 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
         Signposts.signposter.emitEvent(Signposts.suggestionsScroll)
     }
 
-    /// Shows `suggestions`, best first, the first one nearest the field. Applied once per run
-    /// loop turn, just before the frame is committed.
+    /// Best first. Applied once per run loop turn, just before the frame is committed.
     func show(_ suggestions: [AddressBarSuggestion]) {
         show(items: suggestions.map(SheetItem.suggestion))
     }
 
-    /// Shows `items` (suggestions, or the focused field's content before typing), best first,
-    /// the first one nearest the field. Applied once per run loop turn, like `show(_:)`.
+    /// As `show(_:)`.
     func show(items: [SheetItem]) {
         pending = items
         scheduleFlush()
     }
 
-    /// The next list takes away a row the person closed (or whose job is over) from an untouched
-    /// field: its ink goes first, then the rows under it move up (docs/ui-motion.md, "A row
-    /// leaving"). Any other list crossfades in place.
+    /// The next list takes away a row the person closed (or whose job is over) from an untouched field: the rows under it move up
+    /// (docs/ui-motion.md, "A row leaving"). Any other list crossfades in place.
     func closesGap() { closesGapOnNextList = true }
 
-    /// The default-browser ask's row is in sight: most of it above the keyboard.
     var showsDefaultBrowserAsk: Bool {
         guard progress == 1, let row = shownRows.first(where: { $0.pick == .defaultBrowser }) else { return false }
         let frame = contentFrame(of: row)
         return frame.intersection(content.bounds).height > frame.height / 2
     }
 
-    /// Applies a waiting list now rather than at the end of the run loop turn: the sheet is
-    /// opening, and its rows belong on the motion's first frame (the run loop may not come to
+    /// Applies a waiting list now: the sheet is opening, and its rows belong on the motion's first frame (the run loop may not come to
     /// rest for several frames while the keyboard starts).
     func applyPendingNow() {
         guard pending != nil || flushObserver != nil else { return }
         flush()
     }
 
-    /// Ends every fade still running in the sheet, before it is hidden: a list's crossfade
-    /// (0.2 s under Reduce Motion) or a row's fade cut off by `isHidden` never reports its stop
-    /// to UIKit, and XCUITest then waits 60 s before every step (docs/decisions.md, "UI test
-    /// idle stalls"). Once per close, never per frame. The glass's own matching animations
-    /// (endless, Core Animation's) stay.
+    /// Ends every fade still running in the sheet, before it is hidden: one cut off by `isHidden` never reports its stop to UIKit, and
+    /// XCUITest then waits 60 s before every step (docs/decisions.md, "UI test idle stalls").
     func endFades() {
         var layers = [layer]
         while let next = layers.popLast() {
@@ -578,8 +517,7 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
         }
     }
 
-    /// Applies a header change now, without waiting for a new list: for changes no list follows
-    /// (the on-device model coming or going).
+    /// For changes no list follows (the on-device model coming or going).
     func applyHeaderNow() {
         if let flushObserver { CFRunLoopObserverInvalidate(flushObserver); self.flushObserver = nil }
         let next = pending
@@ -587,7 +525,7 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
         apply(next ?? current)
     }
 
-    /// Empties the list at once (the sheet has closed and is out of sight).
+    /// Empties the list at once (the sheet is out of sight).
     func clear() {
         if let flushObserver {
             CFRunLoopObserverInvalidate(flushObserver)
@@ -605,17 +543,14 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
         }
     }
 
-    /// The most rows the sheet keeps: a full suggestion list, or the focused field's content
-    /// (copied link, the default-browser ask, recent pages, closed tabs). Every row is laid out in the scroll
-    /// view, so this bounds the work.
+    /// Every row is laid out in the scroll view, so this bounds the work.
     static let maxRows = max(
         FixedChoices.maxAddressBarSuggestions,
         2 + FixedChoices.focusReadingList + FixedChoices.focusRecentPages + FixedChoices.focusClosedTabs
     )
 
-    /// Browse for Me at the top of the list: the query it would browse for while the text would
-    /// search, or nil when it does not show (no row, no place; docs/state-rules.md). Returns true
-    /// when the wanted state changed.
+    /// The query Browse for Me would browse for, or nil when it does not show (docs/state-rules.md). Returns true when the wanted state
+    /// changed.
     @discardableResult
     func setBrowseForMe(query: String?) -> Bool {
         guard query != wantsBrowseQuery else { return false }
@@ -624,7 +559,6 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
         return true
     }
 
-    /// Whether the favorites strip may show: only while the field is empty.
     func setFavoritesAllowed(_ allowed: Bool) {
         guard allowed != showsFavorites else { return }
         showsFavorites = allowed
@@ -643,8 +577,7 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
         return hit
     }
 
-    /// While the card is on its way (`RenderedMotion`) it already stands at the end: a touch
-    /// takes what is drawn under it, and the page around the card is still the page.
+    /// While the card is on its way (`RenderedMotion`) it already stands at the end: a touch takes what is drawn under it.
     private func hitAsDrawn(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         if isStillToCome() { return isUserInteractionEnabled && !isHidden && bounds.contains(point) ? self : nil }
         guard let drawn = RenderedMotion.drawnFrame(of: card.layer) else { return super.hitTest(point, with: event) }
@@ -662,14 +595,13 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
         guard gestureRecognizer !== pan else { return true }
-        // Only taps on the dimmed page around the card, never on the card.
+        // Never on the card.
         return touch.view === self
     }
 
     // MARK: Applying a list
 
-    /// Applies the newest list (and the favorites' visibility) at the end of this run loop turn,
-    /// before Core Animation commits the frame: lists that land in the same turn make one change.
+    /// Lists that land in the same run loop turn make one change, before Core Animation commits the frame.
     private func scheduleFlush() {
         guard flushObserver == nil else { return }
         let observer = CFRunLoopObserverCreateWithHandler(
@@ -688,9 +620,8 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
         }
         let next = pending
         pending = nil
-        // A favorites or Browse for Me header layout change without a new list waits for the next
-        // `show(items:)` so the header and suggestions swap in one crossfade; a Browse for Me
-        // query-only change while it stays shown applies at once.
+        // A favorites or Browse for Me layout change without a new list waits for the next `show(items:)`, so the header and
+        // suggestions swap in one crossfade; a query-only change applies at once.
         let showFavorites = showsFavorites && hasFavorites
         let headerLayoutChanged = showFavorites != favoritesShown || (wantsBrowseQuery != nil) != (browseQuery != nil)
         if next == nil, headerLayoutChanged { return }
@@ -720,9 +651,7 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
         }
         current = items
 
-        // Only a sheet on screen fades: a list that lands after the close (the sheet hidden in
-        // its window) has nothing to show, and UIKit's animation on a hidden layer never
-        // reports its stop (docs/decisions.md, "UI test idle stalls").
+        // UIKit's animation on a hidden layer never reports its stop (docs/decisions.md, "UI test idle stalls").
         let shown = isShownOnScreen
         if Motion.prefersCrossfade, shown {
             Motion.crossfade(content) {
@@ -763,13 +692,12 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
         let showBrowse = browseQuery != nil
         let wasFavoritesShown = favoritesShown
         let wasBrowseShown = self.browseQuery != nil
-        // The first content after an empty list shows at once, readable on the keystroke's frame:
-        // there is no text there to crossfade from.
+        // The first content after an empty list shows at once: there is no text there to crossfade from.
         let fillsEmpty = shownRows.isEmpty && leavingRows.isEmpty && !wasFavoritesShown && !wasBrowseShown
             && !isFavoritesLeaving && !isBrowseLeaving
         let headerLayoutChanged = showFavorites != wasFavoritesShown || showBrowse != wasBrowseShown
         let previousFirstID = shownRows.first?.identity
-        // Where every row and header view is on screen now, mid-animation included, in `content`'s space.
+        // As on screen now, mid-animation included, in `content`'s space.
         var before: [ObjectIdentifier: (frame: CGRect, alpha: CGFloat)] = [:]
         for row in shownRows + leavingRows {
             before[ObjectIdentifier(row)] = presented(row)
@@ -779,14 +707,10 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
         let browseBefore = presented(browseRow)
         let browseWasHidden = browseRow.isHidden
 
-        // Match suggestions to rows by identity and place: a suggestion that stays in its place
-        // keeps its row. One that changes place (including when the header above it changes
-        // height) crossfades there: its row fades out where it was (it leaves) while another row
-        // with the same suggestion fades in at the new place. Nothing slides while typing, so
-        // every place on screen only ever crossfades from one text to the next, and rows never
-        // drift past each other.
+        // A suggestion that stays in its place keeps its row. One that changes place (also when the header's height changes)
+        // crossfades: its row fades out where it was while another with the same suggestion fades in at the new place.
         let keepsRowPlace = !headerLayoutChanged || !animated
-        // But a row closed in an untouched field: the ones under it keep their rows and move up.
+        // A row closed in an untouched field: the ones under it keep their rows and move up.
         let slides = closesGap && animated && !headerLayoutChanged
         var shownByID: [String: SuggestionRow] = [:]
         for row in shownRows { if let id = row.identity { shownByID[id] = row } }
@@ -799,7 +723,7 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
                 shownByID[id] = nil
                 row = kept
             } else if keepsRowPlace, let back = leavingRows.firstIndex(where: { $0.identity == id && $0.place == index }) {
-                // Still fading out at this place: it comes back from where it is.
+                // Still fading out at this place: it comes back.
                 row = leavingRows.remove(at: back)
                 row.leaveToken += 1
                 row.removeFromSuperview()
@@ -816,7 +740,6 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
         let leaving = shownRows.filter { row in row.identity.map { shownByID[$0] === row } ?? false }
         let nextFirstID = next.first?.identity
 
-        // The stack runs top to bottom, best first.
         for row in leaving { rowsStack.removeArrangedSubview(row); row.removeFromSuperview() }
         for (position, row) in next.enumerated() where
             position >= rowsStack.arrangedSubviews.count || rowsStack.arrangedSubviews[position] !== row {
@@ -827,8 +750,7 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
         isApplying = true
         UIView.performWithoutAnimation {
             layoutIfNeeded()
-            // Resets to the top only when the first suggestion's identity changes; never animate on
-            // keystrokes.
+            // Resets to the top only when the first suggestion's identity changes; never animated on keystrokes.
             let topOffset = -rowsScroll.adjustedContentInset.top
             if previousFirstID != nextFirstID {
                 setRowsOffset(topOffset)
@@ -838,8 +760,7 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
         }
         isApplying = false
 
-        // Leaving rows fade out where they stand, in the scroll view's content coordinates so
-        // nothing drifts while scrolling.
+        // In the scroll view's content coordinates, so nothing drifts while scrolling.
         for row in leaving {
             let seen = before[ObjectIdentifier(row)] ?? (contentFrame(of: row), row.alpha)
             row.layer.removeAllAnimations()
@@ -859,7 +780,6 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
             }
         }
 
-        // Each staying row starts from where it is on screen; a new one from nothing, in place.
         var moves: [(SuggestionRow, CGFloat)] = []
         for row in next {
             row.isUserInteractionEnabled = true
@@ -882,17 +802,14 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
             if !moved, abs(seen.alpha - 1) < 0.01, row.layer.animationKeys()?.isEmpty ?? true {
                 continue
             }
-            // Its place moved on screen though its index did not: it fades in at the new place
-            // rather than sliding there.
+            // Its place moved on screen though its index did not.
             row.layer.removeAllAnimations()
             row.transform = slides ? CGAffineTransform(translationX: 0, y: offset) : .identity
             row.alpha = moved && !slides ? 0 : seen.alpha
             moves.append((row, 1))
         }
-        // VoiceOver reads best first.
         rowsStack.accessibilityElements = next
 
-        // Favorites strip and Browse for Me fade in and out in place like suggestion rows.
         var headerFades: [(UIView, CGFloat)] = []
         var favoritesCompletionToken: Int?
         var browseCompletionToken: Int?
@@ -1033,12 +950,11 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
         super.didMoveToWindow()
         guard window != nil, !didWarmRows else { return }
         didWarmRows = true
-        // Well after the frame that showed the sheet: never on the launch path.
+        // Never on the launch path.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.warmRows() }
     }
 
-    /// Lays the spare rows out once, out of sight, with a page and a search: the first keystroke
-    /// then doesn't pay for their fonts, symbols and constraints in its frame.
+    /// Lays the spare rows out once, out of sight, so the first keystroke's frame doesn't pay for their fonts, symbols and constraints.
     private func warmRows() {
         guard shownRows.isEmpty, leavingRows.isEmpty, pending == nil else { return }
         let samples: [SheetItem] = [
@@ -1062,14 +978,12 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
         }
     }
 
-    /// From the first frame on: the rows a start used up are replaced after it.
     func keepSpareRows() {
         keepsSpareRows = true
         topUpSpareRows()
     }
 
-    /// Keeps a full list's worth of rows ready, made after the frame that used them up rather
-    /// than during the next keystroke's frame.
+    /// Made after the frame that used the rows up rather than during the next keystroke's.
     private func topUpSpareRows() {
         guard keepsSpareRows, spareRows.count < FixedChoices.maxAddressBarSuggestions, !isToppingUp else { return }
         isToppingUp = true
@@ -1109,14 +1023,12 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
 
     // MARK: Geometry
 
-    /// A view's frame and opacity as on screen now (mid-animation included), in `content`'s space.
     private func presented(_ view: UIView) -> (frame: CGRect, alpha: CGFloat) {
         guard !view.isHidden, let superview = view.superview else { return (.zero, 0) }
         let layer = view.layer.presentation() ?? view.layer
         return (superview.convert(layer.frame, to: content), CGFloat(layer.opacity))
     }
 
-    /// A view's resting frame (its transform left out), in `content`'s space.
     private func contentFrame(of view: UIView) -> CGRect {
         let size = view.bounds.size
         let center = (view.superview ?? rowsStack).convert(view.center, to: content)
@@ -1124,9 +1036,8 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
     }
 }
 
-/// A view that says when it has laid out its subviews.
 extension UIView {
-    /// In a window, with nothing above it hidden or clear: a fade here has something to show.
+    /// A fade here has something to show.
     fileprivate var isShownOnScreen: Bool {
         guard window != nil else { return false }
         var view: UIView? = self
@@ -1138,9 +1049,8 @@ extension UIView {
     }
 }
 
-/// The rows' vertical scroll view: scrolls natively with bounce and system indicators, cancels
-/// touches on `SuggestionRow` controls so dragging on any row scrolls smoothly, and lets touches
-/// on empty space below the last row pass through.
+/// Cancels touches on `SuggestionRow` controls, so dragging on any row scrolls, and lets touches on empty space below the last row pass
+/// through.
 final class SearchRowsScrollView: UIScrollView {
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -1167,55 +1077,46 @@ final class SearchRowsScrollView: UIScrollView {
     }
 }
 
-/// One row: a page (from history or favorites) or a search from the engine while typing, or
-/// before typing a copied link, a closed tab or the first-run sentence.
 final class SuggestionRow: UIControl {
     private let icon = UIImageView()
     private let title = UILabel()
     private let detail = UILabel()
-    /// The ask's other state's words, unseen (`reserveAskHeight`).
+    /// Unseen (`reserveAskHeight`).
     private var unseenWords: UIStackView?
-    /// The trailing slot: the system Paste button on the copied link's row (it hands Plain the
-    /// link with no paste alert), a close button on the default-browser ask, empty elsewhere. The slot takes the button's own size through
-    /// Auto Layout, read again whenever the button's size changes: `UIPasteControl` reports no
-    /// size until the system has drawn its label, so a width taken when it was made is 0 and
-    /// left the button cut to a sliver of its capsule at the row's end (owner, 2026-12-09).
+    /// The trailing slot: the system Paste button on the copied link's row (it hands Plain the link with no paste alert), a close button on
+    /// the default-browser ask. The slot takes the button's own size through Auto Layout: `UIPasteControl` reports no size until the
+    /// system has drawn its label.
     private let slot = UIView()
     private var pasteControl: UIPasteControl?
-    /// The slot's width while it holds nothing.
+    /// While it holds nothing.
     private var slotEmpty: NSLayoutConstraint!
-    /// The Paste button's place in the slot, active while it shows.
     private var pasteConstraints: [NSLayoutConstraint] = []
     private var closeButton: UIButton?
     private var closeConstraints: [NSLayoutConstraint] = []
-    /// The default-browser ask's close button was tapped.
     var onClose: () -> Void = {}
     private var textTrailing: NSLayoutConstraint!
     /// `room`: nothing, in the close button's width, so words keep their lines when it goes.
     private enum Accessory { case none, paste, close, room }
     private var accessoryKind = Accessory.paste
-    /// The row's identifier while a button sits beside it (the row itself then is a container).
+    /// While a button sits beside the row, which is then a container.
     private(set) var mainIdentifier: String?
-    /// A link the Paste button handed over.
     var onPaste: (URL, Int) -> Void = { _, _ in }
-    /// The open field's session (`SearchSheet.session`), read when Paste begins.
+    /// Read when Paste begins.
     var sessionProvider: () -> Int = { 0 }
-    /// The row's main part for VoiceOver and UI tests while the accessory shows: the row itself
-    /// then can't be one element, or Paste would be out of reach.
+    /// The row's main part for VoiceOver and UI tests while the accessory shows: were the row one element, Paste would be out of reach.
     private lazy var mainElement = RowElement(row: self)
     var pick: SearchPick?
-    /// The suggestion this row shows, as `identity(of:)` names it.
+    /// As `identity(of:)` names it.
     private(set) var identity: String?
     private var shown: SheetItem?
     private var shownIndex = -1
-    /// The row's index in the list (0 is the best, nearest the field); a leaving row keeps the
-    /// one it had.
+    /// 0 is the best; a leaving row keeps the one it had.
     var place = -1
     /// Bumped whenever the row starts or stops fading out, so a stale fade's end is ignored.
     var leaveToken = 0
 
-    /// What makes two rows the same across updates: a page's address (as `AddressBarSuggestions`
-    /// dedupes it) or a search's text, ignoring case; the focused field's own rows by kind.
+    /// What makes two rows the same across updates: a page's address or a search's text, ignoring case; the focused field's own rows by
+    /// kind.
     static func identity(of item: SheetItem) -> String {
         switch item {
         case .suggestion(.page(let url, _, _, _)): "page " + AddressBarSuggestions.addressKey(url)
@@ -1224,7 +1125,7 @@ final class SuggestionRow: UIControl {
         case .closed(let batch, _, _, _): "closed " + batch.uuidString
         case .hint: "hint"
         case .openTab(let id, _, _, _): "tab " + id.uuidString
-        // Two rows: the words crossfade in place.
+        // Two rows, so the words crossfade in place.
         case .defaultBrowser(let done): done ? "default done" : "default"
         }
     }
@@ -1237,8 +1138,7 @@ final class SuggestionRow: UIControl {
 
         icon.tintColor = Palette.textSecondary
         icon.contentMode = .center
-        // The symbol stops growing where the column still holds it; past that it was cut at
-        // the sheet's edge and ran into the words, which keep growing.
+        // Past this the symbol is cut at the sheet's edge and runs into the words.
         icon.maximumContentSizeCategory = .extraExtraExtraLarge
         icon.preferredSymbolConfiguration = UIImage.SymbolConfiguration(textStyle: .body)
         title.font = .preferredFont(forTextStyle: .body)
@@ -1259,15 +1159,13 @@ final class SuggestionRow: UIControl {
             addSubview(view)
         }
         slot.translatesAutoresizingMaskIntoConstraints = false
-        // Not clipped: the system refuses a Paste button that is cut or covered, and a cut one
-        // reads as a broken shape.
+        // Not clipped: the system refuses a Paste button that is cut or covered.
         addSubview(slot)
         slotEmpty = slot.widthAnchor.constraint(equalToConstant: 0)
         textTrailing = text.trailingAnchor.constraint(equalTo: slot.leadingAnchor)
         NSLayoutConstraint.activate([
             heightAnchor.constraint(greaterThanOrEqualToConstant: Metrics.rowHeight),
             {
-                // Rows keep their natural height (taller only for larger text).
                 let natural = heightAnchor.constraint(equalToConstant: Metrics.rowHeight)
                 natural.priority = .defaultLow + 1
                 return natural
@@ -1277,8 +1175,7 @@ final class SuggestionRow: UIControl {
             icon.widthAnchor.constraint(equalToConstant: 24),
             text.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: Spacing.m),
             textTrailing,
-            // Two lines at the default text size fit the 52 pt row (Arc Search's pitch), so four
-            // rows show over the keyboard on the Duo's outer screen; larger text grows the row.
+            // Two lines at the default text size fit the row; larger text grows it.
             text.topAnchor.constraint(greaterThanOrEqualTo: topAnchor, constant: SearchSheet.rowTextInset),
             text.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -SearchSheet.rowTextInset),
             text.centerYAnchor.constraint(equalTo: centerYAnchor),
@@ -1299,7 +1196,7 @@ final class SuggestionRow: UIControl {
         didSet { backgroundColor = isHighlighted ? Palette.pressed : nil }
     }
 
-    /// Resets a row taken from the spares or called back from fading out, before it joins the list.
+    /// For a row taken from the spares or called back from fading out.
     func prepareForList() {
         translatesAutoresizingMaskIntoConstraints = false
         transform = .identity
@@ -1310,7 +1207,6 @@ final class SuggestionRow: UIControl {
     }
 
     func configure(_ item: SheetItem, index: Int) {
-        // A row that keeps its item and place is left alone: nothing to redraw.
         guard item != shown || index != shownIndex || accessibilityIdentifier == nil else { return }
         shown = item
         shownIndex = index
@@ -1335,9 +1231,8 @@ final class SuggestionRow: UIControl {
             tint = Palette.accentOnPaper
             pick = .copiedLink(url)
             accessibilityIdentifier = "focus.copiedLink"
-            // Another app's link: the system Paste button opens it with no alert. A tap on the
-            // row reads it too, after the system asks. Isolated runs copy to a private
-            // pasteboard, which the Paste button can't read.
+            // Another app's link: the system Paste button opens it with no alert. Isolated runs copy to a private pasteboard, which
+            // the Paste button can't read.
             if url == nil, !TestIsolation.isActive || CopiedLinkWatcher.fixtureForeignLink { kind = .paste }
         case .closed(let batch, let url, let closedTitle, let count):
             let name = closedTitle.flatMap { $0.isEmpty ? nil : $0 } ?? url.map(Self.displayAddress) ?? String(localized: "Closed Tab")
@@ -1351,7 +1246,6 @@ final class SuggestionRow: UIControl {
         case .openTab(let id, let url, let tabTitle, let isInOtherWindow):
             let address = Self.displayAddress(url)
             let name = tabTitle.flatMap { $0.isEmpty ? nil : $0 } ?? address
-            // What a tap does, then where: the row reads as a tab, not a page to load again.
             let action = isInOtherWindow ? String(localized: "Switch to Window") : String(localized: "Switch to Tab")
             setLines(name, "\(action) · \(address)")
             setSymbol("square.on.square")
@@ -1377,7 +1271,6 @@ final class SuggestionRow: UIControl {
             kind = done ? .room : .close
         }
         reserveAskHeight(for: item)
-        // The ask's sentence is read whole; an address keeps its ends.
         detail.numberOfLines = item.isDefaultAsk ? 0 : 1
         detail.lineBreakMode = item.isDefaultAsk ? .byWordWrapping : .byTruncatingMiddle
         if case .hint = item {
@@ -1399,12 +1292,10 @@ final class SuggestionRow: UIControl {
         if case .defaultBrowser(let done) = item { accessibilityValue = Self.askLines(done: done).detail }
         accessibilityTraits = item.isHint || !isEnabled ? .staticText : .button
         setAccessory(kind)
-        // With a button beside it, the row's main part carries its identifier (UI tests, VoiceOver).
         mainIdentifier = accessibilityIdentifier
         if kind == .paste || kind == .close { accessibilityIdentifier = (mainIdentifier ?? "") + ".row" }
     }
 
-    /// A page: its title over its address, or the address alone.
     private func setPage(url: URL, title pageTitle: String?) {
         let address = Self.displayAddress(url)
         let name = pageTitle.flatMap { $0.isEmpty ? nil : $0 }
@@ -1416,13 +1307,12 @@ final class SuggestionRow: UIControl {
             : (DefaultBrowserPrompts.cardButtonTitle, DefaultBrowserPrompts.cardMessage)
     }
 
-    /// At the accessibility text sizes the ask is its name alone: with the sentence it would fill
-    /// the sheet and put its close button under the keyboard. VoiceOver still reads both.
+    /// At the accessibility text sizes the sentence would fill the sheet and put the close button under the keyboard. VoiceOver still reads
+    /// it.
     private var showsAskDetail: Bool { !traitCollection.preferredContentSizeCategory.isAccessibilityCategory }
 
-    /// The ask's row is as tall as the taller of its two states at every width and text size, so
-    /// nothing under it moves on the way back from Settings: the other state's words lie unseen
-    /// under the ones shown.
+    /// The ask's row is as tall as the taller of its two states, so nothing under it moves on the way back from Settings: the other state's
+    /// words lie unseen under the ones shown.
     private func reserveAskHeight(for item: SheetItem) {
         guard case .defaultBrowser(let done) = item else {
             unseenWords?.removeFromSuperview()
@@ -1480,18 +1370,14 @@ final class SuggestionRow: UIControl {
             let control = UIPasteControl(configuration: configuration)
             control.target = self
             control.translatesAutoresizingMaskIntoConstraints = false
-            // The button keeps its whole size; the title truncates beside it.
             control.setContentCompressionResistancePriority(.required, for: .horizontal)
             control.setContentHuggingPriority(.required - 1, for: .horizontal)
-            // An isolated run (the captures' fixture) draws it but never lets it read the
-            // general pasteboard.
+            // An isolated run never reads the general pasteboard.
             control.isUserInteractionEnabled = !TestIsolation.isActive
-            // At the accessibility sizes the button stops growing (130 pt wide at AX3 left the
-            // title "Open Co…"); the title keeps the room, and a tap on it opens the link too.
+            // The title keeps the room; a tap on it opens the link too.
             control.maximumContentSizeCategory = .extraExtraExtraLarge
             slot.addSubview(control)
-            // The slot wraps the button, so the button's size, whenever the system reports it,
-            // is the slot's; the row grows if the button is taller than it.
+            // The slot takes the button's size, whenever the system reports it.
             pasteConstraints = [
                 control.leadingAnchor.constraint(equalTo: slot.leadingAnchor, constant: Spacing.xs),
                 control.trailingAnchor.constraint(equalTo: slot.trailingAnchor, constant: -Spacing.xs),
@@ -1501,7 +1387,6 @@ final class SuggestionRow: UIControl {
             pasteControl = control
         }
         if kind == .close, closeButton == nil {
-            // As the start screen's card closes: the same mark, 44 pt to tap.
             var plain = UIButton.Configuration.plain()
             plain.image = UIImage(systemName: Glyph.close.rawValue, withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .bold))
             plain.baseForegroundColor = Palette.textSecondary
@@ -1531,17 +1416,16 @@ final class SuggestionRow: UIControl {
             slotEmpty.isActive = true
         }
         textTrailing.constant = kind == .none ? -Spacing.m + Spacing.xs : -Spacing.xs
-        // With a button beside it, the row's main part and the button are two elements.
         let button: UIView? = kind == .paste ? pasteControl : kind == .close ? closeButton : nil
         isAccessibilityElement = button == nil
         accessibilityElements = button.map { [mainElement, $0] }
     }
 
-    /// The Paste button's link: a URL, or text that is one web address.
+    /// A URL, or text that is one web address.
     override func paste(itemProviders: [NSItemProvider]) {
         // An isolated run never takes what is on the general pasteboard.
         guard !TestIsolation.isActive else { return }
-        // The field this Paste was for: a result that comes back after it closed is dropped.
+        // A result that comes back after the field closed is dropped.
         let session = sessionProvider()
         let deliver: @Sendable (URL?) -> Void = { [weak self] url in
             guard let url, let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return }
@@ -1551,7 +1435,6 @@ final class SuggestionRow: UIControl {
             _ = provider.loadObject(ofClass: URL.self) { url, _ in deliver(url) }
         } else if let provider = itemProviders.first(where: { $0.canLoadObject(ofClass: String.self) }) {
             _ = provider.loadObject(ofClass: String.self) { text, _ in
-                // Text that is one web address ("www.example.com"), as the address bar reads it.
                 guard let text, case .url(let url)? = AddressBarInput(text) else { return deliver(nil) }
                 deliver(url)
             }
@@ -1569,7 +1452,7 @@ final class SuggestionRow: UIControl {
         icon.image = UIImage(symbol: name)
     }
 
-    /// An address as people read it: host without `www.`, then the path, no scheme.
+    /// The host without `www.`, then the path, no scheme.
     static func displayAddress(_ url: URL) -> String {
         guard var host = url.host() else { return url.absoluteString }
         if host.hasPrefix("www.") { host.removeFirst(4) }
@@ -1578,12 +1461,11 @@ final class SuggestionRow: UIControl {
         return path.isEmpty || path == "/" ? host : host + path
     }
 
-    /// The Paste button while it shows, and the text column, for the geometry tests.
+    /// For the geometry tests.
     var shownPasteControl: UIView? { pasteControl.flatMap { $0.isHidden ? nil : $0 } }
     var pasteSlot: UIView { slot }
     var textColumn: UIView? { title.superview }
 
-    /// The row's main part as one VoiceOver element while Paste sits beside it.
     private final class RowElement: UIAccessibilityElement {
         weak var row: SuggestionRow?
 
@@ -1634,8 +1516,6 @@ private extension SheetItem {
 }
 
 
-/// Favorites under the field: a row of tiles that scrolls sideways when there are many. A long
-/// press anywhere on it offers "Edit Favorites".
 final class FavoritesStrip: UIView, UIContextMenuInteractionDelegate, UIScrollViewDelegate {
     static let height: CGFloat = 88
     var onPick: (URL) -> Void = { _ in }
@@ -1694,7 +1574,6 @@ final class FavoritesStrip: UIView, UIContextMenuInteractionDelegate, UIScrollVi
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        // The content size comes from the stack's layout inside the scroll view.
         scroll.layoutIfNeeded()
         updateEdgeFade()
     }
@@ -1703,8 +1582,7 @@ final class FavoritesStrip: UIView, UIContextMenuInteractionDelegate, UIScrollVi
         updateEdgeFade()
     }
 
-    /// Each edge fades only while there is more beyond it. Scrolling changes only the mask's
-    /// colors; nothing lays out.
+    /// Scrolling changes only the mask's colors; nothing lays out.
     private func updateEdgeFade() {
         let width = bounds.width
         let overflow = scroll.contentSize.width - width
@@ -1744,20 +1622,17 @@ final class FavoritesStrip: UIView, UIContextMenuInteractionDelegate, UIScrollVi
     }
 }
 
-/// Where a favorite's site icon comes from: decoded in memory now, or read off the main thread.
 struct FavoriteIcons {
     var cached: (URL, _ pixelSize: Int) -> SiteIcon?
     var load: (URL, _ pixelSize: Int) async -> SiteIcon?
 }
 
-/// A favorite: its site's icon on a disc (its first letter until the site has one) and its name.
 final class FavoriteTile: UIControl {
     private let disc = UIView()
     private let icon = UIImageView()
     private let letter = UILabel()
     private let url: URL
     private var style: SiteIconStyle?
-    /// The icon's side on the 52 pt disc.
     private static let iconSide: CGFloat = 28
 
     init(_ favorite: FavoritePage) {
@@ -1784,8 +1659,7 @@ final class FavoriteTile: UIControl {
         caption.text = name
         caption.font = .preferredFont(forTextStyle: .caption1)
         caption.adjustsFontForContentSizeCategory = true
-        // The strip keeps its height: at accessibility sizes the caption stops growing where it
-        // still fits under the disc (it was cut in half there).
+        // Past this the caption no longer fits under the disc.
         caption.maximumContentSizeCategory = .extraExtraExtraLarge
         caption.textColor = Palette.textPrimary
         caption.textAlignment = .center
@@ -1823,7 +1697,6 @@ final class FavoriteTile: UIControl {
         didSet { disc.backgroundColor = isHighlighted ? Palette.pressed : restingDisc }
     }
 
-    /// The disc under the icon: a one-tone mark keeps a disc that contrasts with it.
     private var restingDisc: UIColor {
         switch style {
         case .darkGlyph: Palette.iconTileForDarkMark
@@ -1832,8 +1705,7 @@ final class FavoriteTile: UIControl {
         }
     }
 
-    /// Shows the site's icon when it has one: at once if it is in memory, else faded in over the
-    /// letter once it is read (off the main thread).
+    /// At once if the icon is in memory, else faded in over the letter once it is read (off the main thread).
     func showIcon(from icons: FavoriteIcons) {
         let pixelSize = Int((Self.iconSide * max(1, traitCollection.displayScale)).rounded())
         if let cached = icons.cached(url, pixelSize) {

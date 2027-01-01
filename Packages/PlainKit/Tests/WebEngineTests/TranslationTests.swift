@@ -5,14 +5,14 @@ import UIKit
 import WebKit
 @testable import WebEngine
 
-/// A translator that marks text instead of translating it, and counts what it was asked.
+/// Counts what it was asked.
 @MainActor
 final class FakeTranslator: PageTranslator {
     var userLanguage = Locale.Language(identifier: "en")
     var prepareAnswer = true
     var fails = false
     private(set) var requests: [[String]] = []
-    /// Every unit the page sent, runs as sent (a block's sentence across its links).
+    /// As sent: a block's sentence across its links.
     private(set) var units: [[String]] = []
     var characters: Int { requests.joined().reduce(0) { $0 + $1.count } }
 
@@ -36,8 +36,7 @@ final class FakeTranslator: PageTranslator {
     }
 }
 
-/// Serves a reader-like page from the reader's scheme, so the engine's reader binding can be
-/// tested without the Reader module.
+/// So the engine's reader binding can be tested without the Reader module.
 @MainActor final class FakeReaderPages: NSObject, WKURLSchemeHandler {
     func webView(_ webView: WKWebView, start urlSchemeTask: any WKURLSchemeTask) {
         let html = "<!doctype html><html lang=fr><body><article><p id=a>Un article dans la vue de lecture</p></article></body></html>"
@@ -144,7 +143,7 @@ struct TranslationTests {
         try await harness.load("/fr", in: tab)
         try await waitUntil("language") { tab.translationTarget != nil }
         let before = try await harness.evaluate("document.body.innerHTML", in: tab) as? String
-        // Mark the link element: it must be the same element afterwards (no nodes replaced).
+        // No nodes replaced.
         _ = try await harness.evaluate("document.getElementById('link').__mark = 1", in: tab)
 
         let start = ContinuousClock.now
@@ -166,8 +165,8 @@ struct TranslationTests {
         #expect(try await text("code", in: harness, tab: tab) == "let x = 1")
         #expect(try await harness.evaluate("document.getElementById('field').value", in: tab) as? String == "Jean")
 
-        // The reader copies the page from its own world between two events: the copy has the
-        // site's words, the page keeps its translation (ReaderExtractor.originalCopy).
+        // The reader copies the page from its own world between two events
+        // (`ReaderExtractor.originalCopy`).
         let copy = try await harness.pool.existingWebView(for: tab)!.evaluateJavaScript("""
             (() => { document.dispatchEvent(new Event('plain-translate-original'));
               let copy; try { copy = document.cloneNode(true); }
@@ -229,8 +228,8 @@ struct TranslationTests {
         #expect(try await text("title", in: harness, tab: tab) == "Bienvenue sur notre site")
     }
 
-    /// W5: a page whose text is all hidden has nothing near the screen to translate: the first
-    /// pass ends at its first check, and the tab leaves Translating (Show Original works).
+    /// Nothing is near the screen to translate: the first pass ends at its first check, and the tab
+    /// leaves Translating.
     @Test func aPageWithOnlyHiddenTextLeavesTranslating() async throws {
         let translator = FakeTranslator()
         let (harness, tab) = try await makeHarness(translator)
@@ -243,8 +242,8 @@ struct TranslationTests {
         #expect(tab.translation == .original)
     }
 
-    /// W5: a start script that throws never reports: the tab goes back to its original and the
-    /// shell hears of the failure, so a later Translate Page can run.
+    /// The tab goes back to its original and the shell hears of the failure, so a later Translate
+    /// Page can run.
     @Test func aStartThatThrowsFails() async throws {
         let translator = FakeTranslator()
         let (harness, tab) = try await makeHarness(translator)
@@ -265,9 +264,7 @@ struct TranslationTests {
         try await waitUntil("translated") { tab.translation == .translated }
     }
 
-    /// W5: a first pass that never reports (the start script runs, but neither `translated` nor
-    /// `failed` comes) times out: the tab is back on its original, says it failed, and a later
-    /// Translate Page works.
+    /// The start script runs, but neither `translated` nor `failed` comes.
     @Test func aFirstPassThatNeverReportsTimesOut() async throws {
         let translator = FakeTranslator()
         let (harness, tab) = try await makeHarness(translator)
@@ -291,8 +288,7 @@ struct TranslationTests {
         try await waitUntil("translated") { tab.translation == .translated }
     }
 
-    /// A page a parent's Screen Time limit covers is never translated: nothing is asked of the
-    /// translator and the tab stays on its original. Once the cover is gone, it translates.
+    /// Nothing is asked of the translator. Once the cover is gone, it translates.
     @Test func aPageScreenTimeBlocksIsNotTranslated() async throws {
         let translator = FakeTranslator()
         let (harness, tab) = try await makeHarness(translator)
@@ -344,8 +340,7 @@ struct TranslationTests {
         #expect(tab.translation == .original)
     }
 
-    /// A long page: only text near the screen is translated at first; the rest follows as it
-    /// scrolls near.
+    /// The rest follows as it scrolls near.
     @Test func longPageTranslatesWhatIsNearTheScreen() async throws {
         let translator = FakeTranslator()
         let (harness, tab) = try await makeHarness(translator)
@@ -357,9 +352,9 @@ struct TranslationTests {
         try await waitUntil("translated") { tab.translation == .translated }
         let firstText = ContinuousClock.now - start
         try await waitUntilAsync("first text written") { try await text("first", in: harness, tab: tab)?.hasPrefix("EN ") == true }
-        // Time for the rest of the near-screen batches before the budget is read: an eager
-        // translator would ask for far text meanwhile. A slow Mac asks for less in this time, so
-        // the pause can make the check easier, never fail it.
+        // Time for the rest of the near-screen batches: an eager translator would ask for far text
+        // meanwhile. A slow Mac asks for less in this time, so the pause can make the check easier,
+        // never fail it.
         try await Task.sleep(for: .milliseconds(500))
         let nearCharacters = translator.characters
         let nearRequests = translator.requests.count
@@ -367,12 +362,11 @@ struct TranslationTests {
         #expect(try await text("first", in: harness, tab: tab)?.hasPrefix("EN ") == true)
         #expect(try await text("p2900", in: harness, tab: tab)?.hasPrefix("EN ") == false, "far below waits")
         #expect(nearCharacters < 20_000)
-        // Scroll to the end: that text is translated next.
         _ = try await harness.evaluate("document.getElementById('p2900').scrollIntoView()", in: tab)
         try await waitUntil("far text translated") {
             translator.requests.joined().contains { $0.hasPrefix("Paragraphe numéro 2900,") }
         }
-        // What the page script costs in the page's process: the collection pass on start.
+        // The collection pass on start.
         let collect = try await harness.evaluate("""
             (() => { const t = performance.now(); let n = 0;
               const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
@@ -399,8 +393,8 @@ struct TranslationTests {
         #expect(try await text("huge", in: harness, tab: tab)?.hasPrefix("EN Une phrase") == true)
     }
 
-    /// A sentence split by a link goes to the translator whole, a run per text node, and each
-    /// run's translation goes back to its own node (the link stays the same element).
+    /// The sentence goes whole, a run per text node, and each run's translation goes back to its
+    /// own node.
     @Test func aSentenceAcrossALinkIsTranslatedWhole() async throws {
         let translator = FakeTranslator()
         let (harness, tab) = try await makeHarness(translator)
@@ -425,18 +419,16 @@ struct TranslationTests {
         #expect(translator.units.contains(["Bienvenue sur notre site"]))
     }
 
-    /// The runs of a block, marked for a translator that keeps formatting, and read back in the
-    /// source's order even when the translation reorders them.
+    /// Read back in the source's order even when the translation reorders them.
     @Test func runsRoundTripThroughAnAttributedString() throws {
         let source = ["Le livre de ", "Jean", " est ici."]
         let marked = PageTranslationRuns.attributed(source)
         #expect(String(marked.characters) == "Le livre de Jean est ici.")
         #expect(PageTranslationRuns.runs(of: marked, source: source) == source)
-        // The translation's spacing between runs is kept (a language without spaces has none).
+        // A language without spaces has none.
         #expect(PageTranslationRuns.runs(of: PageTranslationRuns.attributed(["这是", "例子"]), source: ["This is an ", "example"])
             == ["这是", "例子"])
-        // "Jean's book is here.": the link's run moved first. The nodes can't move, so the block
-        // goes run by run instead.
+        // The link's run moved first. The nodes can't move, so the block goes run by run instead.
         var reordered = PageTranslationRuns.attributed(["Jean", "'s book", " is here."])
         for run in reordered.runs {
             let index = Int(run.link!.absoluteString.dropFirst("x-plain-run:".count))!
@@ -447,13 +439,12 @@ struct TranslationTests {
         var loose = PageTranslationRuns.attributed(["A ", "b"])
         loose.append(AttributedString(" c"))
         #expect(PageTranslationRuns.runs(of: loose, source: ["Un ", "b"]) == ["A ", "b c"])
-        // A run with words that came back empty: the block goes run by run instead.
+        // The block goes run by run instead.
         let dropped = PageTranslationRuns.attributed(["All of it"])
         #expect(PageTranslationRuns.runs(of: dropped, source: ["Tout ", "ça"]) == nil)
     }
 
-    /// Hints, tooltips, image descriptions, spoken names and button labels are translated, and
-    /// Show Original puts each back. What the user typed never changes.
+    /// What the user typed never changes.
     @Test func translatesAttributesAndRestoresThem() async throws {
         let translator = FakeTranslator()
         let (harness, tab) = try await makeHarness(translator)
@@ -489,7 +480,6 @@ struct TranslationTests {
         #expect(try await attribute("marked", "title") == "Ne pas toucher", "translate=no keeps its attributes")
         #expect(try await harness.evaluate("document.getElementById('name').value", in: tab) as? String == "Jean")
 
-        // The page changes a hint: its new text is translated too.
         _ = try await harness.evaluate("document.getElementById('name').setAttribute('placeholder', 'Votre prénom')", in: tab)
         try await waitUntil("changed hint") { translator.requests.joined().contains("Votre prénom") }
         try await waitUntilAsync("changed hint written") { try await attribute("name", "placeholder") == "EN Votre prénom" }
@@ -506,8 +496,7 @@ struct TranslationTests {
         #expect(try await attribute("go", "value") == "Valider")
     }
 
-    /// Open shadow roots (nested too) and same-origin frames are translated, including a frame
-    /// the page adds later, and Show Original restores them.
+    /// Nested roots too, and a frame the page adds later.
     @Test func translatesShadowRootsAndFrames() async throws {
         let translator = FakeTranslator()
         let (harness, tab) = try await makeHarness(translator)
@@ -539,7 +528,6 @@ struct TranslationTests {
             == "EN Du texte nu dans une ombre", "text right under a shadow root")
         #expect(try await harness.evaluate(inFrame("frame"), in: tab) as? String == "EN Un texte dans un cadre")
 
-        // A frame added after Translate Page is translated once it loads.
         _ = try await harness.evaluate("""
             const f = document.createElement('iframe'); f.id = 'late'; f.src = '/fr-frame'; f.style.height = '80px';
             document.body.prepend(f);
@@ -559,8 +547,7 @@ struct TranslationTests {
         #expect(try await harness.evaluate(inFrame("late"), in: tab) as? String == "Un texte dans un cadre")
     }
 
-    /// The reader is a view of the page: it follows the tab's translation (opened over a
-    /// translated page, or translated while it shows), and Show Original restores both.
+    /// Opened over a translated page, or translated while it shows.
     @Test func theReaderFollowsTheTabsTranslation() async throws {
         let translator = FakeTranslator()
         let (harness, tab) = try await makeHarness(translator)
@@ -576,7 +563,7 @@ struct TranslationTests {
             harness.pool.setReader(reader, for: tab)
             reader.load(URLRequest(url: URL(string: "plain-reader://article/1")!))
             try await waitUntil("reader page") { reader.url?.scheme == "plain-reader" && !reader.isLoading }
-            // The shell tells the pool again on each chrome update (the reader's load ending).
+            // The reader's load ending is one such chrome update.
             harness.pool.setReader(reader, for: tab)
             return reader
         }
@@ -586,7 +573,6 @@ struct TranslationTests {
         try await harness.load("/fr", in: tab)
         try await waitUntil("language") { tab.translationTarget != nil }
 
-        // Opened first, then translated: Translate Page acts on the reader too.
         let first = try await openReader()
         tab.translate()
         try await waitUntil("translated") { tab.translation == .translated }
@@ -600,7 +586,6 @@ struct TranslationTests {
         first.removeFromSuperview()
         harness.pool.setReader(nil, for: tab)
 
-        // Translated first, then opened: the new reader is translated as it shows.
         tab.translate()
         try await waitUntil("translated again") { tab.translation == .translated }
         let second = try await openReader()

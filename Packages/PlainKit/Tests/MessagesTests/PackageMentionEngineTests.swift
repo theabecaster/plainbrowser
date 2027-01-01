@@ -5,8 +5,8 @@ import Foundation
 import PlainSQLite
 import Testing
 
-/// Where a package was mentioned (docs/research/tracking-codes.md §8.2): the finder reads the
-/// messages that wait, an edit or an unsend reads one again, a hidden message is left out.
+/// Where a package was mentioned: the finder reads the messages that wait, an edit or an unsend
+/// reads one again, a hidden message is left out.
 @Suite struct PackageMentionEngineTests {
     private let ups = "1Z999AA10123456784"
 

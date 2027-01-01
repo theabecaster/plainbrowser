@@ -2,13 +2,12 @@
 
 Plain is designed for the iPhone Duo first and must work on every iPhone and iPad that runs it. Every UI
 change runs `scripts/matrix.sh --quick` for the screens it touches, and the lead reads the contact
-sheets before the change lands. The full matrix runs before each TestFlight release when the
-machine allows. See steps 2, 3 and 6 of "The loop" in `docs/workflow.md`; the wide-screen behavior tests are the Wide plan (`docs/testing.md`).
+sheets before the change lands. The full matrix runs once per release, on the release branch. See steps 2, 3 and 6 of "The loop" in `docs/workflow.md`; the wide-screen behavior tests are the Wide plan (`docs/testing.md`).
 
 ## What Plain supports
 
 The deployment target is iOS 27.2. Apple's list of iPhones that run it (support.apple.com, "iPhone
-models compatible with iOS 27", read 2026-11-27): iPhone 11, 11 Pro, 11 Pro Max; 12 mini, 12, 12
+models compatible with iOS 27"): iPhone 11, 11 Pro, 11 Pro Max; 12 mini, 12, 12
 Pro, 12 Pro Max; 13 mini, 13, 13 Pro, 13 Pro Max; 14, 14 Plus, 14 Pro, 14 Pro Max; 15, 15 Plus, 15
 Pro, 15 Pro Max; 16, 16 Plus, 16 Pro, 16 Pro Max, 16e; 17, 17 Pro, 17 Pro Max, 17e; iPhone Air;
 18 Pro, 18 Pro Max; iPhone Duo; iPhone SE (2nd and 3rd generation).
@@ -40,7 +39,7 @@ layout.
 | `duo-inner-portrait` | iPhone Duo, open, rotated | 668x950 inner, portrait | default | full | The inner screen held upright: horizontal system bars. |
 | `17-xxxl` | iPhone 17 | portrait | text `extra-extra-extra-large` | full | The largest standard Dynamic Type size (above XL), which many people use. |
 | `se-ax3` | iPhone SE (3rd generation) | portrait | text `accessibility-extra-large` | full | An accessibility size on the smallest screen: the worst case for text that wraps or clips. |
-| `17-ax3` | iPhone 17 | portrait | text `accessibility-extra-large` | full | An accessibility size on the standard phone: forms with the keyboard up (the keyboard pass, 2026-12-05). |
+| `17-ax3` | iPhone 17 | portrait | text `accessibility-extra-large` | full | An accessibility size on the standard phone: forms with the keyboard up. |
 | `duo-outer-ax3` | iPhone Duo, closed | 466x678 outer | text `accessibility-extra-large` | full | An accessibility size on the outer screen, where the keyboard takes most of the height. |
 | `17-dark` | iPhone 17 | portrait | Dark appearance | full | The dark theme on the standard phone. |
 | `se-dark` | iPhone SE (3rd generation) | 375x667 portrait | Dark appearance | full | The dark theme on the smallest screen. |
@@ -51,7 +50,7 @@ layout.
 | `duo-inner-motion` | iPhone Duo, open | inner, landscape | Reduce Motion | full | The side pane's crossfade under Reduce Motion (it opens and closes beside the page, nothing slides). |
 | `17-contrast` | iPhone 17 | portrait | Increase Contrast | full | Glyphs and text on the glass, light and private, with the system's higher contrast (`simctl ui increase_contrast`). |
 | `17-dark-contrast` | iPhone 17 | portrait | Dark appearance, Increase Contrast | full | The same in the dark theme. |
-| `se-ax5` | iPhone SE (3rd generation) | portrait | text `accessibility-extra-extra-extra-large` | full | The largest text size on the smallest screen: what wraps, clips or falls below the screen at its worst (the Messages setup view and the Passport's questions failed here first, 2026-12-10). |
+| `se-ax5` | iPhone SE (3rd generation) | portrait | text `accessibility-extra-extra-extra-large` | full | The largest text size on the smallest screen: what wraps, clips or falls below the screen at its worst. |
 | `17-ax5` | iPhone 17 | portrait | text `accessibility-extra-extra-extra-large` | full | The largest text size: what switches form at the accessibility sizes (Plain's question sheet for Start Fresh, Sign Out and Delete Account) at its worst. |
 | `17-dark-ax3` | iPhone 17 | portrait | Dark appearance, text `accessibility-extra-large` | full | An accessibility size in the dark theme: alerts over Plain's dark screens. |
 | `17-dark-contrast-ax3` | iPhone 17 | portrait | Dark appearance, Increase Contrast, text `accessibility-extra-large` | full | The same with the system's higher contrast. |
@@ -83,13 +82,13 @@ resize grabber at the window's bottom trailing corner to the row's size (`PLAIN_
 `UIWindowScene.sizeRestrictions`). A new install's first scene comes up full screen whatever its
 restrictions say, so `IPadCaptureTests.testCapture0WindowWarmUp` spends that launch; a window
 row's other tests fail when the window is not their size, so their shots never show another
-layout. Known gap (2026-11-28): the first test after the warm-up can still come up in a large
+layout. Known gap: the first test after the warm-up can still come up in a large
 window (1376x865 on the 13-inch iPad); the row's later tests get the size. So the window rows are
 `--full` only, and their shots of the start, page and sheets are read with the size in mind.
 The grabber drags and the tiling keys can also leave the app short of idle, so a window row's
-test can pass its allowance (2026-11-28, iPad Pro third on test Mac 2). The window rows are for
+test can pass its allowance. The window rows are for
 reading the layout in a real window, not a pass/fail gate. SpringBoard's windowing defaults written with `simctl spawn`
-change nothing. Known gap (2026-11-28): in a regular window (the Duo's inner screen, an iPad)
+change nothing. Known gap: in a regular window (the Duo's inner screen, an iPad)
 XCUITest waits 60 s for the app to go idle before each step while the search sheet is open, so
 `FocusCaptureTests` and `IPadCaptureTests/testCaptureBrowsing` can pass their 5-minute allowance
 there; the shots before that point are kept. `devicectl device appResize` does not work on iPad simulators
@@ -121,26 +120,25 @@ scripts/matrix.sh --full                                        # every row, bef
   isolated (`scripts/lib/check-isolation.zsh` runs first).
 - The rows that fold the Duo open (every Duo row but the closed ones) need Device Hub, and they
   run only where it can be driven: this Mac, and the test Macs named in `PLAIN_FOLD_HOSTS`
-  (`scripts/local.env`; test Mac 1 since 2026-12-22).
+  (`scripts/local.env`; test Mac 1).
   `--host fold` sends the run there (the queue's `fold` host is the same set). `--host auto:<test
   Mac>` waits for this Mac's slot instead; a test Mac named outright stops the run at once with a
   message. On the Mac that runs it, `scripts/duo-fold.sh --probe` checks Device Hub before the
   build; a Mac that can't drive it ends the run there (exit 2).
 - `scripts/duo-fold.sh` presses the fold buttons in the device's action bar (help text Closed,
   Partially Open, Open, Rotate Right). Until the canvas is up after a boot, that spot holds the
-  device's header, whose button has no help text; reading it failed the press with -1728 "Can't
-  get attribute AXHelp". Now every label is read on its own, the button is waited for (up to
-  20 s), then looked for in the whole window by a bounded walk (never `entire contents`: with the
-  Duo booted it ran past 150 s). The sidebar row is found by the simulator's id. A run that finds
+  device's header, whose button has no help text. So every label is read on its own, the button is
+  waited for (up to 20 s), then looked for in the whole window by a bounded walk (never `entire
+  contents`, which takes minutes). The sidebar row is found by the simulator's id. A run that finds
   no button lists the labels it saw in `<row>/duo-fold.log`.
 - When Device Hub can't be driven (the Mac's screen is locked, or the terminal has no
   Accessibility access), a Duo inner row is NOT captured: `summary.txt` and the run's output say
   "<row>: NOT captured: <reason>" ("screen locked" when it is) and the run exits 1. A silent
-  stand-in is how unproven rows were read as proven (2026-12-10). The resizable window at the
+  stand-in would let an unproven row read as proven. The resizable window at the
   inner screen's size (`devicectl device appResize`, with `-PlainIgnoreOcclusions`) runs only
   with `--resizable`. That window is not the Duo: no fold and no vertical bar. There the largest
   screen is the whole Resizable display (2560x1440 pt) with the window in its top left corner;
-  the sheets step cuts the shots to the window. Known gaps (2026-11-27): a session sometimes never
+  the sheets step cuts the shots to the window. Known gaps: a session sometimes never
   takes the app (the shots are then the outer screen, and `summary.txt` says so), and when it
   does, `FocusCaptureTests` stops at step 5: a tap on the pill opens no search in that window.
 - With `PLAIN_TEST_HOST` set (or `--host <name>`) the matrix runs on that test Mac and the results
@@ -149,12 +147,8 @@ scripts/matrix.sh --full                                        # every row, bef
   black. `CaptureTests` and `FocusCaptureTests` attach every one; the sheets step keeps
   the largest screen that shows something. `scripts/matrix.sh --sheets-only --out <dir>` remakes
   the sheets of an earlier run.
-- Timing (2026-11-27, a loaded Mac, the quick capture test): about a minute and a half for each
-  iPhone row and the Duo's outer screen. The inner screen was slower: XCUITest waited 60 s for the
-  app to go idle before each step there ("App animations complete notification not received").
-  On 2026-11-28 each step there took under 1.5 s, its wait for idle included
-  (`SearchSheetIdleTests`; see the polish backlog). The full run, with every capture test,
-  takes more than an hour.
+- Timing: about a minute and a half for each quick row. The full run, with every capture test, takes more
+  than an hour.
 
 ## Phone smoke (before a Messages feature's first TestFlight)
 
@@ -167,9 +161,9 @@ are in `docs/testing.md`, "Phone smoke". It changes nothing on the phone but ter
 ## Device pass (once, at the end)
 
 Device tests come last. Lanes use simulators (the perf A/B, `scripts/perf-ab.sh perf-baseline`,
-docs/research/sim-accuracy.md) and never wait for a device. At the end of a body of work the lead
-runs these once, in this order, on the spare test iPhone (an iPhone 14 Pro) wired to the owner's
-Mac, through the queue's `device` host; nothing else needs a device. The owner's own Duo is used
+`docs/development.md`, "Perf A/B") and never wait for a device. At the end of a body of work the lead
+runs these once, in this order, on the spare test iPhone (an iPhone 14 Pro),
+through the queue's `device` host (`docs/development.md`, "Device setup"); nothing else needs a device. The owner's own Duo is used
 only when he says it is free, and then with Plain Dev only, launched silently, no settings changed,
 nothing deleted: it adds the Duo's hardware (step 5) to the pass.
 

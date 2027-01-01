@@ -6,7 +6,6 @@ import PlainSQLite
 import Synchronization
 import UniformTypeIdentifiers
 
-// Invites, the share-profile checks, reports and card pictures.
 extension MessagesEngine {
     // MARK: Invites (api §11)
 
@@ -32,8 +31,8 @@ extension MessagesEngine {
                     try await self.api.call("GET", "/v1/invites", token: token)
                 }
                 let valid = answer.invites.filter { $0.state == .valid }
-                // Moderation §8: a member holds at most 3 active codes. The weekly mint limit is the
-                // server's to say; minting over it answers `invite_limit`.
+                // At most 3 active codes a member (docs/messages-moderation.md §8). The weekly mint
+                // limit is the server's (`invite_limit`).
                 let full = valid.count >= 3
                 return InviteAllowance(
                     validCount: valid.count, canMint: !full,
@@ -59,7 +58,7 @@ extension MessagesEngine {
         }
     }
 
-    // MARK: Share profile (docs/research/messages-share-profile.md §3 to §5)
+    // MARK: Share profile
 
     struct StagedCheck: Sendable {
         let account: ID16
@@ -69,8 +68,8 @@ extension MessagesEngine {
         let scanned: Bool
         var state: PersonCheck.State
         let verified: Bool
-        /// This Add found no chat with them: the same check, tried again after a failure, still
-        /// sends what a new chat sends.
+        /// This Add found no chat with them: tried again after a failure, it still sends what a new
+        /// chat sends.
         var isNew: Bool? = nil
         /// What the check matched: the pinned key for a contact, the candidate's head list for an
         /// identity change. Add acts only while it is still that one, so "verified" is the key that
@@ -116,8 +115,8 @@ extension MessagesEngine {
             return result(.new, verified: scanned && k != nil, list: list)
         }
 
-        // A contact: the protocol's own list fetch runs first, so a new server key has already
-        // made the contact `changed` with a candidate.
+        // A contact: the list fetch runs first, so a new server key has already made the contact
+        // `changed` with a candidate.
         _ = pinned
         do {
             let answer = try await refreshDevices(account)
@@ -132,8 +131,8 @@ extension MessagesEngine {
                 guard let k, k == SafetyNumber.codeFingerprint(accountKey: candidateKey) else { return result(.mismatch, verified: false) }
                 return result(.identityChanged, verified: scanned, matched: candidate.head.listHash, key: candidateKey)
             }
-            // The same key with another device list: the key matches, the list choice stays
-            // with the conversation's Accept.
+            // The same key with another device list: the list choice stays with the conversation's
+            // Accept.
             guard let k, k == pinFP else { return result(.mismatch, verified: false) }
             return result(.devicesChanged, verified: false)
         }
@@ -162,11 +161,11 @@ extension MessagesEngine {
         defer { _ = s.addsUnderWay.remove(check.token) }
         let account = stagedCheck.account
         let now = nowMs
-        // The fence: blocked since the check, or a pin that changed under it, ends the attempt.
+        // Blocked since the check, or a pin that changed under it, ends the attempt.
         let blocked = (try? await store.read { db in try db.int("SELECT 1 FROM block WHERE account_id = ?", [account.uuidString]) } ?? nil) != nil
         guard !blocked else { throw MessagesError.notAllowed }
         // The pin, the check's date and the account's choice in one write. One the store refused
-        // changed nothing: the Add says it failed, and the same check can be added again.
+        // changed nothing: the same check can be added again.
         func decide(_ event: TrustEvent) async throws {
             let answer = await settleTrust([TrustItem(account: account, event: event)])[0]
             let decision: TrustDecision
@@ -183,14 +182,14 @@ extension MessagesEngine {
         switch stagedCheck.state {
         case .new:
             guard let list = stagedCheck.list else { throw MessagesError.notAllowed }
-            // A pin that arrived since the check (their message request landed, a list refresh): Add
-            // goes on only while it holds the very key that was checked, as for a contact.
+            // A pin that arrived since the check: Add goes on only while it holds the very key that
+            // was checked.
             try await decide(
                 stagedCheck.verified
                     ? .code(key: list.list.accountKey, list: list, shown: nil) : .add(list, evidence: .init())
             )
         case .contact:
-            // The seal is for the key that was checked: a key that changed since ends the attempt,
+            // The seal is for the key that was checked: one that changed since ends the attempt,
             // and the screen checks again.
             if stagedCheck.verified {
                 guard let key = stagedCheck.matched else { throw MessagesError.notAllowed }
@@ -222,15 +221,15 @@ extension MessagesEngine {
         let isNew = stagedCheck.isNew ?? hasNone
         staged[check.token]?.isNew = isNew
         let conversation = try await createDM(with: account, asksFirst: stagedCheck.state == .new)
-        // `met`: a scan sends back the code's number (share-profile §5.4), an Add from People
-        // Nearby the person's meet code. Any other Add that made the DM sends one too, with a
-        // fresh number no phone shows, so the other side's request carries its one message
-        // (add-friends-redesign §3.2); a `met` renders as nothing and never notifies. Only where
-        // a message bundle is allowed now: a DM this Add just made, or one the other side accepted.
+        // `met`: a scan sends back the code's number, an Add from People Nearby the person's meet
+        // code. Any other Add that made the DM sends one too, with a fresh number no phone shows,
+        // so the other side's request carries its one message (a `met` renders as nothing and never
+        // notifies). Only where a message bundle is allowed now: a DM this Add just made, or one
+        // the other side accepted.
         let givenN = (stagedCheck.scanned || nearby) && n?.utf8.count == 22 ? n : nil
         let metN = givenN ?? (stagedCheck.state == .new && isNew ? Base64URL.encode(Crypto.random32().prefix(16)) : nil)
         if let n = metN {
-            // Its failure fails the Add (a request that never left must not read as Requested).
+            // Its failure fails the Add: a request that never left must not read as Requested.
             try await store.write { db in
                 guard let row = try Row.fetchOne(db, sql: "SELECT id, outgoing_request FROM conversation WHERE server_id = ?", arguments: [conversation.uuidString]),
                       isNew || (row["outgoing_request"] as Int64) == 0
@@ -240,10 +239,10 @@ extension MessagesEngine {
             }
             wakeOutbox()
         }
-        // Done: until here a failure leaves the check, so Try Again can go on with it.
+        // Until here a failure leaves the check, so Try Again can go on with it.
         staged[check.token] = nil
-        // Already friends both ways (they had asked, or accepted this account before): the name
-        // goes now. A request still unanswered waits for their accept (`sendProfileIfNeeded`).
+        // Already friends both ways: the name goes now. A request still unanswered waits for their
+        // accept.
         await sendProfileIfNeeded(conversation)
         return conversation.uuidString
     }
@@ -269,7 +268,7 @@ extension MessagesEngine {
         }
     }
 
-    /// The account ids of people who accept this account's requests, as they do.
+    /// Account ids, as people accept this account's requests.
     nonisolated func accepts() -> AsyncStream<String> {
         AsyncStream { continuation in
             let key = UUID()
@@ -282,7 +281,8 @@ extension MessagesEngine {
 
     /// Whether the person accepted this account's DM, as the server says: true, false (their side
     /// is still a request), or nil (no DM, or no answer). A DM this account started shows as a
-    /// friend here before the other side accepts; People Nearby asks so it never says "Friends" early.
+    /// friend here before the other side accepts; People Nearby asks so it never says "Friends"
+    /// early.
     func peerAccepted(accountID: String) async -> Bool? {
         await withSession(orElse: nil) {
             guard let own, let account = ID16(uuidString: accountID) else { return nil }
@@ -312,8 +312,8 @@ extension MessagesEngine {
         }
     }
 
-    /// A `met` arrived: a live code is consumed once and the code view is told; a People Nearby
-    /// meet code stays (others nearby may add this phone too) and People Nearby is told.
+    /// A live code is consumed once and the code view is told; a People Nearby meet code stays
+    /// (others nearby may add this phone too).
     func noteScan(n: String, from account: ID16, conversation: ID16) async {
         let now = ContinuousClock.now
         let via: CodeScan.Via
@@ -325,8 +325,8 @@ extension MessagesEngine {
         } else {
             return
         }
-        // Only in the DM between the two: Add sends `met` nowhere else, and a `met` in a group
-        // must never show its sender with an Accept that would accept the group.
+        // Only in the DM between the two: a `met` in a group must never show its sender with an
+        // Accept that would accept the group.
         guard let own, conversation == Identifiers.dmConversationID(own.account, account) else { return }
         let from = await friend(account)
         guard !from.isBlocked, let store else { return }
@@ -334,8 +334,7 @@ extension MessagesEngine {
             try db.int("SELECT 1 FROM conversation WHERE server_id = ? AND state = 1", [conversation.uuidString])
         } ?? nil) != nil
         if !isRequest, via == .nearby {
-            // The DM can land here before its first message made it a request at the server
-            // (both members start accepted; the first bundle makes the other a request), and a
+            // The DM can land here before its first message made it a request at the server, and a
             // stored conversation never turns back into a request. The server says.
             let info: Wire.ConversationResponse? = try? await authed { token throws(APIError) in
                 try await self.api.call("GET", "/v1/conversations/\(conversation.uuidString)", token: token)
@@ -367,7 +366,7 @@ extension MessagesEngine {
         contextMessageIDs: [String], seenThroughSeq: Int64?, profile: ReportedProfile?, answers: [ReportedAnswer]
     ) async throws -> Bool {
         // A person from People Nearby with no conversation is reported by their profile alone,
-        // under the nil conversation id (moderation §5.1).
+        // under the nil conversation id (docs/messages-moderation.md §5.1).
         let conversationID = conversationID.isEmpty && profile != nil ? "00000000-0000-0000-0000-000000000000" : conversationID
         guard let store, let own, let deviceKey, let conversation = ID16(uuidString: conversationID) else { throw MessagesError.notSignedIn }
         let now = nowMs
@@ -384,8 +383,8 @@ extension MessagesEngine {
             }
         }
         let shownAnswers = answered
-        // Each message's evidence the reporter saw: the original envelope and every edit applied
-        // to it up to the snapshot, in `seq` order.
+        // The evidence the reporter saw: the original envelope and every edit applied to it up to
+        // the snapshot, in `seq` order.
         let limit = seenThroughSeq ?? Int64.max
         let gathered = try await store.read { db -> (chosen: [(position: Int64, items: [Evidence])], context: [(position: Int64, items: [Evidence])])? in
             // A hidden message is never sent, chosen or nearby (docs/state-rules.md, "Messages:
@@ -412,7 +411,8 @@ extension MessagesEngine {
                     guard let (h, rest) = SignedBlob.decode(blob), let (body, sig) = SignedBlob.decode(rest) else { return nil }
                     return Evidence(header: h, body: body, sig: sig)
                 }
-                // Beside answers, which have no place in the thread's order, a message goes by its time.
+                // Beside answers, which have no place in the thread's order, a message goes by its
+                // time.
                 if !shownAnswers.isEmpty, let sent = try db.int("SELECT sent_at FROM message WHERE id = ?", [ref.rowID]) { return (sent, items) }
                 return (ref.position, items)
             }
@@ -430,8 +430,8 @@ extension MessagesEngine {
         }
         // A profile is evidence of its own; anything else needs a chosen message.
         guard let gathered, !gathered.chosen.isEmpty || profile != nil else { throw MessagesError.notFound }
-        // Moderation §5.1: at most 10 chosen items, 40 context, 50 in all, counted on the items
-        // actually built (an edit is an item of its own).
+        // At most 10 chosen items, 40 context, 50 in all (docs/messages-moderation.md §5.1),
+        // counted on the items actually built (an edit is an item of its own).
         let chosenItems = gathered.chosen.flatMap(\.items)
         guard chosenItems.count <= 10 else { throw MessagesError.tooLong }
         let chosenPositions = gathered.chosen.map(\.position)
@@ -470,7 +470,7 @@ extension MessagesEngine {
             )
             bytes = try Wire.encode(request)
         } catch { throw MessagesError.notAllowed }
-        // Stored before it is sent: it holds the evidence itself, so the 30-day expiry cannot empty it.
+        // Stored before it is sent, with the evidence itself, so the 30-day expiry cannot empty it.
         try await store.write { db in
             try db.execute(
                 sql: "INSERT INTO report_outbox (report_id, request, next_attempt_at, created_at) VALUES (?, ?, ?, ?)",
@@ -512,12 +512,12 @@ extension MessagesEngine {
         return ReportEvidence(header: header, body: body, sig: sig)
     }
 
-    /// Sends one stored report. True: the server has it (or refused it for good) and the row is gone.
+    /// True: the server has it (or refused it for good) and the row is gone.
     @discardableResult
     private func postReport(_ id: ID16, _ bytes: Data, throwing: Bool) async throws -> Bool {
         guard let store, let token else { return false }
-        // One sender per report: a flush that read the row while the sheet's own send is out
-        // leaves it to the sheet (review package 4).
+        // One sender per report: a flush that read the row while the sheet's own send is out leaves
+        // it to the sheet.
         guard reportsInFlight.insert(id).inserted else { return false }
         defer { reportsInFlight.remove(id) }
         func remove() async {
@@ -525,6 +525,8 @@ extension MessagesEngine {
             await store.attempt("messages.reportSent") { db -> Void in try db.execute(sql: "DELETE FROM report_outbox WHERE report_id = ?", arguments: [id.bytes]) }
         }
         do {
+            // One kept for later goes before the event stream opens, so it holds that up no longer.
+            let api = throwing ? api.waitingForTheBody : api
             try await api.send(api.request("POST", "/v1/reports", token: token, body: bytes))
             await remove()
             return true
@@ -533,13 +535,13 @@ extension MessagesEngine {
             handleSessionError(error, token: token)
             switch error.code ?? "" {
             case "rate_limited" where throwing, "quota" where throwing:
-                // Sent from the sheet: it says the report did not go ("You can send more reports
-                // tomorrow"), so it is not kept to go later behind the reporter's back.
+                // The sheet says the report did not go, so it is not kept to go later behind the
+                // reporter's back.
                 await remove()
                 throw error.public_
             case "rate_limited", "quota":
-                // A queued report sent by itself waits in the outbox for the server's time
-                // (moderation 12).
+                // A queued report waits in the outbox for the server's time
+                // (docs/messages-moderation.md §12).
                 if case .http(_, _, _, let retry) = error {
                     let at = nowMs + UInt64((retry ?? 3600) * 1000)
                     await store.attempt("messages.reportLater") { db -> Void in
@@ -564,9 +566,8 @@ extension MessagesEngine {
         }
     }
 
-    /// Reports that waited offline go out when the loops start and each time the stream
-    /// connects again (a report made offline goes once the network is back, not at the next
-    /// launch). One run at a time.
+    /// Reports made offline go when the loops start and each time the stream connects. One run at a
+    /// time.
     func flushReports() async {
         guard let store, !flushingReports else { return }
         flushingReports = true
@@ -578,8 +579,7 @@ extension MessagesEngine {
         }) ?? []
         for (id, bytes) in due {
             guard let id = ID16(id) else { continue }
-            // Still waiting? The sheet's own send may have finished with it since the read
-            // (sent, or refused for the day and dropped).
+            // The sheet's own send may have finished with it since the read.
             let waiting = (try? await store.read { db in
                 try Row.fetchOne(db, sql: "SELECT 1 FROM report_outbox WHERE report_id = ?", arguments: [id.bytes]) != nil
             }) ?? false
@@ -588,9 +588,8 @@ extension MessagesEngine {
         }
     }
 
-    /// The group lines (a new name or photo) of `conversationID` whose signed envelope this device
-    /// keeps for a report: someone else's, under 30 days. Lines from before the envelope was kept
-    /// are not among them. Ids as `MessageItem.id`.
+    /// The group lines (a new name or photo) whose signed envelope this device keeps for a report:
+    /// someone else's, under 30 days. Ids as `MessageItem.id`.
     func reportableNoticeIDs(in conversationID: String) async -> Set<String> {
         await withSession(orElse: []) {
             guard let store, let own, let conversation = ID16(uuidString: conversationID) else { return [] }
@@ -611,9 +610,8 @@ extension MessagesEngine {
         }
     }
 
-    /// When someone's current reaction on a message was sent, if a report could send it (still
-    /// the emoji shown, its envelope kept, under 30 days, the message not hidden by Hide). Nil
-    /// otherwise.
+    /// When someone's current reaction was sent, if a report could send it (`reactionForReport`)
+    /// and its message is not hidden. Nil otherwise.
     func reportableReaction(_ reaction: ReportedReactionID.Parts, conversationID: String) async -> Date? {
         await withSession(orElse: nil) {
             guard let store, let conversation = ID16(uuidString: conversationID) else { return nil }
@@ -631,10 +629,10 @@ extension MessagesEngine {
         }
     }
 
-    /// Someone's current reaction on a message of `conversation`, with the envelope kept for a
-    /// report: still the emoji the sheet showed, not removed, not this account's own (it keeps
-    /// none), inside 30 days, at or below `through` (the sheet's snapshot). The message is named
-    /// by its client id and its author (client ids are unique per sender).
+    /// Someone's current reaction with the envelope kept for a report: still the emoji the sheet
+    /// showed, not this account's own (it keeps none), inside 30 days, at or below `through` (the
+    /// sheet's snapshot). The message is named by its client id and its author (client ids are
+    /// unique per sender).
     nonisolated static func reactionForReport(
         _ reaction: ReportedReactionID.Parts, conversation: ID16, through: Int64, nowMs: Int64, in db: Database
     ) throws -> (evidence: Data, position: Int64, sentAt: Int64, messageClient: String)? {
@@ -664,9 +662,7 @@ extension MessagesEngine {
 
     // MARK: Card pictures (api §9, protocol §9 "Attachment encryption")
 
-    /// The same folder as `attachmentsFolder()`, which every read joins file names to: an
-    /// in-memory store (test isolation) keeps card pictures in its scratch folder too, rather
-    /// than none at all.
+    /// An in-memory store keeps card pictures in its scratch folder too.
     func attachmentsDirectory() -> URL? { attachmentsFolder() }
 
     nonisolated static func pixelSize(_ jpeg: Data) -> (w: Int, h: Int)? {
@@ -693,9 +689,9 @@ extension MessagesEngine {
         return out as Data
     }
 
-    /// Encrypts and uploads a card's picture, keeps the plain file for this device's own
-    /// bubble, and returns the attachment ref's JSON members for the body. Nil: the card goes
-    /// without its picture.
+    /// Encrypts and uploads a card's picture, keeps the plain file for this device's own bubble,
+    /// and returns the attachment ref's JSON members for the body. Nil: the card goes without its
+    /// picture.
     func uploadCardImage(_ jpeg: Data, conversation: ID16, messageID: Int64, client: ID16) async -> Data? {
         guard let s = scope, let startStore = s.store, let token = s.token, let size = Self.pixelSize(jpeg) else { return nil }
         let key = s.key
@@ -712,8 +708,7 @@ extension MessagesEngine {
         // Lost, this device's own bubble shows the card without its picture; the card that goes
         // carries the ref either way.
         let kept = await writeStore.attempt("messages.ownCardPicture") { db -> Bool in
-            // Still the message it went up for: its row number may have gone to a later message
-            // (an Undo Send during the upload).
+            // Its row number may have gone to a later message (an Undo Send during the upload).
             guard try db.int("SELECT 1 FROM message WHERE id = ? AND client_id = ?", [messageID, client.bytes]) != nil else { return false }
             try Self.insertCardImage(up, w: size.w, h: size.h, fileName: file, messageID: messageID, nowMs: now, in: db)
             return true
@@ -723,16 +718,16 @@ extension MessagesEngine {
         return up.ref(w: size.w, h: size.h, thumb: Self.thumb(jpeg))
     }
 
-    /// A card picture that is on the server, kept as a file for this device's own bubble. The
-    /// file's name, or nil when there is no folder or it could not be written.
+    /// A card picture that is on the server, kept as a file for this device's own bubble. Nil when
+    /// it could not be written.
     func saveCardImage(_ jpeg: Data, id: ID16) -> String? {
         guard scope != nil, let directory = attachmentsDirectory() else { return nil }
         let file = id.uuidString + ".jpg"
         return (try? jpeg.write(to: directory.appending(path: file), options: .atomic)) != nil ? file : nil
     }
 
-    /// The outgoing row of a card picture that is on the server (this device's upload, or the
-    /// Share extension's for a card it sealed).
+    /// The outgoing row of a card picture that is on the server (this device's upload, or the Share
+    /// extension's).
     nonisolated static func insertCardImage(_ up: Uploaded, w: Int, h: Int, fileName: String?, messageID: Int64, nowMs: UInt64, in db: Database) throws {
         try db.execute(
             sql: """
@@ -746,7 +741,7 @@ extension MessagesEngine {
         )
     }
 
-    /// One attachment, sealed under a fresh key and uploaded (api §9, protocol §9 "Attachment
+    /// One attachment, sealed under a fresh key and uploaded (wire §9, protocol §9 "Attachment
     /// encryption"): reserve, PUT to the signed URL, finalize. Throws the server's refusal
     /// (`request_pending`, `quota`) or the transport's failure.
     struct Uploaded: Sendable {
@@ -756,7 +751,7 @@ extension MessagesEngine {
         let sealedSize: Int
         let expiresAt: UInt64
 
-        /// The attachment ref's JSON (protocol §9 "Attachment ref") for a JPEG of `w` by `h`.
+        /// The attachment ref's JSON (protocol §9 "Attachment ref").
         func ref(w: Int, h: Int, thumb: Data? = nil, type: String = "image/jpeg") -> Data? {
             var ref: [String: Any] = [
                 "id": id.uuidString, "key": Base64URL.encode(key), "sha256": Base64URL.encode(sha256.raw),
@@ -768,16 +763,18 @@ extension MessagesEngine {
         }
     }
 
-    /// Reserves an attachment (api §9). A request takes no attachments (403 `request_pending`),
-    /// the server's own refusal while this account's membership is a request too. A reply's
-    /// photos, files and card picture (`replying`) in a DM this account was asked in (the reply
-    /// made it active here, `replyAccepts`; this device has not asked the other side) accept the
-    /// request first, as a text reply's bundle does (api §8, OQ-55), and reserve once more. The
-    /// accept is safe to repeat, so a kill anywhere before the reserve repeats it at the next try.
-    /// Still `request_pending` after it: the other side has not accepted, and the caller holds.
-    func reserveAttachment(_ body: Wire.AttachmentReserveRequest, token: String, replying: Bool) async throws(APIError) -> Wire.AttachmentReserveResponse {
+    /// Reserves an attachment (wire §9). A request takes none (403 `request_pending`), also while
+    /// this account's own membership is a request. A reply (`replying`) in a DM this account was
+    /// asked in accepts the request first, as a text reply's bundle does (wire §8), and reserves
+    /// once more. The accept is safe to repeat, so a kill before the reserve repeats it. Still
+    /// `request_pending` after it: the other side has not accepted, and the caller holds.
+    /// `idempotencyKey`: the same one with the same `body` repeats a reserve that got no answer.
+    func reserveAttachment(
+        _ body: Wire.AttachmentReserveRequest, token: String, replying: Bool, idempotencyKey: String? = nil
+    ) async throws(APIError) -> Wire.AttachmentReserveResponse {
+        let idempotencyKey = idempotencyKey ?? Identifiers.makeClientID(nowMs: nowMs).uuidString
         do {
-            return try await api.call("POST", "/v1/attachments", token: token, body: body, idempotencyKey: Identifiers.makeClientID(nowMs: nowMs).uuidString)
+            return try await api.call("POST", "/v1/attachments", token: token, body: body, idempotencyKey: idempotencyKey)
         } catch {
             guard replying, case .http(_, "request_pending", _, _) = error, let store else { throw error }
             let conversation = body.conversationID
@@ -787,13 +784,14 @@ extension MessagesEngine {
             guard asked else { throw error }
             let answer = try await postAccept(conversation, token: token)
             await finishAccept(conversation, owed: answer.mark.map { ($0, answer.held) })
-            return try await api.call("POST", "/v1/attachments", token: token, body: body, idempotencyKey: Identifiers.makeClientID(nowMs: nowMs).uuidString)
+            // The refusal was not kept under the key (wire §3).
+            return try await api.call("POST", "/v1/attachments", token: token, body: body, idempotencyKey: idempotencyKey)
         }
     }
 
-    /// `replying`: the object belongs to a message this account sends (a card's picture), so a
-    /// DM request this account was asked in is accepted first (`reserveAttachment`). A profile
-    /// photo is not a reply and never accepts.
+    /// `replying`: the object belongs to a message this account sends, so a DM request it was asked
+    /// in is accepted first (`reserveAttachment`). A profile photo is not a reply and never
+    /// accepts.
     func uploadSealed(_ plain: Data, conversation: ID16, kind: Wire.AttachmentReserveRequest.Kind, replying: Bool = false) async throws -> Uploaded {
         guard let token else { throw APIError.noLocalToken }
         let key = Crypto.random32()
@@ -804,11 +802,17 @@ extension MessagesEngine {
             token: token, replying: replying
         )
         guard let url = URL(string: reserved.upload.url) else { throw APIError.transport }
-        var put = URLRequest(url: url)
+        var put = URLRequest(url: url, timeoutInterval: FixedChoices.messagesPictureUploadTimeout(bytes: sealed.count))
         put.httpMethod = reserved.upload.method
         for (name, value) in reserved.upload.headers { put.setValue(value, forHTTPHeaderField: name) }
-        put.httpBody = sealed
-        let (_, response) = try await config.transport.data(for: put)
+        let response: HTTPURLResponse
+        if kind == .cardImage {
+            // Its card waits `messagesCardUploadWait` for it, as long as this session gives a request.
+            put.httpBody = sealed
+            response = try await config.transport.data(for: put).1
+        } else {
+            response = try await uploadPicture(put, sealed)
+        }
         guard (200..<300).contains(response.statusCode) else { throw APIError.transport }
         let final: Wire.AttachmentFinalizeResponse = try await api.call(
             "POST", "/v1/attachments/\(reserved.attachmentID.uuidString)/finalize", token: token
@@ -818,10 +822,9 @@ extension MessagesEngine {
 
     /// A received card's picture, written as its pending download in the transaction that stores
     /// the message (state 0 `remote`, with the ref's id, key and hash). The queue row is
-    /// acknowledged after that commit without waiting for the bytes: the row, not the queue,
-    /// carries the picture until it is stored, and the object stays on the server for its 30 days
-    /// whatever the acknowledgement (api §9). A quit at any point leaves the row, and the next run
-    /// fetches it (`resumeCardImages`). Storage S6.4, MS-052/MS-058.
+    /// acknowledged without waiting for the bytes: the row carries the picture until it is stored,
+    /// and the object stays on the server for its 30 days (wire §9). A quit at any point leaves the
+    /// row, and the next run fetches it (`resumeCardImages`). Storage S6.4.
     nonisolated static func recordCardImage(_ ref: AttachmentRef, messageID: Int64, nowMs: UInt64, in db: Database) throws {
         try db.execute(sql: "DELETE FROM attachment WHERE message_id = ? AND kind = 2", arguments: [messageID])
         try db.execute(
@@ -836,15 +839,13 @@ extension MessagesEngine {
         )
     }
 
-    /// Fetches, checks and opens a received card's picture, off the receive path: the message
-    /// is already stored and shown with its stand-in, and its pending row (`recordCardImage`)
-    /// names what to fetch.
+    /// Fetches, checks and opens a received card's picture, off the receive path: the message is
+    /// already stored and shown with its stand-in.
     nonisolated func fetchCardImage(messageID: Int64, conversation: ID16) {
         Task { await self.downloadCardImage(messageID: messageID, conversation: conversation) }
     }
 
-    /// Card pictures a previous run left waiting (it quit, or the network failed): one try each
-    /// per run, off the launch path.
+    /// Card pictures a previous run left waiting: one try each per run, off the launch path.
     func resumeCardImages() async {
         guard let s = scope, let store = s.store else { return }
         let key = s.key
@@ -865,19 +866,17 @@ extension MessagesEngine {
         }
     }
 
-    /// What one fetch of a card's picture came to.
     enum CardPictureOutcome: Equatable {
         /// Fetched, or settled for good (gone, refused, not a picture): the server id it was for.
         case settled(String)
-        /// A passing failure (network, timeout, 429, 5xx) of this server id's picture: tried again
-        /// (`scheduleCardImageRetry`).
+        /// A passing failure (network, timeout, 429, 5xx) of this server id's picture.
         case transient(id: String, retryAfter: TimeInterval?)
         /// Nothing waited (fetched already, unsent, its session ended).
         case nothing
     }
 
-    /// `retrying`: a retry's own wake (`scheduleCardImageRetry`); any other caller leaves a
-    /// picture whose wait is running to that wait, its one owner.
+    /// `retrying`: a retry's own wake; any other caller leaves a picture whose wait is running to
+    /// that wait, its one owner.
     private func downloadCardImage(messageID: Int64, conversation: ID16, retrying: Bool = false) async {
         await withSession(orElse: ()) {
             guard let s = scope else { return }
@@ -897,7 +896,8 @@ extension MessagesEngine {
                 s.cardImageRetries.removeValue(forKey: messageID)?.task?.cancel()
             case .settled(let fetched):
                 s.cardImageRetries.removeValue(forKey: messageID)?.task?.cancel()
-                // A card edit gave the message another picture while this one was on its way: it goes now.
+                // A card edit gave the message another picture while this one was on its way: it
+                // goes now.
                 guard let store else { return }
                 let newer = (try? await store.read { db in
                     try db.int("SELECT 1 FROM attachment WHERE message_id = ? AND kind = 2 AND direction = 0 AND state = 0 AND server_id != ?", [messageID, fetched])
@@ -907,10 +907,9 @@ extension MessagesEngine {
         }
     }
 
-    /// A passing failure: the picture is tried again after the next of
-    /// `FixedChoices.messagesCardPictureRetryDelays` (with jitter; a 429's Retry-After if longer),
-    /// while Plain is in front. After the last, or in the background, it waits without a timer
-    /// for the next connect (the network or Plain back: `retryWaitingCardImages`).
+    /// Tried again after the next of `FixedChoices.messagesCardPictureRetryDelays` (with jitter; a
+    /// 429's Retry-After if longer), while Plain is in front. After the last, or in the background,
+    /// it waits without a timer for the next connect (`retryWaitingCardImages`).
     private func scheduleCardImageRetry(messageID: Int64, conversation: ID16, serverID: String, retryAfter: TimeInterval?) {
         guard let s = scope, s.live else { return }
         // Another picture (an edit) starts with a fresh count.
@@ -951,8 +950,7 @@ extension MessagesEngine {
         await downloadCardImage(messageID: messageID, conversation: conversation, retrying: true)
     }
 
-    /// At a connect (the network or Plain came back): each picture waiting without a timer is
-    /// tried once more; a picture still failing then waits for the next connect.
+    /// At a connect, each picture waiting without a timer is tried once more.
     func retryWaitingCardImages() async {
         guard let s = scope, s.live, active, !s.cardImageRetries.isEmpty, let store = s.store else { return }
         // A stream's routine reconnects ask at most once a minute (the last retry's own wait).
@@ -976,8 +974,8 @@ extension MessagesEngine {
         }
     }
 
-    /// Plain leaves the front: the retries' waits stop (nothing held in the background); the
-    /// pictures wait for the next connect.
+    /// Plain leaves the front: nothing is held in the background, and the pictures wait for the
+    /// next connect.
     func pauseCardImageRetries() {
         guard let s = scope else { return }
         for (message, entry) in s.cardImageRetries where entry.task != nil {
@@ -986,7 +984,6 @@ extension MessagesEngine {
         }
     }
 
-    /// The server id of the picture `messageID` waits for, if one does.
     private func waitingCardImageID(_ messageID: Int64) async -> String? {
         guard let store else { return nil }
         return (try? await store.read { db in
@@ -994,15 +991,13 @@ extension MessagesEngine {
         }) ?? nil
     }
 
-    /// Card picture retries armed now (tests).
     var cardImageRetriesArmed: Int { scope?.cardImageRetries.values.filter { $0.task != nil }.count ?? 0 }
 
-    /// One fetch of the waiting picture.
     private func downloadCardImageOnce(messageID: Int64, conversation: ID16) async -> CardPictureOutcome {
         guard let s = scope, let startStore = s.store, let token = s.token else { return .nothing }
-        struct Pending { let id: String, key: Data, sha256: Data, size: Int64, expiresAt: Int64 }
+        struct Pending { let row: Int64, id: String, key: Data, sha256: Data, size: Int64, expiresAt: Int64 }
         let read = try? await startStore.read { db -> Pending? in
-            // Never for an unsent or hidden message: its picture is not fetched (again).
+            // Never for an unsent or hidden message.
             guard let m = try Row.fetchOne(
                 db, sql: "SELECT m.client_id, c.server_id FROM message m JOIN conversation c ON c.id = m.conversation_id WHERE m.id = ? AND m.state != ?",
                 arguments: [messageID, StoredMessageState.unsent.rawValue]
@@ -1012,11 +1007,11 @@ extension MessagesEngine {
                 return nil
             }
             return try Row.fetchOne(
-                db, sql: "SELECT server_id, key, sha256, byte_size, expires_at FROM attachment WHERE message_id = ? AND kind = 2 AND direction = 0 AND state = 0",
+                db, sql: "SELECT id, server_id, key, sha256, byte_size, expires_at FROM attachment WHERE message_id = ? AND kind = 2 AND direction = 0 AND state = 0",
                 arguments: [messageID]
             ).flatMap { r in
                 guard let id: String = r["server_id"], let key: Data = r["key"], let sha: Data = r["sha256"] else { return nil }
-                return Pending(id: id, key: key, sha256: sha, size: r["byte_size"], expiresAt: r["expires_at"])
+                return Pending(row: r["id"], id: id, key: key, sha256: sha, size: r["byte_size"], expiresAt: r["expires_at"])
             }
         }
         guard s.live, let pending = read ?? nil, let sha256 = Bytes32(pending.sha256) else { return .nothing }
@@ -1025,8 +1020,8 @@ extension MessagesEngine {
             guard s.live, let writeStore = s.store, startStore.sameLease(writeStore) else { return }
             // Lost, the picture is fetched again at the next start (`resumeCardImages`).
             await writeStore.attempt("messages.cardPicture") { db -> Void in
-                // A message unsent or deleted while its picture was on its way keeps none: its
-                // row is gone or no longer waiting.
+                // A message unsent or deleted while its picture was on its way keeps none: its row
+                // is gone or no longer waiting.
                 guard try db.int("SELECT 1 FROM message WHERE id = ? AND state != ?", [messageID, StoredMessageState.unsent.rawValue]) != nil else { return }
                 try db.execute(
                     // This picture's row only: an edit may have put another in its place.
@@ -1035,37 +1030,26 @@ extension MessagesEngine {
                 )
             }
         }
-        // Only a picture of a sane size is fetched (card images are at most 25 MiB encrypted).
+        // Card images are at most 25 MiB encrypted.
         guard pending.size > 0, pending.size <= 25 << 20, pending.expiresAt > Int64(now) else {
             await record(state: 4, file: nil)
             emit(.messagesChanged(conversationID: conversation.uuidString))
             return .settled(pending.id)
         }
         let key = s.key
-        // Keep signed object-storage responses separate from authenticated Messages API refusals (C3/A3).
-        enum BucketError: Error {
-            case transient(retryAfter: TimeInterval?)
-            case failed
+        enum PictureError: Error {
+            case notAPicture
         }
         do {
-            let answer: Wire.AttachmentDownloadResponse = try await api.call("GET", "/v1/attachments/\(pending.id)", token: token)
-            guard s.live else { return .nothing }
-            guard let url = URL(string: answer.url) else { throw BucketError.transient(retryAfter: nil) }
             // Read no further than the sealed size the card states: a bigger object is refused as
-            // it arrives, never downloaded whole first (round 2 security minor).
-            let sealed = AttachmentCipher.sealedLength(plaintextLength: Int(pending.size))
-            let (object, response) = try await config.transport.data(for: URLRequest(url: url), limit: sealed)
+            // it arrives, never downloaded whole first.
+            let object = SealedObject(row: pending.row, serverID: pending.id, size: Int(pending.size), sha256: sha256)
+            let plain = try await fetchPicture(object, key: pending.key, token: token)
             guard s.live else { return .nothing }
-            guard response.statusCode == 200 else {
-                guard response.statusCode >= 500 || response.statusCode == 429 else { throw BucketError.failed }
-                let wait = (response.value(forHTTPHeaderField: "Retry-After")).flatMap(Double.init).flatMap(MessagesAPI.retryAfter)
-                throw BucketError.transient(retryAfter: wait)
-            }
-            let plain = try AttachmentCipher.open(object, key: pending.key, expectedSize: Int(pending.size), expectedSHA256: sha256)
             // Never trusted as an image until ImageIO reads its size; a picture that does not
-            // decode is final (fetching it again gives the same bytes).
-            guard Self.pixelSize(plain) != nil else { throw BucketError.failed }
-            guard let directory = attachmentsDirectory() else { throw BucketError.transient(retryAfter: nil) }
+            // decode is final.
+            guard Self.pixelSize(plain) != nil else { throw PictureError.notAPicture }
+            guard let directory = attachmentsDirectory() else { return .transient(id: pending.id, retryAfter: nil) }
             let file = pending.id + ".jpg"
             try plain.write(to: directory.appending(path: file), options: .atomic)
             await record(state: 2, file: file)
@@ -1079,11 +1063,13 @@ extension MessagesEngine {
                 )
             }
             if inRequest != nil { await publishAll() }
-        } catch BucketError.transient(let retryAfter) {
-            // The stand-in stays and the row keeps waiting: tried again in this run
-            // (`scheduleCardImageRetry`), and at the next start (`resumeCardImages`).
-            return .transient(id: pending.id, retryAfter: retryAfter)
-        } catch BucketError.failed {
+        } catch is UnwantedObject {
+            return .settled(pending.id)
+        } catch let refusal as BucketRefusal where refusal.status >= 500 || refusal.status == 429 {
+            // The stand-in stays and the row keeps waiting: tried again in this run, and at the
+            // next start.
+            return .transient(id: pending.id, retryAfter: refusal.retryAfter)
+        } catch is BucketRefusal {
             await record(state: 3, file: nil)
         } catch let error as APIError where error.isUnknownOutcome {
             return .transient(id: pending.id, retryAfter: nil)
@@ -1094,7 +1080,7 @@ extension MessagesEngine {
             // Bigger than the card said: final, never fetched again.
             await record(state: 3, file: nil)
         } catch is URLError {
-            // The bucket's fetch had no answer (no network, a timeout): a passing failure.
+            // No answer from the bucket: a passing failure.
             return .transient(id: pending.id, retryAfter: nil)
         } catch {
             if handleBestEffortSessionError(error, session: key, token: token) || !s.live { return .nothing }

@@ -15,7 +15,7 @@
 // --guides     also writes *-guides.png with Apple's art safe area outlined, for review only.
 //
 // Headlines live in scripts/store-creative.json (`*word*` gets the underline). macOS only
-// (AppKit for the system serif). docs/app-store-submission.md, "Header and search results".
+// (AppKit for the system serif). docs/app-review-guide.md, "Header and search results".
 import AppKit
 import CoreGraphics
 import Foundation

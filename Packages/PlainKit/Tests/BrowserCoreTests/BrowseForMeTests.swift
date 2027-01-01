@@ -2,8 +2,6 @@
 import Foundation
 import Testing
 
-/// Browse for Me's rules without a web view: which results page, which links are results, how
-/// the sources fit the context, and the citations a draft may keep.
 @Suite struct BrowseForMeTests {
     typealias Link = BrowseForMe.Link
 
@@ -122,7 +120,6 @@ import Testing
         #expect(condensed.count <= 2_000)
         let kept = condensed.components(separatedBy: "\n\n")
         #expect(kept.first == paragraphs[0])
-        // The opening runs in order, then picks reach the end of the page.
         #expect(kept.prefix(5) == paragraphs.prefix(5))
         let lastKept = kept.last.flatMap { paragraphs.firstIndex(of: $0) } ?? 0
         #expect(lastKept > 80)
@@ -143,7 +140,6 @@ import Testing
         #expect(cleaned.title == "Title")
         #expect(cleaned.sections.count == 1)
         #expect(cleaned.sections[0].points == [.init(text: "A point.", sources: [1, 2])])
-        // A page's own summary cites nothing; Browse for Me with one page read still cites it.
         #expect(draft.cleaned(sourceCount: 1, cites: false).sections[0].points[0].sources == [])
         #expect(draft.cleaned(sourceCount: 1).sections[0].points[0].sources == [1])
     }
@@ -153,7 +149,6 @@ import Testing
         for failure in SummaryFailure.allCases {
             for subject in subjects {
                 let message = failure.message(for: subject)
-                // One short sentence of Plain's: no error text, no system feature's name.
                 #expect(message.hasSuffix("."))
                 #expect(!message.dropLast().contains(". "), "one sentence: \(message)")
                 #expect(message.count <= 52, "short: \(message)")
@@ -163,7 +158,6 @@ import Testing
         }
         #expect(SummaryFailure.declined.message(for: subjects[1]) == "This page can't be summarized.")
         #expect(SummaryFailure.declined.message(for: subjects[0]) == "This search can't be summarized.")
-        // Try Again only where a second try can help.
         let retries = SummaryFailure.allCases.filter(\.canRetry)
         #expect(Set(retries) == [.nothingReadable, .pageTooSlow, .offline, .busy, .tookTooLong, .failed])
         #expect(SummaryFailure.allCases.filter(\.keepsWrittenPoints) == [.busy, .tookTooLong, .failed])

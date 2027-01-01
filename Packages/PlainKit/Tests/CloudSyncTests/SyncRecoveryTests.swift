@@ -5,9 +5,9 @@ import Foundation
 @testable import Storage
 import Testing
 
-/// When iCloud loses Plain's data (a zone deleted or missing, the encryption keys reset, a record
-/// gone), the copy on this device is the user's only one: everything goes up again, and nothing
-/// here is deleted for it. And the account check that starts and stops sync.
+/// When iCloud loses Plain's data (a zone deleted, the encryption keys reset, a record gone), the
+/// copy on this device is the user's only one: everything goes up again and nothing here is
+/// deleted. Also the account check that starts and stops sync.
 @Suite struct SyncRecoveryTests {
     let server = FakeServer()
     private let personal = SyncZone.profile(Profile.defaultID)
@@ -38,7 +38,6 @@ import Testing
 
         await a.send(to: server)
         #expect(server.zones.contains(personal))
-        // Both favorites, not only the one that was being sent.
         #expect(favoriteURLs() == [url("one").absoluteString, url("two").absoluteString])
         #expect(try await a.database.favorites().map(\.title) == ["Uno", "Two"])
     }
@@ -63,8 +62,8 @@ import Testing
         let failed = await a.transport.failSends(a.coordinator, with: .zoneNotFound)
         #expect(failed.contains { $0.recordID.zoneID == zone })
 
-        // Deleted with its profile elsewhere, or lost: only the fetch tells. Nothing is decided
-        // before it, and nothing here is deleted.
+        // Deleted with its profile elsewhere, or lost: only the fetch tells, so nothing is decided
+        // before it.
         #expect(a.transport.fetchRequests > 0)
         #expect(!a.transport.zoneSaves.contains(zone))
         #expect(try await workDatabase.favorites().count == 2)
@@ -120,7 +119,6 @@ import Testing
         await a.coordinator.zoneDeleted(SyncZone.plain)
         await a.send(to: server)
         #expect(server.zones.contains(SyncZone.plain))
-        // The profile list lives there: it goes up again.
         #expect(profileNames().contains(work.uuidString))
     }
 
@@ -135,7 +133,6 @@ import Testing
         await b.sync(server)
         #expect(try await b.database.favorites().count == 2)
 
-        // iCloud's encrypted data is gone; this device's copy is the only one.
         server.deleteZone(personal, from: "elsewhere")
         await a.coordinator.encryptedDataReset(personal)
         await a.send(to: server)
@@ -175,7 +172,6 @@ import Testing
         for engineMade in [false, true] {
             #expect(AccountCheck.after(.noAccount, engineMade: engineMade) == .stop)
             #expect(AccountCheck.after(.restricted, engineMade: engineMade) == .stop)
-            // Offline or a moment's outage: whatever sync kept stays.
             #expect(AccountCheck.after(.couldNotDetermine, engineMade: engineMade) == .keep)
             #expect(AccountCheck.after(.temporarilyUnavailable, engineMade: engineMade) == .keep)
         }
@@ -187,7 +183,7 @@ import Testing
     }
 
     /// Each database keeps the fingerprint it started with: a different one after an update would
-    /// read as another account, and that device's data would stay out of iCloud.
+    /// read as another account and keep that device's data out of iCloud.
     @Test func theAccountFingerprintNeverChangesAndNeverNamesTheAccount() {
         #expect(CloudKitSync.fingerprint(ofAccount: "abc") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
         let name = "_0123456789abcdef0123456789abcdef"

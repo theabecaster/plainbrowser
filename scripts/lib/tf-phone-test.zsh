@@ -49,6 +49,10 @@ check "a phone away stays open, never a pass" '[[ $rc == 3 ]] && posted pending 
 check "each build has its own status" 'grep -q "context=phone-check/2612010001 " $T/calls'
 phone 'exit 7'
 check "a check that dies without a word stays open too" '[[ $rc == 3 ]] && posted pending'
+# On a test Mac the check goes on after its verdict: the rest still comes home once the worktree is gone.
+phone 'print -r -- "$2 pass x" > $1/verdict; cd /; sleep 6; print ok > $1/restore'
+check "a verdict that is home before the job ends is posted at once" '[[ $rc == 0 && ! -e $T/repo/build/tf-phone/2612010001/restore ]] && posted success'
+check "and what comes after it still arrives" 'sleep 8; [[ $(<$T/repo/build/tf-phone/2612010001/restore) == ok ]]'
 check "no worktree is left" '[[ $(git worktree list | wc -l) -eq 1 ]]'
 zsh scripts/tf.sh status > $T/out 2>&1; rc=$?
 check "status is green after a good run" '[[ $rc == 0 ]] && grep -q "build 2612010001 phone check: none" $T/out'

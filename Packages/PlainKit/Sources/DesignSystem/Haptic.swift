@@ -6,9 +6,9 @@ import QuartzCore
 import UIKit
 #endif
 
-/// Plain's haptic language (docs/ui-reference.md, "Haptics"; docs/research/haptics.md). Eight
-/// kinds, each with one meaning, and the taps of a signature motion's figure. A haptic marks a moment, never a tap whose result is on screen.
-/// Haptics follow System Haptics, which UIKit's generators already respect: there is no switch.
+/// Plain's haptic language (docs/ui-reference.md, "Haptics"). A haptic marks a moment, never a tap
+/// whose result is on screen. UIKit's generators already respect System Haptics: there is no
+/// switch.
 public enum Haptic: String, Sendable, CaseIterable {
     /// The tick: a value or state changed in place, or a gesture crossed back over its threshold.
     case selection
@@ -22,21 +22,20 @@ public enum Haptic: String, Sendable, CaseIterable {
     case close
     /// It worked, and the result is invisible or ends a wait (Copy Link, a finished download).
     case success
-    /// A task the user started and waited for did not work. The soft warning pattern, never the
-    /// three-hit error: Plain's failures are recoverable and say why.
+    /// A task the user waited for did not work. The soft warning pattern: Plain's failures are
+    /// recoverable.
     case failed
     /// Instant refusal, nothing to do (Back with no history). At most one per `nothingThereGap`.
     case nothingThere
-    /// One tap of a signature motion's figure: played by `HapticFigurePlayer` only, which gives it
-    /// its style and strength.
+    /// One tap of a signature motion's figure, played by `HapticFigurePlayer` only.
     case figure
 }
 
 // MARK: - Gates (throttle, suppression, recorder, signpost): platform-free, so `swift test` runs them
 
 extension Haptic {
-    /// The timing Plain decides (`FixedChoices.hapticMinimumGap`, `hapticNothingThereGap`; the
-    /// scene sets it once at connect). The defaults equal those values, and a test keeps them so.
+    /// The timing from `FixedChoices`, set once at connect. The defaults equal those values, and a
+    /// test keeps them so.
     public struct Timing: Sendable, Equatable {
         /// Two haptics closer than this are one event: the first, synced to the visual, wins.
         public var minimumGap: TimeInterval
@@ -51,17 +50,15 @@ extension Haptic {
 
     public static func configure(_ timing: Timing) { Gate.timing = timing }
 
-    /// Every play that passed the gates, in order (UI tests' `-PlainHapticLog`, unit tests). nil in
-    /// normal runs, so the perf gate never pays for it.
+    /// Every play that passed the gates, in order (tests). nil in normal runs.
     public static var recorder: ((Haptic) -> Void)? {
         get { Gate.recorder }
         set { Gate.recorder = newValue }
     }
 
-    /// A second listener beside `recorder`, for something that makes room for UI haptics (the
-    /// intro's haptic music ducks under them). Called after the recorder for every play that
-    /// passed the gates. Remove it with the token it returned, so a stale owner's cleanup never
-    /// removes a newer owner's observer. None outside an intro run: one nil check per haptic.
+    /// A second listener beside `recorder`, for something that makes room for UI haptics. Remove it
+    /// with the token it returned, so a stale owner's cleanup never removes a newer owner's
+    /// observer.
     public struct ObserverToken: Sendable, Equatable {
         fileprivate let id: Int
     }
@@ -77,8 +74,8 @@ extension Haptic {
         if Gate.observer?.id == token.id { Gate.observer = nil }
     }
 
-    /// Runs `body` with every haptic suppressed: key commands (a keyboard means a desk), the
-    /// threshold paths of VoiceOver custom actions, state restoration. Nests.
+    /// Runs `body` with every haptic suppressed: key commands, the threshold paths of VoiceOver
+    /// custom actions, state restoration. Nests.
     public static func withoutFeedback<T>(_ body: () throws -> T) rethrows -> T {
         Gate.suppression += 1
         defer { Gate.suppression -= 1 }
@@ -88,7 +85,6 @@ extension Haptic {
     /// Inside `withoutFeedback`: what is felt later (a motion's moment) decides with this now.
     public static var isSuppressed: Bool { Gate.suppression > 0 }
 
-    /// The clock, injectable for tests.
     static var now: () -> CFTimeInterval {
         get { Gate.now }
         set { Gate.now = newValue }
@@ -101,7 +97,7 @@ extension Haptic {
     }
 
     /// The platform-free half of a play: suppression, the throttle (first wins), then the recorder
-    /// and the signpost. true when the generator should fire. O(1), no allocation.
+    /// and the signpost. true when the generator should fire.
     func admit() -> Bool {
         guard Gate.suppression == 0 else { return false }
         let now = Gate.now()
@@ -133,8 +129,8 @@ private enum Gate {
 }
 
 /// `prepare()` once per gesture: the flag holds until the next fire on that generator or until
-/// `lifetime` passes (the engine stays ready "typically seconds", and repeated prepares without a
-/// fire may be ignored), so a caller may ask from every `.changed` frame for free.
+/// `lifetime` passes, so a caller may ask from every `.changed` frame. Repeated prepares without a
+/// fire may be ignored by the system.
 struct PrepareFlag: Sendable {
     static let lifetime: CFTimeInterval = 2
     private var preparedAt: CFTimeInterval?
@@ -146,14 +142,12 @@ struct PrepareFlag: Sendable {
         return true
     }
 
-    /// The generator fired: the engine idles again, so the next prepare goes through.
     mutating func fired() { preparedAt = nil }
 }
 
-/// The both-ways threshold rule, written once (docs/ui-reference.md, "Haptics", rule 4): crossing
-/// into the outcome gives `.threshold`, falling back out by more than the hysteresis gives
-/// `.selection`, and a finger resting on the line never chatters. `value` grows toward the
-/// outcome (a distance, a progress); feed it what is on screen, after the rubber band.
+/// The both-ways threshold rule (docs/ui-reference.md, "Haptics", rule 4): crossing into the
+/// outcome gives `.threshold`, falling back out by more than the hysteresis gives `.selection`.
+/// `value` grows toward the outcome; feed it what is on screen, after the rubber band.
 public struct ThresholdLatch: Sendable {
     public var threshold: CGFloat
     public var hysteresis: CGFloat
@@ -187,13 +181,12 @@ public struct ThresholdLatch: Sendable {
 #if canImport(UIKit)
 // MARK: - Playing (UIKit)
 
-// The app's only: the widget extension links DesignSystem for its colors and has no
-// `UIApplication`.
+// The app's only: the widget extension links DesignSystem and has no `UIApplication`.
 @available(iOSApplicationExtension, unavailable)
 extension Haptic {
-    /// Plays on the window that holds `view`, located at `point` in `view`'s space where given (Apple
-    /// Pencil Pro, haptic trackpads). No view: the foreground key window. Plays nothing while the
-    /// app is not active: an outcome that finished in the background plays with its toast.
+    /// Plays on the window that holds `view`, located at `point` in `view`'s space (Apple Pencil
+    /// Pro, haptic trackpads). No view: the foreground key window. Plays nothing while the app is
+    /// not active.
     public func play(in view: UIView? = nil, at point: CGPoint? = nil) {
         #if DEBUG
         Self.asked?(self, view)
@@ -214,8 +207,7 @@ extension Haptic {
     }
     #endif
 
-    /// Readies this kind's generator for a fire expected within about a second (a gesture's
-    /// `.began`, a pull past half its threshold). Cheap to repeat: it prepares once until a fire.
+    /// Readies this kind's generator for a fire expected within about a second. Cheap to repeat.
     public func prepare(in view: UIView? = nil) {
         guard let window = Self.window(for: view) else { return }
         WindowGenerators.for(window).prepare(self, in: window)
@@ -248,8 +240,8 @@ extension Haptic {
 
 // An app extension's outcome (the share sheet), which has no `UIApplication`: available there.
 extension Haptic {
-    /// Plays an outcome, `success` or `failed`, on `view`'s window through the same gates, while
-    /// that window's scene is in front. An extension marks outcomes only; other kinds do nothing.
+    /// Plays `success` or `failed` on `view`'s window, while that window's scene is in front. Other
+    /// kinds do nothing.
     public func playOutcome(in view: UIView) {
         guard self == .success || self == .failed, let window = view.window,
               window.windowScene?.activationState == .foregroundActive, admit() else { return }
@@ -257,8 +249,8 @@ extension Haptic {
     }
 }
 
-/// A window's generators, each attached to the window and made on first use (none at launch).
-/// Kept weakly by window, so a closed window (iPad, the Duo's scenes) lets them go.
+/// A window's generators, made on first use. Kept weakly by window, so a closed window lets them
+/// go.
 @MainActor
 private final class WindowGenerators {
     private static let table = NSMapTable<UIWindow, WindowGenerators>.weakToStrongObjects()
@@ -374,8 +366,7 @@ private final class WindowGenerators {
 }
 #else
 extension Haptic {
-    /// No Taptic Engine here (macOS `swift test`): the gates and the recorder only, so the models
-    /// that play haptics (Settings, History) are tested with the same calls.
+    /// No Taptic Engine here (macOS `swift test`): the gates and the recorder only.
     public func play() { _ = admit() }
     public func prepare() {}
 }

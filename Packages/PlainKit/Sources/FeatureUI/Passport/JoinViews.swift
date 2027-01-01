@@ -1,10 +1,7 @@
 import Messages
 
-// Use Another Device (docs/research/key-recovery-design.md §0.1, §4.2): the new device's code and
-// the old device's question, in the tightened words.
 
-/// Every string of Use Another Device (key-recovery-design §0.1): one short title and at most
-/// one short line per screen.
+/// Every string of Use Another Device: one short title and at most one short line per screen.
 nonisolated enum JoinWording {
     static let useAnotherDevice = String(localized: "Use Another Device")
     static let scanThisCode = String(localized: "Scan This Code")
@@ -18,7 +15,6 @@ nonisolated enum JoinWording {
     static let codeOffline = String(localized: "You're offline. Connect to get a code.")
     static let codeUnreachable = String(localized: "Can't reach Plain. Trying again.")
     static let bringing = String(localized: "Bringing your messages")
-    /// VoiceOver's name for the spinner while a scanned code is checked.
     static let checkingCode = String(localized: "Checking code")
     static let cancel = String(localized: "Cancel")
     static let codeSpoken = String(localized: "Code for your other device.")
@@ -41,7 +37,6 @@ nonisolated enum JoinWording {
 
     static let allowLine = String(localized: "Allow only if you're holding it.")
     static let allow = String(localized: "Allow")
-    /// Face ID's (or the passcode's) reason, shown by the system.
     static let allowReason = String(localized: "Let another device into your messages.")
 
     static func sending(isPad: Bool) -> String {
@@ -56,7 +51,6 @@ nonisolated enum JoinWording {
         isPad ? String(localized: "Your iPad couldn't finish.") : String(localized: "Your iPhone couldn't finish.")
     }
 
-    /// Where its next code is: the new device shows it.
     /// The wait ran out with no word: the new device may still be setting up.
     static func unconfirmed(isPad: Bool) -> String {
         isPad ? String(localized: "Your iPad may still be setting up.") : String(localized: "Your iPhone may still be setting up.")
@@ -66,7 +60,6 @@ nonisolated enum JoinWording {
         isPad ? String(localized: "Check Messages on your iPad.") : String(localized: "Check Messages on your iPhone.")
     }
 
-    /// The scanned code could not be checked (nothing was sent yet).
     static let checkFailed = String(localized: "Couldn't check this code.")
 
     static func notFinishedLine(isPad: Bool) -> String {
@@ -101,8 +94,7 @@ nonisolated enum JoinWording {
         }
     }
 
-    /// The way on, under a refusal's title, where the title does not already say it (the button
-    /// under it does the rest: Scan Again, Try Again or OK).
+    /// The way on, under a refusal's title, where the title does not already say it.
     static func refusalLine(_ refusal: JoinRefusal) -> String? {
         switch refusal {
         case .expired, .used: String(localized: "The new code is on your other device.")
@@ -121,18 +113,15 @@ import PerfSignposts
 import SwiftUI
 import UIKit
 
-/// How the join sheets change state. Under Reduce Motion nothing moves or resizes (ui-motion
-/// §4.4): the layout takes its end at once, and only opacity crossfades.
+/// How the join sheets change state. Under Reduce Motion nothing moves or resizes: the layout
+/// takes its end at once, and only opacity crossfades.
 enum JoinMotion {
-    /// The animation for a change that moves or resizes the layout.
     static func layout(reduceMotion: Bool) -> Animation? { reduceMotion ? nil : Motion.content }
-    /// The animation for a part whose frame never changes with the state (the code's square).
     static func fade(reduceMotion: Bool) -> Animation? { reduceMotion ? Motion.crossfadeAnimation : nil }
 }
 
-/// The new device's code (§4.2): Cancel, the title, the code, one line. The code is live while
-/// the screen shows; it changes by a crossfade only. Leaving the screen ends it; so does the
-/// sign-in ending or Messages becoming ready.
+/// The new device's code. It is live while the screen shows. Leaving the screen ends it; so
+/// does the sign-in ending or Messages becoming ready.
 struct JoinCodeView: View {
     let service: any PassportService
     let onDone: () -> Void
@@ -140,7 +129,7 @@ struct JoinCodeView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
     /// The last rendered code and the generation it belongs to: a new code shows only once its
-    /// picture is ready, then crossfades in.
+    /// picture is ready.
     @State private var rendered: (generation: Int, image: UIImage)?
     @State private var closed = false
 
@@ -162,8 +151,7 @@ struct JoinCodeView: View {
                             .accessibilityAddTraits(.isHeader)
                             .accessibilityIdentifier("joinCodeTitle")
                         codeArea(side: max(side, 160))
-                            // Its size never changes with the state: under Reduce Motion only
-                            // the code and the marks in it crossfade.
+                            // Its size never changes with the state: only the code and the marks in it crossfade.
                             .animation(JoinMotion.fade(reduceMotion: reduceMotion), value: phaseKey)
                         if let line {
                             Text(line)
@@ -180,8 +168,6 @@ struct JoinCodeView: View {
                     .padding(.horizontal, Spacing.l)
                     .padding(.vertical, Spacing.xl)
                     .frame(maxWidth: .infinity, minHeight: proxy.size.height)
-                    // Under Reduce Motion nothing moves or resizes (ui-motion §4.4): places and
-                    // sizes take their end at once; only opacity crossfades.
                     .animation(JoinMotion.layout(reduceMotion: reduceMotion), value: phaseKey)
                 }
                 .scrollBounceBehavior(.basedOnSize)
@@ -225,7 +211,6 @@ struct JoinCodeView: View {
         onDone()
     }
 
-    /// Which content shows, for the crossfade: the code, its replacement, or a state.
     private var phaseKey: String {
         switch service.joinCode {
         case .code: "code\(rendered?.generation ?? 0)"
@@ -255,8 +240,8 @@ struct JoinCodeView: View {
 
     @ViewBuilder private func codeArea(side: CGFloat) -> some View {
         ZStack {
-            // The light plate a scanner reads the code on: only under a code. A wait or the
-            // spinner sits on the screen itself (in dark mode an empty plate is a blank box).
+            // The light plate a scanner reads the code on, only under a code: in dark mode an empty plate
+            // is a blank box.
             if rendered != nil, !isBringing {
                 RoundedRectangle(cornerRadius: PassportCardMetrics.radius, style: .continuous)
                     .fill(Color(uiColor: BrandArt.paperField))
@@ -312,7 +297,6 @@ struct JoinCodeView: View {
         let pixels = Int(((side - 2 * Spacing.s) * displayScale).rounded(.down))
         guard pixels > 0 else { return }
         let scale = displayScale
-        // Off the main thread (the main thread is for UI only).
         let result = await Task.detached(priority: .userInitiated) { PassportQR.render(text, sidePixels: pixels) }.value
         guard !Task.isCancelled, let result else { return }
         rendered = (generation, UIImage(cgImage: result.image, scale: scale, orientation: .up))
@@ -320,18 +304,15 @@ struct JoinCodeView: View {
     }
 }
 
-/// The question a scan opens, as the Passport presents it.
 struct JoinAllowSheet: Identifiable {
     let id = UUID()
     let phase: JoinAllowView.Phase
 }
 
-/// The old device's question after a scan (§4.2), and what follows Allow: sending, then done or
-/// not finished. A failure says what happened and offers the one way on (`NextStep`): Scan Again,
-/// Try Again, or OK where the way on is somewhere else; Done closes it.
+/// The old device's question after a scan, and what follows Allow: sending, then done or not
+/// finished. A failure says what happened and offers the one way on (`NextStep`).
 struct JoinAllowView: View {
     enum Phase: Equatable {
-        /// The scanned code is being checked with the server.
         case checking(String)
         case ask(JoinRequest)
         case sending(JoinRequest)
@@ -339,10 +320,8 @@ struct JoinAllowView: View {
         case notFinished(isPad: Bool)
         /// The new device closed its code before the key reached it (`JoinOutcome.stopped`).
         case stopped(isPad: Bool)
-        /// No word from the new device before the wait ran out (`JoinOutcome.unconfirmed`).
         case unconfirmed(isPad: Bool)
-        /// `retry`: the step Try Again repeats (the check of the code, or the question again,
-        /// which confirms the owner again), when the failure was the network's.
+        /// `retry`: the step Try Again repeats, when the failure was the network's.
         case refused(JoinRefusal, retry: Retry? = nil)
     }
 
@@ -351,11 +330,9 @@ struct JoinAllowView: View {
         case ask(JoinRequest)
     }
 
-    /// A failure's one way on.
     enum NextStep: Equatable {
         /// The code is spent or was the wrong one: the scanner again, for the new code.
         case scanAgain
-        /// The network failed: the same step again.
         case tryAgain(Phase)
         /// The way on is elsewhere (the title or its line says where): back to the Passport.
         case ok
@@ -372,8 +349,8 @@ struct JoinAllowView: View {
         case .notFinished:
             return .scanAgain
         case .stopped:
-            // The scanner waits while the person asks the new device for a code (the line says
-            // to); it reads the code as soon as it shows.
+            // The scanner waits while the person asks the new device for a code, and reads it as soon as
+            // it shows.
             return .scanAgain
         case .unconfirmed:
             // Nothing to do here: the new device finishes, or shows its card again, by itself.
@@ -398,8 +375,8 @@ struct JoinAllowView: View {
 
     let service: any PassportService
     @State var phase: Phase
-    /// The Passport is a form sheet over a wide screen: this one is a form sheet over it, sized to
-    /// its content, never a bottom sheet under it.
+    /// The Passport is a form sheet over a wide screen: this one is a form sheet over it, never a
+    /// bottom sheet under it.
     var isRegular = false
     let onDone: () -> Void
     /// Scan Again: this sheet closes, then the scanner opens (`PassportCoordinator.scanAgain`).
@@ -415,13 +392,11 @@ struct JoinAllowView: View {
                 VStack(spacing: Spacing.m) {
                     content
                 }
-                // Under Reduce Motion a new state replaces the old in place by a crossfade, and
-                // nothing moves or resizes (ui-motion §4.4).
+                // Under Reduce Motion a new state replaces the old in place by a crossfade.
                 .id(reduceMotion ? phaseStep : 0)
                 .transition(reduceMotion ? .opacity.animation(Motion.crossfadeAnimation) : .identity)
             }
             .padding(Spacing.l)
-            // On a wide screen the button keeps a column's width, as the Passport's others.
             .passportColumn()
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
         }
@@ -444,7 +419,6 @@ struct JoinAllowView: View {
         }
         .onDisappear { work?.cancel() }
         .onChange(of: phase) { _, new in
-            // The result ends a wait the person watched (ui-motion §4.5).
             switch new {
             case .done(let isPad):
                 Haptic.success.play()
@@ -459,7 +433,6 @@ struct JoinAllowView: View {
     }
 
     private var isSending: Bool { if case .sending = phase { true } else { false } }
-    /// Which state shows, for Reduce Motion's crossfade.
     private var phaseStep: Int {
         switch phase {
         case .checking: 1
@@ -477,8 +450,6 @@ struct JoinAllowView: View {
     @ViewBuilder private var content: some View {
         switch phase {
         case .checking:
-            // The spinner is the state (concise text: no line for a moment's wait); VoiceOver
-            // hears what it is.
             ProgressView().frame(minHeight: 120)
                 .accessibilityLabel(JoinWording.checkingCode)
         case .ask(let request):
@@ -525,7 +496,6 @@ struct JoinAllowView: View {
             .accessibilityIdentifier("joinAllowLine")
     }
 
-    /// The failure's way on, and Done under it when the way on is here.
     @ViewBuilder private var nextButtons: some View {
         switch Self.nextStep(phase) {
         case .scanAgain:
@@ -593,14 +563,13 @@ struct JoinAllowView: View {
                 phase = .unconfirmed(isPad: request.isPad)
             }
         } catch {
-            // Try Again asks again (and confirms the owner again).
             work = nil
             if !Task.isCancelled { phase = .refused(error, retry: .ask(request)) }
         }
     }
 
     /// How long "set up" shows before the sheet closes. Captures (`-PlainJoinHoldDone`, Debug)
-    /// keep it, so the screen is shot at rest, not mid-close.
+    /// keep it up.
     private static var doneHold: TimeInterval {
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("-PlainJoinHoldDone") { return 60 }
@@ -612,7 +581,6 @@ struct JoinAllowView: View {
     /// confirmation (it already gives everything to whoever holds it unlocked).
     static func confirmOwner() async -> Bool {
         #if DEBUG
-        // UI tests and captures: no Face ID sheet to pass.
         if ProcessInfo.processInfo.arguments.contains("-PlainJoinSkipAuth") { return true }
         #endif
         let context = LAContext()
@@ -623,9 +591,8 @@ struct JoinAllowView: View {
         return (try? await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: JoinWording.allowReason)) == true
     }
 }
-/// The question's size: on a phone a sheet as tall as its content (it can grow to large); over a
-/// form sheet on a wide screen a form sheet as tall as its content, so it sits over the Passport
-/// and not under it.
+/// On a phone a sheet as tall as its content; over a form sheet on a wide screen a form
+/// sheet, so it sits over the Passport and not under it.
 private struct JoinAllowSizing: ViewModifier {
     let isRegular: Bool
     let height: CGFloat

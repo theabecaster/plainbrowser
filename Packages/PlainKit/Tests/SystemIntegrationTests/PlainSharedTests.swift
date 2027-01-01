@@ -18,8 +18,7 @@ import Testing
         #expect(PlainLink.command(from: url) == command)
     }
 
-    /// A countdown card's tap names its account; a tag of any other shape opens the list, never
-    /// the chat unchecked (countdown-card-closed).
+    /// A tag of any other shape opens the list, never the chat unchecked.
     @Test func aCardsTapCarriesItsAccount() {
         let chat = "00000000-0000-4000-8000-000000000113"
         let url = PlainLink.url(for: .openChat(conversationID: chat, messageID: nil, accountTag: "tag_1"))
@@ -30,8 +29,8 @@ import Testing
 
     @Test func webLinksOpen() {
         let page = URL(string: "https://example.com")!
-        // A web link is another app's: it may go to the app that claims it. A Plain link's page is
-        // the user's ask for Plain.
+        // A web link may go to the app that claims it. A Plain link's page is the user's ask for
+        // Plain.
         #expect(PlainLink.command(from: page) == .open(page, from: .otherApp))
         #expect(PlainLink.command(from: PlainLink.url(for: .open(page, from: .otherApp))) == .open(page, from: .system))
         #expect(PlainLink.command(from: URL(string: "HTTP://example.com")!) != nil)
@@ -46,7 +45,7 @@ import Testing
         #expect(PlainLink.command(from: URL(string: "plainbrowser://open?url=javascript:alert(1)")!) == nil)
         #expect(PlainLink.command(from: URL(string: "plainbrowser://open?url=file:///etc/hosts")!) == nil)
         #expect(PlainLink.command(from: URL(string: "plainbrowser://open")!) == nil)
-        // Bug audit M12: an https link with no host skipped the intro for a dead tab.
+        // An https link with no host would skip the intro for a dead tab.
         #expect(PlainLink.command(from: URL(string: "plainbrowser://open?url=https:///x")!) == nil)
         #expect(PlainLink.command(from: URL(string: "plainbrowser://open?url=http:")!) == nil)
         #expect(PlainLink.command(from: URL(string: "https:///x")!) == nil)
@@ -75,7 +74,6 @@ import Testing
         #expect(PlainLink.command(from: URL(string: "PLAINBROWSER://MESSAGES")!) == .openMessages)
         #expect(PlainLink.command(from: URL(string: "PLAINBROWSER://CHAT?c=\(chat)&m=\(message)")!) == .openChat(conversationID: chat, messageID: message))
 
-        // Missing or non-UUID ids and foreign schemes are ignored.
         #expect(PlainLink.command(from: URL(string: "plainbrowser://chat")!) == nil)
         #expect(PlainLink.command(from: URL(string: "plainbrowser://chat?c=")!) == nil)
         #expect(PlainLink.command(from: URL(string: "plainbrowser://chat?c=not-a-uuid")!) == nil)
@@ -121,8 +119,6 @@ import Testing
         #expect(SharedFavorite(url: URL(string: "https://x.example")!, title: "“9to5Mac”").monogram == "9")
     }
 
-    /// A favorite's icon goes into the shared folder under a name made from its content, comes
-    /// back for the widget, and goes once no favorite names it.
     @Test func iconsRoundTripWithTheList() throws {
         let file = temporaryFile()
         let png = Data([0x89, 0x50, 0x4e, 0x47, 1, 2, 3])
@@ -152,8 +148,7 @@ import Testing
         try FileManager.default.removeItem(at: file.url.deletingLastPathComponent())
     }
 
-    /// Bug audit W13: a file that is there but does not read is a failure the widget retries,
-    /// not an empty list; no file yet is an empty list.
+    /// A file that is there but does not read is a failure the widget retries, not an empty list.
     @Test func aWidgetTellsAFailedReadFromAnEmptyList() throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: "widget-read-\(UUID().uuidString)")
         let file = SharedFavoritesFile(url: folder.appending(path: "favorites.json"))
@@ -188,8 +183,7 @@ import Testing
     }
 }
 
-/// The countdown card's ring start (owner's ring finding, 2026-12-15): a card the server started
-/// with no record yet starts at its first stamp, not ten minutes before the end.
+/// It starts at the card's first stamp, not ten minutes before the end.
 @Suite struct CountdownRingStartTests {
     let now = Date(timeIntervalSince1970: 1_000_000)
     let end = 1_000_000.0 + 300
@@ -202,7 +196,7 @@ import Testing
     @Test func aStampAfterTheEndOrNowIsNotTheStart() {
         let after = CountdownActivityAttributes.ContentState(e: end, z: 0, w: Int64(end) + 5)
         #expect(after.ringStart(for: nil, now: now) == Date(timeIntervalSince1970: end - 600))
-        // A card Plain started: its stamp lies ahead of now on purpose.
+        // A card Plain started.
         let ahead = CountdownActivityAttributes.ContentState(e: end, z: 0, w: 1_000_000 + 59)
         #expect(ahead.ringStart(for: nil, now: now) == Date(timeIntervalSince1970: end - 600))
     }
@@ -221,8 +215,7 @@ import Testing
     }
 }
 
-/// The card draws nothing from a record once its countdown is over, and Plain asks to be woken
-/// when the next record is (privacy policy: deleted after the countdown ends).
+/// The privacy policy: deleted after the countdown ends.
 @Suite struct CountdownRecordOverTests {
     let attributes = CountdownActivityAttributes(c: "k", a: "acct", o: CountdownActivityAttributes.originPushed)
     func record(offset: Double = 0, over: Double? = nil) -> CountdownActivityRecord {
@@ -239,7 +232,7 @@ import Testing
         let settle = 15.0 * 60 // FixedChoices.messagesCountdownSettle
         #expect(!record().isOver(state, attributes: attributes, now: Date(timeIntervalSince1970: 1_000 + settle - 1)))
         #expect(record().isOver(state, attributes: attributes, now: Date(timeIntervalSince1970: 1_000 + settle)))
-        // The phone runs 60 s behind the server: over 60 s sooner on its own clock.
+        // The phone runs 60 s behind the server.
         #expect(record(offset: 60).isOver(state, attributes: attributes, now: Date(timeIntervalSince1970: 1_000 + settle - 60)))
     }
 
@@ -250,8 +243,7 @@ import Testing
         #expect(CountdownActivityRecords.nextOver(in: ["a": record(over: 400)], now: now) == nil)
     }
 
-    /// Bug audit M5: the Live Activity decoded the whole file on every render. Now once per
-    /// version of the file: the same file reads from the cache, a rewrite decodes again.
+    /// The Live Activity renders often: the file is decoded once per version.
     @Test func theRecordsFileDecodesOncePerVersion() throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: "countdown-cache-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -264,7 +256,7 @@ import Testing
         #expect(CountdownActivityRecords.read(at: url)["k"]?.over == 10)
         #expect(CountdownActivityRecords.decodes.load(ordering: .relaxed) == start + 1)
 
-        // The app writes a new set (atomically, as `write` does): the next read sees it.
+        // Atomically, as `write` does.
         try JSONEncoder().encode(["k": record(over: 20), "j": record()]).write(to: url, options: .atomic)
         let next = CountdownActivityRecords.read(at: url)
         #expect(next["k"]?.over == 20 && next.count == 2)

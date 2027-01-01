@@ -22,12 +22,10 @@ type creation struct {
 	// challenge is the passkey challenge that reserved the code, nil on the
 	// Apple path.
 	challenge []byte
-	// addrKey is the source address's key, for the "accounts created"
-	// limits.
+	// addrKey is the source address's key, for the "accounts created" limits.
 	addrKey []byte
-	// tag is the new method's tombstone tag; also are more tags a ban
-	// of another form of the same identifier left (an email's canonical
-	// form, without its +tag).
+	// tag is the new method's tombstone tag; also are tags a ban of another
+	// form of the same identifier left (an email's canonical form).
 	tag  []byte
 	also [][]byte
 	// userID is the WebAuthn user handle; nil makes a new one.
@@ -35,15 +33,14 @@ type creation struct {
 	// method inserts the sign-in method row and returns the session's
 	// auth_method.
 	method func(ctx context.Context, tx pgx.Tx, account ids.ID) (string, error)
-	// dev marks a dev sign-in's creation (dev.go): the caller proved the
-	// environment's secret, so the invite gate and the "accounts created"
-	// limits do not apply. The account cap and the tombstones still do.
+	// dev marks a dev sign-in's creation: no invite gate and no "accounts
+	// created" limits. The account cap and the tombstones still apply.
 	dev bool
 }
 
-// createAccount runs auth §6.2 inside tx: the gate and cap under the
-// counter and settings locks, the invite, the tombstones, the account, its
-// method and an unbound session.
+// createAccount runs auth §6.2 inside tx: the gate and cap under the counter
+// and settings locks, the invite, the tombstones, the account, its method and
+// an unbound session.
 func (s *Service) createAccount(ctx context.Context, tx pgx.Tx, c creation, now time.Time) (*signedIn, error) {
 	g, err := readGate(ctx, tx, now, true)
 	if err != nil {
@@ -62,12 +59,10 @@ func (s *Service) createAccount(ctx context.Context, tx pgx.Tx, c creation, now 
 			return nil, err
 		}
 	}
-	// The "accounts created" limits (auth §11), in the creating
-	// transaction: two creations cannot both pass a limit (the counter row
-	// serializes them), and a creation that rolls back counts nothing. The
-	// source's is counted here. The service's day counts only accounts that
-	// got a handle (review N19: sign-ups that stop at the handle step never
-	// close sign-up), so here it is only looked at; the handle step counts.
+	// The "accounts created" limits (auth §11), in the creating transaction:
+	// the counter row serializes creations, so two cannot both pass, and one
+	// that rolls back counts nothing. The service's day counts only accounts
+	// that got a handle, so it is only looked at here; the handle step counts.
 	if !c.dev {
 		if err := ratelimit.HitAll(ctx, tx, now, c.addrKey, limCreatedAddr); err != nil {
 			return nil, err
@@ -100,8 +95,8 @@ func (s *Service) createAccount(ctx context.Context, tx pgx.Tx, c creation, now 
 	if err := s.befriendTeam(ctx, tx, id, now); err != nil {
 		return nil, err
 	}
-	// The counter row is the creation lock and counts every account; the
-	// cap itself counts accounts with a handle (readGate, M20).
+	// The counter row is the creation lock and counts every account; the cap
+	// counts accounts with a handle (readGate).
 	if _, err := tx.Exec(ctx, `UPDATE account_counter SET n = n + 1`); err != nil {
 		return nil, err
 	}
@@ -113,8 +108,7 @@ func (s *Service) createAccount(ctx context.Context, tx pgx.Tx, c creation, now 
 }
 
 // creationAllowed is the early look at the "accounts created" limits (auth
-// §11: 5 a day per address, 500 accounts with a handle a day for the whole
-// service), before any expensive work. createAccount enforces them.
+// §11), before any expensive work. createAccount enforces them.
 func (s *Service) creationAllowed(ctx context.Context, addrKey []byte) error {
 	if err := s.check(ctx, limCreatedAddr, addrKey); err != nil {
 		return err
@@ -122,16 +116,15 @@ func (s *Service) creationAllowed(ctx context.Context, addrKey []byte) error {
 	return s.creationsOpen(ctx, s.Pool, s.now())
 }
 
-// errSignupsPaused: today's new accounts reached the service's daily limit.
-// The client says "New accounts are paused for now. Try again tomorrow."
-// (review N19), not a "too many tries" that blames the person.
+// errSignupsPaused: today's new accounts reached the service's daily limit. Its
+// own code, because a "too many tries" would blame the person.
 func errSignupsPaused(retryAfterS int) *httpx.Error {
 	return &httpx.Error{Status: http.StatusTooManyRequests, Code: "signups_paused",
 		Message: "new accounts are paused until tomorrow", RetryAfter: max(1, retryAfterS)}
 }
 
-// creationsOpen refuses with signups_paused once today's accounts with a
-// handle reached the service's daily limit.
+// creationsOpen refuses once today's accounts with a handle reached the
+// service's daily limit.
 func (s *Service) creationsOpen(ctx context.Context, q db.Querier, now time.Time) error {
 	if err := ratelimit.Check(ctx, q, now, limCreatedAll, serviceKey); err != nil {
 		var he *httpx.Error
@@ -144,9 +137,9 @@ func (s *Service) creationsOpen(ctx context.Context, q db.Querier, now time.Time
 	return nil
 }
 
-// countCreated counts an account's first handle against the service's
-// daily limit, in the handle's transaction. It never refuses: the account
-// passed the limit when it was made. A dev sign-in's account is not counted.
+// countCreated counts an account's first handle against the service's daily
+// limit, in the handle's transaction. It never refuses: the account passed the
+// limit when it was made. Dev accounts are not counted.
 func (s *Service) countCreated(ctx context.Context, tx pgx.Tx, account ids.ID, now time.Time) error {
 	if dev, err := s.devOnly(ctx, tx, account); err != nil || dev {
 		return err
@@ -155,8 +148,7 @@ func (s *Service) countCreated(ctx context.Context, tx pgx.Tx, account ids.ID, n
 }
 
 // CreationsCheck reports "accounts_day" once today's accounts with a handle
-// reach 80 % of the daily limit (review N19), so the owner hears before
-// sign-up pauses.
+// reach 80 % of the daily limit, before sign-up pauses.
 func (s *Service) CreationsCheck() func(ctx context.Context) []string {
 	return func(ctx context.Context) []string {
 		n, err := ratelimit.Current(ctx, s.Pool, s.now(), limCreatedAll, serviceKey)

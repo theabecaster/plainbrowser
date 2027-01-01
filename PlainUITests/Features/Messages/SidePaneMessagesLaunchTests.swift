@@ -1,12 +1,10 @@
 import XCTest
 
-/// Messages in the side pane after a cold launch with the pane open (TestFlight 2612070846, owner
-/// 2026-12-07: "I don't see messages tab at all in the side lane in the iPhone Duo"). The pane comes
-/// back with the window before the app's Messages service exists (it is made after the first
-/// frame); the picker read that once and left Messages out until the next launch without the pane.
-/// Real Messages, no design fixtures: the fixtures make the model on first ask and hid the race.
-/// Wide screens only (the Duo's inner screen, an iPad); elsewhere it skips.
-/// Captures: `scripts/matrix.sh --rows duo-inner,duo-inner-dark -only-testing:PlainUITests/SidePaneMessagesLaunchTests`.
+/// The pane comes back with the window before the app's Messages service exists (it is made after
+/// the first frame), and Messages must still be in the picker. Real Messages, no design fixtures:
+/// those make the model on first ask and hide the race. Wide screens only (the Duo's inner screen,
+/// an iPad); elsewhere it skips. Captures:
+/// `scripts/matrix.sh --rows duo-inner,duo-inner-dark -only-testing:PlainUITests/SidePaneMessagesLaunchTests`.
 @MainActor
 final class SidePaneMessagesLaunchTests: XCTestCase {
     private var server: TestServer!
@@ -67,7 +65,7 @@ final class SidePaneMessagesLaunchTests: XCTestCase {
         app.terminate()
     }
 
-    /// Messages' interface in the pane (its list, or its own view while the account loads).
+    /// In the pane: its list, or its own view while the account loads.
     private func messagesContent(_ app: XCUIApplication) -> XCUIElement {
         app.descendants(matching: .any).matching(NSPredicate(format: "identifier IN %@", ["messages", "messages.list"])).firstMatch
     }

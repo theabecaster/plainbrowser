@@ -3,10 +3,9 @@
 import Testing
 import UIKit
 
-/// The page sheet's popover motion moves the presentation's container (the popover with its
-/// shadow) about the tip of Plain's own popover background. Where that background is not there,
-/// nothing is scaled: the popover fades in as the system's does (`PagePopoverMotion.parts`,
-/// `fallbackView`).
+/// The motion moves the presentation's container (the popover with its shadow) about the tip of
+/// Plain's own popover background. Where that background is not there, nothing is scaled: the
+/// popover fades in as the system's does (`PagePopoverMotion.parts`, `fallbackView`).
 @MainActor
 struct PagePopoverMotionTests {
     /// window > container (800 × 800) > popover at (100, 100), 300 × 400 > [paper, wrapper > content],
@@ -37,7 +36,6 @@ struct PagePopoverMotionTests {
         // The arrow's tip, the middle of the popover's top edge (250, 100), from the container's
         // center (400, 400).
         #expect(parts.tip == CGPoint(x: -150, y: -300))
-        // Scaled about it, the tip stays where it is.
         let scaled = CGPoint(x: parts.tip.x, y: parts.tip.y).applying(CATransform3DGetAffineTransform(
             PagePopoverMotion.transform(scale: 0.6, about: parts.tip)
         ))
@@ -54,7 +52,6 @@ struct PagePopoverMotionTests {
         let (_, _, content) = popover(paper: true)
         #expect(PagePopoverMotion.parts(of: content, in: nil) == nil)
         #expect(PagePopoverMotion.fallbackView(of: content, in: nil) === content)
-        // A container the sheet is not in is not the sheet's.
         let other = UIView(frame: CGRect(x: 0, y: 0, width: 800, height: 800))
         #expect(PagePopoverMotion.parts(of: content, in: other) == nil)
         #expect(PagePopoverMotion.fallbackView(of: content, in: other) === content)
@@ -70,7 +67,6 @@ struct PagePopoverMotionTests {
         controller.grow()
         #expect(controller.view.layer.animation(forKey: PagePopoverMotion.key + ".fallback") != nil)
         #expect(controller.view.layer.animation(forKey: PagePopoverMotion.key + ".transform") == nil)
-        // At rest once the fade is done, not before.
         #expect(!rested)
         try await Task.sleep(for: .milliseconds(500))
         #expect(rested)

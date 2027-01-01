@@ -9,8 +9,6 @@ import WebEngine
 // MARK: - Tab Layout: the sidebar (Left, Right) and the strip (Above)
 
 extension BrowserViewController {
-    /// The sidebar follows the layout: on screen where Left or Right is in effect, on that side,
-    /// at the layout's width unless a finger is resizing it.
     func applySidebarLayout(_ layout: DuoLayout) {
         tabsUI.sidebarSwipe.updateEdge()
         guard layout.showsSidebar else {
@@ -29,16 +27,13 @@ extension BrowserViewController {
         sidebar.canShowTitles = layout.widestSidebar == .expanded
         guard !duo.isDraggingSidebar else { return }
         duo.sidebarWidth?.constant = layout.sidebar.width
-        // The rows' selection mark and titles follow the width (inside a spring, with it).
         sidebar.visibleWidth = layout.sidebar.width
         sidebar.showsTitles = layout.sidebar == .expanded
         sidebar.view.isHidden = layout.sidebar == .hidden
-        // Open over the bar (the inner screen's portrait): above the chrome before it widens. It
-        // goes back under once it rests narrower (`setSidebar`'s completion), never mid-spring.
-        // Not over the switcher (a window made narrower under it): it opens as the switcher leaves.
+        // Open over the bar (portrait): above the chrome before it widens, and back under it only
+        // once it rests narrower, never mid-spring. Not over the switcher.
         let isDrawer = layout.sidebarFloats && layout.expandedSidebarCoversChrome && !isShowingGallery
         if isDrawer { raiseSidebarOverChrome(true) } else if duo.sidebarInterval == nil { raiseSidebarOverChrome(false) }
-        // The page and the bar dim under the drawer (inside a spring, with it).
         duo.sidebarScrim?.alpha = isDrawer ? 1 : 0
     }
 
@@ -46,15 +41,12 @@ extension BrowserViewController {
         collapseFloatingSidebar()
     }
 
-    /// The expanded sidebar opens over the top bar where the bar has no room beside it
-    /// (`DuoLayout.expandedSidebarCoversChrome`): it then sits above the chrome, so its rows take
+    /// Expanded with no room beside the top bar, the sidebar sits above the chrome, so its rows take
     /// the touches there. Otherwise it sits just over the pages, under the strip and the chrome.
     func raiseSidebarOverChrome(_ raised: Bool) {
         guard let sidebar = duo.sidebar, duo.isSidebarOverChrome != raised else { return }
         duo.isSidebarOverChrome = raised
         if raised {
-            // A scrim between the drawer and what it covers: the page and the bar dim, take no
-            // touches, and a tap there closes the drawer.
             let scrim = UIView(frame: view.bounds)
             scrim.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             scrim.backgroundColor = Palette.drawerScrim
@@ -65,8 +57,7 @@ extension BrowserViewController {
             view.insertSubview(scrim, aboveSubview: chromeGlass)
             view.insertSubview(sidebar.view, aboveSubview: scrim)
             duo.sidebarScrim = scrim
-            // VoiceOver stays in the drawer while it covers the page and the bar; Hide Titles
-            // (its last row) and the escape gesture close it.
+            // VoiceOver stays in the drawer while it covers the page and the bar.
             sidebar.view.accessibilityViewIsModal = true
             UIAccessibility.post(notification: .screenChanged, argument: sidebar.view)
         } else {
@@ -78,9 +69,6 @@ extension BrowserViewController {
         }
     }
 
-    /// The strip follows the layout: the tab row under the top bar's controls, on its band,
-    /// across the pages, wherever Above is in effect (one tab too, `FixedChoices.tabRowShowsWithOneTab`).
-    /// It tucks under the band with the bar.
     func applyStripLayout(_ layout: DuoLayout) {
         guard layout.showsStrip else {
             if let strip = duo.strip {
@@ -109,7 +97,7 @@ extension BrowserViewController {
         addChild(strip)
         strip.view.translatesAutoresizingMaskIntoConstraints = false
         // Over the pages and the sidebar, under the chrome and the search sheet, inside the clip
-        // it tucks under while reading (`StripWell`): from the row band's bottom down.
+        // it tucks under while reading (`StripWell`).
         let geometry = makeTopGeometry(stripHeight: layout.stripHeight)
         let well = StripWell()
         well.translatesAutoresizingMaskIntoConstraints = false
@@ -122,8 +110,8 @@ extension BrowserViewController {
             well.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             well.trailingAnchor.constraint(equalTo: view.trailingAnchor),
         ])
-        // At its resting frame now, so a spring laying out the page around it never grows it
-        // from nothing (`animateTabListPresence`).
+        // At its resting frame now, so a spring laying out the page around it never grows it from
+        // nothing.
         well.frame = CGRect(
             x: 0, y: geometry.stripClipTop, width: view.bounds.width,
             height: Self.stripWellBottom(geometry) - geometry.stripClipTop
@@ -133,9 +121,8 @@ extension BrowserViewController {
         duo.top.stripWellBottom = wellBottom
         // Under the row, from the root view's top (`applyTopBarPlacement` keeps it there).
         let top = strip.view.topAnchor.constraint(equalTo: view.topAnchor, constant: geometry.stripTop)
-        // Across its whole lane, under the status items too (`TopChromeGeometry.stripTop` starts
-        // it below them): the screen's margin at each end, never stopping at the status corner
-        // or the camera beside the row (`DuoLayout.stripLane`). Constants set by `placeStrip`.
+        // Across its whole lane, under the status items too: never stopping at the status corner or
+        // the camera beside the row. Constants set by `placeStrip`.
         let ends = [
             strip.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             strip.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
@@ -154,14 +141,11 @@ extension BrowserViewController {
         if let geometry = duo.topGeometry { applyTopBarCollapse(collapseProgress, geometry: geometry) }
     }
 
-    /// The clip's bottom: under the expanded strip and its tabs' touch outset, so it never cuts a
-    /// resting strip or its touches; only its top cuts.
+    /// The clip's bottom: under the strip and its tabs' touch outset, so it never cuts them.
     static func stripWellBottom(_ geometry: TopChromeGeometry) -> CGFloat {
         geometry.stripTop + geometry.stripHeight + TabStripViewController.touchOutset + TopChromeGeometry.gap
     }
 
-    /// The strip's ends, from the root view's edges: its lane's whole width less the margins
-    /// (`TopChromeGeometry.stripFrame(lane:)`).
     func placeStrip(_ layout: DuoLayout) {
         guard duo.top.stripEnds.count == 2 else { return }
         let frame = stripRestFrame(layout)
@@ -169,12 +153,11 @@ extension BrowserViewController {
         duo.top.stripEnds[1].constant = frame.maxX - view.bounds.width
     }
 
-    /// Where the strip rests in `layout`.
     func stripRestFrame(_ layout: DuoLayout) -> CGRect {
         makeTopGeometry(stripHeight: layout.stripHeight).stripFrame(lane: layout.stripLane)
     }
 
-    /// The topmost of the page area's views (panes, strip, sidebar): the gallery goes above it.
+    /// The topmost of the page area's views: the gallery goes above it.
     var pageAreaTopView: UIView {
         // A sidebar raised over the chrome is no part of the page area's stack.
         [panes.view, duo.top.band as UIView, duo.isSidebarOverChrome ? nil : duo.sidebar?.view, duo.top.stripWell]
@@ -199,7 +182,6 @@ extension BrowserViewController {
             Haptic.selection.play()
             setSidebar(layout.sidebar == .expanded ? .rail : .expanded, flicked: false)
         }
-        // The footer: what left the skinny bar (owner, 2026-12-01). Each closes a drawer first.
         sidebar.onPressPrivate = { [weak self] in self?.modeFillUI.haptics.prepare(in: self?.view) }
         sidebar.onTogglePrivate = { [weak self] in self?.sidebarTogglePrivate() }
         sidebar.onShowAllTabs = { [weak self] in
@@ -217,8 +199,6 @@ extension BrowserViewController {
         sidebar.allTabsMenu = tabsMenu()
         addChild(sidebar)
         sidebar.view.translatesAutoresizingMaskIntoConstraints = false
-        // Over the page (Expanded may float over it), under the strip, the chrome and the search sheet.
-        // Over the top band: an expanded sidebar floats over the pages' top (its New Tab row).
         view.insertSubview(sidebar.view, aboveSubview: duo.top.band)
         let safe = view.safeAreaLayoutGuide
         let width = sidebar.view.widthAnchor.constraint(equalToConstant: 0)
@@ -226,8 +206,7 @@ extension BrowserViewController {
         duo.sidebarLeading = sidebar.view.leadingAnchor.constraint(equalTo: safe.leadingAnchor)
         duo.sidebarTrailing = sidebar.view.trailingAnchor.constraint(equalTo: safe.trailingAnchor)
         NSLayoutConstraint.activate([
-            // From the top edge, so no strip of the root view's paper sits above the column; its
-            // tabs start under the safe area (`SideTabsViewController`).
+            // From the top edge, so no strip of the root view's paper sits above the column.
             sidebar.view.topAnchor.constraint(equalTo: view.topAnchor),
             sidebar.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
             width,
@@ -257,7 +236,6 @@ extension BrowserViewController {
         duo.sidebarScrim = nil
     }
 
-    /// The tab a split's other pane shows, when the split is on screen.
     var otherShownPaneTabID: TabID? {
         let panes = session.tabs.panes
         let focused = session.tabs.focusedPane
@@ -266,14 +244,10 @@ extension BrowserViewController {
 
     // MARK: Private mode
 
-    /// The window is in private mode (docs/decisions.md, "Private as a clear mode on wide
-    /// screens"): the tab on screen is private, or, on a split's empty pane, the other pane's is.
-    /// One window, one mode: the strip, the sidebar, New Tab and the chrome all follow it, and
-    /// each window has its own (it is read from the window's own panes). The switcher never drops
-    /// the tab on screen (an empty one is a card), so the screen under the cards keeps its mode.
-    /// A close takes the tab on screen away before the next one shows: the mode is the closing
-    /// tab's until then (`TabsUIState.closingMode`), so nothing reads regular in between and swaps
-    /// the lists, the chrome and the page's picture there and back.
+    /// The window is in private mode: the tab on screen is private, or, on a split's empty pane, the
+    /// other pane's is. The strip, the sidebar, New Tab and the chrome all follow it.
+    /// While a close has taken the tab away and the next one does not show yet, it is the closing
+    /// tab's mode (`TabsUIState.closingMode`), so nothing swaps to regular and back.
     var showsPrivateMode: Bool {
         if let currentTab { return currentTab.isPrivate }
         if let closing = tabsUI.closingMode { return closing }
@@ -284,16 +258,15 @@ extension BrowserViewController {
         }
     }
 
-    /// The close is done: the mode is the tab on screen's again. With none there (the store's next
-    /// tab was refused) the chrome and the lock follow what the window shows now, at once.
+    /// The close is done: with no tab on screen (the store's next one was refused) the chrome and the
+    /// lock follow what the window shows now.
     func endClosingMode() {
         guard tabsUI.closingMode != nil else { return }
         tabsUI.closingMode = nil
         if currentTab == nil { setPrivateChrome(showsPrivateMode) }
     }
 
-    /// A row tapped: the tab shows in the focused pane (or its pane gets the focus). A floating
-    /// sidebar steps back to the rail so the page is in view.
+    /// A floating sidebar steps back to the rail so the page is in view.
     func sideTabsSelect(_ id: TabID) {
         if isEditingAddress { endAddressEditing() }
         let tab = session.tabs.tab(id)
@@ -303,18 +276,13 @@ extension BrowserViewController {
         collapseFloatingSidebar()
     }
 
-    /// A close button in the strip or the sidebar (a tab, or one half of a split): the same close
-    /// as every surface (`closeTab`), with the Reopen toast.
     func sideTabsClose(_ id: TabID) {
-        // `tab.close` (the store's close) is the signpost, as for every close.
         guard session.tabs.entry(id) != nil else { return }
         closeTab(session.tabs.tab(id), offer: .toast)
     }
 
     // MARK: The skinny bar and the sidebar's footer
 
-    /// The tabs slot's face: the sidebar's toggle on the skinny bar, on the sidebar's side, named
-    /// for what a tap does; the pill's clearance follows the groups it sits between.
     func applySidebarToggle() {
         // The sidebar may be new: its presses hold the bars' changes too (`BarItemGate`).
         installBarWatchers()
@@ -326,15 +294,12 @@ extension BrowserViewController {
         let side: ButtonBar.SidebarToggleSide? = skinny ? (duo.layout?.sidebarOnRight == true ? .trailing : .leading) : nil
         let shown = duo.layout.map { $0.sidebar != .hidden } ?? false
         buttonBar.setSidebarToggle(side, sidebarShown: shown)
-        // The skinny bar's pill and field are compact too (owner, 2026-12-01).
         pill.setCompact(skinny)
         arrangeTopBar()
     }
 
-    /// The Private switch in the sidebar's footer: the other mode, as the switcher's other side
-    /// (docs/research/tab-model-2026-11-30.md, section 5, "Private ⇄ regular"): its entry seen
-    /// last (a split comes back as a split), else a new empty tab of it with the field up. Nothing
-    /// in the mode left changes; an empty tab there stays.
+    /// The other mode, as the switcher's other side: its entry seen last, else a new empty tab of it
+    /// with the field up. Nothing in the mode left changes.
     func sidebarTogglePrivate() {
         let toPrivate = !showsPrivateMode
         if toPrivate, unlocksFirst(then: { [weak self] in self?.sidebarTogglePrivate() }) { return }
@@ -358,19 +323,15 @@ extension BrowserViewController {
 
     // MARK: The edge swipe
 
-    /// The screen edge the sidebar sits on: Left is the leading edge, Right the trailing one, as
-    /// the column is pinned (mirrored in right-to-left). None where no sidebar shows.
+    /// Left is the leading edge, Right the trailing one. None where no sidebar shows.
     var sidebarScreenEdge: UIRectEdge {
         guard let layout = duo.layout, layout.showsSidebar else { return [] }
         let rightToLeft = view.effectiveUserInterfaceLayoutDirection == .rightToLeft
         return layout.sidebarOnRight != rightToLeft ? .right : .left
     }
 
-    /// The swipe in from the sidebar's edge may begin: the sidebar is hidden, nothing else holds
-    /// the screen, and the page has no history that way (owner, 2026-12-01: "Go back"). The edge is
-    /// the page's history first, as without the sidebar: Left's (leading) edge goes back, or to
-    /// the opener on a child's first page; Right's (trailing) edge goes forward. Only where that
-    /// edge has nothing does it show the sidebar (`SidebarEdgeSwipe`).
+    /// The swipe in from the sidebar's edge may begin: the sidebar is hidden, nothing else holds the
+    /// screen, and the page has no history that way (the edge is the page's history first).
     var sidebarEdgeSwipeMayBegin: Bool {
         guard let layout = duo.layout, layout.showsSidebar, layout.sidebar == .hidden else { return false }
         guard !isEditingAddress, !isShowingGallery, presentedViewController == nil, !duo.isDraggingSidebar,
@@ -378,8 +339,7 @@ extension BrowserViewController {
         return !sidebarEdgeHasHistory(onRight: layout.sidebarOnRight)
     }
 
-    /// The page's own swipe owns the sidebar's edge now: Back (or the opener) on the leading
-    /// edge, Forward on the trailing one (the side pane's rule, `edgeSwipeGoesForward`).
+    /// Back (or the opener) on the leading edge, Forward on the trailing one.
     private func sidebarEdgeHasHistory(onRight: Bool) -> Bool {
         guard let tab = currentTab else { return false }
         if onRight { return tab.canGoForward && !isShowingReader }
@@ -387,8 +347,7 @@ extension BrowserViewController {
         return isShowingReader || tab.canGoBack || returnsToOpener(tab) || summaryUI.returnTab === tab
     }
 
-    /// The edge swipe drives the sidebar's own drag from Hidden: `widening` is the finger's travel
-    /// toward the page.
+    /// Drives the sidebar's own drag from Hidden: `widening` is the finger's travel toward the page.
     func sidebarEdgeSwiped(_ phase: SideTabsViewController.ResizePhase, widening: CGFloat, velocity: CGFloat) {
         guard let layout = duo.layout else { return }
         if phase == .began {
@@ -402,8 +361,7 @@ extension BrowserViewController {
 
     // MARK: States
 
-    /// The Tabs button with side tabs on: hides the sidebar, or brings it back as it was. Returns
-    /// false where side tabs don't show (the button opens the gallery).
+    /// Returns false where side tabs don't show (the button opens the gallery).
     func toggleSidebar() -> Bool {
         guard let layout = duo.layout, layout.showsSidebar else { return false }
         let target: SidebarState = layout.sidebar == .hidden ? duo.lastShownSidebar : .hidden
@@ -411,14 +369,12 @@ extension BrowserViewController {
         return true
     }
 
-    /// Expanded floating over the page goes back to the rail (a tab picked, the page touched).
     func collapseFloatingSidebar() {
         guard duo.layout?.sidebarFloats == true, !duo.isDraggingSidebar else { return }
         setSidebar(.rail, flicked: false)
     }
 
-    /// Springs the sidebar to `state` (the layout may limit it), then lets the panes follow. The
-    /// pages resize once, inside the spring, when the docked width changes.
+    /// The layout may limit `state`. The pages resize once, inside the spring.
     func setSidebar(_ state: SidebarState, flicked: Bool) {
         duo.sidebarRequest = state
         if state != .hidden { duo.lastShownSidebar = state }
@@ -426,7 +382,6 @@ extension BrowserViewController {
         springSidebar(to: state, flicked: flicked)
     }
 
-    /// The sidebar's spring to where the layout puts it now, `state` for the signpost.
     /// - Parameter animated: false where nobody sees it: it is there in the next turn (the caller may
     ///   be inside a layout pass).
     func springSidebar(to state: SidebarState, flicked: Bool, animated: Bool = true) {
@@ -465,9 +420,8 @@ extension BrowserViewController {
         })
     }
 
-    /// A horizontal drag on the sidebar: its edge follows the finger between Hidden and the widest
-    /// state allowed now (rubber-banding past it), then springs to the nearest state, flicks
-    /// carrying it on. The pages keep their width while the finger moves.
+    /// The edge follows the finger, then springs to the nearest state, flicks carrying it on. The
+    /// pages keep their width while the finger moves.
     private func sidebarResized(_ phase: SideTabsViewController.ResizePhase, travel: CGFloat, velocity: CGFloat) {
         guard let layout = duo.layout, let widthConstraint = duo.sidebarWidth else { return }
         let drag = SidebarDrag(widest: layout.widestSidebar)
@@ -486,9 +440,7 @@ extension BrowserViewController {
             widthConstraint.constant = width
             let rail = SidebarState.rail.width
             let open = min(max((width - rail) / (SidebarState.expanded.width - rail), 0), 1)
-            // The threshold as the titles come in, a tick as they go (haptics plan, rule 4), not a
-            // chatter at the edge: they count as showing past `sidebarTitlesTick.on` of the way and
-            // as gone under `.off`.
+            // Two lines, `sidebarTitlesTick.on` and `.off`, so the tick does not chatter at the edge.
             let flips = duo.dragShowsTitles
                 ? open < CGFloat(FixedChoices.sidebarTitlesTick.off) : open > CGFloat(FixedChoices.sidebarTitlesTick.on)
             if flips {
@@ -505,8 +457,7 @@ extension BrowserViewController {
             let width = widthConstraint.constant
             let target = drag.restingState(width: width, velocity: layout.sidebarOnRight ? -velocity : velocity)
             let flicked = abs(velocity) > CGFloat(FixedChoices.sidePaneFlickVelocity)
-            // A flick that carries the titles in or out past where the finger left them: once, as
-            // the spring starts, a light tap in (a commit that never armed) and a tick out.
+            // A flick that carries the titles in or out past where the finger left them: one tap.
             if (target == .expanded) != duo.dragShowsTitles, target != .hidden || duo.dragShowsTitles {
                 duo.dragShowsTitles = target == .expanded
                 (duo.dragShowsTitles ? Haptic.tap : Haptic.selection).play(in: view)
@@ -517,7 +468,6 @@ extension BrowserViewController {
 
     // MARK: Settings and per-window state
 
-    /// The settings changed (read at launch, or saved in Settings): side tabs follow Tab Layout.
     func settingsDidChange() {
         applyAppearance()
         applyDarkPagesSetting()
@@ -527,7 +477,6 @@ extension BrowserViewController {
         view.setNeedsLayout()
     }
 
-    /// The sidebar's state is per window: it comes back with the scene.
     func restoreSidebarStateIfNeeded() {
         guard !duo.didRestoreSidebar, let scene = view.window?.windowScene else { return }
         duo.didRestoreSidebar = true
@@ -546,13 +495,11 @@ extension BrowserViewController {
     private static let sidebarStateKey = "plain.sidebarState"
 
     #if DEBUG
-    /// Debug builds only (`-PlainSidebarWalk <seconds>`): after `delay`, walks the tab list through
-    /// its motions with pauses, for a screen recording of the inner screen (XCUITest can't drive
-    /// it there): titles in and out, a tab picked, a tab opened and closed, the sidebar hidden
-    /// and back.
-    /// `-PlainSidebarToggleAfter <seconds>`: the sidebar's toggle pressed by the app itself, then
-    /// again 6 s later, so a UI test's screenshots run through the motion (XCUITest waits for
-    /// the app to settle after its own taps).
+    /// `-PlainSidebarWalk <seconds>` (Debug builds): after `delay`, walks the tab list through its
+    /// motions with pauses, for a screen recording.
+    /// `-PlainSidebarToggleAfter <seconds>`: the app presses the sidebar's toggle itself, then again
+    /// 6 s later, so a UI test's screenshots run through the motion (XCUITest waits for the app to
+    /// settle after its own taps).
     public func debugSidebarToggle(after delay: Double) {
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(delay))
@@ -564,8 +511,7 @@ extension BrowserViewController {
         }
     }
 
-    /// `-PlainMessagesGlyphAfter <seconds>`: the pill's Messages glyph pressed by the app itself
-    /// (the side pane opens on Messages), then again 6 s later (it closes), the window slowed.
+    /// `-PlainMessagesGlyphAfter <seconds>`: the same with the pill's Messages glyph.
     public func debugMessagesGlyph(after delay: Double) {
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(delay))
@@ -626,11 +572,10 @@ extension BrowserViewController {
         }
     }
 
-    /// Debug builds only (the app's `-PlainOpen`, `-PlainOpenPrivate`, `-PlainSplit`,
-    /// `-PlainTabLayout`, `-PlainSidebar` launch arguments): opens pages once the session is up
-    /// (then private ones), optionally in a split, and sets Tab Layout and the sidebar's state
-    /// (not saved), for screenshots of Duo states. More than four pages open one at a time, each
-    /// waiting for the one before to finish, so every tab has its title and its site's icon.
+    /// Debug builds (`-PlainOpen`, `-PlainOpenPrivate`, `-PlainSplit`, `-PlainTabLayout`,
+    /// `-PlainSidebar`): opens pages once the session is up, optionally in a split, and sets Tab Layout
+    /// and the sidebar's state (not saved). More than four pages open one at a time, so every tab has
+    /// its title and its site's icon.
     public func debugSetUp(open pages: [URL], privatePages: [URL] = [], split: Bool, tabLayout: String?, sidebar: String?) {
         guard !pages.isEmpty || !privatePages.isEmpty || sidebar != nil || tabLayout != nil else { return }
         Task { [weak self] in
@@ -650,13 +595,11 @@ extension BrowserViewController {
                 if state != .hidden { duo.lastShownSidebar = state }
                 view.setNeedsLayout()
             }
-            // A capture of a layout shows the page, not the search field a launch may open.
             if PlaceMark.leavesProbe { Self.traceHelpPlace("setUp ends editing \(isEditingAddress)") }
             endAddressEditing()
             guard !pages.isEmpty || !privatePages.isEmpty else { return }
             let paced = pages.count + privatePages.count > 4
-            // The pages arrive as content from outside does: the window's fallback takes the
-            // first (principle 1 of the tab model), and one left untouched goes.
+            // The window's fallback takes the first page, and one left untouched goes.
             let fallback = currentTab.flatMap { session.tabs.isFallback($0.id) ? $0 : nil }
             defer { if let fallback { dropEmptyTab(fallback) } }
             for (page, isPrivate) in pages.map({ ($0, false) }) + privatePages.map({ ($0, true) }) {
@@ -669,8 +612,7 @@ extension BrowserViewController {
                 }
             }
             guard split else { return }
-            // A window made wide after launch (a resizable window standing in for the inner
-            // screen) splits once it can.
+            // A window made wide after launch splits once it can.
             for _ in 0..<300 where !canSplit {
                 try? await Task.sleep(for: .milliseconds(100))
             }
@@ -678,15 +620,13 @@ extension BrowserViewController {
         }
     }
 
-    /// Debug builds only (`-PlainPrivate`): an empty private tab once the session is up, or
-    /// `pages` in private tabs, for screenshots of private states where the UI can't be driven
-    /// (a resizable window standing in for the Duo's inner screen).
+    /// `-PlainPrivate` (Debug builds): an empty private tab once the session is up, or `pages` in
+    /// private tabs.
     public func debugOpenPrivate(_ pages: [URL]) {
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(1.5))
             guard let self else { return }
             endAddressEditing()
-            // The window's regular fallback stood for "nothing open": the private tabs replace it.
             let fallback = currentTab.flatMap { session.tabs.isFallback($0.id) ? $0 : nil }
             if pages.isEmpty { show(session.tabs.newTab(isPrivate: true)) }
             for page in pages {

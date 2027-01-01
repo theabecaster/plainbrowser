@@ -59,13 +59,11 @@ import Testing
             .pick(input: "GI", url: URL(string: "https://gist.github.com/me/notes")!, at: t0),
         ])
 
-        // "g" starts "gi": the pick counts. "gis" does not start "gi".
         let candidates = try await database.addressBarCandidates(for: "g")
         let picked = candidates.history.filter { $0.adaptiveUse != nil }
         #expect(picked.map(\.url.absoluteString) == ["https://gist.github.com/me/notes"])
         #expect(try await database.addressBarCandidates(for: "gis").history.allSatisfy { $0.adaptiveUse == nil })
 
-        // Merged, it is the top hit, above the github.com site.
         let merged = AddressBarSuggestions.merge(
             query: "g", history: candidates.history, favorites: candidates.favorites, searches: [])
         #expect(merged.first == .page(url: URL(string: "https://gist.github.com/me/notes")!, title: "Notes", isFavorite: false))
@@ -135,7 +133,6 @@ import Testing
         let merged = AddressBarSuggestions.merge(query: "Git", history: candidates.history, favorites: [], searches: [])
         #expect(merged.first == .page(url: URL(string: "https://github.com/")!, title: "GitHub", isFavorite: false))
 
-        // Once the text has a path, the root is no longer looked up.
         #expect(try await database.addressBarCandidates(for: "github.com/r", historyLimit: 4).history.count == 4)
     }
 

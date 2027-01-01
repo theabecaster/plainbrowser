@@ -3,19 +3,17 @@ import Synchronization
 import UIKit
 import XCTest
 
-/// The launch splash's renderer is built and run off the main thread while the app lays itself
-/// out. A Core Animation transaction that commits off the main thread, begun by hand or opened by
-/// itself when a layer's property is set, lays out every window of the app there, where Auto
-/// Layout raises. So the renderer may open none, not even one that commits as its thread ends.
-///
-/// Core Animation keeps what a thread marked for layout with that thread's transaction. What is
-/// still marked when a transaction has ended goes to the next one to commit, on any thread. So
-/// each test marks a layer late in a commit of the main thread, after that commit's own layout,
-/// then keeps the main thread busy: the next commit, wherever it is, lays the layer out.
+/// A Core Animation transaction that commits off the main thread, begun by hand or opened by itself
+/// when a layer's property is set, lays out every window of the app there, where Auto Layout
+/// raises. So the renderer may open none, not even one that commits as its thread ends.
+/// What a thread marked for layout and is still marked when its transaction ends goes to the next
+/// one to commit, on any thread. So each test marks a layer late in a commit of the main thread,
+/// after that commit's own layout, then keeps the main thread busy: the next commit, wherever it
+/// is, lays the layer out.
 @MainActor
 final class SplashOffMainTests: XCTestCase {
-    /// Counts the times it is laid out off the main thread. A bare layer, not a view: a view's
-    /// `layoutSubviews` belongs to the main actor, and this must count, not crash.
+    /// A bare layer, not a view: a view's `layoutSubviews` belongs to the main actor, and this must
+    /// count, not crash.
     private nonisolated final class Probe: CALayer {
         static let offMain = Atomic(0)
 
@@ -27,8 +25,8 @@ final class SplashOffMainTests: XCTestCase {
     private var window: UIWindow!
     private var probe: Probe!
 
-    /// Calls back at the display's refreshes: a window is attached to the screen some refreshes
-    /// after it is shown, and until then no commit reaches it.
+    /// A window is attached to the screen some refreshes after it is shown, and until then no
+    /// commit reaches it.
     private final class Refreshes: NSObject {
         private var left: Int
         private var done: CheckedContinuation<Void, Never>?
@@ -64,7 +62,7 @@ final class SplashOffMainTests: XCTestCase {
         window.layer.addSublayer(probe)
         window.isHidden = false
         await Refreshes.pass(5)
-        // The app's own windows too: nothing of theirs may be pending when a thread commits.
+        // Nothing of the app's own windows may be pending either when a thread commits.
         CATransaction.flush()
         Probe.offMain.store(0, ordering: .relaxed)
     }
@@ -96,9 +94,9 @@ final class SplashOffMainTests: XCTestCase {
         XCTAssertTrue(ran)
     }
 
-    /// Runs `body` on a thread of its own and returns once that thread is gone, with what it
-    /// commits as it ends. The main thread waits here, so it lays nothing out meanwhile. Not on
-    /// the main actor: the thread's closure would be too, and Swift would stop it.
+    /// Returns once the thread is gone, with what it commits as it ends. The main thread waits
+    /// here, so it lays nothing out meanwhile. Not on the main actor: the thread's closure would be
+    /// too, and Swift would stop it.
     private nonisolated func onAnEndingThread(_ body: @escaping @Sendable () -> Void) {
         final class Work: Sendable {
             let body: @Sendable () -> Void
@@ -127,19 +125,18 @@ final class SplashOffMainTests: XCTestCase {
 
     private let layout = SplashLayout(size: CGSize(width: 402, height: 874), scale: 2)
 
-    /// The test's own check: a transaction left open on a thread does lay out the app's views.
+    /// The test's own check.
     func testATransactionOffTheMainThreadLaysOutTheApp() throws {
         try leavePending(probe)
         onAnEndingThread { CALayer().opacity = 0.5 }
         XCTAssertGreaterThan(Probe.offMain.load(ordering: .relaxed), 0)
     }
 
-    /// Set up with no animation of its own: the swap to the first frame is one frame.
+    /// The swap to the first frame is one frame.
     func testANewLayerAnimatesNothing() {
         XCTAssertNil(SplashLayer(layout: layout).metal.animationKeys())
     }
 
-    /// Made, and let go, on its thread.
     func testMakingTheRendererLaysNothingOutOffTheMainThread() throws {
         let kit = try kit(), layout = layout
         let failure = Mutex<String?>(nil)
@@ -158,11 +155,10 @@ final class SplashOffMainTests: XCTestCase {
         }
     }
 
-    /// Nothing but its owner keeps the layer: once the main thread has let it go, it is gone.
     func testTheLayerGoesWithItsRenderer() throws {
         let kit = try kit(), layout = layout, wanted = SplashFlag()
         weak var layer: CAMetalLayer?
-        // The pool: the main thread keeps nothing of the layer, so the thread has the last of it.
+        // The pool: the main thread keeps nothing of the layer.
         let handoff = autoreleasepool {
             let surface = SplashLayer(layout: layout)
             layer = surface.metal
@@ -178,7 +174,6 @@ final class SplashOffMainTests: XCTestCase {
         XCTAssertNil(layer)
     }
 
-    /// As at launch: views with constraints, already used by the main thread, that need layout.
     /// Off the main thread Auto Layout raises, which ends the test's app.
     func testMakingTheRendererWhileConstraintsArePending() throws {
         let kit = try kit(), layout = layout
@@ -209,12 +204,10 @@ final class SplashOffMainTests: XCTestCase {
         }
     }
 
-    /// The render thread, from its start to its end: the dive runs out, or is stopped, and the
-    /// thread frees what it had.
+    /// The dive runs out, or is stopped, and the thread frees what it had.
     func testTheRenderThreadLaysNothingOut() throws {
         let kit = try kit()
         let never = DispatchSemaphore(value: 0)
-        // Run to its end, stopped at once, stopped after a few frames.
         for stop in [nil, 0, 0.1, nil, 0, 0.1] as [Double?] {
             let finished = DispatchSemaphore(value: 0)
             var renderer: SplashRenderer? = try SplashRenderer.make(
@@ -226,17 +219,16 @@ final class SplashOffMainTests: XCTestCase {
             renderer?.presentFirstFrame()
             CATransaction.commit()
             CATransaction.flush()
-            // Pending before the thread is there, and from here the main thread is busy.
+            // Marked before the thread is there; from here the main thread is busy.
             try leavePending(probe)
             renderer?.start()
             if let stop {
                 _ = never.wait(timeout: .now() + stop)
                 renderer?.cancel()
             }
-            // The thread's side has the last reference to the renderer.
             renderer = nil
             XCTAssertEqual(finished.wait(timeout: .now() + 5), .success)
-            // The report comes 0.1 s after the thread's last work; a little more for its end.
+            // The report comes 0.1 s after the thread's last work.
             _ = never.wait(timeout: .now() + 0.1)
             XCTAssertEqual(Probe.offMain.load(ordering: .relaxed), 0)
             layer.removeFromSuperlayer()

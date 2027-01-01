@@ -1,14 +1,11 @@
 import UIKit
 import XCTest
 
-/// The unattended drivers of the Messages phase 0 proofs (docs/research/messages-proofs.md):
-/// `scripts/proofs-duo.sh run-all` runs them on the Duo through the Proofs test plan, Debug only.
-/// They never run in Smoke (the Smoke plan skips this class, and every test skips without
-/// `PLAIN_PROOFS=1`). XCUITest's taps are real touch events for WebKit, so the play tap here is
-/// the one a person makes; the verdicts are the app's own (`verdict.auto`): WebKit's playback
-/// state and the host page's messages, never a script in the embed. Each link's screenshot is
-/// attached for what only a look can tell (a wall drawn inside the frame).
-///
+/// The unattended drivers of the Messages embed and zoom proofs: `scripts/proofs-duo.sh run-all`
+/// runs them on the Duo through the Proofs test plan, Debug only; every test skips without
+/// `PLAIN_PROOFS=1`. XCUITest's taps are real touch events for WebKit, and the verdicts are the
+/// app's own (`verdict.auto`): WebKit's playback state and the host page's messages, never a script
+/// in the embed. The screenshots tell what only a look can (a wall drawn inside the frame).
 /// Every launch passes the run's id (`-PlainProofsRun`, from `PLAIN_PROOFS_RUN`): results go to a
 /// folder of that run's own that `-PlainResetStore` between tests never empties.
 /// `PLAIN_PROOF_CAPTURE=1` slows the zoom cases down and prints wall-clock marks for 30 fps strips.
@@ -43,10 +40,10 @@ final class PlainProofUITests: XCTestCase {
         RunLoop.current.run(until: Date().addingTimeInterval(seconds))
     }
 
-    /// The screen Plain is on. An open Duo has two, and `XCUIScreen.main` (what `app.screenshot()`
-    /// reads) is the outer one, which is off: the simulator returns it black, and a real Duo refuses
-    /// it ("Cannot screenshot inactive display"), so with two screens the shot is Plain's own window,
-    /// which XCUITest takes from whichever screen shows it. Never screenshot every screen.
+    /// An open Duo has two screens, and `XCUIScreen.main` (what `app.screenshot()` reads) is the
+    /// outer one, which is off: the simulator returns it black, and a real Duo refuses it ("Cannot
+    /// screenshot inactive display"). With two screens the shot is Plain's own window. Never
+    /// screenshot every screen.
     private func screenshot(_ app: XCUIApplication) -> XCUIScreenshot {
         guard XCUIScreen.screens.count > 1 else { return XCUIScreen.main.screenshot() }
         return app.windows.firstMatch.screenshot()
@@ -58,8 +55,8 @@ final class PlainProofUITests: XCTestCase {
         let image = shot.image
         let attachment: XCTAttachment
         // The open Duo's screen comes in its own upright shape while Plain shows on its side:
-        // turned, so the picture reads as the screen does.
-        // (The image may also say so only in its orientation, which a PNG does not keep.)
+        // turned, so the picture reads as the screen does. The image may say so only in its
+        // orientation, which a PNG does not keep.
         let sideways = window.width > window.height && image.size.height > image.size.width
         if sideways || image.imageOrientation != .up {
             let size = sideways ? CGSize(width: image.size.height, height: image.size.width) : image.size
@@ -80,7 +77,6 @@ final class PlainProofUITests: XCTestCase {
         add(attachment)
     }
 
-    /// Polls `condition` every 0.25 s until it holds or `timeout` passes.
     @discardableResult
     private func wait(_ timeout: TimeInterval, until condition: () -> Bool) -> Bool {
         let deadline = Date().addingTimeInterval(timeout)
@@ -116,9 +112,9 @@ final class PlainProofUITests: XCTestCase {
 
     // MARK: Embeds
 
-    /// Each corpus link: wait for it to load, tap play once on a video (a real touch), give it
-    /// time to play, screenshot, take the screen's own verdict, next. `PLAIN_PROOF_EMBEDS_FROM`
-    /// and `PLAIN_PROOF_EMBEDS` walk a part of the corpus (the summary marks it incomplete).
+    /// Waits for each corpus link to load, taps play once on a video, screenshots, takes the
+    /// screen's own verdict. `PLAIN_PROOF_EMBEDS_FROM` and `PLAIN_PROOF_EMBEDS` walk a part of the
+    /// corpus (the summary marks it incomplete).
     func testEmbeds() throws {
         // About 38 links at up to 40 s each when the network is slow.
         executionTimeAllowance = 2700
@@ -132,9 +128,8 @@ final class PlainProofUITests: XCTestCase {
     }
 
     /// The four TikTok links twice, with the diagnostics probe: once with WebKit holding the media
-    /// for a touch (`tap`: what the Duo's first runs had, where the videos ran without sound) and
-    /// once without (`free`: what the embeds now use for TikTok). The summary's "TikTok variants"
-    /// table says which plays with sound and what the player and the frame reported.
+    /// for a touch (`tap`) and once without (`free`: what the embeds use for TikTok). The summary's
+    /// "TikTok variants" table says which plays with sound.
     func testTikTokVariants() throws {
         executionTimeAllowance = 900
         // The corpus' TikTok links (ProofCorpus.embeds: 30 Instagram, then 4 TikTok).
@@ -149,9 +144,8 @@ final class PlainProofUITests: XCTestCase {
         }
     }
 
-    /// Walks the embed screen from where it opened, up to `limit` links: for each, wait for it to
-    /// load, tap play once on a video, give it time, screenshot (`<shot>-<index>`), take the
-    /// screen's verdict. Returns how many it walked and the corpus' size.
+    /// From where the screen opened, up to `limit` links; screenshots are named `<shot>-<index>`.
+    /// Returns how many it walked and the corpus' size.
     private func walkEmbeds(_ app: XCUIApplication, limit: Int?, shot: String) -> (walked: Int, count: Int) {
         let metrics = app.staticTexts["embedMetrics"]
         XCTAssertTrue(metrics.waitFor(timeout: 20))
@@ -196,10 +190,9 @@ final class PlainProofUITests: XCTestCase {
 
     // MARK: Own pages
 
-    /// Each YouTube link's own mobile page in a normal tab (then TikTok's, as candidates): wait
-    /// for the page, tap its player once unless it already plays with sound, give it time,
-    /// screenshot (`ownpage-<index>`), take the screen's verdict. The screenshot is what tells an
-    /// app prompt or a wall drawn in the page.
+    /// Each YouTube link's own mobile page in a normal tab, then TikTok's: taps the player once
+    /// unless it already plays with sound, screenshots (`ownpage-<index>`), takes the screen's
+    /// verdict. The screenshot tells an app prompt or a wall drawn in the page.
     func testOwnPages() throws {
         executionTimeAllowance = 900
         let app = launch("ownpages", reset: true, case: "ownpages")
@@ -233,16 +226,14 @@ final class PlainProofUITests: XCTestCase {
         pause(1)
     }
 
-    /// The player's own play button where WebKit exposes it (TikTok's sits low, off the middle).
+    /// Where WebKit exposes it (TikTok's sits low, off the middle).
     private func playButton(_ app: XCUIApplication) -> XCUIElement {
         app.webViews.buttons.matching(NSPredicate(format: "label BEGINSWITH[c] 'play' OR label ==[c] 'video'")).firstMatch
     }
 
-    /// One tap where a person aims, always inside `stage` (the part of the embed that shows): on
-    /// the player's play button, scrolled into view first when it is under the stage's edge (a
-    /// tall post on a short screen), else `aim` of the way down what shows (a little above the
-    /// middle for an embed). A tap at the
-    /// button's own middle would land outside the embed there: on the screen's other controls.
+    /// Always inside `stage` (the part of the embed that shows): on the player's play button,
+    /// scrolled into view first when it is under the stage's edge, else `aim` of the way down what
+    /// shows. A tap at the button's own middle could land on the screen's other controls.
     private func tapPlay(_ app: XCUIApplication, in stage: CGRect, aim: CGFloat = 0.45) {
         let inside = stage.insetBy(dx: 12, dy: 12)
         var target = CGPoint(x: stage.midX, y: stage.minY + stage.height * aim)
@@ -290,9 +281,9 @@ final class PlainProofUITests: XCTestCase {
 
     // MARK: Embeds and memory
 
-    /// Ten tabs, two embeds played by a tap each for 60 s together, each killed and reloaded by a
-    /// tap and played again, Stop. An app that ended under it (jetsam) is relaunched to the list,
-    /// which writes `memory-abnormal-*.json`.
+    /// Ten tabs, two embeds played for 60 s together, each killed and reloaded by a tap and played
+    /// again, Stop. An app that ended under it (jetsam) is relaunched to the list, which writes
+    /// `memory-abnormal-*.json`.
     func testMemory() throws {
         let app = launch("memory", reset: true, case: "memory")
         defer {
@@ -307,17 +298,16 @@ final class PlainProofUITests: XCTestCase {
         app.buttons["memoryTabs"].tap()
         XCTAssertTrue(wait(90) { status.label.contains("10 tabs open") }, "ten tabs opened")
         app.buttons["memoryStart"].tap()
-        // Both host pages and their frames load, and the screen reports where each embed shows.
         pause(10)
         XCTAssertTrue(wait(30) { rect(state(status)["stageB"]) != nil }, "the memory screen reports its embeds")
-        // Each embed's own stage (the web views in the tree are several per embed, and the tabs').
+        // The web views in the tree are several per embed, and the tabs' too.
         func play(_ index: Int) {
             guard let stage = rect(state(status)[index == 0 ? "stageA" : "stageB"]) else { return }
             point(app, CGPoint(x: stage.midX, y: stage.minY + stage.height * 0.45)).tap()
         }
-        // One after the other, as a person would. WebKit lets one page at a time make sound: the
-        // second embed's start pauses the first, so the run holds two live embeds with one playing.
-        // The reel first (under a minute long), then the long video, which plays on past 60 s.
+        // WebKit lets one page at a time make sound: the second embed's start pauses the first, so
+        // the run holds two live embeds with one playing. The reel first (under a minute long),
+        // then the long video, which plays on past 60 s.
         let key = ["playingA", "playingB"]
         for index in [1, 0] {
             play(index)
@@ -357,9 +347,8 @@ final class PlainProofUITests: XCTestCase {
 
     // MARK: Card to tab
 
-    /// The first card a finger can reach: its middle clear of the conversation's header and of
-    /// the screen's bottom edge (on a short screen the first card on screen lies half under the
-    /// header, and a tap at its middle would land on the header).
+    /// Its middle clear of the conversation's header and of the screen's bottom edge: on a short
+    /// screen the first card lies half under the header, and a tap at its middle would land there.
     private func firstCard(_ app: XCUIApplication) -> XCUIElement {
         let cards = app.descendants(matching: .any).matching(identifier: "proofCard")
         let top = app.buttons["proofConversationClose"].frame.maxY + 16
@@ -382,12 +371,11 @@ final class PlainProofUITests: XCTestCase {
         return app
     }
 
-    /// Opens the first card on screen into its tab.
     private func openCard(_ app: XCUIApplication, _ name: String) {
         mark("open-\(name)")
         firstCard(app).tap()
-        // The page is the screen: the conversation has gone and Back is live. (Back alone proves
-        // nothing: with a top bar it is in the tree, dimmed, under the conversation too.)
+        // The conversation has gone and Back is live. Back alone proves nothing: with a top bar it
+        // is in the tree, dimmed, under the conversation too.
         let back = app.buttons["back"]
         XCTAssertTrue(wait(10) { back.exists && back.isEnabled && !conversation(app).exists }, "the post tab shows")
         pause(capturing ? 2.5 : 1.5)
@@ -440,8 +428,7 @@ final class PlainProofUITests: XCTestCase {
         backToCard(app, "recycled-2")
     }
 
-    /// Another tab in between: open a card, pick another tab in the switcher, come back to the
-    /// post tab, Back: it zooms into its card.
+    /// It zooms into its card.
     func testZoomTabSwitch() throws {
         let app = openConversation("tabswitch")
         openCard(app, "tabswitch")
@@ -472,7 +459,7 @@ final class PlainProofUITests: XCTestCase {
         backToCard(app, "tabswitch")
     }
 
-    /// After a relaunch, the restored post tab still goes back into its card.
+    /// The restored post tab still goes back into its card.
     func testZoomRelaunch() throws {
         let app = openConversation("relaunch")
         openCard(app, "relaunch")
@@ -485,8 +472,8 @@ final class PlainProofUITests: XCTestCase {
         backToCard(relaunched, "relaunch")
     }
 
-    /// The card deleted while its tab is open: Back fades the page. The conversation opens at its
-    /// newest message on each launch, so the same card is first both times.
+    /// Back fades the page. The conversation opens at its newest message on each launch, so the
+    /// same card is first both times.
     func testZoomDeleted() throws {
         let app = openConversation("deleted")
         openCard(app, "deleted")
@@ -508,7 +495,7 @@ final class PlainProofUITests: XCTestCase {
 
     /// A tap on the moving page turns the zoom back into its card. XCUITest waits for the app's
     /// animations before each touch, so the second tap may only come after the zoom landed: then
-    /// the case is skipped (the summary marks it not run), never passed or failed by chance.
+    /// the case is skipped (the summary marks it not run).
     func testZoomInterrupt() throws {
         let app = openConversation("interrupt")
         mark("open-interrupt")

@@ -3,12 +3,10 @@ import Foundation
 import MessagesCore
 import PlainSQLite
 
-// Countdowns on messages (docs/research/chat-timer-plan.md §13, §14): what the store keeps for
-// them, the fold read for the conversation and for the reminders, and the sender's changes. The
-// rules themselves are MessagesCore's (`CountdownBody`, `CountdownTimeline`); this file only
-// stores events and reads them back.
+// What the store keeps for countdowns, the fold read for the conversation and for the reminders,
+// and the sender's changes. The rules are MessagesCore's (`CountdownBody`, `CountdownTimeline`);
+// this file only stores events and reads them back.
 
-/// `countdown_event.kind`.
 enum StoredCountdownEvent: Int64 {
     case extend = 1
     case cancel = 2
@@ -16,21 +14,18 @@ enum StoredCountdownEvent: Int64 {
 }
 
 extension MessagesEngine {
-    /// Server now, ms (chat-timer-plan §14 G2): the engine's clock until the server's `Date` came.
+    /// The engine's clock until the server's `Date` came.
     var serverNowMs: UInt64 { config.serverTime.now(wallMs: nowMs) }
 
-    /// Sampled monotonic server now, ms, or `nil` before the first server sample in this boot
-    /// session (§14 G2: never substitutes wall clock).
+    /// Monotonic; nil before the first server sample of this boot session, never the wall clock.
     var sampledServerNowMs: UInt64? { config.serverTime.sampledNowMs(wallMs: nowMs) }
 
     // MARK: Storing (inside the apply or send transaction)
 
-    /// A text or card message just stored: its countdown member, if it carries a valid one.
-    /// `void`: stored while the chat was a request (§14 P15), never a countdown. When
-    /// `createdAtServerMs` is supplied (sampled server time, ms) and the message has no `server_at`
-    /// yet, stamps the new `countdown_known` row in the same server-time clock that retention
-    /// compares against; when `nil`, leaves `created_at` `NULL` until `server_at` or a sampled
-    /// clock arrives.
+    /// A text or card message just stored: its countdown member, if it carries a valid one. `void`:
+    /// stored while the chat was a request, never a countdown. `createdAtServerMs` (sampled server
+    /// time) stamps the `countdown_known` row in the clock retention compares against; nil leaves
+    /// `created_at` NULL until a server time arrives.
     @discardableResult
     nonisolated static func recordCountdown(
         _ body: Data, messageID: Int64, conversationRow: Int64, sender: ID16, client: ID16,
@@ -64,10 +59,9 @@ extension MessagesEngine {
         return CountdownBody.key(conversation: convID, sender: sender, clientID: client)
     }
 
-    /// A text message that carries a `countdown_change`: kept as an event when its reply header
-    /// names the target and the change comes from the target's sender (§13.1). `seq`/`at` nil
-    /// for this device's own send until the server accepts it. Returns `true` when a change event
-    /// was recorded.
+    /// Kept as an event when its reply header names the target and the change comes from the
+    /// target's sender. `seq`/`at` nil for this device's own send until the server accepts it. True
+    /// when an event was recorded.
     @discardableResult
     nonisolated static func recordCountdownChange(
         _ body: Data, reply: ReplyTarget?, conversationRow: Int64, sender: ID16, client: ID16, seq: UInt64?, at: UInt64?, in db: Database
@@ -88,9 +82,8 @@ extension MessagesEngine {
         return true
     }
 
-    /// A reaction on a message that carries a countdown: every reaction is an event (an answer,
-    /// or one that clears it), with its own `seq`, `at`, and `author_device` (§13.2, lead ruling Q6).
-    /// Returns `true` when the target message carries a countdown and its event was recorded.
+    /// Every reaction on a countdown is an event (an answer, or one that clears it). True when the
+    /// target carries a countdown and its event was recorded.
     @discardableResult
     nonisolated static func recordCountdownReaction(
         _ body: Data, emoji: String, remove: Bool, messageID: Int64, conversationRow: Int64, reactor: ID16, client: ID16, seq: UInt64,
@@ -115,11 +108,9 @@ extension MessagesEngine {
         return true
     }
 
-    /// Before a person's reaction row on a message is replaced or removed: a plain 👍, ⏳ or 👎
-    /// whose countdown event was stored without an answer (before plain reactions counted) gets
-    /// that answer written on its event, once, so the fold keeps counting it after the row moves
-    /// on, and a finished countdown's result never changes (Codex on b87). Idempotent: only an
-    /// event with no answer yet; a message that is no countdown has no such event.
+    /// Before a person's reaction row is replaced or removed: a plain 👍, ⏳ or 👎 whose event was
+    /// stored without an answer gets it written on the event, so the fold keeps counting it after
+    /// the row moves on. Idempotent.
     nonisolated static func keepLegacyAnswer(messageRow: Int64, reactor: Int64, in db: Database) throws {
         guard let r = try Row.fetchOne(
             db,
@@ -132,9 +123,8 @@ extension MessagesEngine {
         )
     }
 
-    /// A reaction whose target has not arrived: its event, in case the target is a countdown. The
-    /// fold reads it only for a countdown; the row it adds otherwise is never read. Returns `true`
-    /// when a row was inserted into `countdown_event`.
+    /// A reaction whose target has not arrived: its event, in case the target is a countdown;
+    /// otherwise the row is never read. True when a row was inserted.
     @discardableResult
     nonisolated static func recordReactionEvent(
         _ body: Data, emoji: String, remove: Bool, conversationRow: Int64, targetSender: ID16, targetClient: ID16, reactor: ID16, client: ID16,
@@ -154,7 +144,7 @@ extension MessagesEngine {
         return db.changesCount > 0
     }
 
-    /// The server accepted one of this device's own sends: a change event takes its `seq`/`at`.
+    /// A change event takes its `seq`/`at` when the server accepts this device's own send.
     nonisolated static func settleCountdownEvent(client: ID16, account: ID16, seq: UInt64, at: UInt64?, in db: Database) throws {
         try db.execute(
             sql: "UPDATE countdown_event SET seq = coalesce(seq, ?), at = coalesce(at, ?) WHERE account = ? AND client_id = ?",
@@ -162,8 +152,8 @@ extension MessagesEngine {
         )
     }
 
-    /// `text` with the countdown's compatibility line put back when the message had one and the
-    /// new words lack it (§14 T16, T25).
+    /// `text` with the countdown's compatibility line put back when the message had one and the new
+    /// words lack it.
     nonisolated static func keepingCountdownLine(_ text: String, of messageID: Int64, body: String?, in db: Database) throws -> String {
         guard let line = try db.int("SELECT line FROM countdown WHERE message_id = ?", [messageID]), let body else { return text }
         let units = Array(body.utf16)
@@ -177,7 +167,6 @@ extension MessagesEngine {
 
     // MARK: Reading
 
-    /// One countdown's facts for the fold, read from the store.
     struct CountdownRead: Sendable {
         var key: String
         var messageID: Int64
@@ -187,32 +176,29 @@ extension MessagesEngine {
         var client: ID16
         var durationS: UInt64
         var line: Int?
-        /// nil until the server accepted the countdown message (own, on its way).
+        /// Nil until the server accepted the countdown message (own, on its way).
         var origin: CountdownTimeline.Origin?
         var sentAtMs: UInt64
         var unsent: Bool
         var failed: Bool = false
-        /// Own and on its way, and a later own send in this chat, also on its way, replaces it
-        /// (owner, 2026-12-15): no `state` yet, shown and treated as replaced.
+        /// Own and on its way, and a later own send in this chat, also on its way, replaces it: no
+        /// `state` yet, shown and treated as replaced.
         var provisionalReplaced: Bool = false
-        /// The key of the sender's next countdown in this chat (acked or on its way): the one that
-        /// replaced this one, or came after it ended or was cancelled, so a Live Activity of this
-        /// one can change in place to it (owner, 2026-12-15; after zero: TestFlight b84).
+        /// The sender's next countdown in this chat (acked or on its way), after this one was
+        /// replaced, ended or was cancelled: a Live Activity of this one can change in place to it.
         var replacedByKey: String?
         var state: CountdownTimeline.State?
-        /// This account's shown answer derived via `CountdownOrder.selection`.
         var myAnswer: CountdownAnswer?
-        /// Fold facts consumed by `CountdownOrder` derivations at read time.
+        /// For `CountdownOrder`'s derivations at read time.
         var orderFold: CountdownOrderFold? = nil
-        /// Durable local actions for this countdown key (`countdown_action`).
+        /// Durable local actions (`countdown_action`).
         var actions: [CountdownActionRecord] = []
-        /// Durable suppression cut `lc` for this countdown key (`countdown_cut`), if any.
+        /// Durable suppression cut (`countdown_cut`), if any.
         var cutLc: Int64? = nil
-        /// Unsettled intake-journal entries matching this countdown key.
         var journalEntries: [CountdownJournalEntry] = []
     }
 
-    /// Reads and folds the countdowns of `messageIDs` (rows of `conversationRow`), keyed by row.
+    /// Keyed by message row; `messageIDs` are rows of `conversationRow`.
     nonisolated static func readCountdowns(
         _ messageIDs: [Int64],
         conversationRow: Int64,
@@ -240,8 +226,8 @@ extension MessagesEngine {
             let sender: String
             let client: Data
         }
-        // Every acked change event (+5 / cancel) in this chat, grouped by target countdown, so
-        // `CountdownTimeline.voided` can fold each earlier countdown up to a later countdown's `seq`.
+        // Every acked change event of this chat by target, so `CountdownTimeline.voided` can fold
+        // each earlier countdown up to a later countdown's `seq`.
         var changeEventsByTarget = [CountdownTargetKey: [CountdownTimeline.Event]]()
         var maxAckedSeq: UInt64 = 0
         var ackedMaxAt: UInt64 = 0
@@ -265,8 +251,8 @@ extension MessagesEngine {
             let key = CountdownTargetKey(sender: e["target_sender"], client: targetClient)
             changeEventsByTarget[key, default: []].append(.init(seq: eventSeq, at: eventAt, account: account, kind: k))
         }
-        // Every acked non-void countdown of this chat (all senders), combined with its change and
-        // unsend events for the one-running-per-chat rule (owner, 2026-12-14) and hourly cap (§14 L3).
+        // Every acked non-void countdown of this chat, all senders, for the one-running-per-chat
+        // rule and the hourly cap.
         var ackedEntries: [CountdownTimeline.Entry] = []
         var ackedSeqToMessage = [UInt64: Int64]()
         // Each kept countdown's key by its (acked or synthetic) seq, to name a replacer.
@@ -298,9 +284,8 @@ extension MessagesEngine {
                 if unsentSeq > maxAckedSeq { maxAckedSeq = unsentSeq }
                 events.append(.init(seq: unsentSeq, at: UInt64.max, account: sender, kind: .unsend))
             }
-            // A legacy unsent row (before `countdown.unsent_seq` existed) or an own unsend still in
-            // flight has `unsent == true` and `unsentSeq == nil`; `unsentWithoutSeq: true` treats
-            // it as unsent before any later countdown so it never blocks one.
+            // A row with no `unsent_seq`, or an own unsend still in flight, counts as unsent before
+            // any later countdown, so it never blocks one.
             ackedEntries.append(CountdownTimeline.Entry(
                 seq: seq, at: at, durationS: durationS, sender: sender, events: events, unsentWithoutSeq: unsent && unsentSeq == nil
             ))
@@ -314,13 +299,11 @@ extension MessagesEngine {
         for seq in ackedVoid {
             if let messageID = ackedSeqToMessage[seq] { voided.insert(messageID) }
         }
-        // The kept countdowns (acked, then provisional) that replace their sender's earlier one
-        // (owner, 2026-12-15), so each read folds its `replacedBy`.
+        // The kept countdowns (acked, then provisional) that replace their sender's earlier one.
         var keptForReplace = ackedEntries.filter { !ackedVoid.contains($0.seq) }
-        // Apply the same rule (one running per chat; a sender's own replaces) to provisional
-        // (unacked) countdowns in outbox send order (`m.id ASC`) after all acked countdowns, so a
-        // provisional start while another sender's runs never shows a ring or card that vanishes
-        // on ack, and an own provisional start replaces the running own one at once.
+        // The same rule for provisional countdowns, in outbox send order after all acked ones: a
+        // provisional start while another sender's runs never shows a ring or card that vanishes on
+        // ack, and an own one replaces the running own one at once.
         let unackedRows = try Row.fetchAll(
             db,
             sql: """
@@ -334,14 +317,14 @@ extension MessagesEngine {
         var syntheticSeqs: [Int64: UInt64] = [:]
         if !unackedRows.isEmpty {
             // Synthetic seqs go above every stored event of the chat, reactions too: a replace
-            // must never share a seq with an answer, which the fold would take first and drop the
-            // replace as a duplicate (Codex review, fix-countdown-blocked-state).
+            // sharing a seq with an answer would be dropped as a duplicate.
             if let top = try Int64.fetchOne(
                 db, sql: "SELECT max(seq) FROM countdown_event WHERE conversation_id = ? AND seq IS NOT NULL", arguments: [conversationRow]
             ), top > 0, UInt64(top) > maxAckedSeq {
                 maxAckedSeq = UInt64(top)
             }
-            // The server judges by acceptance time, and an unacked row cannot be accepted before now.
+            // The server judges by acceptance time, and an unacked row cannot be accepted before
+            // now.
             let nowFloor = serverNowMs ?? wallNowMs ?? 0
             var combined = ackedEntries
             var nextSeq = maxAckedSeq &+ 1
@@ -371,7 +354,8 @@ extension MessagesEngine {
             for entry in syntheticToMessage where combinedVoid.contains(entry.seq) {
                 voided.insert(entry.message)
             }
-            // An own send unsent before the server took it never reached anyone: it replaces nothing.
+            // An own send unsent before the server took it never reached anyone: it replaces
+            // nothing.
             keptForReplace = combined.filter { !combinedVoid.contains($0.seq) && !($0.seq > maxAckedSeq && $0.unsentWithoutSeq) }
         }
         let replacers = CountdownTimeline.replacers(keptForReplace)
@@ -409,8 +393,7 @@ extension MessagesEngine {
                 line: (r["line"] as Int64?).map(Int.init), origin: nil, sentAtMs: UInt64(r["sent_at"] as Int64), unsent: unsent, failed: failed,
                 state: nil, myAnswer: nil, orderFold: nil, actions: actions, cutLc: cutLc, journalEntries: keyJournalEntries
             )
-            // Own and on its way: replaced at once when a later own send in this chat, also on its
-            // way, replaces it (two quick sends; the server will end it the same way).
+            // Two quick own sends, both on their way: replaced at once, as the server will end it.
             if let synth = syntheticSeqs[messageID], let r = replacers[synth], let entry = keptBySeq[synth] {
                 let origin = CountdownTimeline.Origin(seq: entry.seq, at: entry.at, durationS: entry.durationS, sender: entry.sender)
                 read.provisionalReplaced = CountdownTimeline.fold(origin, events: [r]).terminal == .replaced
@@ -443,9 +426,8 @@ extension MessagesEngine {
                     let k: CountdownTimeline.Kind = switch kind {
                     case .extend: .extend
                     case .cancel: .cancel
-                    // A plain 👍, ⏳ or 👎 stored before plain reactions counted (no `answer` in its
-                    // row) counts by the emoji its reaction row still holds, so every phone of this
-                    // build folds it the same (answers-as-reactions).
+                    // A plain 👍, ⏳ or 👎 stored with no `answer` counts by the emoji its reaction
+                    // row still holds, so every phone folds it the same.
                     case .reaction: .reaction(
                         (e["answer"] as String?).flatMap(CountdownAnswer.init(rawValue:))
                             ?? (e["reaction_emoji"] as String?).flatMap { emoji in CountdownAnswer.allCases.first { $0.emoji == emoji } }
@@ -466,20 +448,19 @@ extension MessagesEngine {
                         fromThisDevice: fromThisDevice
                     ))
                 }
-                // Same-sender replacement (§14 L1; owner, 2026-12-15): a later kept countdown by
-                // the same sender ends this one as replaced if it still ran then.
+                // A later kept countdown by the same sender ends this one as replaced if it still
+                // ran then.
                 if let r = replacers[UInt64(seq)] { events.append(r) }
                 if unsent {
-                    // Use the stored retract `seq` when present so events before it fold in server
-                    // order; legacy rows without `unsent_seq` still end the fold at `UInt64.max`.
+                    // The stored retract `seq`, so events before it fold in server order; rows
+                    // without one end the fold at `UInt64.max`.
                     let unsendSeq = (r["unsent_seq"] as Int64?).map(UInt64.init).flatMap { $0 > UInt64(seq) ? $0 : nil } ?? UInt64.max
                     events.append(.init(seq: unsendSeq, at: UInt64.max, account: sender, kind: .unsend))
                 }
                 let state = CountdownTimeline.fold(origin, events: events, ownAccount: meID)
                 read.state = state
-                // The sender's later countdown in this chat takes this one's card also when this
-                // one had ended (past zero) or was cancelled before it came (owner, TestFlight
-                // b84): only the card changes hands, the fold (and the chat) stays as it is. An
+                // The sender's later countdown takes this one's card also when this one had ended
+                // or was cancelled before it came: only the card changes hands, the fold stays. An
                 // unsent one keeps the link so a chain reads through it; it hands no card on.
                 if let r = replacers[UInt64(seq)] {
                     read.replacedByKey = keyBySeq[r.seq]
@@ -536,9 +517,8 @@ extension MessagesEngine {
         case writeFailed
     }
 
-    /// Runs the dispatch end/cancel check for an unsealed countdown action (`CountdownOrder.shouldDropAtDispatch`).
-    /// When dropped, transitions `countdown_action.sent_state` to `.dropped` via `CountdownActionStore`
-    /// and removes the outbox row (leaving `countdown_action` intact so pre-end `moment < end` stands).
+    /// When `CountdownOrder.shouldDropAtDispatch` drops an unsealed action, its outbox row goes and
+    /// `countdown_action` stays as `.dropped`, so its pre-end `moment < end` stands.
     func checkCountdownDispatch(_ item: OutboxItem, actionLc: Int64) async -> CountdownDispatchCheck {
         guard let store, let own else { return .hold }
         guard let sampledNow = sampledServerNowMs else { return .hold }
@@ -596,7 +576,7 @@ extension MessagesEngine {
         return result
     }
 
-    /// Transitions a queued held countdown action to `.inFlight` right before sealing/posting.
+    /// Right before sealing or posting.
     func markCountdownActionInFlight(_ item: OutboxItem, actionLc: Int64) async -> CountdownInFlightMarkResult {
         guard let store,
               let accountTag = currentSignedInCountdownAccountTag(ensureSecret: false),
@@ -626,8 +606,8 @@ extension MessagesEngine {
         }
     }
 
-    /// Moves an `.inFlight` countdown action back to `.queued` when a send attempt stops or fails
-    /// without a permanent refusal. Returns true when the store write succeeded (or no store exists).
+    /// Back to `.queued` when a send attempt stops or fails without a permanent refusal. True when
+    /// the store write succeeded (or no store exists).
     @discardableResult
     func resetCountdownActionInFlight(_ item: OutboxItem, actionLc: Int64) async -> Bool {
         guard let store else { return true }
@@ -642,14 +622,12 @@ extension MessagesEngine {
         }) != nil
     }
 
-    /// The conversation's view of a countdown (`MessageCountdown`), at server time `now`.
     nonisolated static func countdownItem(
         _ read: CountdownRead, me: String, now: UInt64, sampledNow: UInt64? = nil, wall: (UInt64) -> UInt64,
         people: [String: MessageItem.Sender], members: Set<String>
     ) -> MessageCountdown? {
         let isMine = read.sender.uuidString == me
-        // Own and on its way: provisional, from the tap (§14 P1); replaced by a later own send on
-        // its way too.
+        // Own and on its way: provisional, from the tap.
         guard let state = read.state else {
             guard isMine, !read.unsent else { return nil }
             let end = read.sentAtMs + read.durationS * 1000
@@ -687,8 +665,8 @@ extension MessagesEngine {
             }
             nudge.sort()
         }
-        // This account's answer: derived through `CountdownOrder.selection` over the stored
-        // actions, cuts, fold, and unsettled journal entries (§13.2, §13.7, l3b-design-plan §3.2).
+        // Through `CountdownOrder.selection` over the stored actions, cuts, fold and unsettled
+        // journal entries.
         let mine: CountdownAnswer?
         if let orderFold = read.orderFold {
             mine = CountdownOrder.selection(
@@ -704,9 +682,8 @@ extension MessagesEngine {
         } else {
             mine = nil
         }
-        // The user's own answer counts at once, everywhere (fix-answers-followup): a tap still on
-        // its way (offline) or a change not confirmed yet stands in the answers in place of what
-        // the fold last confirmed, so the row never shows nothing or the previous choice.
+        // The user's own answer counts at once: a tap still on its way stands in place of what the
+        // fold last confirmed, so the row never shows nothing or the previous choice.
         var shown = answers
         if !isMine, phase == .running, shown.first(where: { $0.person.isMe })?.answer != mine {
             let person = shown.first(where: { $0.person.isMe })?.person
@@ -728,8 +705,6 @@ extension MessagesEngine {
 
     // MARK: The sender's changes and the answers
 
-    /// "+5 Min" or Cancel Countdown (§13.1): a text message replying to the countdown, with
-    /// `countdown_change`; refused unless this account sent it and it still runs.
     func changeCountdown(messageID: String, conversationID: String, change: CountdownChange, words: String) async throws {
         guard let store, let own, let conversation = ID16(uuidString: conversationID) else { throw MessagesError.notSignedIn }
         let now = nowMs
@@ -766,7 +741,7 @@ extension MessagesEngine {
                 body: body, envelopeClass: EnvelopeClass.message.rawValue, audience: .everyone, replyClientID: ref.clientID.uuidString,
                 replyAuthor: me.uuidString
             )
-            // Tier B: the server moves or ends the Lock Screen cards with the change message.
+            // The server moves or ends the Lock Screen cards with the change message.
             content.countdownChange = change == .extend
                 ? .init(key: read.key, addS: MessagesRules.countdownExtendSeconds) : .init(key: read.key, cancel: true)
             try Self.enqueue(content, kind: .message, clientID: client, conversationRow: ref.conversationRow, messageID: row, nowMs: now, in: db)
@@ -779,18 +754,17 @@ extension MessagesEngine {
         wakeOutbox()
     }
 
-    /// An answer (§13.2): a reaction with the answer's emoji and `answer`; nil takes it back. From a
-    /// notification Plain may have just been launched in the background and not hold the message
-    /// yet: the queue is read once first (as Reply does), never a guess (§5.2).
+    /// A reaction with the answer's emoji and `answer`; nil takes it back. From a notification
+    /// Plain may have just been launched and not hold the message yet: the queue is read once
+    /// first.
     func answerCountdown(_ answer: CountdownAnswer?, messageID: String, conversationID: String) async throws {
         try await answerCountdown(
             answer, messageID: messageID, conversationID: conversationID, expectedOwnership: nil
         )
     }
 
-    /// Ownership-fenced countdown answer for direct engine callers (tests / fallback when no
-    /// runner is attached). Verifies `expectedOwnership` inside the `MessagesEngine` actor in the
-    /// exact same turn that executes `store.write`.
+    /// For direct callers with no runner attached. `expectedOwnership` is checked in the same actor
+    /// turn that runs `store.write`.
     func answerCountdown(
         _ answer: CountdownAnswer?,
         messageID: String,
@@ -907,9 +881,8 @@ extension MessagesEngine {
         emit(.messagesChanged(conversationID: conversationID))
         notifyCountdownSchedulePass()
         wakeOutbox()
-        // An answer from anywhere (the bubble, the card, the notification) means the person knows
-        // the buttons: the one-time moment is had (owner, 2026-12-16). On its own task, after the
-        // answer is queued and the outbox woken: the answer never waits for it.
+        // The person knows the buttons: the one-time moment is had. On its own task, so the answer
+        // never waits for it.
         if answer != nil {
             let key = Self.bound ?? current.key
             _ = Self.$bound.withValue(key) { Task { await self.markTaught(FixedChoices.messagesCountdownIntroTopic) } }
@@ -945,8 +918,8 @@ extension MessagesEngine {
 }
 
 extension MessagesEngine {
-    /// A reminder's and card's words (§5.1): the text without the line old builds read, else a
-    /// link card's title, else "Countdown".
+    /// A reminder's and card's words: the text without the line old builds read, else a link card's
+    /// title, else "Countdown".
     nonisolated static func countdownLabel(body: String?, cardTitle: String?, line: Int?) -> String {
         let words = CountdownBody.display(body ?? "", line: line).trimmingCharacters(in: .whitespacesAndNewlines)
         if !words.isEmpty { return words }
@@ -956,19 +929,15 @@ extension MessagesEngine {
 
     func countdownCatchingUp() -> Bool { queueDrains > 0 || !queueCaughtUpOnce }
 
-    /// How many queue reads reached the end so far (a pushed card's message is judged after one).
+    /// A pushed card's message is judged after a queue read that reached the end.
     func countdownDrainsCompleted() -> Int { queueDrainsCompleted }
 
-    /// Reads the queue now (a pushed card whose message this phone has not seen, Plain in the
-    /// background): bounded by the queue read itself.
     func countdownCatchUp() async {
         _ = await runCountdownCatchUp()
     }
 
-    /// Reads the queue now and returns `true` only when a fresh queue drain that started during
-    /// this call completed by reaching the queue's head (chat-timer-plan §13.4 row 8). Returns
-    /// `false` when offline, signed out, already draining, or when the drain fails, so the runner
-    /// keeps the unmatched card's read outstanding for a later retry.
+    /// True only when a queue drain that started during this call reached the queue's head. False
+    /// otherwise, so the runner keeps the unmatched card's read outstanding.
     func runCountdownCatchUp() async -> Bool {
         await boot()
         guard !signOutQuarantined, store != nil, token != nil, session?.enrolled == true, queueDrains == 0 else { return false }
@@ -980,8 +949,8 @@ extension MessagesEngine {
         return false
     }
 
-    /// Ensures `countdownIntakeJournal` (when attached) never allocates an `lc` below SQLite's
-    /// durable floor or this engine's in-process `countdownNextLcByAccount` counter.
+    /// The journal never allocates an `lc` below SQLite's durable floor or this engine's own
+    /// counter.
     @discardableResult
     func syncCountdownJournalFloor(for accountTag: String, in targetStore: MessagesStore? = nil) async -> Int64 {
         guard !accountTag.isEmpty else { return CountdownChoices.initialLc }
@@ -1001,9 +970,8 @@ extension MessagesEngine {
         return floor
     }
 
-    /// Allocates the next strictly increasing local order number (`lc`) for `accountTag`, using
-    /// the attached `CountdownIntakeJournal` when present or seeding monotonically above SQLite's
-    /// durable floor when running without an intake journal.
+    /// The next strictly increasing local order number (`lc`), from the attached journal, else
+    /// above SQLite's durable floor.
     func allocateCountdownLc(for accountTag: String, in targetStore: MessagesStore? = nil) async -> Int64 {
         let floor = await syncCountdownJournalFloor(for: accountTag, in: targetStore)
         if let journal = countdownIntakeJournal {
@@ -1019,8 +987,7 @@ extension MessagesEngine {
         return lc
     }
 
-    /// Reads the next local order number (`lc`) without advancing it, combining SQLite's durable
-    /// floor, in-process allocations, and any attached `CountdownIntakeJournal`.
+    /// The next `lc`, without advancing it.
     func peekCountdownNextLc(for accountTag: String, dbFloor: Int64 = CountdownChoices.initialLc) async -> Int64 {
         let journalNext: Int64
         if let journal = countdownIntakeJournal {
@@ -1032,8 +999,8 @@ extension MessagesEngine {
         return max(dbFloor, localNext, journalNext, CountdownChoices.initialLc)
     }
 
-    /// Returns the signed-in account's opaque countdown tag without calling `boot()` (safe to call
-    /// inside `bootOnce()`), or `nil` when signed out, invalid, banned, or tag unreadable.
+    /// Does not call `boot()`, so it is safe inside `bootOnce()`. Nil when signed out, invalid,
+    /// banned, or the tag is unreadable.
     func currentSignedInCountdownAccountTag(ensureSecret: Bool) -> String? {
         guard case .signedIn(let tag) = currentCountdownAccountIdentity(ensureSecret: ensureSecret) else {
             return nil
@@ -1041,10 +1008,8 @@ extension MessagesEngine {
         return tag
     }
 
-    /// Authoritative account identity state for destructive countdown operations (F6):
-    /// distinguishes confirmed signed-out (no active session, invalid, banned, or missing token)
-    /// from identity unavailable (active session whose tag secret cannot be read from Keychain or
-    /// whose enrolled store is not yet open).
+    /// For destructive countdown operations: tells confirmed signed-out from identity unavailable
+    /// (an active session whose tag secret cannot be read or whose enrolled store is not yet open).
     func currentCountdownAccountIdentity(ensureSecret: Bool) -> CountdownAccountIdentityState {
         guard !signOutQuarantined else {
             return .unavailable
@@ -1069,8 +1034,8 @@ extension MessagesEngine {
         return .signedIn(accountTag: tag)
     }
 
-    /// Returns the session epoch to retire in `CountdownIntakeJournal` when opening sign-out for
-    /// `accountTag`, or `nil` when a different session already replaced it (F7).
+    /// The session epoch to retire when opening sign-out for `accountTag`; nil when a different
+    /// session already replaced it.
     func countdownRetiringEpoch(for accountTag: String) -> Int? {
         if CountdownAccountEffectsStore.isWildcardSignOutTag(accountTag) {
             return currentBatchEpoch
@@ -1081,9 +1046,8 @@ extension MessagesEngine {
         return nil
     }
 
-    /// Drops every orphan journal bucket outside `expectedIdentity`, fenced both on the
-    /// `MessagesEngine` actor (session epoch + authoritative identity) and inside `journal.lock`
-    /// (F6). Never sweeps when identity is `.unavailable` or stale.
+    /// Drops every journal bucket outside `expectedIdentity`, checked both on the actor and inside
+    /// `journal.lock`. Never sweeps when the identity is `.unavailable` or stale.
     @discardableResult
     func sweepOrphanCountdownJournalBuckets(
         expectedIdentity: CountdownAccountIdentityState,
@@ -1108,11 +1072,9 @@ extension MessagesEngine {
         )) ?? false
     }
 
-    /// Runs a bounded queue read for a pending journal tap at `throughLc`: allocates a fresh
-    /// `readLc > throughLc` and races `drainQueue(preallocatedReadLc:)` against `seconds`.
-    /// Reaching head raises both `read_lc` and `full_read_lc`; timing out or failing raises
-    /// `read_lc` ONLY (never `full_read_lc`) so the tap can settle without falsely satisfying
-    /// Row 8's `full_read_lc` gate (`Reducer.swift:493-534`).
+    /// Races a queue read against `seconds` for a pending tap at `throughLc`. Reaching the head
+    /// raises `read_lc` and `full_read_lc`; a timeout or failure raises `read_lc` ONLY, so the tap
+    /// can settle without claiming a full read.
     @discardableResult
     func catchUpForCountdownTap(
         throughLc: Int64,
@@ -1183,8 +1145,8 @@ extension MessagesEngine {
         return reachedHead
     }
 
-    /// Writes `cut_lc` immediately and appends a `.cut(scope: .chat)` journal entry on local leave,
-    /// advancing `leaves_cut` to `leaves_seen` in `countdown_chat_cut` (G11).
+    /// On local leave, at once, with a `.cut(scope: .chat)` journal entry; `leaves_cut` advances to
+    /// `leaves_seen`.
     func recordImmediateLeaveCut(conversationServerID: String) async {
         guard countdownWorkLive,
               let store,
@@ -1241,16 +1203,16 @@ extension MessagesEngine {
         }
     }
 
-    /// Preallocated order state for writing a sender block suppression cut inside the block's own
-    /// SQLite transaction (F13).
+    /// Reserved order state for writing a sender's suppression cut inside the block's own
+    /// transaction.
     struct PreparedBlockCut: Sendable {
         var accountTag: String
         var cutLc: Int64
     }
 
-    /// Reserves an ordered `lc` above all prior journal entries when countdown work is live,
-    /// without appending any stray `.cut` entry to `journal.json` before SQLite commits the block
-    /// (idle accounts never touch the journal or Keychain; F13).
+    /// Reserves an `lc` above all prior journal entries when countdown work is live, appending
+    /// nothing to `journal.json` before SQLite commits the block. Idle accounts never touch the
+    /// journal or Keychain.
     func prepareBlockCut(for senderAccountID: String) async -> PreparedBlockCut? {
         guard countdownWorkLive,
               let store,
@@ -1262,8 +1224,7 @@ extension MessagesEngine {
         return PreparedBlockCut(accountTag: accountTag, cutLc: cutLc)
     }
 
-    /// Applies a sender suppression cut inside the caller's block SQLite transaction so a crash
-    /// immediately after the block commits can never lose the suppression cut (F13).
+    /// In the block's own transaction, so a crash right after it commits never loses the cut.
     @discardableResult
     nonisolated static func applyBlockCutInTransaction(
         accountTag: String,
@@ -1294,16 +1255,16 @@ extension MessagesEngine {
         return effectiveCutLc
     }
 
-    /// Synchronizes the in-process and journal monotonic `lc` floor after a block transaction
-    /// commits its atomic suppression cut (F13).
+    /// Raises the in-process and journal `lc` floor after the block's transaction committed its
+    /// cut.
     func finishBlockCutJournalSync(accountTag: String, cutLc: Int64) {
         let nextFloor = max(cutLc + 1, CountdownChoices.initialLc)
         countdownNextLcByAccount[accountTag] = max(countdownNextLcByAccount[accountTag] ?? CountdownChoices.initialLc, nextFloor)
         countdownIntakeJournal?.raiseLcFloor(to: nextFloor, for: accountTag)
     }
 
-    /// Appends the corresponding `.cut(scope: .sender)` journal entry at `cutLc` after SQLite has
-    /// committed the block + `countdown_cut` transaction so any undrained journal tap also sees it.
+    /// Only after SQLite committed the block and its cut, so any undrained journal tap also sees
+    /// it.
     func appendJournalBlockCutIfNeeded(
         accountTag: String,
         senderAccountID: String,
@@ -1326,7 +1287,7 @@ extension MessagesEngine {
         )
     }
 
-    /// Writes `cut_lc` immediately and appends a `.cut(scope: .sender)` journal entry on block (G11).
+    /// On block, at once, with a `.cut(scope: .sender)` journal entry.
     func recordBlockCut(senderAccountID: String) async {
         guard countdownWorkLive,
               let store,
@@ -1371,8 +1332,7 @@ extension MessagesEngine {
         }
     }
 
-    /// Repairs any `leaves_seen > leaves_cut` entries in `countdown_chat_cut` using
-    /// `CountdownOrder.leaveCutDecision` (`.leaveCut` crash recovery, `Reducer.swift:156, 1458-1464`).
+    /// Crash recovery: repairs `leaves_seen > leaves_cut` in `countdown_chat_cut`.
     @discardableResult
     func processPendingCountdownLeaveCuts(for accountTag: String) async -> Bool {
         guard !accountTag.isEmpty else { return false }
@@ -1444,9 +1404,8 @@ extension MessagesEngine {
         return didWork
     }
 
-    /// Drains one journal entry for `accountTag` in a single atomic SQLite transaction using
-    /// `CountdownOrder.drainDecision` and `CountdownActionStore` (action row, outbox row when
-    /// queued & held, stop clearing, `row_answered_nothing`, or `countdown_cut` upsert).
+    /// One journal entry, in one transaction: the action row, its outbox row when queued and held,
+    /// and the cuts it brings.
     func drainCountdownJournalEntry(
         _ entry: CountdownJournalEntry,
         accountTag: String,
@@ -1467,7 +1426,7 @@ extension MessagesEngine {
         guard let store, let own else { return .ownershipMismatch }
         let currentTag = currentSignedInCountdownAccountTag(ensureSecret: false)
         guard currentTag == accountTag else { return .ownershipMismatch }
-        // The session this drain belongs to: a settings write it starts goes under it alone.
+        // A settings write this drain starts goes under its session alone.
         let sessionKey = scope?.key
         countdownWorkLive = true
         let isSignedIn = !signOutOpen
@@ -1480,10 +1439,8 @@ extension MessagesEngine {
         struct TxOutcome: Sendable {
             var drainOutcome: CountdownJournalDrainOutcome
             var conversationServerID: String?
-            /// An answer (not a take-back) from the card or the notification was taken: the person
-            /// knows the buttons, so the account has had the one-time moment (countdown-answers-clear).
+            /// An answer (not a take-back) was taken: the person knows the buttons.
             var teaches = false
-            /// Written in this transaction (else `markTaught` writes it after the commit).
             var taughtHere = false
         }
 
@@ -1526,8 +1483,8 @@ extension MessagesEngine {
                 )
 
             case .tap(let tap):
-                // F8: check idempotency before any mutation so a crash replay between SQLite commit
-                // and journal trim never overwrites `reaction.client_id`, `outbox`, or local state.
+                // Before any mutation, so a replay after a crash between the SQLite commit and the
+                // journal trim never overwrites `reaction.client_id`, `outbox`, or local state.
                 if let existing = try CountdownActionStore.readStoredAction(
                     accountTag: accountTag,
                     lc: entry.lc,
@@ -1604,8 +1561,8 @@ extension MessagesEngine {
                             nowMs: now,
                             in: db
                         )
-                        // Nothing to send (the same reaction again): stored as ignored, never
-                        // left queued with no outbox (Codex on 1e04f0139).
+                        // Nothing to send (the same reaction again): stored as ignored, never left
+                        // queued with no outbox.
                         if outboxPayload == nil, tap.plainReaction != nil { action.sentState = .ignored }
                     } else if let plain = tap.plainReaction,
                               !action.unread,
@@ -1617,9 +1574,9 @@ extension MessagesEngine {
                               target.canSendOrdinaryReaction,
                               target.orderFold.state == .cancelled || target.orderFold.state == .replaced
                     {
-                        // A plain emoji reaction on a cancelled/replaced countdown is `.ignored` as
-                        // a countdown answer (`Reducer.swift:1508-1535`), while still dispatching
-                        // as an ordinary chat reaction unlinked from `countdown_action_lc`.
+                        // A plain reaction on a cancelled or replaced countdown is `.ignored` as an
+                        // answer and still goes as an ordinary chat reaction, unlinked from
+                        // `countdown_action_lc`.
                         ordinaryReactionPayload = try Self.buildReactionOutboxPayload(
                             answer: nil,
                             plainReaction: plain,
@@ -1630,9 +1587,8 @@ extension MessagesEngine {
                             in: db
                         )
                     }
-                    // Q7 / F1: the retention deadline uses the original tap time (`tapped_at_ms`),
-                    // never a later drain-time `sampledNow` (while `action.momentServerMs` stays
-                    // `nil` when unsampled and is never filled from `tapped_at_ms`).
+                    // The retention deadline uses the tap's own time, never the drain's;
+                    // `momentServerMs` stays nil when unsampled and is never filled from it.
                     let tapTappedAtMs: UInt64
                     if let momentServerMs = tap.momentServerMs {
                         tapTappedAtMs = momentServerMs
@@ -1656,11 +1612,10 @@ extension MessagesEngine {
                         in: db
                     )
                     var enqueued = insertResult.enqueuedOutbox
-                    // The answer and the account's having had the one-time moment commit together:
-                    // a crash between them can never leave one without the other.
+                    // The answer and the account's having had the one-time moment commit together.
                     let answers = insertResult.inserted && action.sentState != .ignored && action.value.countdownAnswer != nil
-                    // Never at the answer's cost: a taught write that fails leaves the answer as it
-                    // is and is made again after the commit (`markTaught`, Codex r3).
+                    // Never at the answer's cost: a taught write that fails is made again after the
+                    // commit (`markTaught`).
                     let teaches = answers && !((try? Self.taughtTopics(in: db).contains(FixedChoices.messagesCountdownIntroTopic)) ?? false)
                     let taughtHere = teaches && (try? Self.keepSettings([.taught(FixedChoices.messagesCountdownIntroTopic)], in: db)) != nil
                     if let ordinaryReactionPayload, insertResult.inserted {
@@ -1698,11 +1653,9 @@ extension MessagesEngine {
             if enqueuedOutbox {
                 wakeOutbox()
             }
-            // Written with the answer, for the account that owns the entry: the record follows (its
-            // pending operation, under that session) and the cards drop the first-time headline.
-            // Never on the answer's time: the drain returns (and its send goes) at once; the record's
-            // sync, the cards' redraw or a taught write the transaction could not make follow on
-            // their own task, under this drain's session (a cold engine's budget is the answer's).
+            // Never on the answer's time: the drain returns at once, and the record's sync, the
+            // cards' redraw or a taught write the transaction could not make follow on their own
+            // task, under this drain's session.
             if txResult.teaches, let sessionKey, scope?.key == sessionKey {
                 let written = txResult.taughtHere
                 _ = Self.$bound.withValue(sessionKey) {
@@ -1720,9 +1673,8 @@ extension MessagesEngine {
         return txResult.drainOutcome
     }
 
-    /// Promotes every `unread = 1` action for `(accountTag, key)` inside the caller's SQLite
-    /// transaction once the countdown is held in `countdown` (ascending `lc` order, lead ruling Q2).
-    /// Returns `true` when at least one promoted action was enqueued into `outbox`.
+    /// Once the countdown is held, in ascending `lc` order. True when at least one promoted action
+    /// was enqueued into `outbox`.
     @discardableResult
     nonisolated static func promoteUnreadCountdownInTransaction(
         key: String,
@@ -1765,8 +1717,8 @@ extension MessagesEngine {
         return !result.enqueuedLcs.isEmpty
     }
 
-    /// Promotes all `unread = 1` countdown actions for `accountTag` whose countdown is now held in
-    /// SQLite, each key in one atomic SQLite transaction in ascending `lc` order (`.promote` pass step).
+    /// Every `unread = 1` action whose countdown is now held, each key in one transaction in
+    /// ascending `lc` order.
     @discardableResult
     func promotePendingUnreadCountdowns(for accountTag: String) async -> Bool {
         guard !accountTag.isEmpty else { return false }
@@ -2019,8 +1971,6 @@ extension MessagesEngine {
         )
     }
 
-    /// Returns the signed-in account's opaque countdown tag, or nil when signed out or when the
-    /// per-install secret is unreadable.
     func countdownAccountTag() async -> String? {
         await boot()
         guard let account = own?.account,
@@ -2033,7 +1983,6 @@ extension MessagesEngine {
         return CountdownAccountTag.make(account: account, readingFrom: config.secrets)
     }
 
-    /// Looks up the countdown key for a non-void countdown message, if any.
     func countdownKey(messageID: String, conversationID: String) async -> String? {
         guard let store, let conversation = ID16(uuidString: conversationID), let client = ID16(uuidString: messageID) else { return nil }
         let key = try? await store.read { db -> String? in
@@ -2050,8 +1999,6 @@ extension MessagesEngine {
         return key ?? nil
     }
 
-    /// Returns keys of non-void countdowns currently hidden (by `hidden_mark` or `hides_media` on
-    /// link-card countdowns) in any of `conversationIDs`.
     func hiddenCountdownKeys(in conversationIDs: Set<String>) async -> [String] {
         guard let store, !conversationIDs.isEmpty else { return [] }
         let targets = Set(conversationIDs.compactMap { ID16(uuidString: $0)?.uuidString })
@@ -2091,10 +2038,8 @@ extension MessagesEngine {
         return keys ?? []
     }
 
-    /// Runs G12 retention maintenance (`refreshProvisionalCuts` + `pruneExpired`) for the signed-in
-    /// account at sampled server time `sampledNowMs` (F1, G2). Respects `countdownWorkLive` so
-    /// accounts with no countdown work touch nothing, and wakes the outbox whenever pruning removes
-    /// an expired unread dispatch barrier.
+    /// Retention, at sampled server time. Accounts with no countdown work touch nothing; the outbox
+    /// wakes when pruning removes an expired unread dispatch barrier.
     @discardableResult
     func runCountdownRetentionMaintenance(
         for accountTag: String? = nil,
@@ -2130,8 +2075,8 @@ extension MessagesEngine {
 
     // MARK: Idle Gate (`countdownWorkLive`)
 
-    /// Single cheap indexed SQLite check for whether this account's store holds any countdown row,
-    /// countdown event, non-terminal countdown action, local/card state, or unrepaired leave cut.
+    /// One cheap indexed check: any countdown row, event, non-terminal action, local or card state,
+    /// or unrepaired leave cut.
     nonisolated static func hasStoredCountdownWork(accountTag: String?, in db: Database) throws -> Bool {
         if try db.int("SELECT 1 FROM countdown LIMIT 1") != nil { return true }
         if try db.int("SELECT 1 FROM countdown_event LIMIT 1") != nil { return true }
@@ -2166,37 +2111,18 @@ extension MessagesEngine {
         return false
     }
 
-    /// Computes `countdownWorkLive` for the current session from one cheap, indexed SQLite read
-    /// off the main thread plus lightweight metadata checks (never opening `journal.json` when
-    /// absent on disk).
-    ///
-    /// Why this check is complete (never leaves `countdownWorkLive == false` while live countdown
-    /// work exists for this account):
-    /// 1. Every countdown message or fold held by this account has a row in `countdown`
-    ///    (`SELECT 1 FROM countdown LIMIT 1`, O(1) B-tree seek on PK `message_id`).
-    /// 2. Every pending or landed countdown change/reaction event has a row in `countdown_event`
-    ///    (`SELECT 1 FROM countdown_event LIMIT 1`, O(1) B-tree seek on PK `(account, client_id)`).
-    /// 3. Every unsent, in-flight, or unread countdown tap (including taps on unheld countdowns)
-    ///    has a non-terminal row in `countdown_action` (`unread = 1 OR sent_state IN (0, 1)`,
-    ///    indexed by PK `(account_tag, lc)` and partial index `countdown_action_unread`).
-    /// 4. Every persisted reminder/card/stop state (including sightings of unmatched pushed cards
-    ///    and stop intents for unheld keys) has a row in `countdown_local` or `countdown_card_local`
-    ///    (both indexed by leading PK column `account_tag`).
-    /// 5. Every unrepaired group-leave cut has `leaves_seen > leaves_cut` in `countdown_chat_cut`
-    ///    (indexed by leading PK column `account_tag`).
-    /// 6. Durable consumed/goneBoot tombstones or open sign-out intents live in
-    ///    `countdownEffectsStore` (checked without touching the intake journal).
-    /// 7. Any cross-process tap or cut from a widget/notification extension writes `journal.json`;
-    ///    when `journal.json` does not exist on disk (`stat(2)` only, never opening the file), no
-    ///    journal bucket exists. When it does exist, we check whether this account holds a bucket
-    ///    (failing safe to `true` on read error).
-    /// 8. External OS artifacts that can exist without store rows (pushed Live Activity cards,
-    ///    pending or delivered countdown reminders, and App Group `countdowns.json` records) are
-    ///    checked by `CountdownEffectsRunner` on launch, foreground, readiness, and activity
-    ///    events, which immediately flip `countdownWorkLive` to `true` if any exist.
-    /// 9. Any future countdown arrival (receive, history, queue drain, parked effect), local send,
-    ///    change, answer tap, push card, or notification action sets `countdownWorkLive = true`
-    ///    immediately before scheduling a pass.
+    /// From one cheap, indexed SQLite read off the main thread plus lightweight metadata checks. It
+    /// must never say false while live countdown work exists for this account:
+    /// - Messages, folds and events have rows in `countdown` and `countdown_event`; a tap not yet
+    ///   settled, on an unheld countdown too, has a non-terminal row in `countdown_action`.
+    /// - Reminder, card and stop state is in `countdown_local` or `countdown_card_local`; an
+    ///   unrepaired group-leave cut has `leaves_seen > leaves_cut` in `countdown_chat_cut`.
+    /// - Tombstones and open sign-out intents live in `countdownEffectsStore`.
+    /// - A tap or cut from an extension writes `journal.json`: absent on disk (`stat(2)` only), no
+    ///   bucket exists; a read error counts as true.
+    /// - System artifacts without rows (pushed cards, reminders, App Group records) are checked by
+    ///   `CountdownEffectsRunner`, which sets the flag. So does every arrival, send, change and
+    ///   tap, before it schedules a pass.
     func refreshCountdownWorkLive(in targetStore: MessagesStore, account: ID16, accountTag: String? = nil) async {
         let resolvedTag: String?
         if let accountTag, !accountTag.isEmpty {
@@ -2245,7 +2171,6 @@ extension MessagesEngine {
         countdownWorkLive = false
     }
 
-    /// Marks `countdownWorkLive = true` immediately and optionally schedules one runner pass.
     func markCountdownWorkLive(schedulePass: Bool = false) {
         countdownWorkLive = true
         if schedulePass {
@@ -2254,14 +2179,13 @@ extension MessagesEngine {
     }
 
     #if DEBUG
-    /// Test-only seam for tests that seed countdown state directly into fakes or SQLite without
-    /// going through the engine's receive/history/send/tap paths.
+    /// Test seam: countdown state seeded without the engine's own paths.
     func setCountdownWorkLiveForTesting(_ live: Bool) {
         countdownWorkLive = live
     }
     #endif
 
-    // MARK: Effects runner triggers (l2-design-plan §5.2)
+    // MARK: Effects runner triggers
 
     private var hasPendingCountdownSignOut: Bool {
         countdownSignOutsInFlight > 0 || pendingCountdownEffects.contains(where: \.isSignOut)
@@ -2301,10 +2225,8 @@ extension MessagesEngine {
         for waiter in waiters { waiter.resume() }
     }
 
-    /// Awaits pending countdown sign-out cleanup ONLY while a runner is attached or a non-nil
-    /// attach is in progress. When no runner is attached (or once the runner detaches with no
-    /// attach in progress), returns immediately because the durable sign-out intent written before
-    /// destructive steps drives cleanup at the next attach or launch (I1 #2).
+    /// Waits only while a runner is attached or being attached. Otherwise the durable sign-out
+    /// intent, written before the destructive steps, drives cleanup at the next attach or launch.
     func waitForCountdownSignOut() async {
         guard hasPendingCountdownSignOut, countdownEffectsRunner != nil || isCountdownAttachInProgress else { return }
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
@@ -2324,16 +2246,13 @@ extension MessagesEngine {
         resumeCountdownSignOutCallersIfSettledOrDetached()
     }
 
-    /// Installs or detaches the countdown effects runner on the engine actor. Undelivered events
-    /// remain at the front of `pendingCountdownEffects` until the moment each event is handed to
-    /// the active runner, so detaching or replacing a runner mid-replay never abandons undelivered
-    /// triggers: they stay in order at the front of the buffer and replay to the next runner
-    /// followed by `schedulePass()` (or `handleFullReconcile()` when `needsFullReconcile` is set),
-    /// while live triggers arriving during replay enqueue behind them (L2 r1 #15, L2 r2 G3).
-    /// `needsFullReconcile` survives detach/replace and clears only after `handleFullReconcile()`
-    /// completes on an attached runner. Never clears `lastCountdownSignOutTask` while a sign-out is
-    /// still pending in the buffer or in flight on a runner, and picks up any durable on-disk
-    /// sign-out intent on first attach even when the in-memory buffer is empty after relaunch (I1 #2).
+    /// Installs or detaches the runner. An undelivered event stays at the front of
+    /// `pendingCountdownEffects` until it is handed over, so detaching or replacing a runner
+    /// mid-replay loses nothing: the next runner gets them in order, then `schedulePass()` (or
+    /// `handleFullReconcile()` when `needsFullReconcile` is set, which clears only once that
+    /// completes), with live triggers behind them. Never clears `lastCountdownSignOutTask` while a
+    /// sign-out is pending or in flight. The first attach picks up a durable sign-out intent on
+    /// disk, also when the buffer is empty.
     func attachCountdownEffects(_ runner: CountdownEffectsRunner?, fromServiceHop: Bool = false) async {
         defer {
             if fromServiceHop {
@@ -2386,7 +2305,6 @@ extension MessagesEngine {
     }
 
     #if DEBUG
-    /// Overrides the pre-attach buffer cap for tests (L2 r2 part G follow-up 2).
     func setCountdownEffectsBufferLimit(_ limit: Int) {
         countdownEffectsBufferLimit = max(1, limit)
     }
@@ -2461,10 +2379,9 @@ extension MessagesEngine {
     ) {
         switch event {
         case .signOut(let accountTag):
-            // Lead ruling B (I1 #6): in overflow mode only (`needsFullReconcile` set), keep only
-            // the latest `.signOut` per normalized account tag (`"*"` counts as one account),
-            // keeping its order relative to the other kept events (never merging a later sign-out
-            // back into an earlier position before intervening kept events).
+            // In overflow only: the latest `.signOut` per account tag (`"*"` counts as one
+            // account), in its order among the kept events, never merged back into an earlier
+            // position.
             let normalized = normalizedSignOutTag(accountTag)
             if let existingIndex = buffer.lastIndex(where: {
                 if case .signOut(let existing) = $0 {
@@ -2492,9 +2409,8 @@ extension MessagesEngine {
             }
             buffer.append(event)
         case .chatOpen(let conversationID):
-            // Keep the latest `.chatOpen` per conversation within the current sign-out segment
-            // (strictly after the last `.signOut`), preserving order relative to sign-outs, and
-            // cap total retained non-sign-out events at `cap`.
+            // The latest `.chatOpen` per conversation since the last `.signOut`, in order;
+            // non-sign-out events are capped at `cap`.
             let segmentStart = buffer.lastIndex(where: \.isSignOut).map { $0 + 1 } ?? 0
             if let existingIndex = buffer[segmentStart...].firstIndex(where: {
                 if case .chatOpen(let existing) = $0 { return existing == conversationID }
@@ -2505,9 +2421,8 @@ extension MessagesEngine {
             buffer.append(event)
             trimOverflowNonSignOutEvents(in: &buffer, cap: cap)
         case .plainReaction(let key):
-            // Keep the latest `.plainReaction` per key within the current sign-out segment
-            // (strictly after the last `.signOut`), preserving order relative to sign-outs, and
-            // cap total retained non-sign-out events at `cap`.
+            // The latest `.plainReaction` per key since the last `.signOut`, in order; non-sign-out
+            // events are capped at `cap`.
             let segmentStart = buffer.lastIndex(where: \.isSignOut).map { $0 + 1 } ?? 0
             if let existingIndex = buffer[segmentStart...].firstIndex(where: {
                 if case .plainReaction(let existing) = $0 { return existing == key }
@@ -2518,8 +2433,8 @@ extension MessagesEngine {
             buffer.append(event)
             trimOverflowNonSignOutEvents(in: &buffer, cap: cap)
         case .leave, .block, .deleteConversation, .hide, .drained, .schedulePass:
-            // Dropped in overflow mode: the trailing full reconcile re-derives every stop and pass
-            // trigger from durable state.
+            // The trailing full reconcile re-derives every stop and pass trigger from durable
+            // state.
             return
         }
     }
@@ -2536,25 +2451,15 @@ extension MessagesEngine {
         return compacted
     }
 
-    /// Appends `event` to `buffer` with a hard total cap and lossless overflow (L2 r2 part G,
-    /// lead ruling B / I1 #6):
-    /// - Before overflow (`!needsFullReconcile`):
-    ///   - Stop events (`.signOut`, `.leave`, `.block`, `.deleteConversation`, `.hide`) merge ONLY
-    ///     with an immediately adjacent identical stop event (same case and same value / key set);
-    ///     any intervening event prevents merging so both stops apply in order.
-    ///   - `.chatOpen(conversationID)` merges with the most recent `.chatOpen` for the same
-    ///     conversation only if no stop event came between them.
-    ///   - `.plainReaction(key)` merges with the most recent `.plainReaction` for the same key only
-    ///     if no stop event for that key and no `.signOut` came between them.
-    ///   - `.drained` and `.schedulePass` merge only when adjacently identical.
-    /// - On overflow (appending would exceed `limit`) and while `needsFullReconcile` is `true`:
-    ///   - Sets `needsFullReconcile = true` (never drops silently).
-    ///   - Keeps only the latest `.signOut` per normalized account tag (`"*"` counts as one
-    ///     account), preserving its order relative to other kept events, plus up to `limit` latest
-    ///     `.chatOpen` / `.plainReaction` events (deduplicated within each sign-out segment), so
-    ///     `buffer.count` is strictly bounded by `limit + number of distinct sign-out tags`.
-    ///   - Drops `.leave`, `.block`, `.deleteConversation`, `.hide`, `.drained`, `.schedulePass`,
-    ///     whose effects are re-derived from durable state by `CountdownEffectsRunner.handleFullReconcile()`.
+    /// Appends `event` under a hard cap, losing nothing.
+    ///
+    /// Before overflow, stop events merge only with an identical neighbour, so every stop applies
+    /// in order; `.chatOpen` and `.plainReaction` merge with their latest twin only when no stop
+    /// event (for that key) came between; `.drained` and `.schedulePass` merge only when adjacent.
+    ///
+    /// Past `limit`, `needsFullReconcile` is set, and only the latest `.signOut` per account tag
+    /// and up to `limit` `.chatOpen` / `.plainReaction` events stay, in order.
+    /// `handleFullReconcile()` re-derives the rest from durable state.
     nonisolated static func appendBufferedCountdownEffect(
         _ event: PendingCountdownEffect,
         to buffer: inout [PendingCountdownEffect],
@@ -2810,8 +2715,8 @@ extension MessagesEngine {
         enqueueCountdownEffect(.plainReaction(key: key))
     }
 
-    /// The handles a Nudge would mention for the countdown `key` (§14 L5): from zero until
-    /// settle, current members who answered Late or nothing. Empty otherwise.
+    /// The handles a Nudge would mention: from zero until settle, current members who answered Late
+    /// or nothing.
     func countdownNudgeHandles(key: String, conversationID: String) async -> [String] {
         guard let store, let own, let conversation = ID16(uuidString: conversationID) else { return [] }
         let me = own.account.uuidString
@@ -2842,7 +2747,6 @@ extension MessagesEngine {
             arguments: [conversationRow, conversationRow]
         ) {
             let account: String = r["account_id"]
-            // A blocked account is no one to nudge and shows no face (§14 L5, P7).
             if (r["blocked"] as Int64) == 1 { continue }
             people[account] = .init(accountID: account, handle: r["handle"], name: r["display_name"], isMe: account == me)
             if (r["current"] as Int64?) == 1, (r["state"] as Int64) != 2, (r["state"] as Int64) != 3 { members.insert(account) }
@@ -2850,8 +2754,8 @@ extension MessagesEngine {
         return (people, members)
     }
 
-    /// Maps a local wall-clock `sent_at` timestamp (ms) onto server time using the current
-    /// `(serverNowMs, wallNowMs)` offset, for provisional countdown cap and running checks.
+    /// A local `sent_at` (ms) moved onto server time by the current offset, for provisional
+    /// countdowns.
     nonisolated static func estimatedServerMs(_ sentAt: UInt64, serverNowMs: UInt64?, wallNowMs: UInt64?) -> UInt64 {
         guard let serverNowMs, let wallNowMs else { return sentAt }
         if wallNowMs >= sentAt {
@@ -2864,15 +2768,13 @@ extension MessagesEngine {
         }
     }
 
-    /// Wall-clock end time of any non-void countdown currently running in `conversationID` by
-    /// server time (any sender, including this device's own provisional unacked countdown), or
-    /// `nil` when none is running (owner, 2026-12-14).
+    /// Wall-clock end of the countdown running in the chat by server time, this device's own
+    /// unacked one included.
     func runningCountdownEnd(conversationID: String) async -> Date? {
         await runningCountdown(conversationID: conversationID)?.end
     }
 
-    /// The non-void countdown running in `conversationID` now by server time (any sender,
-    /// including this device's own provisional unacked countdown), with its sender, or `nil`.
+    /// By server time, this device's own unacked countdown included.
     func runningCountdown(conversationID: String) async -> RunningCountdown? {
         guard let store, let own, let conversation = ID16(uuidString: conversationID) else { return nil }
         let serverNow = serverNowMs
@@ -2880,19 +2782,18 @@ extension MessagesEngine {
         return (try? await store.read { db -> RunningCountdown? in
             guard let row = try db.conversationRowID(conversation) else { return nil }
             // Whether a countdown may start is the server's question, so the end goes to the wall
-            // clock by the exact offset: never the bubbles' 2 s display tolerance, which would let
-            // a phone a second ahead offer Countdown while the server still holds one running.
+            // clock by the exact offset: the bubbles' 2 s display tolerance would let a phone a
+            // second ahead offer Countdown while the server still holds one running.
             return try Self.runningCountdown(
                 conversationRow: row, me: own.account, serverNowMs: serverNow, wallNowMs: wallNow, exactClock: true, in: db
             )
         }).flatMap { $0 }
     }
 
-    /// The countdown running in a chat now (one at most since 2026-12-14; the latest end if old
-    /// data holds more), with its start and end on this phone's clock and its message's client id.
-    /// The same non-void rule and fold as the bubbles (`readCountdowns`), so the list, the composer
-    /// and the chat always agree. A provisional own send (not yet accepted) counts from its
-    /// estimated server time.
+    /// The countdown running in a chat now (the latest end if old data holds more), on this phone's
+    /// clock. The same rule and fold as the bubbles (`readCountdowns`), so the list, the composer
+    /// and the chat always agree. An own send not yet accepted counts from its estimated server
+    /// time.
     nonisolated static func runningCountdown(
         conversationRow row: Int64, me: ID16, serverNowMs serverNow: UInt64, wallNowMs wallNow: UInt64, exactClock: Bool = false,
         in db: Database
@@ -2911,7 +2812,7 @@ extension MessagesEngine {
                 if state.isRunning(now: serverNow) { span = (origin.at, state.end) }
             } else if read.state == nil, read.sender == me, !read.unsent, !read.failed, !read.provisionalReplaced {
                 // On its way: the composer's question goes by the server's clock; the row shows
-                // exactly what its bubble shows (`countdownItem` counts from the tap).
+                // exactly what its bubble shows.
                 let at = exactClock ? estimatedServerMs(read.sentAtMs, serverNowMs: serverNow, wallNowMs: wallNow) : read.sentAtMs
                 let end = at + read.durationS * 1000
                 if serverNow < end { span = (at, end) }
@@ -2919,9 +2820,8 @@ extension MessagesEngine {
             if let span, best.map({ span.end > $0.end }) ?? true { best = (span.start, span.end, read.client, read.sender) }
         }
         guard let best else { return nil }
-        // For display, HTTP `Date` headers have whole-second resolution: shift to the wall clock
-        // only when the clocks really differ (beyond §13.4's 2 s), as the bubbles do, so the row
-        // and the bubble show the same digits. `exactClock` always shifts.
+        // `Date` headers have whole-second resolution: for display, shift to the wall clock only
+        // when the clocks differ by more than 2 s, as the bubbles do. `exactClock` always shifts.
         let skew = serverNow >= wallNow ? serverNow - wallNow : wallNow - serverNow
         let shift = exactClock || skew > CountdownChoices.dueWindowMs
         func wall(_ serverMs: UInt64) -> Date {
@@ -2945,11 +2845,10 @@ struct CountdownShortLabelRequest: Hashable, Sendable {
 }
 
 extension MessagesEngine {
-    /// Makes the short Live Activity text for long countdown messages (owner, 2026-12-14), off
-    /// the main thread, on this device's model, once per message and words. The answer is kept
-    /// with the countdown (`countdown.short_label`), then a countdown pass redraws the card from
-    /// the rewritten record. With no shortener, or a model that is unavailable or answers badly,
-    /// nothing is stored and the card keeps the text cut at a word.
+    /// Short Live Activity texts for long countdown messages, off the main thread, on this device's
+    /// model, once per message and words. The answer is kept (`countdown.short_label`), then a
+    /// countdown pass redraws the card. With no usable answer the card keeps the text cut at a
+    /// word.
     func requestCountdownShortLabels(_ requests: [CountdownShortLabelRequest]) {
         guard let shortener = config.countdownLabelShortener, let store else { return }
         for request in requests {
@@ -2959,10 +2858,9 @@ extension MessagesEngine {
                 let max = CountdownCardLabel.max
                 let answer = await shortener.shorten(request.label, maxCharacters: max)
                 let short = CountdownCardLabel.validated(answer, for: request.label, max: max)
-                // The attempt is kept even when the answer is unusable (the model unavailable, too
-                // long, refused): these words are not asked again, and the card keeps the cut. Only
-                // for a message still shown: an unsend meanwhile wiped the words, so nothing of
-                // them is written back.
+                // The attempt is kept even when the answer is unusable, so these words are not
+                // asked again. Only for a message still shown: an unsend meanwhile wiped the words,
+                // so nothing of them is written back.
                 var stored = false
                 if let client = ID16(uuidString: request.client) {
                     stored = (try? await store.write { db -> Bool in
@@ -2993,8 +2891,8 @@ extension MessagesEngine {
     }
 }
 
-/// Countdown effect trigger buffered on `MessagesEngine` while no `CountdownEffectsRunner` is
-/// attached or while a serial delivery/replay task is draining (L2 r1 #15).
+/// A trigger buffered while no `CountdownEffectsRunner` is attached or while a serial delivery
+/// drains.
 enum PendingCountdownEffect: Equatable, Sendable {
     case drained(keys: [String]?)
     case schedulePass
@@ -3007,7 +2905,6 @@ enum PendingCountdownEffect: Equatable, Sendable {
     case chatOpen(conversationID: String)
     case plainReaction(key: String)
 
-    /// Stop-rule events that block pre-overflow `.chatOpen` / `.plainReaction` coalescing.
     var isStopEvent: Bool {
         switch self {
         case .signOut, .removeDeliveredCountdownNotifications, .leave, .block, .deleteConversation, .hide:
@@ -3017,11 +2914,8 @@ enum PendingCountdownEffect: Equatable, Sendable {
         }
     }
 
-    /// Events kept in the buffer after lossless overflow (`.signOut`,
-    /// `.removeDeliveredCountdownNotifications`, deduplicated `.chatOpen` per conversation, and
-    /// deduplicated `.plainReaction` per key within each sign-out segment). All other events are
-    /// dropped on overflow because `CountdownEffectsRunner.handleFullReconcile()` re-derives them
-    /// from durable state (L2 r2 part G follow-up 2).
+    /// Kept in the buffer after overflow. Everything else is dropped:
+    /// `CountdownEffectsRunner.handleFullReconcile()` re-derives it from durable state.
     var isRetainedOnOverflow: Bool {
         switch self {
         case .signOut, .removeDeliveredCountdownNotifications, .chatOpen, .plainReaction:
@@ -3046,204 +2940,160 @@ enum PendingCountdownEffect: Equatable, Sendable {
     }
 }
 
-/// The sender's two changes (§13.1).
+/// The sender's two changes.
 public enum CountdownChange: Sendable {
     case extend
     case cancel
 }
 
-/// Countdown values Messages decides (the presets and caps are `FixedChoices` in BrowserCore;
-/// these are the engine's, each with its reason in chat-timer-plan §14).
+/// Countdown values Messages decides (the presets and caps are `FixedChoices` in BrowserCore).
 public enum CountdownChoices {
-    /// "Now" turns into the quiet record 15 minutes after zero (§4.1).
+    /// "Now" turns into the quiet record 15 minutes after zero.
     public static let settleSeconds = 15 * 60
-    /// A reminder needs this much left to be worth scheduling (§14 T8).
+    /// A reminder needs this much left to be worth scheduling.
     public static let reminderMinLeadMs: UInt64 = 5_000
-    /// A Live Activity needs this much left (§14 T8).
+    /// A Live Activity needs this much left.
     public static let activityMinLeadMs: UInt64 = 30_000
-    /// How long after a replacing countdown's start Plain keeps the replaced one's pushed card for
-    /// its server's move (owner, 2026-12-15: the card changes in place). The move is one channel
-    /// push, seconds after the start; past this the card is treated as not moved (it ends, and the
-    /// new countdown may start its own), so a lost push never leaves the old card waiting.
+    /// How long Plain keeps a replaced countdown's pushed card for its server's move (one channel
+    /// push, seconds after the start). Past this the card ends and the new countdown may start its
+    /// own, so a lost push never leaves the old card waiting.
     public static let handoffWaitMs: UInt64 = 120_000
-    /// At most this many pending countdown reminders, the soonest ends (§14 S21; iOS keeps 64).
+    /// The soonest ends; iOS keeps 64 pending requests.
     public static let reminderBudget = 20
-    /// At most this many Plain countdown Live Activities on a phone, the soonest ends (§14 L2).
+    /// Plain countdown Live Activities on a phone, the soonest ends.
     public static let maxActivities = 2
     /// A reminder made late by a clock correction rings once within 60 s after the end, else is
-    /// removed as noise (§4.5, §13.3 step 4).
+    /// removed as noise.
     public static let lateReminderGraceMs: UInt64 = 60_000
-    /// A pending request 2 s or less ahead of firing is due and left untouched before the end;
-    /// also the fire-moment and clock-offset tolerance before replacing or redrawing (§13.3, §13.4).
+    /// A pending request this close to firing is due and left untouched; also the clock-offset
+    /// tolerance before replacing or redrawing.
     public static let dueWindowMs: UInt64 = 2_000
-    /// How long a Can't stop waits for the effect lock before removing and ending without it,
-    /// well under a second so a stalled system call never holds a stop back (§13.7).
+    /// How long a Can't stop waits for the effect lock before ending without it, so a stalled
+    /// system call never holds a stop back.
     public static let stopFastPathDeadlineMs: UInt64 = 500
-    /// Margin above the wall clock for a local Live Activity's verification stamp `w`, so normal
-    /// start latency never makes the verification write older than the start (§13.4 Stamps).
+    /// Margin above the wall clock for a local Live Activity's stamp `w`, so normal start latency
+    /// never makes the verification write older than the start.
     public static let stampMarginSeconds: Int64 = 60
-    /// Offset added to a card's stamp `w` when Plain ends it, placing the end above every update
-    /// a countdown can receive over its 8-hour lifetime without reading a clock (§13.4 Writers).
+    /// Added to a card's stamp `w` when Plain ends it: above every update a countdown can receive,
+    /// without reading a clock.
     public static let endStampOffsetSeconds: Int64 = 10 * 365 * 86_400
-    /// A system call that fails is tried again at most this many times in one countdown pass, so a
-    /// lasting iOS error never spins the pass; the next trigger tries again.
+    /// A lasting iOS error never spins the pass; the next trigger tries again.
     public static let maxOpFailuresPerPass = 3
-    /// Minimum work steps per serial countdown pass before yielding to a continuation pass, large
-    /// enough for a small set of countdowns to converge in one turn without starving other tasks.
+    /// Work steps per serial pass before yielding: enough for a small set of countdowns to converge
+    /// in one turn without starving other tasks.
     public static let minPassSteps = 64
-    /// Additional work steps per tracked countdown key in one serial pass before yielding to a
-    /// continuation pass, bounding work per turn while ensuring large sets converge steadily.
+    /// Additional work steps per tracked key, so large sets converge steadily.
     public static let passStepsPerKey = 16
-    /// Maximum stop-intent close steps inside a Can't stop fast path (under the lock or at its
-    /// deadline) before handing any remaining work to the serial pass (§13.7).
+    /// Stop-intent close steps inside a Can't stop fast path before the serial pass takes over.
     public static let maxStopFastPathSteps = 16
-    /// Maximum lock-free at-once removal steps per key during a fast removal sweep (covers
-    /// pending request, delivered row, and re-check without spinning; §13.9).
+    /// Lock-free removal steps per key in a fast sweep: pending request, delivered row, and
+    /// re-check without spinning.
     public static let maxAtOnceStepsPerKey = 4
-    /// Maximum redraw steps inside a tap or Hide fast redraw under the lock before deferring
-    /// remaining work to the serial pass (§13.7).
+    /// Redraw steps inside a tap's or Hide's fast redraw before the serial pass takes over.
     public static let maxFastRedrawSteps = 8
-    /// Maximum consecutive redraw retries when a pushed card's `w` advances during an update
-    /// (§13.4 "The redraw rule"), preventing an unbounded loop under rapid server pushes.
+    /// Consecutive redraw retries when a pushed card's `w` advances during an update: bounds the
+    /// loop under rapid server pushes.
     public static let maxRedrawRetries = 4
-    /// Recency horizon when loading held countdown folds from SQLite: 6 hours covers the 4-hour
-    /// maximum countdown duration plus three 5-minute extensions, 15-minute settle, and clock margin.
+    /// How far back held folds are loaded: the 4-hour maximum, three 5-minute extensions, the
+    /// 15-minute settle, and clock margin.
     public static let lookupHorizonMs: UInt64 = 6 * MessagesRules.hourMs
-    /// Byte length of the truncated keyed digest used for `accountTag` (22 base64url characters,
-    /// well within the server's 64-character limit; chat-timer-plan §5.3, §13.3, l2-design-plan).
+    /// Truncated keyed digest used for `accountTag` (22 base64url characters; the server's limit is
+    /// 64).
     public static let accountTagBytes = 16
-    /// Domain-separation prefix prepended to the account ID when computing `accountTag` with the
-    /// per-install `.countdownTagKey` secret (§13.3; lead ruling 2026-12-13).
+    /// Domain separation, prepended to the account ID under the per-install `.countdownTagKey`
+    /// secret.
     public static let accountTagDomain = "plain.countdown.account-tag.v1"
-    /// Reserved wildcard sign-out key written when the signing-out account's `accountTag` cannot
-    /// be computed (e.g. `.countdownTagKey` unreadable or missing). `"*"` lies outside the
-    /// base64url alphabet `[A-Za-z0-9_-]` so it can never collide with a real account tag, and
-    /// directs fail-closed cleanup of every card, pending/delivered reminder, and App Group record
-    /// not belonging to a currently signed-in account (L2 r2 F4a / #5).
+    /// Written when the signing-out account's tag cannot be computed. `"*"` is outside the
+    /// base64url alphabet, so it never collides with a real tag, and it directs fail-closed cleanup
+    /// of every card, reminder and App Group record not belonging to a signed-in account.
     public static let wildcardSignOutTag = "*"
-    /// Hard total cap on pending countdown effects buffered on `MessagesEngine` before attach or
-    /// during serial delivery: 256 absorbs normal cold-launch/background bursts in exact order
-    /// without unbounded memory growth, and overflowing past it triggers lossless overflow
-    /// (`needsFullReconcile = true`), keeping every `.signOut` plus deduplicated `.chatOpen` and
-    /// `.plainReaction` events per sign-out segment while re-deriving all other stops and pass
-    /// triggers from durable state on attach (L2 r1 #15, L2 r2 part G follow-up 2).
+    /// Absorbs a cold launch's burst in exact order without unbounded memory; past it,
+    /// `appendBufferedCountdownEffect` overflows losslessly.
     public static let maxBufferedEffectsBeforeAttach = 256
-    /// Lifetime for countdown local records (`CountdownAccountEffectsStore` consumed/gone-boot
-    /// records and `countdown_known` retention): 2 days covers the maximum 5-hour countdown
-    /// lifetime plus clock skew and offline reconnects without growing unboundedly (§14.8 R29,
-    /// plan G12, l2-design-plan §5.4).
+    /// Lifetime of countdown local records (`CountdownAccountEffectsStore`, `countdown_known`): the
+    /// longest countdown plus clock skew and offline reconnects.
     public static let effectsRecordTTLMs: UInt64 = 2 * MessagesRules.dayMs
-    /// First local order number (`lc`) assigned per account in the countdown intake journal
-    /// (`World.swift` `Phone.nextLc = 1`, §13.2): strictly positive so `0` and `-1` remain
-    /// unambiguous sentinel watermarks (`read_lc = -1`, `full_read_lc = -1`).
+    /// Strictly positive, so `0` and `-1` stay sentinels (`read_lc = -1`, `full_read_lc = -1`).
     public static let initialLc: Int64 = 1
-    /// Schema version written into `<appGroup>/countdowns/journal.json` (l3b-design-plan §2.1)
-    /// so unrecognized or incompatible layouts fail closed instead of resetting `nextLc`.
+    /// Of `<appGroup>/countdowns/journal.json`: an unknown layout fails closed instead of resetting
+    /// `nextLc`.
     public static let intakeJournalSchemaVersion = 1
-    /// G12 retention for held countdown actions (`unread = 0`): 1 day after the countdown's end,
-    /// kept longer only while any held action for that key is still `queued` or `inFlight`
-    /// (l3b-design-plan §5.4).
+    /// Held countdown actions (`unread = 0`): 1 day after the end, longer only while an action for
+    /// that key is still `queued` or `inFlight`.
     public static let heldRetentionMs: UInt64 = MessagesRules.dayMs
-    /// G12 retention for unread countdown taps (`unread = 1`, from `tapped_at_ms`) and suppression
-    /// cuts (`countdown_cut`, from creation/provisional time): 1 day plus the maximum 4 h 30 min
-    /// countdown lifetime (4 h + three 5-min extensions + 15-min settle; l3b-design-plan §5.4).
+    /// Unread taps (from `tapped_at_ms`) and suppression cuts (`countdown_cut`): 1 day plus the
+    /// longest countdown with its extensions and settle.
     public static let unreadAndCutRetentionMs: UInt64 = MessagesRules.dayMs + 4 * MessagesRules.hourMs + 30 * 60 * 1_000
-    /// Maximum time a tap-triggered queue catch-up waits before advancing `read_lc` without
-    /// `full_read_lc` (matches `NotificationChoices.replyWait` so background notification taps
-    /// stay inside iOS's 30 s budget and never stall the journal drain indefinitely; §13.7).
+    /// How long a tap's queue catch-up waits before advancing `read_lc` without `full_read_lc`:
+    /// inside iOS's 30 s for a background notification action (`NotificationChoices.replyWait`).
     public static let tapReadTimeoutSeconds: TimeInterval = 15
-    /// Maximum time sign-out or account-switch cleanup waits for Notification Center to list and
-    /// remove the old account's delivered countdown rows so a stalled system call never blocks
-    /// account transitions indefinitely.
+    /// A stalled Notification Center call never blocks sign-out or an account switch.
     public static let deliveredNotificationCleanupTimeoutSeconds: TimeInterval = 5
-    /// Bounded backoff ladder (seconds) for retrying a failed `.inFlight -> .queued` reset on
-    /// `countdown_action` after a transient SQLite write failure (F16). Once exhausted, the
-    /// obligation stays set and retries again at the next activation or store-ready event.
+    /// Seconds, for a failed `.inFlight -> .queued` reset of `countdown_action`. Exhausted, it is
+    /// retried at the next activation or store-ready event.
     public static let inFlightResetRetryBackoff: [TimeInterval] = [1, 5, 15, 30]
-    /// Bounded backoff ladder (seconds) for countdown action outbox retries when the server outcome
-    /// is unknown (F2, `Reducer.swift:322-325`). Countdown actions never move to outbox state 3
-    /// (`no_answer` give-up) while queued because doing so would strand every later countdown action;
-    /// instead they keep their identical sealed bundle and retry up to a 5-minute ceiling (reset
-    /// immediately on reconnect).
+    /// Seconds, when the server's outcome is unknown. Countdown actions never move to outbox state
+    /// 3 while queued, which would strand every later one: they keep their identical sealed bundle
+    /// and retry (at once on reconnect).
     public static let countdownOutboxRetryBackoff: [TimeInterval] = [0.5, 1, 2, 5, 15, 30, 60, 120, 300]
-    /// Maximum single sleep duration for `CountdownEffectsRunner`'s boundary timer (F1): caps
-    /// long retention boundary waits (up to `unreadAndCutRetentionMs` = 28 h 30 min) to 6-hour
-    /// chunks so the boundary task never sleeps unboundedly and re-evaluates against fresh server time.
+    /// Longest single sleep of the runner's boundary timer, so it re-evaluates against fresh server
+    /// time.
     public static let maxBoundarySleepMs: UInt64 = 6 * MessagesRules.hourMs
-    /// Shared background budget (seconds) for answering a countdown from a notification button
-    /// (bounded tap intake + journal drain + outbox bundle POST, F3). iOS grants ~30 s to a
-    /// background notification action (`NotificationChoices.replyWait`, `docs/research/notes.md`);
-    /// 20 s covers a cold-launch catch-up read plus outbox send under one shared deadline while
-    /// leaving ~10 s of margin before background suspension.
+    /// One deadline (seconds) for a whole answer from a notification button: tap intake, journal
+    /// drain and bundle POST. iOS grants about 30 s; this leaves margin before suspension.
     public static let notificationAnswerBudgetSeconds: TimeInterval = 20
-    /// Maximum time to wait for a countdown cross-process file lock or storage lock (`journal.lock`,
-    /// `record.lock`, `CountdownAccountEffectsStore`) before failing closed for retry (F9). All
-    /// callers acquire these locks off the main thread on background queues/actors, so 15 s is
-    /// generous enough that a busy device or heavily loaded parallel test run never hits a false
-    /// deadline on uncontended or briefly contended locks, while still failing closed well inside
-    /// iOS's ~30 s background execution window if a suspended cross-process holder wedges the lock.
+    /// Longest wait for a cross-process or storage lock (`journal.lock`, `record.lock`,
+    /// `CountdownAccountEffectsStore`) before failing closed for retry. Long enough for a loaded
+    /// device, and well inside iOS's 30 s of background time if a suspended process holds the lock.
+    /// Always waited off the main thread.
     public static let fileLockTimeoutMs: UInt64 = 15_000
-    /// Polling interval between nonblocking `flock(LOCK_EX | LOCK_NB)` attempts so lock waiters
-    /// yield cooperatively instead of pinning a cooperative-pool or GCD thread (F9).
+    /// Between nonblocking `flock` attempts, so waiters yield instead of pinning a thread.
     public static let fileLockPollIntervalMs: UInt64 = 10
-    /// How long a one-shot `SharedFileLock.tryLock` polls for a background assertion that is still
-    /// starting before it answers busy (a start is never a refusal). The start is a dispatch hop,
-    /// well under a millisecond; a second is far past any healthy start.
+    /// How long `SharedFileLock.tryLock` polls for a background assertion that is still starting
+    /// before it answers busy (a start is never a refusal).
     public static let sharedLockAssertionStartMs: UInt64 = 1_000
-    /// When a lock holder's background time runs out, how long it has to let go by itself before
-    /// `SharedFileLock` drops the lock for it. Holds are milliseconds; iOS calls the expiry a few
-    /// seconds before it suspends, so half a second leaves the rest as margin (0xdead10cc).
+    /// When a lock holder's background time runs out, how long it has to let go before
+    /// `SharedFileLock` drops the lock for it. iOS calls the expiry a few seconds before it
+    /// suspends (0xdead10cc).
     public static let sharedLockExpiryGraceMs: UInt64 = 500
-    /// How long the shared background assertion stays after its last lock is let go, so a burst
-    /// of locks shares one start: each start is a trip to the system, up to about 100 ms at p95 on
-    /// the simulator (measured 2026-12-15). Short, well under a second; ended at once at expiry.
+    /// How long the shared background assertion stays after its last lock, so a burst of locks
+    /// shares one start: each start is a trip to the system. Ended at once at expiry.
     public static let sharedLockLingerMs: UInt64 = 300
-    /// Maximum time an ordinary runner effect op (`CountdownEffectsRunner.executeWork` `.begin`)
-    /// waits for `CountdownEffectLock` before deferring the key for retry (F9). Ordinary ops run
-    /// off the main thread on the background serial pass loop (urgent user-facing stops and Hide
-    /// use lock-free `.atOnce` removals and `stopFastPathDeadlineMs`), so 15 s avoids false
-    /// timeouts under heavy machine load while still bounding the pass loop against a wedged holder.
+    /// How long an ordinary runner op waits for `CountdownEffectLock` before deferring the key:
+    /// bounds the pass against a stuck holder. Urgent stops and Hide use lock-free `.atOnce`
+    /// removals and `stopFastPathDeadlineMs`.
     public static let ordinaryEffectLockDeadlineMs: UInt64 = 15_000
-    /// Bounded backoff ladder (seconds) for `CountdownEffectsRunner` to retry work deferred by a
-    /// lock timeout (`CountdownEffectLock.Failure.timedOut`, `journal.lock`, `record.lock`, or
-    /// effects store lock) once the contending holder releases the lock (F9).
+    /// Seconds, for work deferred by a lock timeout.
     public static let lockTimeoutRetryBackoff: [TimeInterval] = [0.1, 0.25, 0.5, 1, 2, 5, 15, 30]
-    /// Maximum UTF-8 byte length of a single account-tag or countdown-key filename component in
-    /// `nse/verify/<tag>.<key>.json` and `nse/marks/<tag>.<key>`, keeping every combined file name
-    /// well below the 255-byte filesystem component limit.
+    /// UTF-8 bytes of one account-tag or key component in `nse/verify/<tag>.<key>.json` and
+    /// `nse/marks/<tag>.<key>`: keeps the file name below the 255-byte limit.
     public static let nseMaxNameComponentBytes: Int = 100
-    /// Maximum time the Notification Service Extension waits for a countdown's shared effect lock
-    /// before removing without it (§13.3): the extension has about 30 s for the whole push (fetch,
-    /// picture, this); Plain holds a key's lock only around one add, so 5 s covers it and leaves
-    /// the rest of the budget.
+    /// How long the Notification Service Extension waits for a countdown's effect lock before
+    /// removing without it. It has about 30 s for the whole push; Plain holds a key's lock only
+    /// around one add.
     public static let nseEffectLockDeadlineMs: UInt64 = 5_000
-    /// The notification extension writes a countdown card's record only while the countdown can
-    /// still be on screen: up to 15 minutes past its end (the "Now" a card keeps, as
-    /// `messagesCountdownSettle`); a later push draws nothing.
+    /// The extension writes a card's record only until this long past its end (the "Now" a card
+    /// keeps, as `messagesCountdownSettle`).
     public static let nseRecordEndMarginMs: UInt64 = 15 * 60 * 1_000
-    /// The most the extension spends on that record, after the notification is decided: 3 s, a
-    /// tenth of its 30 s, so a held lock or a slow disk can never hold the notification itself up.
+    /// The most the extension spends on that record, after the notification is decided: a held lock
+    /// or a slow disk never holds the notification up.
     public static let nseRecordBudgetMs: UInt64 = 3_000
-    /// A woken Plain's countdown pass (push-to-start, or the extension's word that it wrote a
-    /// record): 20 s to read, write and redraw, then the background task ends whatever is left.
+    /// Seconds for a woken Plain's countdown pass; then the background task ends whatever is left.
     public static let backgroundPassSeconds: Double = 20
-    /// How long a background launch waits for a countdown card to be listed before it lets
-    /// Messages stay asleep: the push-to-start's card came within about a second of the launch
-    /// on the test iPhone; 10 s leaves room on a slow phone and costs nothing when none comes.
+    /// Seconds a background launch waits for a countdown card to be listed before it lets Messages
+    /// stay asleep. A card comes about a second after the launch; the rest is room for a slow
+    /// phone.
     public static let backgroundCardWaitSeconds: Double = 10
-    /// Minimum age (ms) before a leftover `.tmp.*` file in `nse/verify/` or `nse/marks/` is treated
-    /// as orphaned by a crash and deleted during sweep or scoped cleanup: 60 s is far longer than a
-    /// single atomic write-and-rename while still reclaiming crashed writes promptly. Sign Out
-    /// uses the same age, so it never unlinks a write the extension has in flight.
+    /// How old a leftover `.tmp.*` file in `nse/verify/` or `nse/marks/` must be to count as
+    /// orphaned by a crash: far longer than one atomic write. Sign Out uses the same age, so it
+    /// never unlinks a write the extension has in flight.
     public static let nseTempFileMaxAgeMs: UInt64 = 60_000
-    /// How old another account's NSE record or mark must be before the sweep deletes it. Such files
-    /// are left when the extension writes a mark just after a Sign Out; an account that signed in
-    /// during the sweep writes fresh ones, and a minute is far longer than that race while still
-    /// clearing the leftovers at the next pass.
+    /// How old another account's NSE record or mark must be before the sweep deletes it: the
+    /// extension may write one just after a Sign Out, and an account that signed in during the
+    /// sweep writes fresh ones.
     public static let nseForeignFileMinAgeMs: UInt64 = 60_000
 }
 
-/// Result of draining one head entry from `CountdownIntakeJournal` into SQLite.
 public enum CountdownJournalDrainOutcome: Hashable, Sendable {
     case blockedWaitingForRead(entryLc: Int64)
     case drained(affectedKey: String?, answerAccepted: Bool, markRowAnsweredNothing: Bool, enqueuedOutbox: Bool)

@@ -1,14 +1,12 @@
 import Foundation
 
-// Messages' engine: the values Plain decides (AGENTS.md, "Opinionated and simple"). Protocol
-// limits (edit and unsend windows, sizes) are `MessagesRules` in MessagesCore; these are the
-// engine's own.
+// Messages' engine: the values Plain decides. Protocol limits (edit and unsend windows, sizes) are
+// `MessagesRules` in MessagesCore.
 extension FixedChoices {
-    /// Which Messages server a build talks to. Decided by the build, never by a runtime switch
-    /// (owner, 2026-12-05: TestFlight is production): Plain Dev (a bundle id with the `.dev`
-    /// suffix, any configuration) and every Debug build use the dev server; the TestFlight and
-    /// App Store app (Release, no suffix) uses prod. The two keep separate Keychain items and
-    /// stores on a device, so a dev account never touches prod.
+    /// Which Messages server a build talks to, decided by the build, never by a runtime switch:
+    /// Plain Dev (a bundle id with the `.dev` suffix) and every Debug build use the dev server; the
+    /// TestFlight and App Store app uses prod. The two keep separate Keychain items and stores on a
+    /// device, so a dev account never touches prod.
     public enum MessagesServer: String, Sendable, CaseIterable {
         case dev, prod
 
@@ -45,30 +43,31 @@ extension FixedChoices {
         }
     }
 
-    /// How long a new phone shows only a spinner before it offers Start Fresh, when the account
-    /// key is not on it (docs/research/new-device-keys.md §3.1; was 60 s, review B3). A key that
-    /// iCloud Keychain already brought is read at once, before anything shows. One still on its
-    /// way can take minutes and nothing tells the phone it is coming, so a long spinner only
-    /// hides the way forward: the owner read a minute of it as stuck. Ten seconds cover a key
-    /// that lands just after sign-in (a new item usually syncs in that time), so a person on
-    /// the same Apple ID is rarely offered Start Fresh at all; the phone goes on looking for the
-    /// key while it asks, so the short wait costs nothing.
+    /// How long a new phone shows only a spinner before it offers Start Fresh, when the account key
+    /// is not on it. A key still on its way through iCloud Keychain can take minutes and nothing
+    /// says it is coming, so a longer spinner only hides the way forward. The phone goes on looking
+    /// for the key while it asks.
     public static let messagesAccountKeyWait: TimeInterval = 10
-    /// How long setup rests after the server could not be reached before it tries again by
-    /// itself. Short enough that a network that just came back is used within a breath of the
-    /// person noticing the spinner; long enough not to hammer a server that is down.
+    /// How long setup rests after the server could not be reached before it tries again by itself.
     public static let messagesEnrollRetryDelay: TimeInterval = 10
     /// How often the wait above looks for the key: a Keychain read is cheap and off the main
     /// thread, and two seconds is quicker than a person notices.
     public static let messagesAccountKeyPoll: TimeInterval = 2
-    /// The background refresh asks iOS for a wake-up at most this often (review: prekeys only
-    /// refreshed while Plain is open). A prekey window lasts 7 days and 5 are kept ahead, so a
-    /// daily wake keeps a phone reachable through months unopened; iOS decides the real times.
+    /// The background refresh asks iOS for a wake-up at most this often. A prekey window lasts 7
+    /// days and 5 are kept ahead, so a daily wake keeps a phone reachable through months unopened.
     public static let messagesBackgroundRefresh: TimeInterval = 24 * 60 * 60
 
-    /// One request's time limit. Long enough for a slow cellular link to finish a 4 MiB bundle,
-    /// short enough that the outbox's own retry takes over instead of a hung request.
+    /// How long a request may hear nothing, and a third of what it may take in all: short enough
+    /// that the outbox's own retry takes over instead of a hung request.
     public static let messagesRequestTimeout: TimeInterval = 20
+    /// After a request timed out on a dead connection the next ones use a new session, at most this
+    /// often. At 5 kbit/s a large body that keeps the usual limit (history), or a bundle over 31 KB,
+    /// times out on a link that lives, and a new connection costs about 11 s there: this way every
+    /// second try pays that, not each.
+    public static let messagesSessionRenewalInterval: Duration = .seconds(60)
+    /// A request with a body up to this is done within its time limit at 5 kbit/s, a new connection
+    /// included (about 11 s and 7 s of 20 s).
+    public static let messagesSessionSmallRequestBytes = 4096
     /// The stream is dead after this long without a byte (docs/messages-api.md §6, client rule
     /// 6: the server writes a heartbeat every 25 s).
     public static let messagesStreamSilence: TimeInterval = 60
@@ -83,63 +82,120 @@ extension FixedChoices {
     /// Outbox waits after a failure with no answer (a timeout, no network, a 5xx): the same
     /// ladder as the stream, so one recovering server sees one retry rhythm.
     public static let messagesOutboxBackoff: [TimeInterval] = [0.5, 1, 2, 5, 15, 30]
-    /// After a write that had to commit failed (a full disk, an I/O error, a lock held past the
-    /// writer's wait), the outbox or the transfers rest this long before they try again, instead
-    /// of repeating the network call at once. Long enough not to spin on a disk that stays full,
-    /// short enough that a send whose answer is already known is stored soon after space frees.
+    /// Once the server can be reached again, a send that waited only for want of an answer goes at a
+    /// random moment within this long: the phones an outage held do not all come back at once, and
+    /// a second is still at once to a person.
+    public static let messagesOutboxReturnSpread: TimeInterval = 1
+    /// One send is brought forward that way at most once in this long, the ladder's longest wait: a
+    /// link that comes and goes must not turn into a fast retry loop.
+    public static let messagesOutboxReturnGap: TimeInterval = 30
+    /// The waits before the account's settings are read and written again after no answer, a 5xx or a
+    /// 429. No shorter than the gap above: a sign that the server is back is what makes it quick. The
+    /// last wait repeats while Plain is in front, about 8 requests an hour.
+    public static let messagesSettingsRetryBackoff: [TimeInterval] = [30, 60, 120, 240, 480]
+    /// The waits before those after a read that got no answer, until a sign-in's first answer, which
+    /// a new phone needs before its first use. One lost request costs a second. Once each: a server
+    /// in trouble meets only the waits above.
+    public static let messagesFirstSettingsRetryBackoff: [TimeInterval] = [0.5, 1, 2, 5, 15]
+    /// After a write that had to commit failed (a full disk, an I/O error, a lock), the outbox or
+    /// the transfers rest this long before they try again, instead of repeating the network call at
+    /// once.
     public static let messagesWriteRetryDelay: TimeInterval = 15
+    /// After a person's earlier device lists could not be fetched, sending and showing a DM that
+    /// can do without them rest this long before they ask again: the outbox's longest wait, so a
+    /// run of sends does not wait for the same failing request each time. A queue row always asks.
+    public static let messagesListHistoryRetryDelay: TimeInterval = 30
     /// The waits before each new try of a history pass (`readHistory`, `flushHistory`) after one of
-    /// its writes failed with an error that may pass (a busy or locked database, a full disk). The
-    /// first is `messagesWriteRetryDelay`; each doubles, so a disk that stays broken costs a few
-    /// tries over about 15 minutes instead of one every 15 s for ever (battery). After the last,
-    /// history waits until the app comes back to the foreground.
+    /// its writes failed with an error that may pass. After the last, history waits until the app
+    /// comes back to the foreground, to spare the battery on a disk that stays broken.
     public static let messagesHistoryRetryBackoff: [TimeInterval] = [15, 30, 60, 120, 240, 480]
-    /// The waits before each new try of what Messages still owes the disk (`retryOwedWrites`: a
-    /// draft, receipts, a new name's announcement): the history ladder, for the same reason, but
-    /// its last wait repeats, since none of these may be given up.
+    /// The waits before each new try of what Messages still owes the disk (`retryOwedWrites`): the
+    /// history ladder, but its last wait repeats, since none of these may be given up.
     public static let messagesOwedWriteBackoff: [TimeInterval] = messagesHistoryRetryBackoff
     /// Checks, Accepts and holds of one friend's key kept in memory while the disk refuses them, in
-    /// order. More than a person makes before the disk has room again; past it a further act fails
-    /// with the error a full disk gives, and the friend's key stays as strict as it was.
+    /// order. Past it a further act fails with the error a full disk gives, and the friend's key
+    /// stays as strict as it was.
     public static let messagesKeptTrustEvents = 8
     /// The waits before each new try of a history read the server refused as too many (429), each
-    /// at least the server's own `retry_after_s`. A phone held at the limit costs a few reads over
-    /// about 15 minutes instead of one per connect and stream event; after the last, reads wait
-    /// for one that gets through or for the foreground. Uploads are never held by it.
+    /// at least the server's own `retry_after_s`. After the last, reads wait for one that gets
+    /// through or for the foreground. Uploads are never held by it.
     public static let messagesHistoryReadLimitBackoff: [TimeInterval] = [30, 60, 120, 240, 480]
-    /// Maximum encoded size of records sent in one history upload (`POST /v1/history/records`).
-    /// The server takes at most 4 MiB per history upload (`historyBodyLimit`), and records are
-    /// base64 in JSON; 3 MiB of encoded records leaves room for the JSON around them.
+    /// Maximum encoded size of records sent in one history upload (`POST /v1/history/records`). The
+    /// server takes at most 4 MiB (`historyBodyLimit`); 3 leaves room for the JSON around them.
     public static let messagesHistoryUploadBodyBytes = 3 << 20
-    /// An item the outbox could not deliver for this long shows "Not Delivered" with Retry
-    /// instead of "Sending" forever. The server refuses a bundle older than 30 days anyway; a
-    /// person wants to know within minutes.
+    /// History records sent in one upload: the server's most (api §4C). On a slow link single ones go
+    /// instead: the records of 100 short texts are 79 KB, which `messagesRequestTimeout` cuts off at
+    /// 20 kbit/s, and a text waits behind whatever is on the link.
+    public static let messagesHistoryUpload = 100
+    /// After a cut-off, uploads grow a step (`messagesSmallerPages`) only when one arrived within
+    /// this. One short record needs longer at 20 kbit/s, so there they stay single and hold a text up
+    /// for a second at most; on a quick link three steps bring the whole size back.
+    public static let messagesUploadQuick: Duration = .milliseconds(500)
+    /// A POST since the last upload took longer than this: the next starts with single records, as
+    /// after a cut-off. A text takes 1.4 s at 20 kbit/s; a good link never comes near it.
+    public static let messagesSlowPost: Duration = .seconds(1)
+    /// A quick POST says that the link is good only from this size: the smallest bundle of a text is
+    /// just above it, while an acknowledgement has 15 bytes and is quick at 20 kbit/s too.
+    public static let messagesQuickPostBytes = 2_000
+    /// Single history records one phone sends in an hour, then batches of `messagesHistorySmallBatch`.
+    /// The server takes 1,200 writes an hour for the whole account, its other phones and what it
+    /// forgets included.
+    public static let messagesHistorySingles = 300
+    /// Two hold a text up for 1.6 s at most at 10 kbit/s, three for 2.2 s.
+    public static let messagesHistorySmallBatch = 2
+    /// Between two such batches: 300 an hour at most, so with the single records a slow phone takes
+    /// half of what the server allows the account.
+    public static let messagesHistoryBatchPause: TimeInterval = 12
+    /// The longest wait after the server refused an upload as too many: its window is an hour.
+    public static let messagesHistoryLimitWait: TimeInterval = 3_600
+    /// After a cut-off upload none starts for this long: what was handed over goes on leaving the
+    /// phone and holds up every text.
+    public static let messagesHistoryCutPause: TimeInterval = 60
+    /// Texts go before history, but after this long one record goes beside them, so a chat without a
+    /// gap or a text that never gets through cannot hold it back for good.
+    public static let messagesHistoryHoldLimit: TimeInterval = 10
+    /// An item the outbox could not deliver for this long shows "Not Delivered" with Retry instead
+    /// of "Sending" forever.
     public static let messagesOutboxGiveUpAfter: TimeInterval = 10 * 60
-    /// DMs still waiting for an accept that each connect asks the server about: an accept whose
-    /// row this phone missed ends the wait at a later connect. A bound, so an account with many
-    /// unanswered requests asks a few small questions per connect, not one per request it ever
-    /// sent; the window moves on at each connect (newest first), so an older one is reached in turn.
+    /// Own messages with a try the server never answered and a later one it refused, remembered
+    /// until their own copy comes. Such a pair is rare, so this many is months of bad links, while
+    /// the list stays under 60 KB, read with each own message that arrives.
+    public static let messagesUnansweredSends = 200
+    /// Receipts go after what else is due, but one goes after this many sends in a row, so they
+    /// always get through. At 5 kbit/s a receipt takes about 2 s: a text waits for that at most once
+    /// in five.
+    public static let messagesSendsBeforeReceipt = 5
+    /// DMs still waiting for an accept that each connect asks the server about, in case this phone
+    /// missed the accept's row. The window moves on at each connect (newest first), so an older one
+    /// is reached in turn.
     public static let messagesRequestRecheckLimit = 20
     /// From this moment (Unix ms: 2027-03-15 00:00 UTC) an accept counts only with proof made by
     /// the accepting friend's phone (docs/messages-protocol.md §10A; decisions.md, "An accept is
-    /// proved by the friend's phone"). Before it a bare accept, the server's word, still counts:
-    /// builds from before 2026-12-08 sign nothing, and a friend on one could not be accepted
-    /// otherwise. The date is the day the last such build has expired: TestFlight builds stop
-    /// running 90 days after upload, and Plain is not on the App Store yet. It moves later if
-    /// the first build with proofs is uploaded after 2026-12-15, never earlier. A phone that has
-    /// passed it once stays past it, whatever its clock says later.
+    /// proved by the friend's phone"). Before it a bare accept still counts, because older builds
+    /// sign nothing; by this day the last of them has expired (TestFlight builds stop running 90
+    /// days after upload). It may move later, never earlier. A phone that has passed it once stays
+    /// past it, whatever its clock says later.
     public static let messagesAcceptProofRequiredFromMs: UInt64 = 1_805_068_800_000
     /// "Not Delivered" for want of an answer is tried again by itself when the connection comes
-    /// back, for messages sent within this long: a message from this morning still goes once the
-    /// phone is online; one from last week waits for the person's Retry (it may no longer fit).
+    /// back, for messages sent within this long; an older one waits for the person's Retry (it may
+    /// no longer fit).
     public static let messagesOutboxAutoRetryWithin: TimeInterval = 24 * 60 * 60
-    /// A reply typed on a notification whose conversation this device could not find yet waits
-    /// this long to become that conversation's draft: the queue row that would bring the
-    /// conversation is gone after 30 days too (api §6 rule 4).
+    /// A reply typed on a notification whose conversation this device could not find yet waits this
+    /// long to become that conversation's draft: the queue row that would bring it is gone after 30
+    /// days too (api §6 rule 4).
     public static let messagesWaitingReplyKeep: TimeInterval = 30 * 24 * 60 * 60
     /// Queue rows asked for per page (api §6: at most 500; 200 is the server's default and keeps
     /// one page's decrypt-and-store transaction short).
     public static let messagesQueuePage = 200
+    /// History records asked for per page (api §4C: at most 500; 200 is the server's default).
+    public static let messagesHistoryPage = 200
+    /// The sizes after a page the link cut off. A request may last 60 s: 200 short texts (227 KB)
+    /// do not come at 20 kbit/s, 25 do, and 7 come at 5 kbit/s. Big steps, because each try that
+    /// fails can cost the whole 60 s; down to one, because one large row is about 22 KB.
+    public static let messagesSmallerPages = [25, 7, 1]
+    /// A page grows only to a size that would arrive within this at the speed just seen: half the
+    /// 60 s, since rows differ in size.
+    public static let messagesPageRoom: Duration = .seconds(30)
     /// The "visible" signal's period while a conversation is on screen (api §7: a 15 s signal,
     /// repeated every 10 s).
     public static let messagesVisibleInterval: TimeInterval = 10
@@ -150,28 +206,25 @@ extension FixedChoices {
     /// long side at low quality fits with room to spare and blurs well.
     public static let messagesCardThumbPixels = 32
 
-    /// A code's `n` is live this long from issue (share-profile §5.1): long enough to hold a
-    /// phone out and be scanned, short enough that a photo of the code is useless later.
+    /// A code's `n` is live this long from issue: long enough to hold a phone
+    /// out and be scanned, short enough that a photo of the code is useless later.
     public static let messagesCodeLife: TimeInterval = 600
-    /// Live codes kept at once; a fifth drops the oldest (share-profile §5.1).
+    /// Live codes kept at once; a fifth drops the oldest.
     public static let messagesCodesMax = 4
 }
 
 extension FixedChoices {
-    /// How long a card waits for its picture's upload before it goes without it (the app quit
-    /// or lost the network mid-upload): a card picture is a few hundred KB, a minute covers a
-    /// slow link, and a person never waits longer to see their own message leave.
+    /// How long a card waits for its picture's upload before it goes without it (the app quit or
+    /// lost the network mid-upload).
     public static let messagesCardUploadWait: TimeInterval = 60
-    /// How long a share the extension already had accepted waits in the outbox before it may
-    /// be posted again: the import settles the row with the server's answer in the next
-    /// moment, and only if the app dies in between does the post happen (the server answers
-    /// it as a duplicate). Seconds, not a minute: the bubble must never look stuck.
+    /// How long a share the extension already had accepted waits in the outbox before it may be
+    /// posted again: normally the import settles the row first, and only if the app dies in between
+    /// does the post happen (the server answers it as a duplicate).
     public static let messagesHandoffSettleWait: TimeInterval = 10
 }
 
 extension FixedChoices {
-    /// Commit rows one conversation may hold while they wait for their actor's key (review M2).
-    /// A real group changes a few times between an identity change and its Accept; more than this
+    /// Commit rows one conversation may hold while they wait for their actor's key. More than this
     /// is a server filling the device, and the conversation then says it can't be verified.
     public static let messagesHeldCommitsPerConversation = 64
     /// How long a commit row waits for its actor's key: the 30 days a removal learned out of
@@ -180,94 +233,98 @@ extension FixedChoices {
 }
 
 extension FixedChoices {
-    /// Envelopes one conversation may hold behind a commit that waits for its actor's key. A busy
-    /// group writes a few hundred messages in the days an Accept may take; past this the server is
-    /// filling the device, and the rest show as messages that couldn't be opened.
+    /// Envelopes one conversation may hold behind a commit that waits for its actor's key. Past
+    /// this the server is filling the device, and the rest show as messages that couldn't be
+    /// opened.
     public static let messagesHeldEnvelopesPerConversation = 1000
 }
 
 extension FixedChoices {
-    /// How long an accepted batch waits before it goes up to the history log, so a burst of
-    /// stream rows (each its own batch) is one upload. The log only matters to the account's
-    /// other devices when their queue missed a row, and to a new phone, so seconds cost nothing;
-    /// what waits is in the store and goes at the next start if the app is closed first.
+    /// Envelopes of one sender that may wait for conversations this phone does not hold: as many as
+    /// one conversation may hold, so one account never takes the others' room.
+    public static let messagesHeldEnvelopesPerSender = 1000
+    /// Envelopes that may wait for all conversations this phone does not hold: five full ones, about
+    /// 5 MB of text. Past it the server is filling the device, and a row is refused as one of a
+    /// conversation the account is not in.
+    public static let messagesHeldEnvelopesOfAbsentGroups = 5000
+    /// Commit rows that may wait for all conversations this phone does not hold: more than an
+    /// account's groups begin at once.
+    public static let messagesHeldCommitsOfAbsentGroups = 1000
+}
+
+extension FixedChoices {
+    /// When the store's log is wiped after a chat was deleted: at once, then again while a read
+    /// still needs it, within the 5 s of storage S10.4.
+    public static let messagesLogWipeWaits: [TimeInterval] = [0, 0.05, 0.25, 1, 3]
+}
+
+extension FixedChoices {
+    /// How long an accepted batch waits before it goes up to the history log, so a burst of stream
+    /// rows is one upload. What waits is in the store and goes at the next start if the app is
+    /// closed first.
     public static let messagesHistoryUploadDelay: TimeInterval = 3
     /// A parked effect (an edit, reaction or receipt whose message is not here) is dropped this
-    /// long after it was parked: past it its target can no longer arrive from the queue (30 days
-    /// of accepted age, 30 in the queue, 1 of margin; storage S13.3), and a log read would have
-    /// brought it long before.
+    /// long after it was parked: its target can then no longer arrive from the queue (30 days of
+    /// accepted age, 30 in the queue, 1 of margin).
     public static let messagesParkedEffectLife: TimeInterval = 61 * 86_400
-    /// A phone that signs in again under a new device id (after a server restore, operations
-    /// 7.4, or a removal) sends its messages from this long back to the history log once more as
-    /// snapshots: a restore goes back at most 34 days (`restore_too_old`), so these cover every
-    /// record the restore can have lost. Older ones are in the restored log already.
+    /// A phone that signs in again under a new device id sends its messages from this long back to
+    /// the history log once more as snapshots: a server restore goes back at most 34 days
+    /// (`restore_too_old`), so these cover every record it can have lost.
     public static let messagesHistoryReseedWindow: TimeInterval = 35 * 86_400
-    /// The account's profile is read again at every connect (an activation, a reconnect), at
-    /// most this often: a rename on another phone also arrives as a stream event, so this only
-    /// covers an event the phone missed while away, and it keeps quick app switching far inside
-    /// the server's 120 reads an hour (review N9).
+    /// The account's profile is read again at every connect, at most this often: a rename also
+    /// arrives as a stream event, so this only covers one the phone missed, and it stays far inside
+    /// the server's 120 reads an hour.
     public static let messagesProfileRecheck: TimeInterval = 30
-    /// A profile photo already sent to a conversation is sent again under the same attachment
-    /// (to a new member, a friend's new phone) while the server keeps it at least this long; past
-    /// it a fresh copy goes up, so whoever reads the ref later still finds the file (the server
-    /// deletes it 30 days after upload, docs/messages-api.md §9).
+    /// A profile photo already sent to a conversation is sent again under the same attachment while
+    /// the server keeps it at least this long; past it a fresh copy goes up, so whoever reads the
+    /// ref later still finds the file (deleted 30 days after upload, docs/messages-api.md §9).
     public static let messagesProfilePhotoMargin: TimeInterval = 7 * 86_400
-    /// How often a connect looks for photos to send again (one that expires within the margin,
-    /// one a refusal held back) and friends' photos still to fetch: often enough that a photo
-    /// is never a day late, rare enough to cost nothing on quick app switches.
+    /// How often a connect looks for photos to send again and friends' photos still to fetch: rare
+    /// enough to cost nothing on quick app switches.
     public static let messagesProfilePhotoCheck: TimeInterval = 6 * 3_600
     /// A card's picture that failed for a passing reason (no network, a timeout, a 429, a 5xx) is
-    /// tried again within the run after about 2 s, 15 s and 60 s: a person on a train sees the
-    /// picture once the train is out of the tunnel, not at the next launch (owner, 2026-12-16).
-    /// Three waits: the first catches a blip, the last a longer outage, and after it the next try
-    /// comes when the network or Plain comes back. A 429's Retry-After is waited out if longer.
+    /// tried again within the run after these waits, then when the network or Plain comes back. A
+    /// 429's Retry-After is waited out if longer.
     public static let messagesCardPictureRetryDelays: [TimeInterval] = [2, 15, 60]
     /// Each wait is moved by up to this share either way, so cards that failed together do not
     /// all ask again in the same instant.
     public static let messagesCardPictureRetryJitter: Double = 0.2
-    /// A group's photo is any member's to set, like its name (owner, 2026-12-09: "any member
-    /// should be able to change it, along with the name"); members and admins stay the admins'.
-    /// It is stored, sent again and checked with the profile photo's own values
-    /// (`profilePhotoSide`, `messagesProfilePhotoMargin`, `messagesProfilePhotoCheck`): one
-    /// picture pipeline, one set of numbers. While a picked photo goes up, Info shows it under
-    /// this much black, so it reads as not there yet without hiding what was picked.
+    /// While a picked group photo goes up, Info shows it under this much black, so it reads as not
+    /// there yet. Everything else about it uses the profile photo's values (`profilePhotoSide`,
+    /// `messagesProfilePhotoMargin`, `messagesProfilePhotoCheck`).
     public static let messagesGroupPhotoSendingDim = 0.35
-    /// How long Info waits for a change to a group's photo to come back from the server before
-    /// it says the photo changes once it is sent: longer than a slow post on a weak signal,
-    /// shorter than a person waits at a spinner.
+    /// How long Info waits for a change to a group's photo to come back from the server before it
+    /// says the photo changes once it is sent.
     public static let messagesGroupPhotoWait: TimeInterval = 20
-    /// The days after an upload on which a phone uploads the group's photo again, each phone
-    /// its own day for each picture: the server deletes a file after
-    /// `messagesGroupPhotoServerDays`, the first phone to reach its day uploads, and the others
-    /// hear of the new copy and wait. A week is left at the latest day.
+    /// The days after an upload on which a phone uploads the group's photo again, before the server
+    /// deletes it (`messagesGroupPhotoServerDays`). Each phone has its own day for each picture:
+    /// the first uploads, and the others hear of the new copy and wait.
     public static let messagesGroupPhotoRefreshDays = 16...23
     /// The server's life for an attachment, in days (docs/messages-api.md §9).
     public static let messagesGroupPhotoServerDays = 30
-    /// No ref to a group's photo is believed to last longer than this from now (the server's
-    /// 30 days and a day of clock difference): a ref that says "never expires" would otherwise
-    /// be tried for good and keep a working one out.
+    /// No ref to a group's photo is believed to last longer than this from now (the server's 30
+    /// days and a day of clock difference): one that says "never expires" would be tried for good
+    /// and keep a working one out.
     public static let messagesGroupPhotoRefLife: TimeInterval = 31 * 86_400
-    /// Sign Out first sends what the account does not have yet (settings, history, a saved
-    /// name), waiting at most this long: the erase never hangs on a slow network, and what did
-    /// not go is kept with the pending sign-out and sent later. A few round trips fit.
+    /// Sign Out first sends what the account does not have yet, waiting at most this long: the
+    /// erase never hangs on a slow network, and what did not go is kept with the pending sign-out
+    /// and sent later.
     public static let messagesSignOutFlushWait: TimeInterval = 3
-    /// A server's "try again after" is believed up to a day: no limit of Plain's is longer, and a
-    /// value past it (or below zero, or not a number) is not a wait anyone meant.
+    /// A server's "try again after" is believed up to a day: no limit of Plain's is longer.
     public static let messagesRetryAfterRange: ClosedRange<TimeInterval> = 0...86_400
 }
 
-// Photos, videos and files in Messages (media-send, owner 2026-12-07).
+// Photos, videos and files in Messages.
 extension FixedChoices {
-    /// The edit and unsend windows as the interface offers them (protocol §9; `MessagesRules`,
-    /// which the engine enforces: a test keeps the two equal). As in iMessage: Undo Send for 2
-    /// minutes, Edit for 15 minutes, up to 5 times.
+    /// The edit and unsend windows as the interface offers them (protocol §9); the engine enforces
+    /// `MessagesRules`, and a test keeps the two equal.
     public static let messagesUnsendWindow: TimeInterval = 120
     public static let messagesEditWindow: TimeInterval = 900
     public static let messagesMaxEdits = 5
     /// Photos and videos one message carries (protocol §9 `media`: 1 to 10).
     public static let messagesMaxMediaItems = 10
-    /// A photo's long side once sent: 2,048 px is sharp on every iPhone screen full width and in
-    /// the viewer at 2x zoom, and keeps a photo near 0.5 MB (iMessage sends about the same).
+    /// A photo's long side once sent: sharp on every iPhone screen full width and in the viewer at
+    /// 2x zoom, and near 0.5 MB.
     public static let messagesPhotoMaxPixels = 2048
     /// JPEG quality of a sent photo: the visible-loss threshold for photos on a phone.
     public static let messagesPhotoQuality = 0.82
@@ -278,32 +335,86 @@ extension FixedChoices {
     /// The largest video a pick from Files takes: it is made smaller before it goes, read as a
     /// stream, so its size costs time and the disk its copy takes, not memory.
     public static let messagesVideoSourceMaxBytes: Int64 = 4 << 30
-    /// Videos up to this size load by themselves on arrival; larger ones on a tap, with their
-    /// size shown (plan §8, storage S12.3). Photos always load by themselves.
+    /// Videos up to this size load by themselves on arrival; larger ones on a tap, with their size
+    /// shown. Photos always load by themselves.
     public static let messagesAutoLoadVideoBytes = 25 << 20
     /// How often the app looks whether what was being sent when it left the screen has gone, to
-    /// give iOS its background time back: the look is one small read, and half a second of
-    /// background time is nothing against the 30 s iOS gives.
+    /// give iOS its background time back.
     public static let messagesSendsEndLook: Duration = .milliseconds(500)
+    /// After Plain left the screen, a failed send whose next try comes within this long still holds
+    /// iOS's background time: the ladder's first steps. The later ones outlast what iOS gives.
+    public static let messagesSendsEndNextTry: TimeInterval = 5
+    /// The longest a send without a photo or file holds that time: about what iOS gives, so the
+    /// wait ends by itself where iOS does not end it.
+    public static let messagesSendsEndLimit: TimeInterval = 30
     /// The larger videos that load by themselves while their chat is open on a free network (no
-    /// cellular, no hotspot, no Low Data Mode): the newest ones only. They are what someone opening
-    /// a chat came to see, and at most 100 MB each; a chat with years of videos must not fill the
-    /// phone because it was opened once. Older ones load on a tap.
+    /// cellular, no hotspot, no Low Data Mode): the newest ones only, so a chat with years of
+    /// videos never fills the phone because it was opened once. Older ones load on a tap.
     public static let messagesOpenChatVideos = 3
-    /// Downloads at once (storage S12.3).
+    /// Downloads at once.
     public static let messagesMaxDownloads = 3
     /// An upload or download that fails for the network tries again on this ladder (seconds)
     /// and on each reconnect; an upload past its last step marks the message Not Delivered.
     public static let messagesTransferRetries: [TimeInterval] = [2, 10, 30, 120, 600]
+    /// A download that got this much further than ever before starts that ladder over, so on a link
+    /// that keeps breaking it goes on as long as it gets anywhere: 4 KB is 7 s at 5 kbit/s.
+    public static let messagesDownloadStep = 4096
+    /// A download may hear nothing for this long. Its bytes come in sealed records of up to 16 KB, of
+    /// which nothing shows before the last byte: 27 s at 5 kbit/s, and 14 s for a new connection.
+    public static let messagesDownloadSilence: TimeInterval = 45
+    /// A download that was cut uses its address again for this long, which saves a round trip and at
+    /// 5 kbit/s about 10 s. The server signs it for 5 minutes; the rest is for the connection.
+    public static let messagesDownloadAddressKeep: Duration = .seconds(240)
+    /// Parts of downloads that nobody went on with are kept this long, and this much and this many of
+    /// them in all, the newest first: three videos of the largest size, as many as load at once. The
+    /// number keeps the folder quick to read.
+    public static let messagesIncomingKeep: TimeInterval = 7 * 86_400
+    public static let messagesIncomingMaxBytes = 300 << 20
+    public static let messagesIncomingMaxFiles = 100
+    /// Earlier devices of this phone kept to leave out of its next list: more than the 5 an account's
+    /// list can hold, so only tries that never landed are ever dropped for the limit.
+    public static let messagesRetiringDevices = 8
 }
 
 extension FixedChoices {
     /// One upload or download may run this long: a 100 MB video over a slow cellular link
     /// (about 2 Mbit/s) takes about 7 minutes; past an hour it is stuck, and its retry starts over.
     public static let messagesTransferTimeout: TimeInterval = 3600
-    /// Minimum time between consecutive download progress callbacks when progress moved by at
-    /// least `messagesDownloadProgressMinDelta` (~8 Hz max): smooth for a progress ring without
-    /// spawning an actor hop per TCP chunk.
+    /// A photo or file on the server that ends within this time goes up again before its message is
+    /// written: a message without an answer is sent by itself for this long, and names the object.
+    public static let messagesUploadedObjectMargin = messagesOutboxAutoRetryWithin
+    /// Sealed files kept between two tries, for a request the server may have taken, are this large in
+    /// all: one of the largest size. Past it the oldest goes, and its item is sealed and reserved anew.
+    public static let messagesOpenReservesMaxBytes = messagesVideoMaxBytes
+    /// An upload of `bytes` may hear nothing for this long. URLSession takes a whole photo at once
+    /// and hears nothing while it drains, so the limit is the time it needs at 20 kbit/s. No less
+    /// than any request's; no more than 2 minutes, since a dead link holds the chat's later messages
+    /// that long at each try (its address lives 5).
+    public static func messagesUploadTimeout(bytes: Int) -> TimeInterval {
+        min(max(messagesRequestTimeout, TimeInterval(bytes) / 2_500), 120)
+    }
+    /// A bundle, profile or report of `bytes` may hear nothing for this long, for the same reason:
+    /// the time it needs at 5 kbit/s (600 bytes a second beside the packet headers), and 8 s for the
+    /// round trip and the answer. Up to 7,200 bytes, as every usual text, it is any request's limit,
+    /// so a dead link shows as early. No more than the 60 s the whole request has, after which the
+    /// server gives up too: on a dead link a larger bundle holds the later messages of every chat
+    /// that long, not 20 s.
+    public static func messagesRequestTimeout(bytes: Int) -> TimeInterval {
+        min(max(messagesRequestTimeout, 8 + TimeInterval(bytes) / 600), messagesRequestTimeout * 3)
+    }
+    /// A card, profile or group picture of `bytes` may hear nothing for this long: a bundle's time
+    /// (above) within `messagesUploadTimeout`'s bounds. 64 KB, the largest profile or group
+    /// picture, take 79 s at 8 kbit/s and 124 s at 5, silent for less of it. On a connection that
+    /// was used before, iOS ends the one at 5 after 39 s, whatever the limit.
+    public static func messagesPictureUploadTimeout(bytes: Int) -> TimeInterval {
+        min(max(messagesUploadTimeout(bytes: bytes), 8 + TimeInterval(bytes) / 600), 120)
+    }
+    /// How long a profile or group picture goes up beside the texts, as long as any request may take.
+    /// After it the picture goes on only until a text is sent.
+    public static let messagesPictureUploadShare: Duration = .seconds(60)
+    /// Minimum time between download progress callbacks when progress moved by at least
+    /// `messagesDownloadProgressMinDelta`: smooth for a progress ring without an actor hop per TCP
+    /// chunk.
     public static let messagesDownloadProgressMinInterval: Duration = .milliseconds(125)
     /// Maximum silence between download progress callbacks while bytes are still arriving (4 Hz,
     /// matching upload polling): keeps a slow cellular transfer visibly moving.
@@ -311,43 +422,43 @@ extension FixedChoices {
     /// Minimum fraction change (1%) required to emit a download progress callback before
     /// `messagesDownloadProgressMaxSilence` elapses; initial and completion updates always emit.
     public static let messagesDownloadProgressMinDelta: Double = 0.01
-    /// Maximum unread SSE framed lines buffered in memory between `URLSession` and the engine's
-    /// stream loop before failing the connection so the engine reconnects cleanly (never silently
-    /// dropping event lines).
+    /// Maximum unread SSE lines buffered between `URLSession` and the engine's stream loop. Past it
+    /// the connection fails and the engine reconnects: event lines are never silently dropped.
     public static let messagesStreamMaxBufferedLines = 4096
 }
 
 // Typing indicators (docs/decisions.md, "Messages: typing indicators").
 extension FixedChoices {
-    /// While the person keeps typing, "typing" is sent again at most this often: the first
-    /// keystroke sends one, and a keystroke this long after the last one sent sends the next.
-    /// Half the receiver's wait, so one lost signal never drops the bubble mid-sentence, and 12
-    /// small requests a minute at most.
+    /// While the person keeps typing, "typing" is sent again at most this often: half the
+    /// receiver's wait, so one lost signal never drops the bubble mid-sentence.
     public static let messagesTypingRefresh: TimeInterval = 5
-    /// The bubble leaves this long after the last "typing" when nothing else ends it (a "stopped"
-    /// that never came: the app was closed, the network dropped). Two refreshes: a pause to think
-    /// keeps the bubble no longer than a person would believe it.
+    /// The bubble leaves this long after the last "typing" when no "stopped" came (the app was
+    /// closed, the network dropped). Two refreshes.
     public static let messagesTypingTimeout: TimeInterval = 10
-    /// Two typing signals of one conversation are never closer than this. The server takes one
-    /// per 3 s per device per conversation (api §10); half a second more covers two requests
-    /// that arrive closer together than they left. A "stopped" inside the gap waits for its end.
+    /// Two typing signals of one conversation are never closer than this: the server takes one per
+    /// 3 s per device per conversation (api §10), and requests can arrive closer together than they
+    /// left. A "stopped" inside the gap waits for its end.
     public static let messagesTypingMinGap: TimeInterval = 3.5
+    /// The next "typing" waits this many times as long as the last signal's request took, so typing
+    /// has a quarter of a slow link at most. Up to 1.25 s a request, `messagesTypingRefresh` is longer
+    /// and nothing changes. One without an answer counts as `messagesRequestTimeout`.
+    public static let messagesTypingSlowRest: Double = 4
+    /// But never longer than this: one lost signal must not keep typing silent for over a minute on a
+    /// link that is good again. One signal in 30 s is little even at 5 kbit/s.
+    public static let messagesTypingLongestRest: TimeInterval = 30
 }
 
 // Batching, caching and cleanup bounds (Messages performance).
 extension FixedChoices {
-    /// Simultaneous `/v1/accounts/{id}/devices` fetches allowed when sealing to a group in the
-    /// app or Share extension: 6 matches URLSession's per-host comfort zone, cutting a 30-member
-    /// group from 30 sequential round trips to about 5 without spiking rate limits or memory in
-    /// an extension.
+    /// Simultaneous `/v1/accounts/{id}/devices` fetches when sealing to a group: six turn a
+    /// 30-member group into about 5 round trips without spiking rate limits or memory in the Share
+    /// extension.
     public static let messagesDeviceFetchConcurrency = 6
-    /// Maximum verified `TrustSnapshot` entries kept in `SnapshotCache` keyed by path and POSIX
-    /// `stat`: normal operation holds one App Group snapshot file, and 4 leaves room for tests or
-    /// container transitions without unbounded memory growth.
+    /// Verified `TrustSnapshot` entries kept in `SnapshotCache`, by path and POSIX `stat`: normal
+    /// operation holds one App Group snapshot file.
     public static let messagesSnapshotCacheCapacity = 4
-    /// Maximum attachment file removals performed inside a single SQLite write transaction during
-    /// `sweepAttachmentFiles`: small cleanups finish in one transaction, while clearing a large
-    /// media conversation yields the writer lock between chunks so incoming messages and sends
-    /// never stall behind thousands of unlinks.
+    /// Attachment files removed per SQLite write transaction in `sweepAttachmentFiles`: clearing a
+    /// large conversation yields the writer lock between chunks, so messages and sends never stall
+    /// behind it.
     public static let messagesAttachmentSweepChunkSize = 64
 }

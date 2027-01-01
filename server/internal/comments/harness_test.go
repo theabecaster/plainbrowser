@@ -411,10 +411,8 @@ func (e *env) seen(host string, id ids.ID) (read, index, get, one bool) {
 	return
 }
 
-// withTarget adds what an operator reads before a change: --account (the
-// comment's author, or the account) and --rev when there is a decision.
-// reports close gets the report's --rev. Tests of the target check pass
-// their own; the others predate it.
+// withTarget adds what an operator reads before a change: --account and --rev
+// when there is a decision. Tests of the target check pass their own.
 func withTarget(q interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }, args []string) []string {
@@ -443,16 +441,16 @@ func withTarget(q interface {
 		if !has("--rev") && q.QueryRow(ctx, `SELECT rev FROM mod_events WHERE comment_id::text = $1 AND kind = 'comment' AND state = 'active'`, args[2]).Scan(&rev) == nil {
 			args = append(args, "--rev", strconv.Itoa(rev))
 		} else if !has("--rev") && (args[1] == "hold" || args[1] == "remove") {
-			// A new decision on a comment that had one: its last revision
-			// (comments show's target_rev).
+			// A new decision on a comment that had one names its last revision
+			// (target_rev).
 			if q.QueryRow(ctx, `SELECT greatest(coalesce((SELECT max(rev) FROM mod_events WHERE comment_id::text = $1 AND kind = 'comment'), 0), 0)`, args[2]).Scan(&rev) == nil && rev > 0 {
 				args = append(args, "--rev", strconv.Itoa(rev))
 			}
 		}
 	}
 	if len(args) >= 2 && args[0] == "ban" && !has("--rev") {
-		// An account banned before: its last ban decision's revision
-		// (account history's ban_rev), unless it is banned now (a repeat).
+		// An account banned before names its last ban decision's revision
+		// (ban_rev), unless it is banned now (a repeat).
 		var rev int
 		if q.QueryRow(ctx, `SELECT greatest(coalesce((SELECT max(rev) FROM mod_events WHERE account_id = a.id AND kind = 'ban'), 0), 0)
 			FROM accounts a WHERE (a.id::text = $1 OR '@' || a.handle = $1) AND a.banned_at IS NULL`, args[1]).Scan(&rev) == nil && rev > 0 {

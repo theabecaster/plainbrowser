@@ -1,4 +1,4 @@
-// Checks on the generated lists themselves: plain JSON, no WebKit, so they run on macOS too.
+// Plain JSON, no WebKit, so these run on macOS too.
 import BrowserCore
 @testable import ContentBlocking
 import CryptoKit
@@ -29,9 +29,7 @@ import Testing
         }
     }
 
-    /// All the blocking lists' `css-display-none` rules are in the cosmetic list, and it holds
-    /// nothing else but exceptions; the priority list holds network blocks only. The cookie lists
-    /// (their own kind, after the blocking lists) hide too.
+    /// The cookie lists (their own kind, after the blocking lists) hide too.
     @Test func cosmeticRulesAreInOneListAndThePriorityListIsNetworkOnly() async throws {
         let manifest = try await RuleListManifest.load(from: directory)
         var cosmeticLists: [String] = []
@@ -56,14 +54,12 @@ import Testing
         #expect(cosmeticLists == [FixedChoices.cosmeticBlocklist])
     }
 
-    /// Every list keeps the page the user opened as Adblock does: a rule that doesn't say
-    /// `$document` never blocks it (tools/blocklists, "The page the user opened"; the owner's
-    /// Instagram ad link to a `/adv/` page, 2026-12-05), so a regenerate or a converter update
-    /// can't ship without it. With block rules: exactly one top-frame rule, every block rule that
-    /// could block a page without being `document`-only above it, `document`-only blocks below
-    /// it, exceptions below it or above every block rule. No block rule for pages only (type
-    /// `document`, top frame) outside the pages list, which holds only those, narrowed to the top
-    /// frame (their iframe copies stay in the blocking lists), then exceptions.
+    /// A rule that doesn't say `$document` never blocks the page the user opened, as in Adblock
+    /// (tools/blocklists, "The page the user opened"). With block rules: exactly one top-frame
+    /// rule, every block rule that could block a page without being `document`-only above it,
+    /// `document`-only blocks below it, exceptions below it or above every block rule. No block
+    /// rule for pages only (type `document`, top frame) outside the pages list, which holds only
+    /// those, narrowed to the top frame, then exceptions.
     @Test func everyListKeepsThePageTheUserOpened() async throws {
         let manifest = try await RuleListManifest.load(from: directory)
         for list in manifest.lists {
@@ -127,8 +123,8 @@ import Testing
         }
     }
 
-    /// Which lists a page gets (`ContentBlocker.attaches`): Open Anyway leaves only the pages
-    /// list off, and Content Blocking off takes both blocking kinds.
+    /// Open Anyway leaves only the pages list off, and Content Blocking off takes both blocking
+    /// kinds.
     @Test func openAnywayLeavesOnlyThePagesListOff() {
         func attached(blocking: Bool, opened: Bool, cookiesOff: Bool = false) -> [RuleListManifest.Kind] {
             [.blocking, .pages, .cookieBanners].filter {
@@ -150,10 +146,8 @@ import Testing
         #expect(order.map(\.name) == ["blocklist-01", "blocklist-02", "blocklist-04", "blocklist-03"])
     }
 
-    /// The cosmetic list came out of format 2 byte for byte as format 1 had it, so it keeps its
-    /// format-1 identifier and an update looks it up instead of compiling it. Every kept entry
-    /// must name a bundled list with exactly that content: a changed list gets a new identifier,
-    /// and its entry is dead and goes.
+    /// A kept entry's list is looked up instead of compiled, so it must name a bundled list with
+    /// exactly that content. A changed list gets a new identifier, and its entry goes.
     @Test func keptIdentifiersNameUnchangedBundledLists() async throws {
         let manifest = try await RuleListManifest.load(from: directory)
         for (key, identifier) in RuleListManifest.keptIdentifiers {

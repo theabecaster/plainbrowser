@@ -1,10 +1,8 @@
 import XCTest
 
-/// Pictures and the film of the tab switcher over a page with the side pane open (owner,
-/// 2026-12-22: nothing stands beside the switcher): the page beside the pane, the switcher at
-/// rest, and the page and pane back, with Reader, a chat, the whole width, the sidebar, a split
-/// and a private page. On a phone and the closed Duo: the page and the switcher, for "unchanged".
-/// For design review: skips itself unless `PLAIN_CAPTURE=1` reaches the runner. Film it with
+/// The tab switcher over a page with the side pane open: nothing stands beside the switcher, and
+/// the page and pane come back. For design review: skips itself unless `PLAIN_CAPTURE=1` reaches
+/// the runner. Film it with
 /// `scripts/matrix.sh --record --rows duo-inner,ipad-mini -only-testing:PlainUITests/SwitcherNoPaneCaptureTests`.
 @MainActor
 final class SwitcherNoPaneCaptureTests: XCTestCase {
@@ -46,7 +44,7 @@ final class SwitcherNoPaneCaptureTests: XCTestCase {
         app.terminate()
     }
 
-    /// A tab with no picture yet, picked: the film shows its card's face grow into the page.
+    /// A tab with no picture yet: the film shows its card's face grow into the page.
     func testCapture7CardFace() {
         let app = launch([])
         pause(2)
@@ -66,7 +64,7 @@ final class SwitcherNoPaneCaptureTests: XCTestCase {
         app.terminate()
     }
 
-    /// The same with a private tab: its card's face is dark in either appearance, and stays so.
+    /// Its card's face is dark in either appearance, and stays so.
     func testCapture8PrivateFace() {
         let app = launch([])
         app.openSwitcher()
@@ -115,7 +113,7 @@ final class SwitcherNoPaneCaptureTests: XCTestCase {
         app.terminate()
     }
 
-    /// The page, the switcher, back by Done, in again and back by another card.
+    /// Back by Done, in again and back by another card.
     private func turn(_ app: XCUIApplication, _ name: String, sidebar: Bool = false) {
         let open = {
             if sidebar, app.buttons["sideTabs.allTabs"].exists { app.buttons["sideTabs.allTabs"].tap() } else { app.openSwitcher() }

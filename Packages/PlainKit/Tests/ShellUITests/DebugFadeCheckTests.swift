@@ -3,8 +3,8 @@
 import QuartzCore
 import Testing
 
-/// The pop probe's checks on opacity (Debug builds): the fades as the app asks for them
-/// (`DebugFadeCheck`), and the coarse check on what is drawn (`DebugOpacityBackstop`).
+/// Debug builds: the fades as the app asks for them (`DebugFadeCheck`), and the coarse check on
+/// what is drawn (`DebugOpacityBackstop`).
 @MainActor
 struct DebugFadeCheckTests {
     private let ease = DebugFadeCheck.points(CAMediaTimingFunction(name: .easeInEaseOut))
@@ -13,15 +13,13 @@ struct DebugFadeCheckTests {
         .init(start: nil, from: from, to: to, duration: duration, timing: ease)
     }
 
-    /// A fade asked for at `now`, begun by Core Animation at `begin`.
     private func ask(_ check: inout DebugFadeCheck, _ fade: DebugFadeCheck.Fade, at now: CFTimeInterval, begin: CFTimeInterval? = nil, wanted: Bool, seen: Bool = true) {
         check.rendered()
         check.requested(fade, at: now, wanted: wanted, seen: seen)
         if let begin { check.began(at: begin) }
     }
 
-    /// The 17-motion probe's run (testProbeHeld2, 2026-12-11): one fade in, asked as the state
-    /// wants, at 8.6 a second at its steepest. Clean, whatever a frame's sample read.
+    /// 8.6 a second at its steepest. Clean, whatever a frame's sample read.
     @Test func theProbesFadeIsClean() {
         var check = DebugFadeCheck()
         ask(&check, fade(from: 0, to: 1), at: 10, begin: 10, wanted: true)
@@ -29,8 +27,7 @@ struct DebugFadeCheckTests {
         #expect(check.issues.isEmpty)
     }
 
-    /// The same fade, the opacity held toward shown across a real reversal (the state wants it
-    /// gone, no fade asked for): caught on the second frame.
+    /// The state wants it gone and no fade is asked for: caught on the second frame.
     @Test func aFadeHeldAcrossAReversalIsCaught() {
         var check = DebugFadeCheck()
         ask(&check, fade(from: 0, to: 1), at: 10, begin: 10, wanted: true)
@@ -42,22 +39,21 @@ struct DebugFadeCheckTests {
         #expect(check.issues.first?.hasPrefix("against") == true)
     }
 
-    /// A fade asked for toward what the state does not want.
     @Test func aFadeAgainstTheStateIsCaught() {
         var check = DebugFadeCheck()
         ask(&check, fade(from: 1, to: 0), at: 10, wanted: true)
         #expect(check.issues.first?.hasPrefix("against") == true)
     }
 
-    /// Too short a fade for the limit: 1 over 0.05 s, ease in and out, peaks near 34 a second.
+    /// 1 over 0.05 s, ease in and out, peaks near 34 a second.
     @Test func aFastFadeIsCaught() {
         var check = DebugFadeCheck()
         ask(&check, fade(from: 0, to: 1, duration: 0.05), at: 10, wanted: true)
         #expect(check.issues.first?.hasPrefix("fast") == true)
     }
 
-    /// A turn mid-fade starts where the fade before had it, timed from when Core Animation began
-    /// it (here 30 ms after it was asked for: Codex r75): clean. From anywhere else: a jump.
+    /// Timed from when Core Animation began the fade before (here 30 ms after it was asked for).
+    /// From anywhere else it is a jump.
     @Test func aTurnStartsWhereTheFadeWasFromItsBegin() {
         let first = fade(from: 0, to: 1)
         var begun = first
@@ -74,7 +70,7 @@ struct DebugFadeCheckTests {
         #expect(jumped.issues.first?.hasPrefix("jump") == true)
     }
 
-    /// A fade replaced before Core Animation began it never moved: the turn starts at its start.
+    /// It never moved: the turn starts at its start.
     @Test func aFadeReplacedBeforeItBeganStaysWhereItStarted() {
         var check = DebugFadeCheck()
         ask(&check, fade(from: 0, to: 1), at: 10, wanted: true)
@@ -82,8 +78,7 @@ struct DebugFadeCheckTests {
         #expect(check.issues.isEmpty)
     }
 
-    /// A fade asked while the app is in the background is not judged for `jump` and starts no
-    /// timeline for the first fade asked once the app is back.
+    /// It starts no timeline for the first fade asked once the app is back.
     @Test func aFadeAskedInTheBackgroundIsNotJudgedForItsStart() {
         var check = DebugFadeCheck()
         ask(&check, fade(from: 0, to: 1), at: 10, begin: 10, wanted: true)
@@ -94,7 +89,6 @@ struct DebugFadeCheckTests {
         #expect(check.issues.isEmpty)
     }
 
-    /// A fade asked in the background toward what the state does not want is still caught.
     @Test func aFadeAskedInTheBackgroundAgainstTheStateIsStillCaught() {
         var check = DebugFadeCheck()
         ask(&check, fade(from: 1, to: 1), at: 10, wanted: false, seen: false)
@@ -102,8 +96,7 @@ struct DebugFadeCheckTests {
         #expect(check.issues.first?.hasPrefix("against") == true)
     }
 
-    /// The drawn backstop: a late sample and its catch-up pass, and so does a fade sampled 50 ms
-    /// apart (Codex r75); a flash within a frame does not.
+    /// A late sample and its catch-up pass, and so does a fade sampled 50 ms apart.
     @Test func theBackstopJudgesByTime() {
         var late = DebugOpacityBackstop()
         let lateSamples: [(CGFloat, CFTimeInterval)] = [(0.48, 0.0), (0.63, 0.017), (0.64, 0.034), (0.86, 0.051)]
@@ -131,8 +124,8 @@ struct DebugFadeCheckTests {
         #expect(flashPops == 1)
     }
 
-    /// A brief drop during an ordinary spring (no opacity animation: Codex SR31): 1 -> 0.5 -> 1
-    /// stays under the backstop's 0.75 threshold, so `DebugSteadyOpacity` catches it.
+    /// 1 -> 0.5 -> 1 with no opacity animation stays under the backstop's 0.75 threshold, so
+    /// `DebugSteadyOpacity` catches it.
     @Test func aFlashDuringASpringIsCaught() {
         var steady = DebugSteadyOpacity()
         let first = steady.add(1, animated: false, at: 10)
@@ -143,8 +136,6 @@ struct DebugFadeCheckTests {
         #expect(back)
     }
 
-    /// An instantaneous snap with no opacity animation is caught regardless of read delay
-    /// (Codex r78: a 100 ms read stall would expire the timed backstop).
     @Test func aSnapReadLateIsCaught() {
         var steady = DebugSteadyOpacity()
         let first = steady.add(0, animated: false, at: 10)
@@ -153,7 +144,6 @@ struct DebugFadeCheckTests {
         #expect(snap)
     }
 
-    /// Opacity moving under an opacity animation (and settling once it finishes) is not a snap.
     @Test func anAnimatedFadeIsNotASnap() {
         var steady = DebugSteadyOpacity()
         let samples: [(CGFloat, Bool)] = [(0, true), (0.3, true), (0.6, true), (1, true), (1, false)]
@@ -164,7 +154,6 @@ struct DebugFadeCheckTests {
         #expect(snaps == 0)
     }
 
-    /// A fade whose opacity animation disappears early and snaps to its end value is caught (Codex r79).
     @Test func aFadeEndingEarlyIsASnap() {
         var steady = DebugSteadyOpacity()
         let first = steady.add(0.6, animated: true, at: 10)
@@ -173,7 +162,7 @@ struct DebugFadeCheckTests {
         #expect(snap)
     }
 
-    /// A fade that finishes on time (within a frame's travel of its end value) is not a snap.
+    /// Within a frame's travel of its end value.
     @Test func aFadeEndingOnTimeIsNoSnap() {
         var steady = DebugSteadyOpacity()
         let first = steady.add(0.97, animated: true, at: 10)
@@ -182,7 +171,7 @@ struct DebugFadeCheckTests {
         #expect(!end)
     }
 
-    /// Any opacity reversal larger than 0.03 during a fade (same animation id) is caught.
+    /// Larger than 0.03, under the same animation id.
     @Test func aReversalInsideAFadeIsCaught() {
         var reversal = DebugOpacityReversal()
         let first = reversal.add(0.2, animation: "opacity|1")
@@ -195,7 +184,6 @@ struct DebugFadeCheckTests {
         #expect(fourth)
     }
 
-    /// An opacity reversal with no opacity animation (`nil` id) is caught too.
     @Test func aReversalWithNoAnimationIsCaught() {
         var reversal = DebugOpacityReversal()
         let first = reversal.add(1, animation: nil)
@@ -206,7 +194,7 @@ struct DebugFadeCheckTests {
         #expect(back)
     }
 
-    /// A new fade (different animation id) resets the check and may head the other way.
+    /// A different animation id.
     @Test func aNewFadeMayTurn() {
         var reversal = DebugOpacityReversal()
         let a1 = reversal.add(0.2, animation: "opacity|1")
@@ -219,7 +207,6 @@ struct DebugFadeCheckTests {
         #expect(!b2)
     }
 
-    /// Small jitter (<= 0.03 against the direction) is not a reversal.
     @Test func smallJitterIsNoReversal() {
         var reversal = DebugOpacityReversal()
         let first = reversal.add(0.50, animation: "opacity|1")
@@ -230,8 +217,7 @@ struct DebugFadeCheckTests {
         #expect(!jitter)
     }
 
-    /// A fade cut short prematurely (snapping to its end opacity while the curve is still mid-way)
-    /// is caught as a `drawn` issue (Codex r79).
+    /// Snapping to its end while the curve is still mid-way: a `drawn` issue.
     @Test func aFadeCutShortIsCaught() {
         var check = DebugFadeCheck()
         ask(&check, fade(from: 0, to: 1, duration: 0.2), at: 10, begin: 10, wanted: true)
@@ -243,8 +229,7 @@ struct DebugFadeCheckTests {
         #expect(check.issues.first?.hasPrefix("drawn") == true)
     }
 
-    /// A brief dip during an active fade (e.g. an ancestor dimming) leaves the fade's curve and is
-    /// caught once per fade (Codex second round 32).
+    /// Such as an ancestor dimming. Caught once per fade.
     @Test func aDipInsideAFadeIsCaught() {
         var check = DebugFadeCheck()
         ask(&check, fade(from: 0.9, to: 1, duration: 0.2), at: 10, begin: 10, wanted: true)
@@ -255,7 +240,6 @@ struct DebugFadeCheckTests {
         #expect(check.issues.first?.hasPrefix("drawn") == true)
     }
 
-    /// A fade whose drawn opacity follows its curve stays clean through its end.
     @Test func aFadeFollowedAsDrawnIsClean() {
         let curve = fade(from: 0, to: 1, duration: 0.2)
         var begun = curve
@@ -269,8 +253,8 @@ struct DebugFadeCheckTests {
         #expect(check.issues.isEmpty)
     }
 
-    /// The first fade back from the background has no fade timeline, so it is judged against the
-    /// foreground presentation sample drawn before it (Codex r78).
+    /// It has no fade timeline, so it is judged against the foreground presentation sample drawn
+    /// before it.
     @Test func theFirstFadeBackFromTheBackgroundIsJudgedAgainstWhatIsDrawn() {
         var check = DebugFadeCheck()
         ask(&check, fade(from: 0, to: 1), at: 10, begin: 10, wanted: true)
@@ -281,7 +265,6 @@ struct DebugFadeCheckTests {
         #expect(check.issues.first?.hasPrefix("jump") == true)
     }
 
-    /// Too fast a fade asked in the background is still caught.
     @Test func aFastFadeInTheBackgroundIsStillCaught() {
         var check = DebugFadeCheck()
         ask(&check, fade(from: 0, to: 1, duration: 0.01), at: 10, wanted: true, seen: false)
@@ -289,7 +272,6 @@ struct DebugFadeCheckTests {
         #expect(check.issues.first?.hasPrefix("fast") == true)
     }
 
-    /// Once back in the foreground, subsequent fades are checked against the resumed timeline.
     @Test func jumpCheckingResumesAfterTheBackground() {
         var check = DebugFadeCheck()
         ask(&check, fade(from: 1, to: 0), at: 10, wanted: false, seen: false)
@@ -299,8 +281,7 @@ struct DebugFadeCheckTests {
         #expect(check.issues.first?.hasPrefix("jump") == true)
     }
 
-    /// A flash across opacity animation-id changes (1.00 none -> 0.50 A -> 1.00 B -> 1.00 none;
-    /// second round 33) is caught by the boundary rule (`DebugOpacityEdges`).
+    /// 1.00 none -> 0.50 A -> 1.00 B -> 1.00 none: the boundary rule (`DebugOpacityEdges`).
     @Test func aFlashAcrossAnimationChangesIsCaught() {
         var edges = DebugOpacityEdges()
         let first = edges.add(1.00, animation: nil, at: 10.0)
@@ -313,7 +294,7 @@ struct DebugFadeCheckTests {
         #expect(!end)
     }
 
-    /// A fade starting where opacity already sits (1.00 none -> 0.98 A -> 0.95 A) is no edge pop.
+    /// 1.00 none -> 0.98 A -> 0.95 A.
     @Test func aFadeStartingWhereItIsIsNoEdge() {
         var edges = DebugOpacityEdges()
         let first = edges.add(1.00, animation: nil, at: 10.0)

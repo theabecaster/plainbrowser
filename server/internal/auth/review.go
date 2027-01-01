@@ -12,24 +12,19 @@ import (
 )
 
 // Review sign-in (docs/decisions.md, "App Review: the review accounts";
-// messages-auth §4A "Review sign-in"). App Review cannot read an inbox of
-// ours, so each review address (PLAIN_REVIEW_EMAIL, and the bot's
-// PLAIN_REVIEW_TEAM_EMAIL) takes a fixed 6-digit code set on the service
-// instead of an emailed one. Everything else is the email flow: start,
-// then finish within 10 minutes, 5 tries a code, the per-source and
-// per-address limits, the reauth for Delete Account. On top:
+// messages-auth §4A). App Review cannot read an inbox of ours, so each review
+// address takes a fixed 6-digit code set on the service. Everything else is the
+// email flow, its limits included. On top:
 //
-//   - nothing is ever emailed to a review address, and no random code is
-//     made for it;
-//   - the code works only for an account `plain-server review setup` made
-//     and marked (email_identities.review). It never creates an account,
-//     and an address that belongs to anyone else is never signed in to,
-//     even when the setting names it by mistake;
-//   - every review address shares one budget of wrong codes a day across
-//     all sources (limReviewFail): guessing gets at most 10 tries a day
-//     in 10^6, and each refusal is logged;
-//   - every issue, sign-in, wrong code and lockout is logged with the
-//     kind "review_sign_in" (never the address or the code).
+//   - nothing is ever emailed to a review address, and no random code is made
+//     for it;
+//   - the code works only for an account `plain-server review setup` made and
+//     marked (email_identities.review). It never creates an account or signs in
+//     to anyone else's, even when the setting names one by mistake;
+//   - every review address shares one budget of wrong codes a day across all
+//     sources (limReviewFail);
+//   - every issue, sign-in, wrong code and lockout is logged with the kind
+//     "review_sign_in", never the address or the code.
 
 // ReviewSignIn is one review address and its fixed code (config.Review).
 type ReviewSignIn struct {
@@ -38,8 +33,8 @@ type ReviewSignIn struct {
 	Code  string
 }
 
-// limReviewFail: wrong review codes a day, per review address, all
-// sources and purposes together.
+// limReviewFail: wrong review codes a day, per review address, all sources and
+// purposes together.
 var limReviewFail = ratelimit.Rule{Bucket: "review_fail", Limit: 10, Window: 24 * time.Hour}
 
 // reviewSignIn is the review entry of a normalized address.

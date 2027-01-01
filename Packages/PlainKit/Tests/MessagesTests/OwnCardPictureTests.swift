@@ -4,9 +4,7 @@ import MessagesCore
 import PlainSQLite
 import Testing
 
-/// A link card shared on one phone shows its picture on the account's other phones too. Before,
-/// a copy of one's own card from the queue recorded no picture row, so the second phone showed
-/// the card without its picture for good.
+/// A link card shared on one phone shows its picture on the account's other phones too.
 @Suite(.serialized) struct OwnCardPictureTests {
     let server = FakeServer()
     let root = FileManager.default.temporaryDirectory.appending(path: "plain-own-card-\(UUID().uuidString)")
@@ -20,7 +18,6 @@ import Testing
         try await eventually("connected", seconds: 30) { await d.probe.connection == .connected }
     }
 
-    /// Another phone of the account (its key came through iCloud Keychain), online.
     private func phone(of first: TestDevice, name: String) async throws -> TestDevice {
         let secrets = InMemorySecretStore()
         let account = try #require(ID16(uuidString: await first.accountID))
@@ -61,9 +58,7 @@ import Testing
         try await eventually("ana2 has her card", seconds: 30) { await ana2.texts(in: conversation).last == line }
         try await eventually("ana2 shows its picture", seconds: 30) { await card(ana2, conversation)?.imageFile != nil }
         try await eventually("Ben shows it too", seconds: 30) { await card(ben, conversation)?.imageFile != nil }
-        // The sending phone keeps the picture it sent.
         #expect(await card(ana, conversation)?.imageFile != nil)
-        // One fetch each for Ana's second phone and Ben, none for the phone that sent it.
         #expect(await server.downloads.values.reduce(0, +) == 2)
         for d in [ana, ana2, ben] {
             await d.engine.setActive(false)

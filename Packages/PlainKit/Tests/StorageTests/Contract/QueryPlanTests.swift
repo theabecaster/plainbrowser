@@ -2,13 +2,11 @@ import Foundation
 @testable import Storage
 import Testing
 
-/// The query-plan gate (`QueryPlanCheck`): every scenario runs in this test, and each SELECT it
-/// ran, with its own bindings, is explained on a copy of `current.sqlite` and must plan as
-/// `Goldens/plans/plans.json` froze it (S0, on GRDB). A SELECT the app no longer runs, or a new one,
-/// fails too: freeze its plan on purpose with `PLAIN_REGENERATE_GOLDENS=1`. Statements the reviewed
-/// SQL allowlist rewrote (a record's `*` expanded to its columns) are looked up under S0's text.
+/// Every SELECT a scenario runs, with its own bindings, is explained on a copy of `current.sqlite`
+/// and must plan as `Goldens/plans/plans.json` froze it. A SELECT the app no longer runs, or a new
+/// one, fails too: freeze its plan on purpose with `PLAIN_REGENERATE_GOLDENS=1`. Statements the SQL
+/// allowlist rewrote are looked up under S0's text.
 @Suite struct QueryPlanTests {
-    /// Every transcript scenario, run now.
     static func captureEveryScenario() async throws -> [String: Transcript] {
         try await DownloadsFaviconsScenarios().downloadsAndFavicons()
         try await FavoritesScenarios().favorites()
@@ -32,8 +30,8 @@ import Testing
         let fresh = try await Self.captureEveryScenario()
         #expect(fresh.count == 16, "a scenario stopped capturing: \(fresh.keys.sorted())")
         let s0Text = Dictionary(try TranscriptGate.allowlist().map { ($0.candidate, $0.s0) }, uniquingKeysWith: { a, _ in a })
-        // Every SELECT run, with its own bindings (each distinct SQL-and-bindings pair once): plans
-        // may depend on the bound values. `first`: each statement's first run, in a fixed order.
+        // Each distinct SQL-and-bindings pair once: plans may depend on the bound values. `first`:
+        // each statement's first run, in a fixed order.
         var all: [QueryPlanCheck.Candidate] = []
         var seen: Set<String> = []
         var first: [String: QueryPlanCheck.Candidate] = [:]
@@ -64,7 +62,6 @@ import Testing
         #expect(problems.isEmpty, "\(problems.prefix(5))")
     }
 
-    /// A projection that loses a covering index fails the gate.
     @Test func aLostCoveringIndexFails() throws {
         let s0 = #"SELECT COUNT(*) FROM "tab" WHERE "isArchived" = ?"#
         let ok = QueryPlanCheck.Candidate(s0SQL: s0, sql: s0, arguments: [.integer(0)])

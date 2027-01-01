@@ -1,28 +1,21 @@
 import QuartzCore
 import XCTest
 
-/// The bottom bar follows the page's scroll frame by frame (a TestFlight tester, 2026-12-09: the
-/// bar "stutters" as it turns into the small pill and back). The app notes the bar as drawn on
-/// every display frame (`-PlainChromeProbe`, `ChromeProbe`); after each gesture the test reads
-/// those frames and checks that:
-/// - no UIKit animation runs on the bar's moving parts while the scroll drives them (one held the
-///   pill's place for 0.15 s and then let it jump);
+/// The app notes the bar as drawn on every display frame (`-PlainChromeProbe`, `ChromeProbe`);
+/// after each gesture the test reads those frames and checks that:
+/// - no UIKit animation runs on the bar's moving parts while the scroll drives them;
 /// - what is drawn is what the collapse set, that frame or the one before;
 /// - no frame steps further than the motion allows: tracking, a step follows the finger's;
 /// - while the finger collapses the bar, the pill's drawn width moves one way only;
 /// - the host's text never changes in one frame while it shows (no pop: the small pill's host
 ///   crosses over from the resting one).
-/// Each gesture's numbers (frames, the largest step of any edge of the pill per frame, the
-/// host's pops) are attached as "bar summary". The page's layout viewport heights are noted.
-/// Gestures: a slow drag down the page and back up, a held finger with the bar midway, a fast
-/// flick that hides the bar, a drag up in the middle of the snap, a turn at the small pill (down
-/// to it, then at once back up), a flick back up, and a one-step reveal (⌘L from a hidden bar).
+/// Each gesture's numbers (frames, the largest step of any edge of the pill per frame, the host's
+/// pops) are attached as "bar summary".
 @MainActor
 final class BarScrollMotionTests: XCTestCase {
     private var server: TestServer!
 
     private typealias Sample = BarMotionCheck.Sample
-    /// The frame rules.
     private let motion = BarMotionCheck()
 
     private var summaries: [String] = []
@@ -63,19 +56,16 @@ final class BarScrollMotionTests: XCTestCase {
         }
         // A fast flick: the bar collapses, the coast hides it.
         check("fast flick down", probe, state, reaches: 1.9) { webView.swipeUp(velocity: .fast) }
-        // A turn right after a flick, with no wait for rest: a drag up as soon as the test can
-        // touch again (the page may still coast, the hide may still run; the summary says whether
-        // the touch came while the bar moved). Every frame of both is checked.
+        // A drag up as soon as the test can touch again: the page may still coast, the hide may
+        // still run; the summary says whether the touch came while the bar moved.
         check("flick down, then drag up at once", probe, state, reaches: 1, returns: 0, notesInterruption: true) {
             webView.swipeUp(velocity: .fast)
             point(0.4).press(forDuration: 0.05, thenDragTo: point(0.6), withVelocity: .fast, thenHoldForDuration: 0.3)
         }
         // A turn mid-collapse: down into the widening (past a third) and held there (no coasting),
-        // then back up, as a reader who went too far. Two touches: a test's touch takes one
-        // straight drag. The same drag reaches about 0.5 on the Duo's outer screen.
-        // Where the bar widens (capsules beside a narrower pill), the turn must reach well into
-        // the widening; the Duo's outer screen, whose pill spans the row, has none to reach (its
-        // pill rests at 77% of the window, beside the side bar; the iPhone 17's at 47%).
+        // then back up. Two touches: a test's touch takes one straight drag. Where the bar widens
+        // (capsules beside a narrower pill), the turn must reach well into the widening; the Duo's
+        // outer screen, whose pill spans the row, has none to reach.
         let widens = restingWidth < app.windows.firstMatch.frame.width * 0.65
         check("turn mid-collapse", probe, state, reaches: widens ? 0.6 : 0.4, returns: 0) {
             point(0.7).press(forDuration: 0.02, thenDragTo: point(0.635), withVelocity: .slow, thenHoldForDuration: 0.3)
@@ -83,22 +73,17 @@ final class BarScrollMotionTests: XCTestCase {
         }
         check("fast flick down again", probe, state, reaches: 1.9) { webView.swipeUp(velocity: .fast) }
         check("fast flick up", probe, state, returns: 0) { webView.swipeDown(velocity: .fast) }
-        // A one-step reveal: ⌘L brings a hidden bar back at once and opens the field (the key asked
-        // for the field, not for the bar). The frames are checked up to the field's opening: the
-        // glass at its resting width and the resting host from the first frame at rest.
-        // Under load the probe can miss the reveal frame's tick: its first frame at rest is then
-        // already the morph's, which says nothing about the resting model set for the reveal.
+        // A one-step reveal: ⌘L brings a hidden bar back at once and opens the field. The frames
+        // are checked up to the field's opening: the glass at its resting width and the resting
+        // host from the first frame at rest. Under load the probe can miss the reveal frame's tick.
         // Whatever was recorded on any try is always judged (a failure seen once fails the test);
         // only missing evidence (a late morphing frame or a missing frame after) is retried, up to
-        // four times, and four tries without the full evidence fail. A morph that starts before
-        // the reveal is drawn shows the glass off its resting rect in the reveal's own frame, and
-        // a frame that followed the one before it on time is always judged.
+        // four times, and four tries without the full evidence fail.
         let screen = app.windows.firstMatch.frame
         var judged = false
         for attempt in 1...4 where !judged {
             if attempt > 1 {
-                // Room to hide the bar again: the tries before ran the page toward its end, where
-                // the bar comes back by itself.
+                // Room to hide the bar again: toward the page's end the bar comes back by itself.
                 webView.swipeDown(velocity: .fast)
                 webView.swipeDown(velocity: .fast)
                 waitForRest(state)
@@ -149,9 +134,8 @@ final class BarScrollMotionTests: XCTestCase {
                                     attempt, before?.progress ?? -1, m.minX, m.minY, m.width, m.height, revealFrame.morphing ? "begun at scale 1" : "not begun"))
         }
 
-        // "Viewport heights 730 to 778, resizes N", noted, not asserted: the page's inset changes at
-        // rest and as a reveal starts (engine rule 4), and with it the layout viewport's height
-        // (the hidden bar's: 48 pt more on the iPhone 17). Not this test's motion.
+        // Noted, not asserted: the page's inset changes at rest and as a reveal starts, and with it
+        // the layout viewport's height. Not this test's motion.
         let note = XCTAttachment(string: "before: \(viewportBefore)\nafter: \(viewport.label)")
         note.name = "viewport"
         note.lifetime = .keepAlways
@@ -165,8 +149,7 @@ final class BarScrollMotionTests: XCTestCase {
     /// The bar held between its states, for the device matrix's sheets: expanded, a quarter, past
     /// the capsules' fade, most of the way, the pill, sinking. The app holds each place itself
     /// (`-PlainTopWalk at:<progress>`), since a finger cannot be held through a screenshot: one
-    /// launch per place, so the shot never races the walk's timer.
-    /// `PLAIN_CAPTURE=1` only:
+    /// launch per place, so the shot never races the walk's timer. `PLAIN_CAPTURE=1` only:
     /// `scripts/matrix.sh --rows se,17,max,duo-outer,17-dark,17-ax3 -only-testing:PlainUITests/BarScrollMotionTests/testCaptureBarStates`.
     func testCaptureBarStates() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
@@ -204,10 +187,10 @@ final class BarScrollMotionTests: XCTestCase {
         }
     }
 
-    /// Runs `gesture`, waits for the bar and the page to rest, and checks every frame drawn
-    /// meanwhile. `reaches`: the collapse progress the gesture must get to, so its frames cover the
-    /// motion they are meant to check (1 the small pill, past the widening; 2 hidden). `returns`:
-    /// the progress it must come back to (0, the bar out).
+    /// Every frame drawn until the bar and the page rest. `reaches`: the collapse progress the
+    /// gesture must get to, so its frames cover the motion they are meant to check (1 the small
+    /// pill, past the widening; 2 hidden). `returns`: the progress it must come back to (0, the bar
+    /// out).
     private func check(_ name: String, _ probe: XCUIElement, _ state: XCUIElement, reaches: Double? = nil, returns: Double? = nil,
                        notesInterruption: Bool = false, holdsMidway: Bool = false, gesture: () -> Void) {
         let start = CACurrentMediaTime()
@@ -268,7 +251,7 @@ final class BarScrollMotionTests: XCTestCase {
         XCTAssertTrue(steps.isEmpty, "\(name): \(steps.prefix(8).joined(separator: "; "))")
     }
 
-    /// Every frame noted, attached for reading a failure.
+    /// For reading a failure.
     private func attach(_ frames: [Sample], named name: String) {
         let report = XCTAttachment(string: frames.map(BarMotionCheck.report).joined(separator: "\n"))
         report.name = "bar frames: \(name)"
@@ -278,9 +261,9 @@ final class BarScrollMotionTests: XCTestCase {
 
     private func distance(_ a: CGRect, _ b: CGRect) -> CGFloat { BarMotionCheck.distance(a, b) }
 
-    /// Waits (at most 8 s) until the bar, the page and the finger have been still for half a
-    /// second by the app's clock (`chrome.probe.state`: a few numbers, not the whole record, so the
-    /// wait never loads the app while it moves). A coasting page is not at rest.
+    /// At most 8 s, until the bar, the page and the finger have been still for half a second by the
+    /// app's clock (`chrome.probe.state`: a few numbers, not the whole record, so the wait never
+    /// loads the app while it moves). A coasting page is not at rest.
     private func waitForRest(_ state: XCUIElement) {
         let rested = waitUntil(timeout: 8) {
             let parts = (state.value as? String ?? "").split(separator: ",").compactMap { Double($0) }
@@ -289,8 +272,7 @@ final class BarScrollMotionTests: XCTestCase {
         XCTAssertTrue(rested, "the bar did not come to rest")
     }
 
-    /// The places the bar set since the last sample, as the probe writes them ("time x y w h",
-    /// `|`-separated): the rects.
+    /// Since the last sample, as the probe writes them ("time x y w h", `|`-separated).
     private static func sets(_ field: String) -> [CGRect] {
         field.split(separator: "|").compactMap { set in
             let v = set.split(separator: " ").compactMap { Double($0) }

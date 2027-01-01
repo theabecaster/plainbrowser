@@ -3,41 +3,37 @@ import BrowserCore
 import Foundation
 import WebKit
 
-/// What translation is doing on a tab's page (`Tab.translation`). The page menu offers "Translate
-/// Page" on `.original` (when the page is in a language the user doesn't read) and "Show Original"
-/// otherwise (docs/state-rules.md, section 4).
+/// What translation is doing on a tab's page. The page menu offers "Translate Page" on `.original`
+/// and "Show Original" otherwise (docs/state-rules.md, section 4).
 public enum TranslationState: Sendable, Equatable {
-    /// As the site wrote it.
     case original
-    /// Asked for; the first translated text is on its way (a language may be downloading).
+    /// The first translated text is on its way (a language may be downloading).
     case translating
-    /// Translated text is on screen, and text the page adds is translated as it arrives.
+    /// Text the page adds is translated as it arrives.
     case translated
 }
 
-/// The translation engine, provided by the shell (Apple's Translation framework on the device).
-/// The engine finds the text and puts translations back; it never sees the framework.
+/// Provided by the shell (Apple's Translation framework on the device), which the engine never
+/// sees.
 public protocol PageTranslator: AnyObject {
     /// The language to translate a page in `language` into, or nil when the user reads it or the
-    /// device can't translate it. Called once per page, off the critical path of the load.
+    /// device can't translate it. Called once per page.
     func target(for language: Locale.Language) async -> Locale.Language?
     /// Makes the pair ready, which may show the system's download sheet. False when the user
     /// declined or the download failed.
     func prepare(from source: Locale.Language, to target: Locale.Language) async -> Bool
-    /// Translates `texts` in order. Throws when the pair can't be used (the page goes back to
-    /// its original text).
+    /// In order. Throws when the pair can't be used (the page goes back to its original text).
     func translate(_ texts: [String], from source: Locale.Language, to target: Locale.Language) async throws -> [String]
-    /// Translates `units` in order. A unit is one block's sentence split in runs, one per text
-    /// node or attribute (`["Read ", "the guide", " first."]` for a link mid-sentence); the answer
-    /// has the same shape, each run's translation where the run was, so the sentence is
-    /// translated with its context and each part goes back to its own node. Throws like
-    /// `translate(_:from:to:)`.
+    /// Translates `units` in order. A unit is one block's sentence split in runs, one per text node
+    /// or attribute (`["Read ", "the guide", " first."]` for a link mid-sentence); the answer has
+    /// the same shape, so the sentence is translated with its context and each part goes back to
+    /// its own node.
     func translate(units: [[String]], from source: Locale.Language, to target: Locale.Language) async throws -> [[String]]
 }
 
 extension PageTranslator {
     /// Without context: each run that has letters is translated alone, in one batch; the others
-    /// (spaces, punctuation) come back as they were.
+    /// come back as they were.
     public func translate(units: [[String]], from source: Locale.Language, to target: Locale.Language) async throws -> [[String]] {
         try await PageTranslationRuns.eachRunAlone(units) { try await translate($0, from: source, to: target) }
     }
@@ -45,17 +41,15 @@ extension PageTranslator {
 
 /// How runs become requests and come back, shared by every `PageTranslator`.
 public enum PageTranslationRuns {
-    /// Whether a run is words to translate (a letter in any script), not spacing or punctuation.
+    /// A letter in any script, not spacing or punctuation.
     public nonisolated static func hasLetters(_ run: String) -> Bool {
         run.unicodeScalars.contains { $0.properties.isAlphabetic }
     }
 
-    /// The scheme of the marks on a block's runs (`attributed(_:)`).
     nonisolated static let runScheme = "x-plain-run"
 
-    /// A block's runs as one `AttributedString` for a translator that keeps formatting: each run
-    /// is marked with its index, as a link to `x-plain-run:<index>` (an attribute translation
-    /// keeps on the words it marks).
+    /// A block's runs as one `AttributedString`: each run is marked with its index, as a link to
+    /// `x-plain-run:<index>` (an attribute translation keeps on the words it marks).
     public nonisolated static func attributed(_ runs: [String]) -> AttributedString {
         var text = AttributedString()
         for (index, run) in runs.enumerated() {
@@ -66,11 +60,10 @@ public enum PageTranslationRuns {
         return text
     }
 
-    /// The translated text of each marked run of `text`, with the translation's own spacing.
-    /// Text outside every mark joins the run before it (the first, at the start). Nil, so the
-    /// caller translates the block run by run, when a run of `source` that had words came back
-    /// with none, or when the translation moved the runs: the nodes stay in the page's order, so
-    /// "le livre de Jean" as "Jean's book" can't go back in place.
+    /// The translated text of each marked run. Text outside every mark joins the run before it (the
+    /// first, at the start). Nil, so the caller translates the block run by run, when a run that
+    /// had words came back with none, or when the translation moved the runs: the nodes stay in the
+    /// page's order, so "le livre de Jean" as "Jean's book" can't go back in place.
     public nonisolated static func runs(of text: AttributedString, source: [String]) -> [String]? {
         var parts = [String](repeating: "", count: source.count)
         guard !parts.isEmpty else { return nil }
@@ -90,9 +83,8 @@ public enum PageTranslationRuns {
         return parts
     }
 
-    /// `units` with every run that has letters translated alone by one call of `translate`, with
-    /// the run's own leading and trailing spaces around it (so the words of a block keep their
-    /// spacing); the rest unchanged.
+    /// Every run that has letters is translated alone, by one call of `translate`, and keeps its
+    /// own leading and trailing spaces; the rest is unchanged.
     public static func eachRunAlone(
         _ units: [[String]], _ translate: ([String]) async throws -> [String]
     ) async throws -> [[String]] {
@@ -115,40 +107,31 @@ public enum PageTranslationRuns {
     }
 }
 
-/// Translate Page (docs/research/translate.md): the page's own text nodes are translated in place,
-/// on the device, and put back exactly as they were by Show Original.
+/// Translate Page: the page's own text nodes are translated in place, on the device, and put back
+/// exactly as they were by Show Original.
 ///
-/// Two scripts, both in their own content world (the page can't see or undo them):
+/// Two scripts, both in their own content world:
 /// - **Language check** (every page, main frame, at document end): reports `<html lang>` and a
-///   sample of the visible text (`FixedChoices.translateSampleLength`), once. The app recognizes
-///   the language off the main thread (`PageLanguage`).
-/// - **Translator** (only on a page the user translates, injected then): collects the page's text
-///   nodes, skipping code, form fields, `translate="no"` and `.notranslate`, and the words people
-///   read in attributes (`placeholder`, `title`, `alt`, `aria-label`, a button input's `value`).
-///   It walks into open shadow roots and same-origin frames (each frame again after it loads); a
-///   cross-origin frame can't be reached. The text nodes of one block, across its links and
-///   inline styles, go as one unit with a run per node, so a sentence is translated whole and
-///   each part returns to its own node (`PageTranslator.translate(units:from:to:)`). Text near
-///   the screen goes first, in batches (`FixedChoices.translateBatchCharacters`); the rest is
-///   translated as it scrolls near (an `IntersectionObserver`), so a long page costs only what is
-///   read. Each translation is written to the same text node's `nodeValue` (or the same
-///   attribute), never as new nodes or HTML, so layout, links, styles and frameworks that hold
-///   those nodes (React, Vue) keep working. A `MutationObserver` (throttled to
-///   `FixedChoices.translateMutationDelay`) translates text and attributes the page adds or
-///   changes; its own writes are recognized and skipped. Show Original writes every original
-///   back where the page has not changed it since.
+///   sample of the visible text, once.
+/// - **Translator** (injected only when the user translates): collects the text nodes and the words
+///   people read in attributes, skipping code, form fields, `translate="no"` and `.notranslate`. It
+///   walks into open shadow roots and same-origin frames; a cross-origin frame can't be reached.
+///   Text near the screen goes first; the rest is translated as it scrolls near. Each translation
+///   is written to the same node's `nodeValue` (or the same attribute), never as new nodes or HTML,
+///   so layout, links and frameworks that hold those nodes (React, Vue) keep working. A
+///   `MutationObserver` translates what the page adds or changes; its own writes are recognized and
+///   skipped.
 ///
-/// The reader runs the same translator in its own web view, over the tab's translation
-/// (`WebViewPool.setReader(_:for:)`).
+/// The reader runs the same translator in its own web view (`WebViewPool.setReader(_:for:)`).
 enum PageTranslation {
     static let world = WKContentWorld.world(name: "PlainTranslate")
-    /// The one message handler, with replies (the translator awaits each batch).
+    /// With replies: the translator awaits each batch.
     static let handlerName = "plainTranslate"
 
     static let languageScript = WKUserScript(
         source: languageSource(readsCodes: true), injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: world
     )
-    /// A private tab's: no package codes are read from its page at all (tracking-codes §7.4).
+    /// A private tab's: no package codes are read from its page at all.
     static let privateLanguageScript = WKUserScript(
         source: languageSource(readsCodes: false), injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: world
     )
@@ -205,13 +188,13 @@ enum PageTranslation {
         """
     }
 
-    /// The events the reader's world sends around its copy of the page: the original text goes
-    /// in place for the copy, then the translation comes back (ReaderExtractor names them too;
-    /// Reader doesn't import WebEngine).
+    /// The events the reader's world sends around its copy of the page: the original text goes in
+    /// place for the copy, then the translation comes back. ReaderExtractor names them too: Reader
+    /// doesn't import WebEngine.
     static let originalEvent = "plain-translate-original"
     static let translatedEvent = "plain-translate-translated"
 
-    /// Starts translating the page (the translator is injected first, once per document).
+    /// The translator is injected first, once per document.
     static let startSource = "globalThis.__plainTranslate.start();"
     /// Puts the original text back and stops watching the page.
     static let restoreSource = "globalThis.__plainTranslate && globalThis.__plainTranslate.restore();"

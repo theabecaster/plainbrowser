@@ -7,13 +7,9 @@ import (
 	"plainbrowser.com/server/internal/countdowns"
 )
 
-// TestFlight b84 (owner, 2026-12-15 23:30): a countdown replaced by a new one
-// from the same sender 76 s after the first one's zero left two cards on the
-// phone, the first (Now) until its end job 15 minutes after zero, and the new
-// one. Only a countdown that still ran was replaced, so nothing moved or ended
-// the first's card. The new countdown now takes the card of the sender's own
-// countdown past zero or cancelled whose end push has not gone, by the same
-// rules as a replace; the old countdown's state (and the chat) stays.
+// A new countdown takes the card of the sender's own countdown past zero whose
+// end push has not gone, by the same rules as a replace, so the phone never
+// shows two cards; the old countdown's state (and the chat) stays.
 
 // broadcastsOn are the channel broadcasts with the given APNs event so far.
 func (e *env) broadcastsOn(event string) []map[string]any {
@@ -28,7 +24,7 @@ func (e *env) broadcastsOn(event string) []map[string]any {
 }
 
 // pastZero starts a 300 s countdown from ana, runs its start, then its zero,
-// and leaves the clock 76 s after zero (the owner's case). It returns the key.
+// and leaves the clock 76 s after zero. It returns the key.
 func pastZero(t *testing.T, e *env, c *chat, ana *person, atok string) string {
 	t.Helper()
 	_, k1, _ := c.start(ana, atok, 300)
@@ -108,8 +104,9 @@ func TestCountdownAfterZeroUpdatesTheCardInPlace(t *testing.T) {
 	}
 }
 
-// Where the card cannot move (a phone before b77 holds it), the card past zero
-// ends at once (not at zero + 15 min) and the new countdown starts its own.
+// Where the card cannot move (a phone without activity_in_place holds it), the
+// card past zero ends at once (not at zero + 15 min) and the new countdown
+// starts its own.
 func TestCountdownAfterZeroFallsBackEndsTheOldCardAtOnce(t *testing.T) {
 	e := newDeviceEnv(t)
 	e.gateOff()

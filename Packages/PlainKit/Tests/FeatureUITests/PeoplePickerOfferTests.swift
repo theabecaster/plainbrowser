@@ -3,9 +3,9 @@ import Foundation
 import Testing
 @testable import FeatureUI
 
-/// Who New Message offers (lead, 2026-12-16): Plain Team for a new chat with one person while it
-/// can be reached (the model gives none when it cannot: no anchor, not trusted, blocked), never
-/// twice, and never for a group or Add Members.
+/// Plain Team only for a new chat with one person while it can be reached (the model gives none
+/// when it cannot: no anchor, not trusted, blocked), never twice, and never for a group or Add
+/// Members.
 struct PeoplePickerOfferTests {
     private let ana = ChatPerson(id: UUID(), name: "Ana", handle: "ana")
     private let ben = ChatPerson(id: UUID(), name: "Ben", handle: "ben")
@@ -22,12 +22,11 @@ struct PeoplePickerOfferTests {
     }
 
     @Test func notWhenItCannotBeReached() {
-        // No anchor, not trusted or blocked: the model gives no Plain Team.
         #expect(PeoplePickerView.offered(friends: [ana], requested: [], plainTeam: nil, plainTeamID: team.id, picksSeveral: false).map(\.handle) == ["ana"])
     }
 
-    /// While its chat exists Plain Team is a friend: still never for a group, and not offered for
-    /// a chat when it cannot be reached (untrusted, blocked: the model gives no person).
+    /// While its chat exists Plain Team is a friend: still never for a group, and not offered when
+    /// it cannot be reached.
     @Test func aFriendPlainTeamFollowsTheSameRule() {
         let group = PeoplePickerView.offered(friends: [ana, team], requested: [], plainTeam: team, plainTeamID: team.id, picksSeveral: true)
         #expect(!group.contains { $0.id == team.id })

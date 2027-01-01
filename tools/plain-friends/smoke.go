@@ -469,9 +469,8 @@ func (s *smoke) countdown(ctx context.Context, words string, minutes int) int {
 	if err != nil {
 		return s.fail(err)
 	}
-	// Only a countdown the server took becomes ours: one it skipped is void
-	// on the phones when another runs in the chat (one running countdown
-	// per conversation, owner 2026-12-14), so cancel and unsend keep
+	// Only a countdown the server took becomes ours: one it skipped is void on
+	// the phones when another runs in the chat, so cancel and unsend keep
 	// naming the one that runs.
 	if res.Countdown == "accepted" {
 		s.conv().Ours, s.conv().Answer = &SmokeCountdown{Client: client, Seq: seq, Key: key, Author: f.st.AccountID}, ""

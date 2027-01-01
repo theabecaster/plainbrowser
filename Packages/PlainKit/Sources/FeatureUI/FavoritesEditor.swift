@@ -3,12 +3,8 @@ import DesignSystem
 import Storage
 import SwiftUI
 
-/// The Favorites sheet: tap a favorite to open it, as people expect of a list of pages (clarity
-/// audit 7). Rename and Delete are a swipe away and in the row's menu (touch and hold); Edit
-/// shows the reorder handles and the delete buttons, and while editing a tap on a row renames.
-/// No line under the list: each action is where people look for it (owner: no explanatory hints).
-///
-/// `onOpen` gets the page to open; the presenter decides where and dismisses the sheet.
+/// The Favorites sheet. `onOpen` gets the page to open; the presenter decides where and dismisses
+/// the sheet.
 public struct FavoritesEditor: View {
     @Bindable private var model: FavoritesModel
     private let onOpen: (URL) -> Void
@@ -17,12 +13,10 @@ public struct FavoritesEditor: View {
     @State private var newTitle = ""
     @State private var editMode: EditMode
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    /// Opens Import from Another Browser; the empty list offers it (where people look for the
-    /// bookmarks they had). Nil leaves it out.
+    /// Opens Import from Another Browser, offered by the empty list. Nil leaves it out.
     private let onImport: (() -> Void)?
 
-    /// - Parameter startsEditing: opens with the reorder handles showing (from "Edit Favorites"
-    ///   on the favorites above the keyboard).
+    /// - Parameter startsEditing: opens with the reorder handles showing (from "Edit Favorites").
     public init(
         model: FavoritesModel, startsEditing: Bool = false, onOpen: @escaping (URL) -> Void = { _ in },
         onImport: (() -> Void)? = nil, onDone: (() -> Void)? = nil
@@ -59,8 +53,6 @@ public struct FavoritesEditor: View {
                         PaperEmptyState(message: Wording.favoritesEmpty, systemImage: "star", symbolMessage: Wording.favoritesEmptySymbol)
                             .fixedSize(horizontal: false, vertical: true)
                         if let onImport {
-                            // The one quiet button of the empty state: bookmarks from the browser
-                            // used before (docs/state-rules.md, Sheets).
                             Button("Import from Another Browser", action: onImport)
                                 .foregroundStyle(Style.accent)
                                 .accessibilityIdentifier("favorites.import")
@@ -77,7 +69,6 @@ public struct FavoritesEditor: View {
                 }
             } trailing: {
                 if isEditing {
-                    // Ends the editing, not the sheet: the sheet's own Done comes back after.
                     Button("Done") { editMode = .inactive }
                         .buttonStyle(SheetHeaderButtonStyle(font: .headline, alignment: .trailing))
                 } else {
@@ -106,8 +97,6 @@ public struct FavoritesEditor: View {
 
     private func row(_ favorite: Favorite) -> some View {
         Button {
-            // Editing (the minus and the handles showing): a tap renames, as the swipe right does;
-            // otherwise it opens the page.
             if isEditing { rename(favorite) } else { onOpen(favorite.url) }
         } label: {
             VStack(alignment: .leading, spacing: 2) {

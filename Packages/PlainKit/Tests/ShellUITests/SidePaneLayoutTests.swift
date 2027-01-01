@@ -4,8 +4,8 @@ import CoreGraphics
 import TabGalleryUI
 import Testing
 
-/// The side pane (Reader, Find, History next to the page) on the layout model: where it can show,
-/// its column, what it does to the pages, a split and a partly folded crease.
+/// On the layout model: where the pane can show, its column, and what it does to the pages, a split
+/// and a partly folded crease.
 @MainActor
 struct SidePaneLayoutTests {
     static let statusBar: CGFloat = 24
@@ -82,7 +82,7 @@ struct SidePaneLayoutTests {
         #expect(book.paneFrames == [CGRect(x: 0, y: Self.statusBar, width: Self.fold.minX, height: Self.landscape.height)])
         #expect(book.sidePaneColumn == CGRect(x: Self.fold.maxX, y: Self.statusBar, width: 951 - Self.fold.maxX, height: Self.landscape.height))
         #expect(book.chromeLane.upperBound <= Self.fold.minX, "no chrome on the crease")
-        // Flat, the crease is only a position: the 30% column.
+        // The crease is only a position: the 30% column.
         #expect(layout(active: false).sidePaneColumn?.minX == 666)
     }
 }

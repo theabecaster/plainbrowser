@@ -11,13 +11,9 @@ import (
 	"plainbrowser.com/server/internal/notices"
 )
 
-// Review 97 and 98 (Codex, 2026-12-11): each test failed before its fix.
-// (97-1 and 97-2 are kinds of the property test: "comments restore after
-// the previous build" / "backfill and retention", and "delete account".)
-
-// 97-3: a keep another decision made (a ban's, on a comment report) never
-// waits for the comment's own decision: once no decision rests on the
-// report and its operator hold is released, the keep goes.
+// A keep another decision made (a ban's, on a comment report) never waits for
+// the comment's own decision: once no decision rests on the report and its
+// operator hold is released, the keep goes.
 func TestABansKeepNeverWaitsForAnOldRemoval(t *testing.T) {
 	e := newEnv(t)
 	ana, ben := e.user("ana"), e.user("ben")
@@ -54,8 +50,8 @@ func (s stallOne) Send(ctx context.Context, env apns.Environment, n apns.Notific
 	return s.rest.Send(ctx, env, n)
 }
 
-// 98-1: a device whose push never answers does not starve the account's
-// other devices: each gets the push within the same run's limit.
+// A device whose push never answers does not starve the account's other
+// devices: each gets the push within the same run's limit.
 func TestAStalledDeviceDoesNotStarveTheOthers(t *testing.T) {
 	e := newEnv(t)
 	ana := e.user("ana")

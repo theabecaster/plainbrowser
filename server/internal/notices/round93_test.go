@@ -4,12 +4,10 @@ import (
 	"testing"
 )
 
-// Review 93 and 94 (Codex, 2026-12-11): each test failed before its fix.
-
-// 93-1: a generation never repeats for a deleted account either. The
-// previous build bans an account, which is then deleted, and retention
-// forgets its ban count: the generation read before the ban is refused.
-// A sanction written after the deletion (no account row) moves it too.
+// A generation never repeats for a deleted account either. The previous build
+// bans an account, which is then deleted, and retention forgets its ban count:
+// the generation read before the ban is refused. A sanction written after the
+// deletion (no account row) moves it too.
 func TestAGenerationNeverRepeatsForADeletedAccount(t *testing.T) {
 	e := newEnv(t)
 	ana := e.user("ana")
@@ -32,8 +30,8 @@ func TestAGenerationNeverRepeatsForADeletedAccount(t *testing.T) {
 	}
 }
 
-// 93-2: a retention run leaves one stamp floor row, even when it forgets
-// ban counts after compacting.
+// A retention run leaves one stamp floor row, even when it forgets ban counts
+// after compacting.
 func TestRetentionLeavesOneFloorRow(t *testing.T) {
 	e := newEnv(t)
 	ana, ben := e.user("ana"), e.user("ben")
@@ -47,11 +45,11 @@ func TestRetentionLeavesOneFloorRow(t *testing.T) {
 	}
 }
 
-// 94-1: the previous build holds a comment again long after an earlier
-// hold and restore, and the backfill runs between its state and its log
-// row (two transactions): the decision it inferred from the ancient hold
-// is decided again from the late row, with that hold's time, and holds the
-// comment's recent report.
+// The previous build holds a comment again long after an earlier hold and
+// restore, and the backfill runs between its state and its log row (two
+// transactions): the decision it inferred from the ancient hold is decided
+// again from the late row, with that hold's time, and holds the comment's
+// recent report.
 func TestALateHoldRowIsNeverHiddenByAnOlderOne(t *testing.T) {
 	e := newEnv(t)
 	ana, ben := e.user("ana"), e.user("ben")

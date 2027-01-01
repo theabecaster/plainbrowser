@@ -2,13 +2,11 @@
 import Foundation
 import Testing
 
-/// The error page's small game, as numbers: the same run at every frame rate, and kind to someone
-/// who has never played it.
+/// The same run at every frame rate, and kind to someone who has never played it.
 @Suite struct LostPageFlightTests {
     typealias Rule = LostPageFlight.Rule
 
-    /// The field on every kind of screen, in the flight's units: a phone, a small one, a phone on its
-    /// side, both Duo screens, an iPad.
+    /// In the flight's units: a phone, a small one, a phone on its side, both Duo screens, an iPad.
     static let fields: [(width: Double, height: Double)] = [(350, 598), (415, 598), (1090, 375), (582, 595), (1160, 598), (465, 598)]
 
     private struct Chance {
@@ -23,8 +21,8 @@ import Testing
         mutating func normal() -> Double { (-2 * log(max(1e-12, unit()))).squareRoot() * cos(2 * .pi * unit()) }
     }
 
-    /// Plays one run as a person does: a tap comes `delay` seconds after it is decided, for where the
-    /// plane will be by then, `aim` units and `timing` seconds off (one spread).
+    /// As a person does: a tap comes `delay` seconds after it is decided, for where the plane will
+    /// be by then, `aim` units and `timing` seconds off (one spread).
     private func score(_ field: (width: Double, height: Double), seed: UInt64, delay: Double, aim: Double, timing: Double) -> Int {
         var flight = LostPageFlight(width: field.width, height: field.height, seed: seed)
         var chance = Chance(state: seed &* 7919 &+ 13), due: Double?, time = 0.0
@@ -69,7 +67,7 @@ import Testing
         LostPageFlight(width: 344, height: height, firstStrip: 3000, seed: 1)
     }
 
-    /// The first kick, from the ground: up at once, high enough to look ahead, and no loss.
+    /// From the ground: high enough to look ahead, and no loss.
     @Test func theRunStartsFromTheGround() {
         var flight = clear(), top = 0.0
         #expect(flight.y == Rule.liesAt)
@@ -83,8 +81,8 @@ import Testing
         #expect(abs(top - Rule.takeOff) < 3)
     }
 
-    /// The same kick whatever came before: at once, and its top after 0.29 s. Then a fall that speeds
-    /// up, with the nose after it.
+    /// Whatever came before: its top after 0.29 s, then a fall that speeds up, with the nose after
+    /// it.
     @Test(arguments: [Rule.fullHeight, 375]) func aTapKicksAndTheFallHasWeight(height: Double) {
         var flight = clear(height: height)
         let share = height / Rule.fullHeight
@@ -120,7 +118,6 @@ import Testing
         #expect(LostPageFlight.nose(at: Rule.fallLimit * 0.5, share: 0.5) <= -70)
     }
 
-    /// A touch: a small knock, then it drops straight down.
     @Test func aHitDropsThePlane() {
         var flight = LostPageFlight(width: 344, seed: 3), high = 0.0
         while flight.phase == .flying {
@@ -172,7 +169,7 @@ import Testing
         }
     }
 
-    /// The strips may still be drawn when a run starts: the plane has clear air for them.
+    /// They may still be drawn when a run starts.
     @Test(arguments: fields.indices) func aNewRunHasClearAirForASecond(field: Int) {
         let (width, height) = Self.fields[field]
         var flight = LostPageFlight(width: width, height: height, seed: 7)
@@ -185,8 +182,8 @@ import Testing
         }
     }
 
-    /// From every gap there is a way through the next, on every screen: all that a player could do,
-    /// a tap or none thirty times a second, always leaves many ways open.
+    /// All that a player could do, a tap or none thirty times a second, always leaves many ways
+    /// open, on every screen.
     @Test(arguments: fields.indices) func everyGapCanBePassedFromTheOneBefore(field: Int) {
         let (width, height) = Self.fields[field], share = height / Rule.fullHeight
         // The last gaps are the narrowest and the fastest: a run that reaches them all.
@@ -211,8 +208,8 @@ import Testing
         #expect(!states.isEmpty && least > 15, "\(least) ways open")
     }
 
-    /// Someone new gets a few points, someone at home in it more, nobody goes on for ever; and it is
-    /// as hard on every screen.
+    /// Someone new gets a few points, someone at home in it more, nobody goes on for ever; and it
+    /// is as hard on every screen.
     @Test func aPersonGetsSomePointsButNotEndlessOnes() {
         for field in Self.fields {
             func scores(_ delay: Double, _ aim: Double, _ timing: Double) -> [Int] {
@@ -227,7 +224,7 @@ import Testing
         }
     }
 
-    /// A fold or a turn in a run: the strips reach the new edge, and the plane stays in the world.
+    /// A fold or a turn in a run.
     @Test func aRunGoesOnInAnotherSize() {
         var flight = LostPageFlight(width: 350, height: 596, seed: 3)
         flight.setField(width: 820, height: 340, planeX: 200)

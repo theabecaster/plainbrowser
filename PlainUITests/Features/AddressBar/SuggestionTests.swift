@@ -1,10 +1,8 @@
 import XCTest
 
-/// The suggestion list while typing: rows stay put and tappable as each keystroke updates them.
 @MainActor
 final class SuggestionTests: XCTestCase {
-    /// Typing fast never leaves a visible row mid-flight or untappable, and the right row is
-    /// there to tap at the end.
+    /// The right row is there to tap at the end.
     func testRowsStayHittableWhileTypingFast() throws {
         continueAfterFailure = false
         let server = try TestServer()
@@ -28,8 +26,7 @@ final class SuggestionTests: XCTestCase {
         for letter in "Plain Test" {
             field.typeText(String(letter))
             // One snapshot per keystroke: the live engine's rows arrive from the network whenever
-            // it answers and change the count, so walking rows one query at a time failed on a row
-            // that left between two queries, not on a row that was in the way.
+            // it answers and change the count, so a row could leave between two queries.
             try assertRowsHittable(in: app, after: letter)
         }
         let row = app.buttons["Plain Test A"]
@@ -39,9 +36,8 @@ final class SuggestionTests: XCTestCase {
         XCTAssertTrue(app.webViews.staticTexts["Page A"].waitFor(timeout: 10))
     }
 
-    /// Every suggestion row in one snapshot never overlaps another (no mid-crossfade pile-up),
-    /// and the rows visible above the keyboard stay on the window and reachable. Rows below the
-    /// keyboard live in the scroll view and scroll into view on drag.
+    /// In one snapshot: no mid-crossfade pile-up, and the rows visible above the keyboard stay on
+    /// the window and reachable. Rows below the keyboard scroll into view on drag.
     private func assertRowsHittable(in app: XCUIApplication, after letter: Character) throws {
         let root = try app.snapshot()
         var rows: [XCUIElementSnapshot] = []
@@ -76,9 +72,8 @@ final class SuggestionTests: XCTestCase {
         }
     }
 
-    /// After typing and clearing the field, the favorites are back under the (now empty) rows and
-    /// a tap on one opens it rather than closing the sheet. Opening starts a load of the seeded
-    /// favorite (needs no page to finish: the pill names it at once).
+    /// The favorites are back under the empty rows, and a tap on one opens it rather than closing
+    /// the sheet. It needs no page to finish: the pill names the seeded favorite at once.
     func testFavoriteOpensAfterTypingAndClearing() throws {
         continueAfterFailure = false
         let app = XCUIApplication.isolated()
@@ -99,9 +94,9 @@ final class SuggestionTests: XCTestCase {
         XCTAssertEqual(fastWait(for: [XCTNSPredicateExpectation(predicate: opened, object: nil)], timeout: 10), .completed)
     }
 
-    /// Types "github" letter by letter with pauses, for a screen recording of the list
-    /// (`xcrun simctl io <udid> recordVideo`). Not a test of behavior: it needs the network and
-    /// runs only when `PLAIN_CAPTURE=1` reaches the runner (`TEST_RUNNER_PLAIN_CAPTURE=1`).
+    /// With pauses, for a screen recording of the list (`xcrun simctl io <udid> recordVideo`). Not
+    /// a test of behavior: it needs the network and runs only when `PLAIN_CAPTURE=1` reaches the
+    /// runner (`TEST_RUNNER_PLAIN_CAPTURE=1`).
     func testCaptureTypingGithub() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         // Capture only: the pauses pace the recording.
@@ -109,7 +104,6 @@ final class SuggestionTests: XCTestCase {
         app.launch()
         let field = app.textFields["searchField"]
         XCTAssertTrue(field.waitFor(timeout: 5))
-        // History to match: the site and a page on it.
         for address in ["github.com", "github.com/features", "docs.github.com"] {
             if !(field.exists && field.hasKeyboardFocus) { app.buttons["addressPill"].tap() }
             field.typeText(address + "\n")
@@ -117,7 +111,7 @@ final class SuggestionTests: XCTestCase {
         }
         pause(2.5)
 
-        // Twice: once cold, once with the engine's answers cached.
+        // Once cold, once with the engine's answers cached.
         for _ in 0..<2 {
             app.buttons["addressPill"].tap()
             XCTAssertTrue(field.waitFor(timeout: 2))

@@ -1,15 +1,14 @@
 import Foundation
 
-/// Error bodies (wire §3, §14): `{"error": "<code>", "message": "<English for logs>", ...details}`.
-/// Clients act on `error` only, with the details below where the code carries them.
+/// Error bodies (wire §3, §14). Clients act on `error` only; `message` is English for logs.
 extension Wire {
-    /// Every code of wire §14, and `unknown` for any other (a newer server, or auth's own codes).
+    /// `unknown` is any other code (a newer server, or auth's own).
     public enum ErrorCode: Hashable, Sendable, Codable {
         case malformed, badLength, badClassNotify, hashMismatch, badSignature, badVersion, badWindow, badRetract,
              badSeq, deviceIDReused, ackAhead, tooManyDevices, clockAhead
         case sessionInvalid
         case deviceRequired, forbidden, notAllowed, notMember, requestPending, reauthRequired, accountBanned
-        /// Reserved for phase 2; never returned in phase 1.
+        /// Reserved; the server never returns it.
         case sendBanned
         case notFound
         case membershipStale, devicesChanged, prekeyStale, idReused, versionConflict, exists, identityExists,
@@ -52,8 +51,8 @@ extension Wire {
         }
     }
 
-    /// An account whose devices differ from a bundle's audience (`devices_changed`, wire §5 step 7):
-    /// its current list, devices and prekeys, as in wire §4.
+    /// An account whose devices differ from a bundle's audience (`devices_changed`, wire §5 step
+    /// 7).
     public struct ChangedAccount: Wire.Model {
         public let accountID: ID16
         public let list: SignedList
@@ -62,7 +61,7 @@ extension Wire {
         enum CodingKeys: String, CodingKey { case accountID = "account_id", list, devices }
     }
 
-    /// A non-2xx body (wire §14). Each detail is present only with the codes that carry it.
+    /// Each detail is present only with the codes that carry it (wire §14).
     public struct ErrorBody: Wire.Model, Error {
         public let error: ErrorCode
         public let message: String
@@ -75,7 +74,7 @@ extension Wire {
         public let devices: [DeviceEntry]?
         /// `id_reused`: the `seq` of the bundle first accepted with this client id.
         public let seq: UInt64?
-        /// `rate_limited`, `quota`: also the `Retry-After` header.
+        /// `rate_limited`, `quota`: also in the `Retry-After` header.
         public let retryAfterS: UInt64?
         /// `version_conflict`: the account's current list.
         public let list: SignedList?
@@ -83,7 +82,7 @@ extension Wire {
         public let commit: B64?
         public let sig: B64?
 
-        /// The existing commit of an `exists` answer; nil when the body has none.
+        /// Nil when the body has none.
         public func existingCommit() throws -> SignedCommit? {
             guard let commit, let sig else { return nil }
             return try SignedCommit(c: commit.data, sig: sig.data)

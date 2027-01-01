@@ -8,18 +8,16 @@ import ImageIO
 import Testing
 import UniformTypeIdentifiers
 
-/// The Share extension's memory while it builds, uploads and seals a card with a large picture.
-/// iOS ends a Share extension near 120 MB; Plain's budget is 60 MB peak
-/// (docs/research/messages-placement.md §4). The extension never decodes a picture whole: ImageIO
-/// thumbnails JPEG, PNG, HEIC and the like as it reads them, and a GIF or WebP, which it decodes
-/// whole, is refused past `LinkFetchRules.shareExtensionWholeDecodePixels`. Peaks are sampled
-/// every half millisecond on a thread of their own and printed, so a run reports them. The
-/// footprint is the whole process's, so the peak tests run only alone and on request:
-/// `PLAIN_SHARE_MEMORY=1 swift test --filter ShareMemoryTests`.
+/// The Share extension's memory while it builds, uploads and seals a card with a large picture. iOS
+/// ends a Share extension near 120 MB; Plain's budget is 60 MB peak. ImageIO thumbnails JPEG, PNG
+/// and HEIC as it reads them, but decodes a GIF or WebP whole, so those are refused past
+/// `LinkFetchRules.shareExtensionWholeDecodePixels`. The footprint is the whole process's, so the
+/// peak tests run only alone and on request: `PLAIN_SHARE_MEMORY=1 swift test --filter
+/// ShareMemoryTests`.
 @Suite(.serialized) struct ShareMemoryTests {
     static let measuring = ProcessInfo.processInfo.environment["PLAIN_SHARE_MEMORY"] == "1"
 
-    /// What the extension adds to its footprint at the worst moment of `body`, in MB.
+    /// At the worst moment of `body`, in MB.
     static func peak(_ body: () async throws -> Void) async rethrows -> Double {
         let sampler = PeakSampler()
         let base = sampler.start()
@@ -27,7 +25,7 @@ import UniformTypeIdentifiers
         return Double(sampler.stop() - base) / 1_048_576
     }
 
-    /// A noisy picture (so it compresses as a photo does, not as a flat fill).
+    /// Noisy, so it compresses as a photo does, not as a flat fill.
     static func picture(width: Int, height: Int, type: UTType, quality: Double = 0.7) throws -> Data {
         try autoreleasepool {
             let context = try #require(CGContext(
@@ -53,8 +51,7 @@ import UniformTypeIdentifiers
         }
     }
 
-    /// A GIF or WebP past the extension's cap is refused from its header alone; at the cap it
-    /// decodes, and the app's larger cap still takes the bigger one. A streamed format of any
+    /// Refused from its header alone; the app's larger cap still takes it. A streamed format of any
     /// size is thumbnailed.
     @Test func aWholeDecodedPictureIsCappedInTheExtension() throws {
         let side = 2100 // 4.4 MP: past 2048 x 2048
@@ -67,7 +64,6 @@ import UniformTypeIdentifiers
         #expect(CardBuilder.thumbnail(png, wholeDecodePixels: CardBuilder.shareExtensionWholeDecodePixels) != nil)
     }
 
-    /// The decode alone, per format, at the sizes a page's picture or a shared photo comes in.
     @Test(.enabled(if: measuring)) func theExtensionsPictureDecodesStayLight() async throws {
         let cap = CardBuilder.shareExtensionWholeDecodePixels
         let cases: [(String, Data)] = [
@@ -85,8 +81,6 @@ import UniformTypeIdentifiers
         }
     }
 
-    /// The whole send of a card with a large picture: the card built from it (thumbnailed to
-    /// 1080 px), the picture sealed and uploaded, the bundle sealed and posted.
     @Test(.enabled(if: measuring)) func aCardWithALargePictureSendsLight() async throws {
         let w = try await ShareSendTests.world(activate: false)
         let photo = try Self.picture(width: 8000, height: 6000, type: .jpeg)
@@ -123,7 +117,6 @@ final class PeakSampler: @unchecked Sendable {
         return result == KERN_SUCCESS ? Int64(info.phys_footprint) : 0
     }
 
-    /// Starts sampling; returns the footprint now.
     func start() -> Int64 {
         let base = Self.footprint()
         lock.withLock {
@@ -142,7 +135,6 @@ final class PeakSampler: @unchecked Sendable {
         return base
     }
 
-    /// Stops; returns the highest footprint seen.
     func stop() -> Int64 {
         let now = Self.footprint()
         return lock.withLock {

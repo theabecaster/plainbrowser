@@ -1,18 +1,16 @@
 import Foundation
 
-/// The rest of an address drawn selected after what the user typed ("git" + "hub.com"), as
-/// Safari, Chrome, Firefox, Edge and Brave do (docs/decisions.md, "Inline completion").
+/// The rest of an address drawn selected after what the user typed ("git" + "hub.com")
+/// (docs/decisions.md, "Inline completion").
 ///
-/// It comes from the address bar's own rows: the top page row (the top hit, `AddressBarSuggestions`),
-/// or an open tab's row when no page row starts like the text. So the field and the row nearest
-/// it always name the same page, and Return goes where the field says. Pure: the shell decides
-/// when the field may show it (`InlineCompletionController`).
+/// It comes from the address bar's own rows, so the field and the row nearest it always name the
+/// same page, and Return goes where the field says. The shell decides when the field may show it
+/// (`InlineCompletionController`).
 public struct InlineCompletion: Hashable, Sendable {
     /// The field's text it completes, exactly as typed.
     public let typed: String
     /// What is drawn after the caret.
     public let suffix: String
-    /// The page Return opens: the row's own address.
     public let url: URL
 
     public init(typed: String, suffix: String, url: URL) {
@@ -21,7 +19,6 @@ public struct InlineCompletion: Hashable, Sendable {
         self.url = url
     }
 
-    /// The field's text once the completion is taken.
     public var text: String { typed + suffix }
 
     /// The page's `AddressBarSuggestions.addressKey`, which the rows dedupe by.
@@ -30,19 +27,13 @@ public struct InlineCompletion: Hashable, Sendable {
     /// The completion for `typed`, or nil.
     ///
     /// - `pages`: the page rows' addresses in row order (the top hit first).
-    /// - `tabs`: the open tabs' rows ("Switch to Tab"), best first. The shell passes none in a
-    ///   private field: a page seen only in a private tab is never completed.
-    /// - `engines`: their results pages are never completed: a completion never shows a search.
+    /// - `tabs`: the open tabs' rows, best first. The shell passes none in a private field: a page
+    ///   seen only in a private tab is never completed.
+    /// - `engines`: their results pages are never completed.
     ///
-    /// Rules, in order:
-    /// - The text must be able to start an address: no spaces, no right-to-left letters, at least
-    ///   `FixedChoices.inlineCompletionMinLength` characters once a scheme and `www.` are set aside.
-    /// - A text that is already a row's whole address completes nothing.
-    /// - The top page row decides when its address starts with the text; otherwise the first open
-    ///   tab whose address does.
-    /// - While the text is still a host ("git", "github.co"), only a site's root completes
-    ///   (`github.com`, never `github.com/apple/swift`). Once it reaches a path, the row's page.
-    /// - Never into a query string, and never to a search engine's results page.
+    /// The top page row decides when its address starts with the text; otherwise the first open tab
+    /// whose address does. While the text is still a host ("git", "github.co"), only a site's root
+    /// completes; once it reaches a path, the row's page. Never into a query string.
     public static func make(
         typed: String, pages: [URL], tabs: [URL] = [], engines: [SearchEngine] = SearchEngine.catalog
     ) -> InlineCompletion? {
@@ -59,8 +50,7 @@ public struct InlineCompletion: Hashable, Sendable {
 
     /// `typed` completed to `url`'s address, or nil when the rules above refuse it. The drawn text
     /// and the page must agree: a scheme or `www.` the user typed must be the page's, and a path
-    /// matches letter for letter (only the host ignores case), so Return, Right Arrow then Return,
-    /// and the row all open the same page.
+    /// matches letter for letter (only the host ignores case).
     private static func completion(of typed: String, prefix: String, to url: URL, engines: [SearchEngine]) -> InlineCompletion? {
         guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
               let bare = Bare(typed), bare.text.lowercased() == prefix
@@ -114,8 +104,8 @@ public struct InlineCompletion: Hashable, Sendable {
         }
     }
 
-    /// `url` starts like `engine`'s results page up to where the query goes, whether the query is
-    /// a parameter ("google.com/search?q=") or part of the path ("search.example/find/").
+    /// `url` starts like `engine`'s results page up to where the query goes, whether the query is a
+    /// parameter or part of the path.
     static func isResultsPage(_ url: URL, of engine: SearchEngine) -> Bool {
         // The template as a URL encodes it (a path in Japanese, an international host), so its
         // part before the query is read the way a visited page's address reads.
@@ -148,9 +138,8 @@ public struct InlineCompletion: Hashable, Sendable {
         return text
     }
 
-    /// This completion after one more character typed into it: the rest of the same address when
-    /// the text still runs along it ("git" + "h" keeps "ub.com"), else nil. Keeps the drawn text
-    /// steady between a keystroke and its rows.
+    /// This completion after one more character typed into it ("git" + "h" keeps "ub.com"), else
+    /// nil. Keeps the drawn text steady between a keystroke and its rows.
     public func narrowed(to text: String) -> InlineCompletion? {
         guard text.count > typed.count, text.hasPrefix(typed) else { return nil }
         let added = Array(text.dropFirst(typed.count))
@@ -170,8 +159,8 @@ public struct InlineCompletion: Hashable, Sendable {
         return InlineCompletion(typed: text, suffix: String(rest.dropFirst(added.count)), url: url)
     }
 
-    /// Hebrew, Arabic and the other right-to-left scripts, or a right-to-left mark: the field lays
-    /// such text out from the other end, so nothing is drawn after it.
+    /// Right-to-left letters or a mark: the field lays such text out from the other end, so nothing
+    /// is drawn after it.
     public static func hasRightToLeftText(_ text: String) -> Bool {
         text.unicodeScalars.contains { scalar in
             switch scalar.value {

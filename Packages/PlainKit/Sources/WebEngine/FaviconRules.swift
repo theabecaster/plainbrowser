@@ -1,13 +1,13 @@
 import BrowserCore
 import Foundation
 
-// Which of a page's icons Plain fetches, as plain values free of UIKit and WebKit so `swift test`
-// checks them on macOS (docs/decisions.md, "Site icons").
+// Which of a page's icons Plain fetches, free of UIKit and WebKit so `swift test` checks it on
+// macOS (docs/decisions.md, "Site icons").
 
 /// One icon a page offers: a `<link rel="icon">` or `<link rel="apple-touch-icon">`.
 nonisolated struct FaviconCandidate: Equatable, Sendable {
     var url: URL
-    /// An apple-touch-icon: an opaque square made for a Home Screen, 180 px unless it says otherwise.
+    /// An opaque square made for a Home Screen, 180 px unless it says otherwise.
     var isTouchIcon: Bool
     /// The largest side its `sizes` names, 0 when it names none.
     var declaredSize: Int
@@ -20,8 +20,7 @@ nonisolated struct FaviconCandidate: Equatable, Sendable {
 }
 
 nonisolated enum FaviconRules {
-    /// The key icons are kept under: the page's host, lowercased, without a leading "www." (the
-    /// host a tab's row shows). Nil for anything but a web page.
+    /// The page's host, lowercased, without a leading "www.". Nil for anything but a web page.
     static func siteKey(for url: URL?) -> String? {
         guard let url, let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
               var host = url.host()?.lowercased(), !host.isEmpty else { return nil }
@@ -40,8 +39,8 @@ nonisolated enum FaviconRules {
         return largest
     }
 
-    /// A candidate from what the page reported, or nil for one Plain can't show: not HTTP(S), a
-    /// plain-HTTP icon on an HTTPS page, or a vector image (ImageIO draws no SVG).
+    /// Nil for an icon Plain can't show: not HTTP(S), a plain-HTTP icon on an HTTPS page, or a
+    /// vector image (ImageIO draws no SVG).
     static func candidate(href: String, isTouchIcon: Bool, sizes: String, type: String, page: URL) -> FaviconCandidate? {
         guard let url = URL(string: href), let scheme = url.scheme?.lowercased() else { return nil }
         guard scheme == "https" || (scheme == "http" && page.scheme?.lowercased() == "http") else { return nil }
@@ -50,12 +49,9 @@ nonisolated enum FaviconRules {
         return FaviconCandidate(url: url, isTouchIcon: isTouchIcon, declaredSize: declaredSize(sizes))
     }
 
-    /// The icons to try, best first, ending with the site's `/favicon.ico`.
-    ///
-    /// A tab's tile shows the icon at about `FixedChoices.faviconPixelSize` pixels, so the best is
-    /// the smallest icon that is at least that large: sharp, and no larger a download than needed.
-    /// Then the touch icon (180 px by convention), then whatever is left, largest first. At most
-    /// `FixedChoices.faviconAttempts` are tried.
+    /// The icons to try, best first, ending with the site's `/favicon.ico`: the smallest that is at
+    /// least `FixedChoices.faviconPixelSize`, then the touch icon, then whatever is left, largest
+    /// first.
     static func ranked(_ candidates: [FaviconCandidate], page: URL) -> [URL] {
         let wanted = FixedChoices.faviconPixelSize
         func size(_ candidate: FaviconCandidate) -> Int {
@@ -63,8 +59,7 @@ nonisolated enum FaviconRules {
             return candidate.isTouchIcon ? 180 : 32
         }
         let largeEnough = candidates.filter { size($0) >= wanted }
-            // Smallest that is large enough first; at the same size the page's own icon before
-            // the Home Screen one.
+            // At the same size the page's own icon before the Home Screen one.
             .sorted { (size($0), $0.isTouchIcon ? 1 : 0) < (size($1), $1.isTouchIcon ? 1 : 0) }
         let small = candidates.filter { size($0) < wanted }.sorted { size($0) > size($1) }
         var urls: [URL] = []
@@ -128,7 +123,6 @@ nonisolated enum FaviconRules {
             || (a == 192 && b == 168) || (a == 100 && (64...127).contains(b)) || a >= 224
     }
 
-    /// `/favicon.ico` at the page's origin.
     static func fallbackURL(for page: URL) -> URL? {
         guard var components = URLComponents(url: page, resolvingAgainstBaseURL: false),
               components.host?.isEmpty == false else { return nil }
@@ -152,9 +146,8 @@ public nonisolated enum SiteIconStyle: Sendable, Equatable {
     /// A light shape on a clear ground: lost on a light tile, so its tile stays dark by day.
     case lightGlyph
 
-    /// The style for an icon whose pixels measure so: `clear`, the share of its pixels that are
-    /// (nearly) transparent; `dark` and `light`, the shares of the others that are near black and
-    /// near white.
+    /// `clear`: the share of the icon's pixels that are (nearly) transparent; `dark` and `light`:
+    /// the shares of the others that are near black and near white.
     static func style(clear: Double, dark: Double, light: Double) -> SiteIconStyle {
         guard clear > FaviconRules.glyphClearShare else { return .tile }
         if dark >= FaviconRules.oneToneShare { return .darkGlyph }
@@ -163,19 +156,16 @@ public nonisolated enum SiteIconStyle: Sendable, Equatable {
     }
 }
 
-/// What sits behind a site icon in a tab list (`SiteIconView`): nothing, as a rule. The icon is
-/// drawn in its own shape, as Safari and Chrome draw theirs; only a one-tone mark that would
-/// vanish against the ground it is on gets a small plate in the opposite tone, as Safari puts a
-/// white tile behind a dark icon in dark mode (docs/decisions.md, "Site icons in their own shape").
+/// What sits behind a site icon in a tab list: nothing, as a rule. Only a one-tone mark that would
+/// vanish against its ground gets a small plate in the opposite tone (docs/decisions.md, "Site
+/// icons in their own shape").
 public nonisolated enum SiteIconBacking: Sendable, Equatable {
-    /// The icon alone, on the bar's or the list's own ground.
     case none
-    /// A light plate: a dark mark on a dark ground (dark appearance, a private list).
+    /// A dark mark on a dark ground (dark appearance, a private list).
     case light
-    /// A dark plate: a light mark on a light ground.
+    /// A light mark on a light ground.
     case dark
 
-    /// The backing for an icon of `style` on a dark ground (`dark`) or a light one.
     public static func backing(for style: SiteIconStyle, onDarkGround dark: Bool) -> SiteIconBacking {
         switch style {
         case .darkGlyph: dark ? .light : .none
@@ -189,7 +179,7 @@ nonisolated extension FaviconRules {
     /// An icon with more clear pixels than this is a shape on a clear ground. A full square with
     /// its corners rounded off clears about 4%.
     static let glyphClearShare = 0.05
-    /// A shape this much in one tone (near black, or near white) needs a tile that contrasts.
+    /// A shape this much in one tone needs a tile that contrasts.
     static let oneToneShare = 0.8
     /// Luminance under this is near black, over `lightLuminance` near white.
     static let darkLuminance = 0.3

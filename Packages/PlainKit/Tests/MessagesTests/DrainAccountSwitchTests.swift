@@ -7,8 +7,6 @@ import PlainSQLite
 import Testing
 import UniformTypeIdentifiers
 
-/// A queue page fetched under one account's session never writes into the next account's store
-/// when the device switches accounts while the fetch is in flight.
 @Suite(.serialized, .timeLimit(.minutes(2))) struct DrainAccountSwitchTests {
     static let base = URL(string: "https://fake.invalid")!
 
@@ -19,7 +17,7 @@ import UniformTypeIdentifiers
         await device.engine.setActive(true)
         try await eventually("ana connected") { await device.probe.connection == .connected }
 
-        // Stop Ana's stream so the queued row stays in the queue for `drainQueue` to fetch.
+        // So the queued row stays for `drainQueue` to fetch.
         await device.engine.setActive(false)
         await device.engine.stopLoops()
         await server.dropStreams()
@@ -30,14 +28,11 @@ import UniformTypeIdentifiers
             "kind": "block", "at": now, "account_id": blocked.uuidString, "blocked": true,
         ], to: "ana")
 
-        // Hold Ana's queue response in flight after the server answers it under her session.
         await server.holdAnswers("/v1/queue")
         let drain = Task { await device.engine.drainQueue() }
         try await eventually("ana's queue answer is in flight") { await server.answersWaiting("/v1/queue") == 1 }
-        // Let Ben's own queue requests proceed while Ana's held answer stays waiting.
         await server.stopHoldingAnswers("/v1/queue")
 
-        // Sign Ana out and sign Ben in on the same engine.
         try await device.engine.signOut()
         await device.engine.leavingTask?.value
         try await eventually("signed out") { await device.probe.account == .signedOut }
@@ -54,7 +49,6 @@ import UniformTypeIdentifiers
         #expect(try await benStore.read { db in try String.fetchAll(db, sql: "SELECT account_id FROM block") }.isEmpty)
         #expect(await device.engine.committedQueue() == 0)
 
-        // Release Ana's stale queue page: it must neither touch Ben's block table nor advance his cursor.
         await server.releaseAnswers("/v1/queue")
         let drained = await drain.value
         #expect(!drained)
@@ -75,7 +69,7 @@ import UniformTypeIdentifiers
         await device.engine.setActive(true)
         try await eventually("ana connected") { await device.probe.connection == .connected }
 
-        // Stop Ana's stream so both queued rows stay in the queue for `drainQueue` to fetch.
+        // So both queued rows stay for `drainQueue` to fetch.
         try await device.engine.closeForTest()
         await server.dropStreams()
 
@@ -88,13 +82,11 @@ import UniformTypeIdentifiers
             "kind": "block", "at": now, "account_id": second.uuidString, "blocked": true,
         ], to: "ana")
 
-        // Let the first row handle under Ana, then hold right before the second row.
         let gate = RowGate(holdOnCall: 2)
         await device.engine.setQueueRowBeforeHandle { await gate.pass() }
         let drain = Task { await device.engine.drainQueue() }
         try await eventually("held before the second row") { await gate.isHeld }
 
-        // Sign Ana out and sign Ben in on the same engine while Ana's batch is mid-flight.
         try await device.engine.signOut()
         await device.engine.leavingTask?.value
         try await eventually("signed out") { await device.probe.account == .signedOut }
@@ -107,7 +99,6 @@ import UniformTypeIdentifiers
         #expect(try await benStore.read { db in try String.fetchAll(db, sql: "SELECT account_id FROM block") }.isEmpty)
         #expect(await device.engine.committedQueue() == 0)
 
-        // Release Ana's batch: the second row must neither touch Ben's block table nor advance his cursor.
         await device.engine.setQueueRowBeforeHandle(nil)
         await gate.release()
         let drained = await drain.value
@@ -139,8 +130,7 @@ import UniformTypeIdentifiers
             return a == .connected && b == .connected
         }
 
-        // Settle one DM message so both sides hold the conversation and pins, with Ana viewing it
-        // so her next received message gathers both delivered and read receipts.
+        // With Ana viewing, her next received message gathers both a delivered and a read receipt.
         let anaID = await device.accountID
         let conversation = try await benPhone.engine.openConversation(withAccount: anaID)
         _ = await benPhone.send("seed", in: conversation)
@@ -157,24 +147,27 @@ import UniformTypeIdentifiers
             await benPhone.item("seed", in: conversation)?.delivery == .read
         }
 
-        // Hold Ana's queue acknowledgement so her batch suspends after storing the message and
-        // gathering its pending receipts, before `flushReceipts()` runs.
-        await server.hold("/v1/queue/ack", of: "ana")
+        // Her batch then stops at its second row: the first one's receipts are gathered and not yet
+        // stored.
+        try await device.engine.closeForTest()
         _ = await benPhone.send("hello", in: conversation)
-        try await eventually("ana's queue ack is in flight") {
-            await server.waitingCount("/v1/queue/ack") == 1
-        }
         try await eventually("ben's message is sent") {
             await benPhone.item("hello", in: conversation)?.delivery ?? .sending >= .sent
         }
+        await server.inject([
+            "kind": "block", "at": await device.engine.nowMs, "account_id": ID16.random().uuidString, "blocked": true,
+        ], to: "ana")
+        let gate = RowGate(holdOnCall: 2)
+        await device.engine.setQueueRowBeforeHandle { await gate.pass() }
+        await device.engine.setActive(true)
+        try await eventually("held before the second row") { await gate.isHeld }
         #expect(await device.engine.pendingDelivered.isEmpty == false)
         #expect(await device.engine.pendingRead.isEmpty == false)
 
-        // Stop Ben's other phone so only the switched device can act as Ben from here on.
+        // Only the switched device can act as Ben from here on.
         try await benPhone.engine.closeForTest()
         await benPhone.probe.stop()
 
-        // Switch the device from Ana to Ben while Ana's queue ack is still in flight.
         await device.engine.setVisible(false, conversationID: conversation)
         try await device.engine.signOut()
         await device.engine.leavingTask?.value
@@ -186,15 +179,15 @@ import UniformTypeIdentifiers
         try await device.engine.signInForDevelopment(name: "ben")
         try await eventually("ben ready") { await device.probe.account.isReady }
         let benToken = try #require(await device.engine.token)
-        // Put the shared DM in Ben's store before releasing Ana's ack so surviving receipts would
-        // enqueue and post under Ben's session on the old code.
+        // The shared DM must be in Ben's store, or receipts that survive the switch would have
+        // nowhere to go and the test would prove nothing.
         let benConversation = try await device.engine.openConversation(withAccount: anaID)
         #expect(benConversation == conversation)
         #expect(await device.engine.pendingDelivered.isEmpty)
         #expect(await device.engine.pendingRead.isEmpty)
 
-        // Release Ana's held ack and let Ben's own queue drain and stream finish connecting.
-        await server.release("/v1/queue/ack")
+        await device.engine.setQueueRowBeforeHandle(nil)
+        await gate.release()
         try await eventually("ben connected") { await device.probe.connection == .connected }
 
         let benStore = try #require(await device.engine.store)
@@ -229,7 +222,6 @@ import UniformTypeIdentifiers
             return a == .connected && c == .connected
         }
 
-        // Settle one DM message so Ana holds the conversation and Carla's first device, then close Ana.
         let anaID = await device.accountID
         let carlaID = await carla1.accountID
         let conversation = try await carla1.engine.openConversation(withAccount: anaID)
@@ -243,8 +235,8 @@ import UniformTypeIdentifiers
         let anaDevice = try #require(await device.engine.own?.device)
         try await device.engine.closeForTest()
 
-        // Enroll Carla's second phone and expire the `device_list` announcement from Ana's queue so
-        // Carla's new device is unknown to Ana when its envelope arrives.
+        // Without the `device_list` announcement, Ana does not know Carla's new device when its
+        // envelope arrives.
         let carla2 = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x", cloud: carlaCloud)
         try await carla2.engine.signInForDevelopment(name: "carla")
         try await eventually("carla2 ready with the conversation") {
@@ -267,7 +259,6 @@ import UniformTypeIdentifiers
         try await carla2.engine.closeForTest()
         await carla2.probe.stop()
 
-        // Hold Ana's `refreshDevices` answer while handling Carla's envelope from the unknown device.
         let devicesPath = "/v1/accounts/\(carlaID)/devices"
         await server.holdAnswers(devicesPath)
         let drain = Task { await device.engine.drainQueue() }
@@ -276,7 +267,6 @@ import UniformTypeIdentifiers
         }
         await server.stopHoldingAnswers(devicesPath)
 
-        // Switch the device from Ana to Ben while Ana's envelope is suspended in `refreshDevices`.
         try await device.engine.signOut()
         await device.engine.leavingTask?.value
         try await eventually("signed out") { await device.probe.account == .signedOut }
@@ -290,7 +280,6 @@ import UniformTypeIdentifiers
         #expect(try await benStore.read { db in try Int.fetchOne(db, sql: "SELECT count(*) FROM held_envelope") ?? 0 } == 0)
         #expect(await device.engine.committedQueue() == 0)
 
-        // Release Ana's held device-list answer: nothing from Ana's envelope may land in Ben's store.
         await server.releaseAnswers(devicesPath)
         let drained = await drain.value
         #expect(!drained)
@@ -317,7 +306,7 @@ import UniformTypeIdentifiers
         await device.engine.setActive(true)
         try await eventually("ana connected") { await device.probe.connection == .connected }
 
-        // Stop Ana's stream so her first batch runs from `drainQueue` under our gate.
+        // So her first batch runs from `drainQueue`, under the gate.
         try await device.engine.closeForTest()
         await server.dropStreams()
 
@@ -327,24 +316,22 @@ import UniformTypeIdentifiers
             "kind": "block", "at": now, "account_id": first.uuidString, "blocked": true,
         ], to: "ana")
 
-        // Hold Ana's first batch right before `handle`.
         let gate = RowGate(holdOnCall: 1)
         await device.engine.setQueueRowBeforeHandle { await gate.pass() }
         let drain = Task { await device.engine.drainQueue() }
         try await eventually("first batch held before handle") { await gate.isHeld }
 
-        // Queue a second stream batch (`expecting: nil`, as `readStream` calls `process`) behind it.
+        // `expecting: nil`, as `readStream` calls `process`.
         let blockData = try JSONSerialization.data(withJSONObject: [
             "kind": "block", "q": 2, "at": now, "account_id": second.uuidString, "blocked": true,
         ])
         let blockRow = try Wire.decode(Wire.QueueRow.self, from: blockData)
         let gateBefore = await device.engine.processGate
-        let streamBatch = Task { await device.engine.process([blockRow]) }
+        let streamBatch = Task { await device.engine.process([blockRow], resets: 0) }
         try await eventually("stream batch queued behind the first") {
             await device.engine.processGate != gateBefore
         }
 
-        // Switch the device from Ana to Ben while both batches are pending.
         try await device.engine.signOut()
         await device.engine.leavingTask?.value
         try await eventually("signed out") { await device.probe.account == .signedOut }
@@ -357,7 +344,6 @@ import UniformTypeIdentifiers
         #expect(try await benStore.read { db in try String.fetchAll(db, sql: "SELECT account_id FROM block") }.isEmpty)
         #expect(await device.engine.committedQueue() == 0)
 
-        // Release Ana's first batch: the queued stream batch must not start under Ben.
         await device.engine.setQueueRowBeforeHandle(nil)
         await gate.release()
         let drained = await drain.value
@@ -391,8 +377,7 @@ import UniformTypeIdentifiers
             return a == .connected && b == .connected
         }
 
-        // Settle one DM message with Ana viewing the conversation so her next received message
-        // would gather both delivered and read receipts.
+        // With Ana viewing, her next received message gathers both a delivered and a read receipt.
         let anaID = await device.accountID
         let conversation = try await benPhone.engine.openConversation(withAccount: anaID)
         _ = await benPhone.send("seed", in: conversation)
@@ -409,7 +394,7 @@ import UniformTypeIdentifiers
             await benPhone.item("seed", in: conversation)?.delivery == .read
         }
 
-        // Suspend Ana's `applyBody` right after its committing write, before receipt collection.
+        // After its committing write, before the receipts are collected.
         let gate = RowGate(holdOnCall: 1)
         await device.engine.setApplyAfterWrite { await gate.pass() }
         _ = await benPhone.send("hello", in: conversation)
@@ -419,11 +404,10 @@ import UniformTypeIdentifiers
         }
         await device.engine.setApplyAfterWrite(nil)
 
-        // Stop Ben's other phone so only the switched device can act as Ben from here on.
+        // Only the switched device can act as Ben from here on.
         try await benPhone.engine.closeForTest()
         await benPhone.probe.stop()
 
-        // Switch the device from Ana to Ben while Ana's `applyBody` is suspended after its write.
         await device.engine.setVisible(false, conversationID: conversation)
         try await device.engine.signOut()
         await device.engine.leavingTask?.value
@@ -437,7 +421,6 @@ import UniformTypeIdentifiers
         #expect(await device.engine.pendingDelivered.isEmpty)
         #expect(await device.engine.pendingRead.isEmpty)
 
-        // Release Ana's `applyBody`: it must not repopulate pending receipts or send any as Ben.
         await gate.release()
         try await eventually("ben connected") { await device.probe.connection == .connected }
 
@@ -466,7 +449,7 @@ import UniformTypeIdentifiers
         await device.engine.setActive(true)
         try await eventually("ana connected") { await device.probe.connection == .connected }
 
-        // Stop Ana's stream so both queued rows stay in the queue for `drainQueue` to fetch.
+        // So both queued rows stay for `drainQueue` to fetch.
         try await device.engine.closeForTest()
         await server.dropStreams()
 
@@ -479,7 +462,6 @@ import UniformTypeIdentifiers
             "kind": "block", "at": now, "account_id": second.uuidString, "blocked": true,
         ], to: "ana")
 
-        // Let the first row handle under Ana, then hold right before the second row.
         let gate = RowGate(holdOnCall: 2)
         let staleFlag = DrainBatchStaleFlag()
         await device.engine.setQueueRowBeforeHandle {
@@ -496,15 +478,12 @@ import UniformTypeIdentifiers
         let blocksBefore = try await store.read { db in try String.fetchAll(db, sql: "SELECT account_id FROM block") }
         #expect(blocksBefore == [first.uuidString])
 
-        // Invalidate Ana's session on the server and let another request trigger `session_invalid`
-        // while the batch is held mid-flight.
         await server.expireSessions(of: "ana")
         _ = try? await device.engine.banRule()
         try await eventually("sign in again") { await device.probe.account == .signInAgain }
         #expect(await device.engine.token == nil)
         #expect(await device.engine.currentSessionKey.generation > generationBefore)
 
-        // Release the held batch: the second row must not apply and `queue_committed` must not move.
         await device.engine.setQueueRowBeforeHandle(nil)
         await gate.release()
         let drained = await drain.value
@@ -537,7 +516,6 @@ import UniformTypeIdentifiers
             return a == .connected && c == .connected
         }
 
-        // Settle one DM message so Ana stores the conversation and Carla's create commit.
         let anaID = await ana.accountID
         let carlaID = await carla.accountID
         let conversation = try await carla.engine.openConversation(withAccount: anaID)
@@ -564,7 +542,7 @@ import UniformTypeIdentifiers
 
         try await ana.engine.closeForTest()
         await server.dropStreams()
-        // Drop Carla's stored pin so the reopened engine must fetch Carla's device list in `chain(of:)`.
+        // The reopened engine must then fetch Carla's device list in `chain(of:)`.
         try await firstStore.write { db in
             try db.execute(sql: "UPDATE contact SET trust_record = NULL, device_list = NULL WHERE account_id = ?", arguments: [carlaID])
             try db.execute(sql: "DELETE FROM contact_list WHERE contact_id = (SELECT id FROM contact WHERE account_id = ?)", arguments: [carlaID])
@@ -575,7 +553,6 @@ import UniformTypeIdentifiers
         let reopened = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x", secrets: anaSecrets, directory: directory)
         try await eventually("ana reopened") { await reopened.probe.account.isReady }
 
-        // Queue a commit row for the conversation and hold `chain(of:)` on Carla's device-list fetch.
         await server.injectCommit(conversationUUID, commit: signedCommit, to: "ana")
         let devicesPath = "/v1/accounts/\(carlaID)/devices"
         await server.hold(devicesPath)
@@ -584,9 +561,8 @@ import UniformTypeIdentifiers
             await server.waitingCount(devicesPath) == 1
         }
 
-        // Expire Ana's old session and sign Ana back in as a returning device: enroll reuses the
-        // same store and resets `queue_committed` to 0. Hold `/v1/queue` so the returning device's
-        // own stream does not advance the cursor.
+        // A returning device reuses its store and starts `queue_committed` at 0. With `/v1/queue`
+        // held, its own stream does not move the cursor.
         await server.expireSessions(of: "ana")
         await server.hold("/v1/queue")
         try await reopened.engine.signInForDevelopment(name: "ana")
@@ -595,8 +571,8 @@ import UniformTypeIdentifiers
         let returnedStore = try #require(await reopened.engine.store)
         #expect(await reopened.engine.committedQueue() == 0)
 
-        // Mark the conversation unverifiable in the reused store so the stale `handleCommit` falls
-        // into the unverifiable-conversation commit write if it fails to recheck `batchIsStale`.
+        // The stale `handleCommit` then reaches the write for an unverifiable conversation, unless
+        // it checks `batchIsStale` again.
         try await returnedStore.write { db in
             try db.execute(
                 sql: "UPDATE conversation SET state = ? WHERE server_id = ?",
@@ -604,8 +580,7 @@ import UniformTypeIdentifiers
             )
         }
 
-        // Release the held device-list fetch (now 401 under Ana's expired token): `chain(of:)`
-        // returns nil, and the stale `handleCommit` must not advance the returning device's cursor.
+        // The fetch gets a 401 under the expired token, so `chain(of:)` returns nil.
         await server.release(devicesPath)
         let drained = await drain.value
         #expect(!drained)
@@ -633,14 +608,14 @@ import UniformTypeIdentifiers
         let anaID = try #require(await device.engine.own?.account)
         let carlaID = try #require(await carla.engine.own?.account)
 
-        // Ana has a profile photo before any conversation exists, so no upload starts yet.
+        // No conversation exists yet, so no upload starts.
         try await within("ana setProfile") {
             try await device.engine.setProfile(MessagesProfile(name: "Ana", photoJPEG: Self.drainTestPhoto(red: 0.9)))
         }
         #expect(await !device.engine.photoUploading)
 
-        // Ana already accepted Carla, so Carla's group arrives active and its commit batch starts
-        // `runPhotoUploads()` from inside Ana's queue batch.
+        // Accepted already, so Carla's group arrives active and its commit starts
+        // `runPhotoUploads()` inside Ana's queue batch.
         await server.pretendHasAccepted(anaID, carlaID)
         await server.holdAnswers("/v1/attachments")
         let anaGroup = try await within("carla createGroup") {
@@ -655,7 +630,6 @@ import UniformTypeIdentifiers
         #expect(await device.engine.photoUploading)
         let anaAttachmentIDs = Set(await server.attachments.filter { $0.value.owner == "ana" }.keys.map(\.uuidString))
 
-        // Sign Ana out and sign Ben in on the same engine while Ana's upload is still suspended.
         try await within("ana signOut") { try await device.engine.signOut() }
         try await within("ana leaving") { _ = await device.engine.leavingTask?.value }
         try await eventually("signed out") { await device.probe.account == .signedOut }
@@ -667,14 +641,11 @@ import UniformTypeIdentifiers
             let connected = await device.probe.connection == .connected
             return ready && connected
         }
-        // Ben starts with a fresh session: Ana's held upload never occupies Ben's photo worker.
         #expect(await !device.engine.photoUploading)
         #expect(await device.engine.photoUploadQueue.isEmpty)
         let benToken = try #require(await device.engine.token)
         let benAuth = "Bearer \(benToken)"
 
-        // Ben sets a profile photo and creates a group with Carla: Ben's own worker starts and
-        // finishes uploading while Ana's held upload is still suspended.
         try await within("ben setProfile") {
             try await device.engine.setProfile(MessagesProfile(name: "Ben", photoJPEG: Self.drainTestPhoto(red: 0.2, green: 0.4, blue: 0.9)))
         }
@@ -689,8 +660,6 @@ import UniformTypeIdentifiers
         }
         try await eventually("ben's photo upload worker finished") { await !device.engine.photoUploading }
 
-        // Release Ana's held upload: her retired task must not issue any request under Ben's token
-        // or write anything for Ana's conversation into Ben's store.
         await server.releaseAnswers("/v1/attachments")
         try await within("ben publishAll") { await device.engine.publishAll() }
 
@@ -730,8 +699,7 @@ import UniformTypeIdentifiers
         let carla1Device = try #require(await carla1.engine.own?.device)
         let carla1Key = try #require(await carla1.engine.deviceKey)
 
-        // Enroll Carla's second phone and sign carla1 out so Carla's current server list no longer
-        // contains carla1Device, while her list history still does.
+        // Carla's first device is then in her list's history, but not in the current list.
         let carla2 = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x", cloud: carlaCloud)
         try await within("carla2 signIn") { try await carla2.engine.signInForDevelopment(name: "carla") }
         try await eventually("carla2 ready") { await carla2.probe.account.isReady }
@@ -750,7 +718,6 @@ import UniformTypeIdentifiers
         try await within("ana active") { await device.engine.setActive(true) }
         try await eventually("ana connected") { await device.probe.connection == .connected }
 
-        // Start a list-history fetch for Carla under Ana and hold it on the server.
         try await within("ana loadPins") { _ = await device.engine.loadPins([carlaID]) }
         let historyPath = "/v1/accounts/\(carlaID.uuidString)/devices/history"
         await server.hold(historyPath, of: "ana")
@@ -759,7 +726,6 @@ import UniformTypeIdentifiers
             await server.waitingCount(historyPath) == 1
         }
 
-        // Switch from Ana to Ben while Ana's fetch is still held.
         try await within("ana signOut") { try await device.engine.signOut() }
         try await within("ana leaving") { _ = await device.engine.leavingTask?.value }
         try await eventually("signed out") { await device.probe.account == .signedOut }
@@ -777,8 +743,7 @@ import UniformTypeIdentifiers
         let benAuth = "Bearer \(benToken)"
         let benStore = try #require(await device.engine.store)
 
-        // Seed Ben's store with a DM create commit signed by carla1Device so `chain(of:)` must
-        // fetch Carla's list history to verify the historical actor device.
+        // A DM commit signed by Carla's first device, so `chain(of:)` must fetch her list history.
         let dmID = Identifiers.dmConversationID(carlaID, benID)
         let now = await device.engine.nowMs
         let commit = try Commit(
@@ -800,8 +765,7 @@ import UniformTypeIdentifiers
             )
         }
 
-        // Ask Ben for Carla's chain while Ana's fetch is still held: Ben must issue his own
-        // history fetch with Ben's token and build the chain without waiting on or reusing Ana's.
+        // Ben must fetch with his own token, not wait for Ana's.
         let benChain = try await within("ben chain") { await device.engine.chain(of: dmID) }
         #expect(benChain?.conversationID == dmID)
         let benHistoryRequests = await transport.entries.filter {
@@ -829,7 +793,7 @@ import UniformTypeIdentifiers
             return a == .connected && c == .connected
         }
 
-        // Hold Ana's card-picture download so message row id N stays in Ana's `cardImageLoads`.
+        // Its message row id stays in Ana's `cardImageLoads`.
         let anaConv = try await within("carla openConversation for ana") {
             try await carla.engine.openConversation(withAccount: await device.accountID)
         }
@@ -851,7 +815,6 @@ import UniformTypeIdentifiers
         })
         #expect(await device.engine.cardImageLoads.contains(anaRowID))
 
-        // Switch from Ana to Ben while Ana's card-picture request is still held.
         try await within("ana signOut") { try await device.engine.signOut() }
         try await within("ana leaving") { _ = await device.engine.leavingTask?.value }
         try await eventually("signed out") { await device.probe.account == .signedOut }
@@ -867,8 +830,7 @@ import UniformTypeIdentifiers
         let benToken = try #require(await device.engine.token)
         let benAuth = "Bearer \(benToken)"
 
-        // Carla sends a card with a picture to Ben: Ben's fresh store assigns the same row id N,
-        // and Ben must issue his own download request and store the picture.
+        // Ben's fresh store gives this message the same row id.
         let benConv = try await within("carla openConversation for ben") {
             try await carla.engine.openConversation(withAccount: await device.accountID)
         }
@@ -911,7 +873,6 @@ import UniformTypeIdentifiers
             return a == .connected && c == .connected
         }
 
-        // Establish a DM and stop Ana's stream so two new messages wait in Ana's queue.
         let anaConv = try await within("carla openConversation") {
             try await carla.engine.openConversation(withAccount: await device.accountID)
         }
@@ -930,7 +891,7 @@ import UniformTypeIdentifiers
         try await within("carla closeForTest") { try await carla.engine.closeForTest() }
         await carla.probe.stop()
 
-        // Let the first row handle (adding `anaConv` to `touched`), then pause before the second.
+        // The first row adds `anaConv` to `touched`.
         let gate = RowGate(holdOnCall: 2)
         try await within("set queueRowBeforeHandle") {
             await device.engine.setQueueRowBeforeHandle { await gate.pass() }
@@ -938,7 +899,6 @@ import UniformTypeIdentifiers
         let drain = Task { await device.engine.drainQueue() }
         try await eventually("held before the second row") { await gate.isHeld }
 
-        // Switch from Ana to Ben while Ana's batch is paused mid-flight.
         try await within("ana signOut") { try await device.engine.signOut() }
         try await within("ana leaving") { _ = await device.engine.leavingTask?.value }
         try await eventually("signed out") { await device.probe.account == .signedOut }
@@ -951,7 +911,6 @@ import UniformTypeIdentifiers
             return ready && connected
         }
 
-        // Record every event delivered to listeners after the switch settles.
         let recorder = DrainEventRecorder()
         let stream = device.engine.events()
         let listenTask = Task {
@@ -963,7 +922,6 @@ import UniformTypeIdentifiers
         try await within("ben publishAll before resume") { await device.engine.publishAll() }
         await recorder.clear()
 
-        // Resume Ana's held batch: it must return false and emit nothing about Ana's rows.
         try await within("clear queueRowBeforeHandle") { await device.engine.setQueueRowBeforeHandle(nil) }
         await gate.release()
         let drained = try await within("ana drain") { await drain.value }
@@ -996,7 +954,6 @@ import UniformTypeIdentifiers
             return a == .connected && c == .connected
         }
 
-        // Settle a DM and pause Ana's `applyBody` right after its committing write.
         let conversation = try await within("carla openConversation") {
             try await carla.engine.openConversation(withAccount: await device.accountID)
         }
@@ -1014,8 +971,8 @@ import UniformTypeIdentifiers
         _ = try await within("carla send before-resignin") { await carla.send("before-resignin", in: conversation) }
         try await eventually("ana applyBody suspended after write") { await applyGate.isHeld }
 
-        // Hold an in-flight write of session A inside the database writer queue while same-account
-        // re-sign-in retires A's lease and waits on the store barrier.
+        // The write is inside the database's writer queue, so the sign-in must wait for it at the
+        // store's barrier.
         let oldStore = try #require(await device.engine.store)
         let writeGate = WriteGate()
         defer { writeGate.release() }
@@ -1031,7 +988,6 @@ import UniformTypeIdentifiers
         let reSignIn = Task { try await device.engine.signInForDevelopment(name: "ana") }
         try await eventually("same-account sign-in retired old lease") { !oldStore.lease.isOpen }
 
-        // Release the in-flight write: the new session's barrier lets it finish before reading.
         writeGate.release()
         try await within("preWrite") { try await preWrite.value }
         try await within("ana reSignIn") { try await reSignIn.value }
@@ -1044,7 +1000,6 @@ import UniformTypeIdentifiers
         #expect(newStore.lease.isOpen)
         #expect(!oldStore.lease.isOpen)
 
-        // The new session's first read sees the consistent state including A's pre-retirement writes.
         let preRetireValue = try await newStore.read { db in try db.engineValue("test.pre_retire") }
         let messagePresent = try await newStore.read { db in
             try Int64.fetchOne(db, sql: "SELECT count(*) FROM message WHERE body = 'before-resignin'") ?? 0
@@ -1052,8 +1007,6 @@ import UniformTypeIdentifiers
         #expect(preRetireValue == Data("committed".utf8))
         #expect(messagePresent == 1)
 
-        // Any write submitted by A through its retired SessionStore after retirement fails and
-        // writes nothing into the store.
         await #expect(throws: StoreRetired.self) {
             try await oldStore.write { db in
                 try db.setEngineValue("test.after_retire", Data("stale".utf8))
@@ -1082,7 +1035,6 @@ import UniformTypeIdentifiers
         defer { try? FileManager.default.removeItem(at: directory) }
         let device = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x", directory: directory)
 
-        // Start Ana's handle write with the server's answer held in flight.
         try await within("ana signIn") { try await device.engine.signInForDevelopment(name: "ana") }
         await server.holdAnswers("/v1/account/handle", of: "ana", true)
         let anaHandle = Task { try? await device.engine.setHandle("ana") }
@@ -1091,7 +1043,6 @@ import UniformTypeIdentifiers
         }
         await server.stopHoldingAnswers("/v1/account/handle")
 
-        // Switch from Ana to Ben and finish Ben's handle setup.
         try await within("ana signOut") { try await device.engine.signOut() }
         try await within("ana leaving") { _ = await device.engine.leavingTask?.value }
         try await eventually("signed out") { await device.probe.account == .signedOut }
@@ -1107,7 +1058,6 @@ import UniformTypeIdentifiers
         #expect(beforeSession.accountID == benAccount.id)
         #expect(beforeSession.handle == "ben")
 
-        // Release Ana's late handle answer: Ben's session.json and account state must stay intact.
         await server.releaseAnswers("/v1/account/handle")
         try await within("ana handle") { _ = await anaHandle.value }
 
@@ -1135,7 +1085,6 @@ import UniformTypeIdentifiers
         try await within("carla active") { await carla.engine.setActive(true) }
         try await eventually("carla connected") { await carla.probe.connection == .connected }
 
-        // Pause Ana's first enrollment right after its first store write commits.
         try await within("ana signIn") { try await device.engine.signInForDevelopment(name: "ana") }
         let gate = RowGate(holdOnCall: 1)
         try await within("set enrollAfterStoreWrite") {
@@ -1145,7 +1094,6 @@ import UniformTypeIdentifiers
         try await eventually("ana enrollment paused after first store write") { await gate.isHeld }
         try await within("clear enrollAfterStoreWrite") { await device.engine.setEnrollAfterStoreWrite(nil) }
 
-        // Switch from Ana to Ben and let Ben enroll, open a DM, and write into Attachments.
         try await within("ana signOut") { try await device.engine.signOut() }
         try await within("ana leaving") { _ = await device.engine.leavingTask?.value }
         try await eventually("signed out") { await device.probe.account == .signedOut }
@@ -1181,7 +1129,6 @@ import UniformTypeIdentifiers
         #expect(FileManager.default.fileExists(atPath: sqliteURL.path))
         #expect(FileManager.default.fileExists(atPath: attachmentsURL.path))
 
-        // Resume Ana's retired enrollment so it fails: Ben's store and Attachments must stay.
         await gate.release()
         try await within("ana enroll") { _ = await anaEnroll.value }
 
@@ -1217,7 +1164,6 @@ import UniformTypeIdentifiers
             return a == .connected && c == .connected
         }
 
-        // Start a photo upload for Ana whose transport holds the upload and retains its progress closure.
         let anaConv = try await within("ana openConversation") {
             try await device.engine.openConversation(withAccount: await carla.accountID)
         }
@@ -1237,7 +1183,6 @@ import UniformTypeIdentifiers
         #expect(sent)
         try await eventually("ana's attachment upload is held") { await transport.uploadHeld }
 
-        // Switch from Ana to Ben while Ana's upload progress closure is still retained.
         try await within("ana signOut") { try await device.engine.signOut() }
         try await within("ana leaving") { _ = await device.engine.leavingTask?.value }
         try await eventually("signed out") { await device.probe.account == .signedOut }
@@ -1251,7 +1196,6 @@ import UniformTypeIdentifiers
         }
         let benState = await device.probe.account
 
-        // Record events delivered to listeners after the switch settles.
         let recorder = DrainEventRecorder()
         let stream = device.engine.events()
         let listenTask = Task {
@@ -1263,7 +1207,6 @@ import UniformTypeIdentifiers
         try await within("ben publishAll before progress") { await device.engine.publishAll() }
         await recorder.clear()
 
-        // Fire Ana's delayed upload progress callback after the switch.
         await device.engine.setUploadProgressHandledForTest { fraction in
             await transport.recordProgressHandled(fraction)
         }
@@ -1309,8 +1252,7 @@ import UniformTypeIdentifiers
         let carlaDevice = try #require(await carla.engine.own?.device)
         let carlaKey = try #require(try carla.secrets.deviceKey())
 
-        // Seed Ana's store with a DM commit from Carla (whose pin Ana does not hold), so Ana's
-        // trust snapshot pass suspends inside `chain(of:)` fetching Carla's device list.
+        // Ana does not hold Carla's pin, so her snapshot pass suspends inside `chain(of:)`.
         let dmID = Identifiers.dmConversationID(carlaID, anaID)
         let now = await device.engine.nowMs
         let commit = try Commit(
@@ -1333,7 +1275,6 @@ import UniformTypeIdentifiers
             )
         }
 
-        // Hold Carla's device-list fetch for Ana and start Ana's bound forced snapshot pass.
         let devicesPath = "GET /v1/accounts/\(carlaID.uuidString)/devices"
         await server.hold(devicesPath, of: "ana")
         let anaPass = Task { await device.engine.backgroundRefresh() }
@@ -1343,7 +1284,6 @@ import UniformTypeIdentifiers
             return waiting && writing
         }
 
-        // Switch from Ana to Ben while Ana's snapshot pass is still holding the writer.
         try await within("ana signOut") { try await device.engine.signOut() }
         try await within("ana leaving") { _ = await device.engine.leavingTask?.value }
         try await eventually("signed out") { await device.probe.account == .signedOut }
@@ -1354,12 +1294,11 @@ import UniformTypeIdentifiers
         let benID = try #require(await device.engine.own?.account)
         let benDevice = try #require(await device.engine.own?.device)
 
-        // Ben requests a forced snapshot while Ana's pass still holds the engine-wide writer.
+        // Ana's pass still holds the engine-wide writer.
         try await within("ben backgroundRefresh") { await device.engine.backgroundRefresh() }
         #expect(await device.engine.snapshotWriting)
         #expect(!FileManager.default.fileExists(atPath: files.trustSnapshot.path))
 
-        // Release Ana's held pass: Ana's pass writes nothing, and Ben's queued pass writes the file.
         await server.release(devicesPath)
         try await within("ana snapshot pass") { await anaPass.value }
         try await eventually("snapshot writer finished") { !(await device.engine.snapshotWriting) }
@@ -1380,9 +1319,7 @@ import UniformTypeIdentifiers
         await carla.probe.stop()
     }
 
-    /// Design §13 [r29]: a same-account sign-in while a video's staging copy is in flight revokes
-    /// the old session's lease and removes its staging folder; after release, no message row points
-    /// at a missing attachment file and the send reports not stored.
+    /// The sign-in revokes the old session's store lease and deletes its staging folder.
     @Test func aSameAccountSignInDuringAVideoCopyLeavesNoRowWithoutItsFile() async throws {
         let pair = try await Pair.make()
         let ana = pair.ana
@@ -1404,8 +1341,6 @@ import UniformTypeIdentifiers
         }
         try await eventually("staging copy is held") { await gate.isHeld }
 
-        // Same-account sign-in retires the old session (revoking its store lease and deleting its
-        // staging folder) and establishes a new session over the same store.
         try await within("same-account sign-in") { try await ana.engine.signInForDevelopment(name: "ana") }
         try await eventually("ana ready after same-account sign-in") {
             let ready = await ana.probe.account.isReady
@@ -1435,8 +1370,6 @@ import UniformTypeIdentifiers
         await pair.stop()
     }
 
-    /// Design §14 [r37]: a draft saved while a video's staging copy is in flight is preserved when
-    /// the video's admission write commits.
     @Test func aDraftTypedDuringAVideoCopyIsKept() async throws {
         let pair = try await Pair.make()
         let ana = pair.ana
@@ -1474,8 +1407,6 @@ import UniformTypeIdentifiers
         await pair.stop()
     }
 
-    /// Design §14 [r38]: Undo Send while a video's staging copy is held cancels the pending
-    /// admission; after release, no message row, no outbox item, and no outgoing attachment remain.
     @Test func anUndoDuringAVideoCopyCancelsTheSend() async throws {
         let pair = try await Pair.make()
         let ana = pair.ana
@@ -1543,7 +1474,6 @@ import UniformTypeIdentifiers
     }
 }
 
-/// Suspends `queueRowBeforeHandle` on one numbered call until released.
 private actor RowGate {
     private let holdOnCall: Int
     private var calls = 0
@@ -1566,7 +1496,6 @@ private actor RowGate {
     }
 }
 
-/// Wraps `FakeServer` to record each HTTP request with its `Authorization` header.
 private actor DrainRecordingTransport: MessagesTransport {
     struct Entry: Sendable {
         let method: String
@@ -1593,13 +1522,11 @@ private actor DrainRecordingTransport: MessagesTransport {
     }
 }
 
-/// Records whether a suspended queue batch observed `hasLiveScope == false` upon resuming.
 private actor DrainBatchStaleFlag {
     private(set) var value = false
     func mark() { value = true }
 }
 
-/// Wraps `FakeServer` to hold the first attachment upload and fire its progress callback on demand.
 private actor DelayedProgressUploadTransport: MessagesTransport {
     let inner: FakeServer
     private var captured = false
@@ -1619,7 +1546,7 @@ private actor DelayedProgressUploadTransport: MessagesTransport {
         try await inner.stream(for: request)
     }
 
-    func upload(_ request: URLRequest, fromFile file: URL, progress: @escaping @Sendable (Double) -> Void) async throws -> HTTPURLResponse {
+    func upload(_ request: URLRequest, fromFile file: URL, silence: TimeInterval?, progress: @escaping @Sendable (Double) -> Void) async throws -> HTTPURLResponse {
         if !captured {
             captured = true
             heldProgress = progress
@@ -1629,7 +1556,7 @@ private actor DelayedProgressUploadTransport: MessagesTransport {
             }
             try Task.checkCancellation()
         }
-        return try await inner.upload(request, fromFile: file, progress: progress)
+        return try await inner.upload(request, fromFile: file, silence: silence, progress: progress)
     }
 
     func fireProgress(_ fraction: Double) {
@@ -1647,7 +1574,6 @@ private actor DelayedProgressUploadTransport: MessagesTransport {
     }
 }
 
-/// Records backend events emitted after a session switch to assert no stale publication leaks.
 private actor DrainEventRecorder {
     private(set) var sawReady = false
     private var conversationIDs: Set<String> = []
@@ -1683,7 +1609,6 @@ private actor DrainEventRecorder {
     func leakedTransfer(_ messageID: String) -> Bool { transferMessageIDs.contains(messageID) }
 }
 
-/// Synchronizes a synchronous database closure with async test code.
 private final class WriteGate: @unchecked Sendable {
     private let condition = NSCondition()
     private var entered = false

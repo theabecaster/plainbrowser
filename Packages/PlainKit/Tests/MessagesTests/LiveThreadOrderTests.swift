@@ -5,10 +5,8 @@ import PlainSQLite
 import Testing
 
 /// A thread's order against the real server (`server/scripts/with-local-server.sh` with
-/// `PLAIN_MESSAGES_TEST_ORDER=1`; skipped without it): the requests the scripted server only
-/// imitates. Each case ends with both phones' rows (words, the server's `seq`, whether the row
-/// still waits for one) in its failure message. On request only: its 14 sign-ups would use up
-/// the server's sign-up allowance the other live suites need in the same run.
+/// `PLAIN_MESSAGES_TEST_ORDER=1`; skipped without it). On request only: its 14 sign-ups would use
+/// up the server's sign-up allowance the other live suites need in the same run.
 @Suite(.serialized)
 struct LiveThreadOrderTests {
     static let url = LiveRoundTripTests.url
@@ -26,11 +24,9 @@ struct LiveThreadOrderTests {
         }
     }
 
-    /// The local server limits sign-ups from one address (this suite makes 14 accounts): a
-    /// refusal is waited out for the time the server names, once.
+    /// The server limits sign-ups from one address: a refusal is waited out once.
     private func people(_ tag: String) async throws -> People {
         do { return try await makePeople(tag) } catch let MessagesError.rateLimited(retryAfter) {
-            // The server's own wait, not a guess about timing.
             try await Task.sleep(for: .seconds(retryAfter + 1))
             return try await makePeople(tag)
         }
@@ -50,8 +46,8 @@ struct LiveThreadOrderTests {
         return People(ana: ana, ben: ben, run: run)
     }
 
-    /// One phone's rows of a conversation in its order: words, seq ("-" for none), "held" for a
-    /// row still waiting for the server's place, and the message state.
+    /// Words, seq ("-" for none), "held" for a row still waiting for the server's place, and the
+    /// message state.
     static func rows(_ d: TestDevice, _ conversation: String) async -> [String] {
         guard let store = await d.engine.store else { return [] }
         let pending = Int64(1) << 62
@@ -80,7 +76,7 @@ struct LiveThreadOrderTests {
         "ana \(await rows(p.ana, conversation)) outbox \(await outbox(p.ana)); ben \(await rows(p.ben, conversation)) outbox \(await outbox(p.ben))"
     }
 
-    /// Ana's message waits for the accept here (the server refused it as `request_pending`).
+    /// The server refused it as `request_pending`.
     private func held(_ d: TestDevice, count: Int) async throws {
         try await eventually("held for the accept", seconds: 30) {
             let store = await d.engine.store
@@ -91,14 +87,13 @@ struct LiveThreadOrderTests {
         }
     }
 
-    /// Settles, then checks both phones show one order, the server's.
     private func sameOrder(_ p: People, _ conversation: String, count: Int) async throws -> [String] {
         do {
             try await eventually("both phones have every message", seconds: 60) {
                 let a = await p.ana.said(in: conversation), b = await p.ben.said(in: conversation)
                 return a.count == count && b.count == count
             }
-            // Each phone can have the other's message before its own answer: every row placed.
+            // Each phone can have the other's message before its own answer.
             try await eventually("every message placed on both phones", seconds: 30) {
                 let a = await Self.rows(p.ana, conversation), b = await Self.rows(p.ben, conversation)
                 return !(a + b).contains { $0.contains(" held") }
@@ -114,13 +109,12 @@ struct LiveThreadOrderTests {
         return b
     }
 
-    /// A request's message, then the other side accepts and replies at once.
     @Test(.enabled(if: enabled)) func aRequestsMessageThenTheReplyThatAccepts() async throws {
         let p = try await people("a")
         let conversation = try await p.ana.engine.openConversation(withAccount: try await p.ana.engine.lookUp(handle: "toben\(p.run)").id)
         _ = await p.ana.send("first", in: conversation)
-        // The DM is a request for Ben from its creation: "first" lands before he accepts and
-        // replies, or his reply rightly comes first (ReplyAcceptsTests, 2026-12-17).
+        // The DM is a request for Ben from its creation: "first" must land before he accepts and
+        // replies, or his reply rightly comes first (ReplyAcceptsTests).
         try await eventually("the request arrives", seconds: 30) { await p.ben.said(in: conversation) == ["first"] }
         try await p.ben.acceptRequest(conversation)
         _ = await p.ben.send("reply", in: conversation)
@@ -129,7 +123,6 @@ struct LiveThreadOrderTests {
         await p.stop()
     }
 
-    /// More words while the request waits: held here, sent at the accept.
     @Test(.enabled(if: enabled)) func wordsHeldForTheAcceptThenTheReply() async throws {
         let p = try await people("b")
         let conversation = try await p.ana.engine.openConversation(withAccount: try await p.ana.engine.lookUp(handle: "toben\(p.run)").id)
@@ -143,8 +136,7 @@ struct LiveThreadOrderTests {
         await p.stop()
     }
 
-    /// Added the Add Friends way: the request's message is the add's own; the first words wait
-    /// for the accept; the other side accepts and replies at once.
+    /// The request's message is the add's own, so the first words wait for the accept.
     @Test(.enabled(if: enabled)) func wordsAfterAnAddThenTheReply() async throws {
         let p = try await people("c")
         let conversation = try await p.ana.engine.add(try await p.ana.engine.check(handle: "toben\(p.run)", k: nil, scanned: false), n: nil).lowercased()
@@ -157,7 +149,7 @@ struct LiveThreadOrderTests {
         await p.stop()
     }
 
-    /// The same while Ana's phone is away: it learns of the accept and the reply together.
+    /// It learns of the accept and the reply together.
     @Test(.enabled(if: enabled)) func wordsAfterAnAddWhileTheWriterIsAway() async throws {
         let p = try await people("d")
         let conversation = try await p.ana.engine.add(try await p.ana.engine.check(handle: "toben\(p.run)", k: nil, scanned: false), n: nil).lowercased()
@@ -173,7 +165,6 @@ struct LiveThreadOrderTests {
         await p.stop()
     }
 
-    /// Ben answers in the request itself (a reply accepts), while Ana's next words wait.
     @Test(.enabled(if: enabled)) func heldWordsThenAReplyThatAccepts() async throws {
         let p = try await people("f")
         let conversation = try await p.ana.engine.openConversation(withAccount: try await p.ana.engine.lookUp(handle: "toben\(p.run)").id)
@@ -190,7 +181,6 @@ struct LiveThreadOrderTests {
         await p.stop()
     }
 
-    /// The same with Ana's phone away when Ben answers.
     @Test(.enabled(if: enabled)) func heldWordsThenAReplyThatAcceptsWhileTheWriterIsAway() async throws {
         let p = try await people("g")
         let conversation = try await p.ana.engine.openConversation(withAccount: try await p.ana.engine.lookUp(handle: "toben\(p.run)").id)
@@ -210,7 +200,6 @@ struct LiveThreadOrderTests {
         await p.stop()
     }
 
-    /// A request's message and held words while Ana's phone is away for the accept and reply.
     @Test(.enabled(if: enabled)) func heldWordsWhileTheWriterIsAway() async throws {
         let p = try await people("e")
         let conversation = try await p.ana.engine.openConversation(withAccount: try await p.ana.engine.lookUp(handle: "toben\(p.run)").id)

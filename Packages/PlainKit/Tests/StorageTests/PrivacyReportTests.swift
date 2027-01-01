@@ -15,7 +15,6 @@ import Testing
         let database = try AppDatabase.inMemory()
         try await database.apply([
             .trackers(["a.example", "b.example"], site: "news.test", at: t0),
-            // The same tracker on the same site and day again: one row.
             .trackers(["a.example"], site: "news.test", at: t0.addingTimeInterval(60)),
             .trackers(["a.example"], site: "shop.test", at: t0.addingTimeInterval(-Self.day)),
         ])
@@ -34,9 +33,7 @@ import Testing
             .trackers(["old.example"], site: "a.test", at: t0.addingTimeInterval(-days * Self.day)),
             .trackers(["kept.example"], site: "a.test", at: t0.addingTimeInterval(-(days - 1) * Self.day)),
         ])
-        // Read: the old day is already left out.
         #expect(try await database.privacyReport(now: t0).trackers.map(\.name) == ["kept.example"])
-        // Maintenance deletes it.
         _ = try await database.runMaintenance(now: t0, lastRun: nil)
         #expect(try await rows(database) == 1)
     }
@@ -63,8 +60,7 @@ import Testing
         #expect(try await database.privacyReport(now: t0).sites.map(\.name) == ["other.test"])
     }
 
-    /// Trackers still buffered go with a clear, and trackers judged during a clear (blocked before
-    /// it, recorded after it) never bring the cleared time back.
+    /// Trackers blocked before the clear and recorded after it never bring the cleared time back.
     @Test func bufferedAndLateTrackersNeverOutliveAClear() async throws {
         let database = try AppDatabase.inMemory()
         let recorder = HistoryRecorder(database: database, interval: .seconds(60), batchSize: 100)
@@ -74,13 +70,12 @@ import Testing
         await recorder.recordTrackers(["late.example"], site: "a.test", at: blocked)
         await recorder.flush()
         #expect(try await rows(database) == 0)
-        // Blocked after the clear: recorded.
         await recorder.recordTrackers(["new.example"], site: "a.test", at: Date().addingTimeInterval(1))
         await recorder.flush()
         #expect(try await rows(database) == 1)
     }
 
-    /// Trackers blocked before a page of their site was deleted, judged after, never bring it back.
+    /// They were judged after the delete.
     @Test func lateTrackersNeverOutliveADeletedSite() async throws {
         let database = try AppDatabase.inMemory()
         let recorder = HistoryRecorder(database: database, interval: .seconds(60), batchSize: 100)

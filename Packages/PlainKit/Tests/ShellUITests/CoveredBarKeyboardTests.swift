@@ -6,10 +6,8 @@ import Storage
 import Testing
 import UIKit
 
-/// fix-hold-keyboard (2026-12-16): nothing out of sight keeps the keyboard. A late launch step
-/// focused the address field under the full-screen Messages a notification or a link had opened;
-/// the hidden field then brought the keyboard back over a held message's menu. Now the field never
-/// takes the keyboard while a surface covers the bar, and a covering presentation ends the editing.
+/// A late launch step must not focus the address field under a full-screen surface: the hidden
+/// field would bring the keyboard back over it.
 @MainActor
 @Suite(.ownMessages) struct CoveredBarKeyboardTests {
     private static func makeBrowser() throws -> BrowserViewController {
@@ -32,8 +30,7 @@ import UIKit
         ))
     }
 
-    /// Messages full screen over the open launch search, then a late step asks for the field
-    /// (the restore's fallback search): the field stays out of it, so no keyboard can come back.
+    /// The late step is the restore's fallback search.
     @Test func theFieldNeverTakesTheKeyboardUnderTheFullScreenMessages() async throws {
         let model = MessagesFixtureModel(.standard)
         let previousModel = MessagesEntry.debugModelOverride
@@ -57,8 +54,7 @@ import UIKit
         browser.duo.layout = Self.narrowLayout()
         _ = await browser.session.tabs.restoreSession()
 
-        // The launch search has the keyboard; Messages opens over it through its own way in (a
-        // notification, a link, the button) and ends it.
+        // Messages opens through its own way in (a notification, a link, the button).
         browser.beginAddressEditing()
         #expect(browser.pill.textField.isFirstResponder)
         _ = browser.showMessages(opening: nil, cause: .user)
@@ -66,8 +62,7 @@ import UIKit
         #expect(!browser.pill.textField.isFirstResponder, "Messages over the search ends it")
         #expect(browser.addressBarIsCovered)
 
-        // A late step asks for the field (`beginAddressEditing`, the restore's fallback search, a
-        // return after time away): nothing takes the keyboard under Messages.
+        // `beginAddressEditing`: the restore's fallback search, or a return after time away.
         browser.beginAddressEditing()
         #expect(!browser.pill.textField.isFirstResponder, "no hidden field holds the keyboard")
         #expect(!browser.isEditingAddress)
@@ -79,8 +74,7 @@ import UIKit
         #expect(browser.pill.textField.isFirstResponder)
     }
 
-    /// A real sheet presented over the open search ends it; the field then stays out of it while
-    /// the sheet is up.
+    /// The field stays out of it while the sheet is up.
     @Test func aSheetOverTheSearchEndsItAndKeepsItEnded() throws {
         let browser = try Self.makeBrowser()
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
@@ -101,8 +95,7 @@ import UIKit
         #expect(!browser.pill.textField.isFirstResponder, "no field under the sheet takes the keyboard")
     }
 
-    /// A presentation that covers the bar ends the editing; an alert over the field and a popover
-    /// beside it do not.
+    /// An alert over the field and a popover beside it do not.
     @Test func aCoveringPresentationEndsTheEditingAnAlertDoesNot() {
         let sheet = UIViewController()
         #expect(BrowserViewController.coversTheBar(sheet))

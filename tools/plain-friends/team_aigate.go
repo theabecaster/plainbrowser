@@ -1,13 +1,11 @@
 package main
 
-// The production AI gate (docs/research/team-friend-design.md §12.2): the
-// assistant answers people in production only while the eval records baked
-// into the image (evalgate) match what this bot would run. Otherwise the AI
-// stays off: the app answers from its own help, and reports, replies and
-// everything else keep working. The bot never exits over it. A number here
-// never blocks a TestFlight build of the app.
-//
-// The dev bot (PLAIN_TEAM_ENV=dev) is never gated, so the evals can run there.
+// The production AI gate: the assistant answers people in production only while
+// the eval records baked into the image (evalgate) match what this bot would
+// run. Otherwise the AI stays off: the app answers from its own help, and
+// reports, replies and everything else keep working. The bot never exits over
+// it. The dev bot (PLAIN_TEAM_ENV=dev) is never gated, so the evals can run
+// there.
 //
 // The records name the answer hash (the help without its release notes,
 // assist.AnswerHashOf): a TestFlight cut that only adds a note keeps the gate
@@ -260,12 +258,11 @@ func cmdCheckConfig(asJSON bool, getenv func(string) string, stdout, stderr io.W
 }
 
 // checkPolicyProvider compares the bot's PLAIN_TEAM_AI_PROVIDER with the
-// provider whose processor the server's privacy policy names (audit B3): the
-// server's PLAIN_TEAM_AI_PROVIDER, read from GET /v1/team/provider. The two
-// services keep their own copy of the variable; this is what keeps them
-// equal. It returns "" when they are equal, else why not, naming variables
-// and never a value. A server that cannot be read fails too: check-config
-// cannot say the policy is right.
+// provider whose processor the server's privacy policy names: the server's
+// PLAIN_TEAM_AI_PROVIDER, read from GET /v1/team/provider. The two services
+// keep their own copy of the variable; this is what keeps them equal. It
+// returns "" when they are equal, else why not, naming variables and never a
+// value. A server that cannot be read fails too.
 func checkPolicyProvider(server, provider string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()

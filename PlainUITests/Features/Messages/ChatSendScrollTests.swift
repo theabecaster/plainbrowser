@@ -2,15 +2,11 @@
 import PerfSignposts
 import XCTest
 
-/// A message just sent shows above the composer in a long, busy group (owner, 2026-12-10, the
-/// TestFlight build: "the message I just sent would go under the text field"). The made-up long
-/// group (`-PlainMessagesDesign scrollQuietAfterSend`): 3,000 messages read through the store's
-/// window of 60, someone writing every 1.5 s until the first send, then the group is quiet, so
-/// each send's place is checked with nothing coming in after it (a short side pane, Duo inner
-/// screen, 2026-12-13); arrivals under the finger are the drag test's. The keyboard is up, the
-/// person reads a little above the newest message, and sends three in a row: each shows whole
-/// above the field. Debug builds. Each send's shot is attached (`send-scroll-<n>`), for the
-/// matrix's contact sheets.
+/// In a long, busy group (`-PlainMessagesDesign scrollQuietAfterSend`): 3,000 messages read through
+/// the store's window of 60, someone writing every 1.5 s until the first send, then quiet, so each
+/// send's place is checked with nothing coming in after it. The keyboard is up, the person reads a
+/// little above the newest message, and sends three in a row: each shows whole above the field.
+/// Debug builds. Each send's shot is attached (`send-scroll-<n>`), for the matrix's contact sheets.
 @MainActor
 final class ChatSendScrollTests: XCTestCase {
     override func setUp() async throws {
@@ -38,7 +34,8 @@ final class ChatSendScrollTests: XCTestCase {
             focus(field, in: app)
             field.typeText(text)
             app.buttons["chat.composer.send"].firstMatch.tap()
-            // Scoped to the history: the chats list behind the conversation shows the same text in its row (duo-outer, 2026-12-13).
+            // Scoped to the history: the chats list behind the conversation shows the same text in
+            // its row.
             let bubble = history.descendants(matching: .any)
                 .matching(NSPredicate(format: "identifier == %@ AND label CONTAINS %@", "chat.bubble.own", text))
                 .firstMatch
@@ -48,15 +45,14 @@ final class ChatSendScrollTests: XCTestCase {
             } else {
                 XCTFail("\(text): the sent bubble never settled")
             }
-            // Only the first send drops earlier pages; the second and third run after they already went.
+            // The earlier pages are gone after the first send.
             assertSendWatch(number: number, in: text, history: history, expectsDrop: number == 1)
             shot("send-scroll-\(number)", app)
         }
     }
 
-    /// The keyboard pulled down by the finger and held there while someone writes (Codex review,
-    /// round 2: the history must not pull against the finger), then let go. Whether the keyboard
-    /// went or sprang back, the next send shows whole above the field.
+    /// Held there while someone writes: the history must not pull against the finger. Whether the
+    /// keyboard went or sprang back, the next send shows whole above the field.
     func testAKeyboardDragWithAnArrivalUnderTheFingerThenASendShows() throws {
         let app = XCUIApplication.introSeen()
         app.launchArguments += ["-PlainMessagesDesign", "scrollQuietAfterSend", "-PlainMessagesOpen", "conversation:0", "-PlainReportHoldDrift", "-PlainReportSendRise"]
@@ -77,9 +73,8 @@ final class ChatSendScrollTests: XCTestCase {
         pause(1)
         shot("send-drag-released", app)
         attachState("state-released", app, field: field)
-        // The row at the eye through every change of rows under the finger (the app measures it:
-        // XCUITest cannot look during a gesture): it never moved (Codex rounds on the real-finger
-        // test: only the next send was checked).
+        // The row at the eye never moves through the changes of rows under the finger. The app
+        // measures it: XCUITest cannot look during a gesture.
         let report = (history.value as? String) ?? ""
         let fields = Dictionary(uniqueKeysWithValues: report.split(separator: " ").compactMap { field -> (String, Double)? in
             let parts = field.split(separator: "=")
@@ -113,8 +108,8 @@ final class ChatSendScrollTests: XCTestCase {
             1,
             "one bubble for the sent message, no copy left"
         )
-        // The fixture marks the sent message Sent at ~600 ms and Delivered at ~1,200 ms, which
-        // adds the delivery footer and can change the row's height.
+        // The fixture marks the sent message Delivered at ~1,200 ms, which adds the footer and can
+        // change the row's height.
         let deliveredDeadline = Date().addingTimeInterval(4)
         var lastLabel = ""
         var delivered = false
@@ -179,20 +174,16 @@ final class ChatSendScrollTests: XCTestCase {
                 }
             }
         }
-        // Wait for the app's per-frame send watch (2 s after the send) to publish its report.
+        // The app's per-frame send watch reports 2 s after the send.
         assertSendWatch(number: 1, in: text, history: history, expectsDrop: true)
     }
 
-    /// A still finger stops the rows where the eye sees them (Codex reviews on 120de01ff and
-    /// 72a3e659d: rows still rising into place went on under the finger, and jumped when the next
-    /// message reloaded them). A short chat, motion at a tenth of its speed: each send's bubble
-    /// rises from the composer and the rows glide up with it, and a still press comes down while
-    /// they move. The app watches every row on screen at the touch, frame by frame, as drawn
-    /// (XCUITest cannot look during a press): none moves, and the presses came while rows moved.
-    /// XCUITest waits for the app to go idle around every event (2.3 s after a send at 1eac79b0e,
-    /// so each press came after the rise), so the send's tap and the press skip those waits.
-    /// (The typing world was tried first, at 535d2353e: its message comes as a typing bubble's
-    /// handoff, which does not rise, so no press met a moving row.)
+    /// A short chat, motion at a tenth of its speed: each send's bubble rises from the composer and
+    /// the rows glide up with it, and a still press comes down while they move. The app watches
+    /// every row at the touch, frame by frame, as drawn (XCUITest cannot look during a press).
+    /// XCUITest waits for the app to go idle around every event, which would put each press after
+    /// the rise, so the send's tap and the press skip those waits. Not the typing world: a typing
+    /// bubble's handoff does not rise.
     func testAStillFingerStopsTheRowsWhereTheEyeSeesThem() throws {
         let report = try stillPresses(["-PlainMessagesDesign", "standard", "-PlainMessagesOpen", "conversation:0", "-PlainAnimationSpeed", "0.1"], count: 6) { app, press in
             let history = app.descendants(matching: .any).matching(identifier: "chat.messages").firstMatch
@@ -205,8 +196,8 @@ final class ChatSendScrollTests: XCTestCase {
             let bubble = history.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
             try self.withoutIdleWaits {
                 send.tap()
-                // The press comes once the bubble is in the history, while it rises (02839fc1c:
-                // pressed right after the tap, the send's rows came under the finger, unmoving).
+                // While the bubble rises: right after the tap the rows under the finger do not move
+                // yet.
                 _ = bubble.waitForExistence(timeout: 3)
                 press()
             }
@@ -216,13 +207,10 @@ final class ChatSendScrollTests: XCTestCase {
         XCTAssertLessThanOrEqual(report["rows"] ?? .infinity, 0.5, "a row moved under the still finger: \(report)")
     }
 
-    /// The same in the long, busy group (someone writes every 1.5 s, the window slides as each
-    /// message comes in): under still presses, the row at the eye stays where it shows while
-    /// messages come in. At 535d2353e and 1eac79b0e the row at the eye went 16 to 183 pt, with
-    /// its drawing on its place and the offset's on the offset: the offset itself moved, frame
-    /// by frame, though no change of rows moved it. The press at the right edge is where UIKit's
-    /// scroll indicator is, and a held indicator moves the history: the presses run with it
-    /// shown (reported only) and with it hidden (`-PlainHideScrollIndicator`, asserted).
+    /// Someone writes every 1.5 s and the window slides as each message comes in. The press at the
+    /// right edge is where UIKit's scroll indicator is, and a held indicator moves the history: the
+    /// presses run with it shown (reported only) and with it hidden (`-PlainHideScrollIndicator`,
+    /// asserted).
     func testAStillFingerKeepsTheRowAtTheEyeInABusyGroup() throws {
         let arguments = ["-PlainMessagesDesign", "scroll", "-PlainMessagesOpen", "conversation:0", "-PlainAnimationSpeed", "0.25"]
         _ = try stillPresses(arguments, count: 10)
@@ -232,9 +220,8 @@ final class ChatSendScrollTests: XCTestCase {
         XCTAssertLessThanOrEqual(report["seen"] ?? .infinity, 0.5, "the row at the eye moved under the still finger: \(report)")
     }
 
-    /// Runs `body` with XCUITest's waits for the app to go idle, before and after each event,
-    /// skipped (XCUIAutomation's own switches for them, read as on), so an event can come while
-    /// the app still moves. Fails if this Xcode has no such switches.
+    /// XCUIAutomation's own switches for the waits before and after each event, read as on, so an
+    /// event can come while the app still moves. Fails if this Xcode has no such switches.
     private func withoutIdleWaits(_ body: () throws -> Void) throws {
         let names = ["shouldSkipPreEventQuiescence", "shouldSkipPostEventQuiescence"]
         guard let process: AnyClass = NSClassFromString("XCUIApplicationProcess") else {
@@ -254,9 +241,8 @@ final class ChatSendScrollTests: XCTestCase {
         try body()
     }
 
-    /// Still presses on the history (at its right edge, past the bubbles: no menu, no tap), each
-    /// made by `each` if given (it gets the press to make), and what the app saw under them
-    /// (`-PlainReportHoldDrift`), field by field.
+    /// At its right edge, past the bubbles: no menu, no tap. Each is made by `each` if given; what
+    /// the app saw under them comes from `-PlainReportHoldDrift`, field by field.
     private func stillPresses(
         _ arguments: [String], count: Int, each: ((XCUIApplication, _ press: () -> Void) throws -> Void)? = nil
     ) throws -> [String: Double] {
@@ -286,9 +272,8 @@ final class ChatSendScrollTests: XCTestCase {
         return fields
     }
 
-    /// The frame strip of one send while reading a little above (`PLAIN_CAPTURE=1` only): the
-    /// app's motion at a quarter speed, shot after shot from the tap on, with no query between
-    /// shots. The bubble rises from the composer and the history goes to it, no pop, no jump.
+    /// While reading a little above (`PLAIN_CAPTURE=1` only): the app's motion at a quarter speed,
+    /// shot after shot from the tap on, with no query between shots.
     func testCaptureSendStrip() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         let app = XCUIApplication.introSeen()
@@ -318,10 +303,9 @@ final class ChatSendScrollTests: XCTestCase {
         }
     }
 
-    /// The send's own intervals in the long, busy group, keyboard up (`PLAIN_CAPTURE=1` only, so
-    /// the matrix's rows run it): up the history until an earlier page comes (`messages.loadEarlier`),
-    /// then a send (`messages.send`, Send to the bubble on screen) and the rows it brings
-    /// (`messages.apply`). A simulator reports no hitch data; a device does.
+    /// In the long, busy group, keyboard up (`PLAIN_CAPTURE=1` only, so the matrix's rows run it):
+    /// `messages.loadEarlier`, then `messages.send` (Send to the bubble on screen) and
+    /// `messages.apply`. A simulator reports no hitch data; a device does.
     func testSendSignposts() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "measured on request only")
         let app = XCUIApplication.introSeen()
@@ -360,8 +344,7 @@ final class ChatSendScrollTests: XCTestCase {
     }
 
     /// Waits up to 4 s for send watch `number` to publish its 2 s per-frame report on `history`
-    /// (`-PlainReportSendRise`), prints it, and asserts the sent bubble finished rising in and
-    /// stayed on screen above the composer through the rest of the watch.
+    /// (`-PlainReportSendRise`), and prints it.
     private func assertSendWatch(
         number: Int, in label: String, history: XCUIElement, expectsDrop: Bool,
         file: StaticString = #filePath, line: UInt = #line
@@ -433,9 +416,8 @@ final class ChatSendScrollTests: XCTestCase {
         )
     }
 
-    /// A just-sent bubble must sit wholly on screen above the composer: at or above both the
-    /// history's bottom edge and the top of the composer's text field, so a bubble tucked behind
-    /// the composer fails even if the history extends underneath it (Codex r2 on 510b4bb73).
+    /// Above both the history's bottom edge and the top of the composer's text field, so a bubble
+    /// tucked behind the composer fails even if the history extends underneath it.
     private func assertBubbleAboveComposer(
         _ bubble: XCUIElement, in history: XCUIElement, above field: XCUIElement, label: String,
         file: StaticString = #filePath, line: UInt = #line
@@ -466,8 +448,7 @@ final class ChatSendScrollTests: XCTestCase {
         )
     }
 
-    /// Waits for `element`'s frame to hold steady across two reads 0.15 s apart (within 0.5 pt on
-    /// every edge), returning that frame if both reads finish before `seconds` elapse, or `nil`.
+    /// Steady across two reads 0.15 s apart, within 0.5 pt on every edge; `nil` after `seconds`.
     private func settledFrame(of element: XCUIElement, within seconds: TimeInterval) -> CGRect? {
         let start = Date()
         let settleDeadline = start.addingTimeInterval(seconds)
@@ -490,12 +471,10 @@ final class ChatSendScrollTests: XCTestCase {
         return nil
     }
 
-    /// Gives the composer field keyboard focus, retrying up to four taps. On a wide
-    /// window the start page's search sheet holds the keyboard and taps over the side pane do not
-    /// reach the field, so after a missed first tap the test closes it as `KeyboardReturnTests`
-    /// does (`SearchSheet.swift:628`, an app bug queued separately). It alternates coordinate and
-    /// element taps because each lands on one of the two inner-screen setups (resizable window,
-    /// real inner screen).
+    /// Up to four taps. On a wide window the start page's search sheet holds the keyboard and taps
+    /// over the side pane do not reach the field, so after a missed first tap the test closes it as
+    /// `KeyboardReturnTests` does. It alternates coordinate and element taps because each lands on
+    /// one of the two inner-screen setups (resizable window, real inner screen).
     private func focus(
         _ field: XCUIElement, in app: XCUIApplication,
         file: StaticString = #filePath, line: UInt = #line
@@ -523,21 +502,17 @@ final class ChatSendScrollTests: XCTestCase {
         XCTFail("the composer field never took keyboard focus", file: file, line: line)
     }
 
-    /// A tap at the field's place on screen. In the matrix's resizable window (the Duo's inner
-    /// screen row) an element tap can be sent in the display's pixels, a third of the way to the
-    /// field, and the keyboard never comes up; a coordinate tap lands.
+    /// In the matrix's resizable window (the Duo's inner screen row) an element tap can be sent in
+    /// the display's pixels, a third of the way to the field; a coordinate tap lands.
     private func tap(_ field: XCUIElement, in app: XCUIApplication) {
         let frame = field.frame
         app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: frame.midX, dy: frame.midY)).tap()
     }
 
-    /// Attaches a plain-text snapshot of the keyboard, windows, composer field, send button,
-    /// history report and any `otherElements`, `buttons` or `textViews` covering the send button's
-    /// centre. Added after one failure on the iPhone Duo outer screen (`duo-outer`, 2026-12-13):
-    /// after the drag release a `Keyboard` element still covered the composer and the send tap
-    /// left the typed text in the field unsent, so looped runs record what sits over Send.
-    /// Also prints the same lines to the test log so they land in the row's `xcodebuild.log`,
-    /// because the matrix keeps only image attachments.
+    /// The keyboard, windows, composer field, send button, history report and whatever covers the
+    /// send button's centre, as plain text: on the Duo's outer screen a keyboard can still cover
+    /// Send after a drag's release. Also printed to the test log, because the matrix keeps only
+    /// image attachments.
     private func attachState(_ name: String, _ app: XCUIApplication, field: XCUIElement) {
         var lines: [String] = []
         let keyboards = app.keyboards.allElementsBoundByIndex

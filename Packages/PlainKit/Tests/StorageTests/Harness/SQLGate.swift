@@ -3,16 +3,12 @@ import PlainSQLite
 @testable import Storage
 import Synchronization
 
-/// How captured statements compare between S0 (GRDB) and a later step (design section 8,
-/// "Gate"). Application SQL, trigger markers and transaction structure are strict; the only
-/// allowances are the ones in `Goldens/wrapper-allowance.json`:
+/// How captured statements compare with S0, the recording made on GRDB. Application SQL, trigger
+/// markers and transaction structure are strict. `Goldens/wrapper-allowance.json` allows only:
 /// - equivalent spellings of the same transaction statement (`BEGIN IMMEDIATE TRANSACTION` and
-///   `BEGIN IMMEDIATE`), never a different kind;
-/// - equivalent spellings of the read wrapper pair (`PRAGMA query_only = 1` … `= 0`). The pair
-///   itself is required where S0 has it (design section 4, in-memory reads), and must bracket
-///   exactly one read-only transaction.
-/// Later lanes call `compare` with their own capture; `expandedMatches` is where step 1 plugs in
-/// its re-expansion of typed arguments.
+/// `BEGIN IMMEDIATE`), never a different kind;
+/// - equivalent spellings of the read wrapper pair (`PRAGMA query_only = 1` … `= 0`), which is
+/// required where S0 has it and must bracket exactly one read-only transaction.
 enum SQLGate {
     struct Allowance: Codable, Equatable {
         /// Each inner list: spellings of one transaction statement.
@@ -30,7 +26,7 @@ enum SQLGate {
 
     static func kind(of sql: String, nested: Bool) -> StatementKind {
         if nested { return sql.hasPrefix("-- TRIGGER ") ? .trigger : .triggerStatement }
-        // A top-level statement: its leading comments are part of the application's SQL, not a kind.
+        // Its leading comments are part of the application's SQL, not a kind.
         let words = SQLLexer.tokens(sql).filter { $0.kind != .space && $0.kind != .comment }.prefix(2).map { $0.text.uppercased() }
         guard let first = words.first else { return .application }
         if first == "PRAGMA", words.count > 1, words[1] == "QUERY_ONLY" { return .readWrapper }
@@ -38,9 +34,9 @@ enum SQLGate {
         return .application
     }
 
-    /// The exact statements SQLite's FTS5 and ANALYZE run on their own, as SQLite 3.x spells
-    /// them (`fts5_config.c`, `fts5_index.c`, `fts5_storage.c`, `analyze.c`), anchored at both
-    /// ends. `T` is an identifier; nothing else varies.
+    /// The exact statements SQLite's FTS5 and ANALYZE run on their own (`fts5_config.c`,
+    /// `fts5_index.c`, `fts5_storage.c`, `analyze.c`), anchored at both ends. `T` is an identifier;
+    /// nothing else varies.
     private static let engineShapes: [(nested: Bool, pattern: String)] = {
         let t = "[A-Za-z_][A-Za-z0-9_]*"
         return [
@@ -62,9 +58,7 @@ enum SQLGate {
             (true, "-- CREATE TABLE 'main'\\.'\(t)_docsize'\\(id INTEGER PRIMARY KEY, sz BLOB\\)"),
             (true, "-- CREATE TABLE 'main'\\.'\(t)_idx'\\(segid, term, pgno, PRIMARY KEY\\(segid, term\\)\\) WITHOUT ROWID"),
             (true, "-- DROP TABLE IF EXISTS 'main'\\.'\(t)_(config|data|docsize|idx|content)';"),
-            // FTS5 'rebuild' scanning its external content table.
             (true, "-- SELECT T\\.'\(t)'(, T\\.'\(t)')* FROM 'main'\\.'\(t)' AS T"),
-            // ANALYZE's per-table programs and the statistics reload.
             (true, "-- ANALYZE \"main\"\\.\"\(t)\""),
             (true, "-- SELECT tbl,idx,stat FROM 'main'\\.sqlite_stat1"),
         ].map { ($0.0, "^" + $0.1 + "$") }
@@ -72,9 +66,8 @@ enum SQLGate {
 
     private static let engineExpressions = engineShapes.map { ($0.nested, try! NSRegularExpression(pattern: $0.pattern)) }
 
-    /// SQLite's own statements, never Plain's: only the exact shapes above. A top-level
-    /// statement matches only the shapes allowed at top level, so application SQL that starts
-    /// with a comment, or holds such text in a literal, is never dropped.
+    /// A top-level statement matches only the shapes allowed at top level, so application SQL that
+    /// starts with a comment, or holds such text in a literal, is never dropped.
     static func isEngineInternal(_ sql: String, nested: Bool) -> Bool {
         let range = NSRange(location: 0, length: (sql as NSString).length)
         return engineExpressions.contains { shape, expression in
@@ -84,7 +77,6 @@ enum SQLGate {
 
     // MARK: Dictionary and Set order
 
-    /// One application statement with the trigger markers it fired.
     private static func groups(_ list: [CapturedStatement]) -> [[CapturedStatement]] {
         var groups: [[CapturedStatement]] = []
         for statement in list {
@@ -99,12 +91,10 @@ enum SQLGate {
         return groups
     }
 
-    /// For steps whose code iterates a Dictionary or a Set: only runs of consecutive per-key
-    /// operations are sorted. An operation is a unit of application statements (each with the
-    /// trigger markers it fired) whose SQL shape repeats back to back, one unit per key; the units
-    /// of a run are sorted as wholes, never split. Transaction statements, wrappers and every
-    /// statement outside such a run keep their position, so a write moved across a transaction
-    /// boundary, or into another key's operation, still fails.
+    /// For code that iterates a Dictionary or a Set: only runs of the same SQL shape back to back,
+    /// one unit of statements per key, are sorted, as wholes. Transaction statements, wrappers and
+    /// every statement outside such a run keep their position, so a write moved across a
+    /// transaction boundary, or into another key's operation, still fails.
     static func sortingIndependentRuns(_ list: [CapturedStatement], longestUnit: Int = 8) -> [CapturedStatement] {
         let groups = groups(list)
         func shape(_ group: [CapturedStatement]) -> String? {
@@ -144,9 +134,8 @@ enum SQLGate {
         return out.flatMap { $0 }
     }
 
-    /// For the same steps: the literals of each `IN (…)` list of plain literals, sorted in place
-    /// (a delete of several ids binds them in Set order). The count, the values and every other
-    /// byte are kept, so a wrong placeholder count or a wrong value still fails.
+    /// For the same code: the literals of each plain `IN (…)` list, sorted in place. The count and
+    /// the values are kept, so a wrong one still fails.
     static func sortingINLists(_ expanded: String) -> String {
         var tokens = SQLLexer.tokens(expanded)
         var i = 0
@@ -194,8 +183,8 @@ enum SQLGate {
         case transaction(String)
     }
 
-    /// The structure the gate compares: wrappers checked for bracketing, wrappers and transaction
-    /// statements as their canonical spelling, everything else as is (indexes dropped).
+    /// Wrappers are checked for bracketing; wrappers and transaction statements are in their
+    /// canonical spelling.
     static func skeleton(_ list: [CapturedStatement], _ allowance: Allowance) -> (tokens: [Token], problems: [String]) {
         var tokens: [Token] = []
         var problems: [String] = []
@@ -215,7 +204,6 @@ enum SQLGate {
                     index += 1
                     continue
                 }
-                // Must bracket exactly one read-only transaction.
                 guard let end = list[index...].firstIndex(where: { $0.kind == .readWrapper && closes.contains($0.sql) }) else {
                     problems.append("statement \(statement.index): read wrapper never closed")
                     index += 1
@@ -241,7 +229,7 @@ enum SQLGate {
     }
 
     /// Problems, empty when `candidate` passes against `golden`. `allowlist`: exact `(s0 sql,
-    /// candidate sql)` pairs. `expandedMatches` decides the bindings (`expandedMatch` by default).
+    /// candidate sql)` pairs.
     static func compare(
         golden: [CapturedStatement], candidate: [CapturedStatement], allowance: Allowance,
         allowlist: [(String, String)] = [],
@@ -268,13 +256,9 @@ enum SQLGate {
         return problems
     }
 
-    /// The bindings match: the expansions are equal, or, for an allowlisted pair (design section
-    /// 8, "Gate, S0 to step 1"), equal once the allowed difference is mapped back. Neither allowed
-    /// kind moves a parameter (identity mapping), so the expansions differ exactly where the SQL
-    /// texts do:
-    /// - projection expansion: S0's `*` or `t.*` became a column list. The texts share everything
-    ///   before and after it, and the expansions must too.
-    /// - `RETURNING "rowid"` removed from the end.
+    /// The expansions are equal, or, for an allowlisted pair, equal once the allowed difference is
+    /// mapped back: S0's `*` or `t.*` became a column list, or `RETURNING "rowid"` was removed from
+    /// the end. Neither moves a parameter, so the expansions differ exactly where the SQL texts do.
     static func expandedMatch(_ s0: CapturedStatement, _ candidate: CapturedStatement) -> Bool {
         if s0.expanded == candidate.expanded { return true }
         guard s0.sql != candidate.sql else { return false }
@@ -288,18 +272,17 @@ enum SQLGate {
         return a == b
     }
 
-    /// Every record's table (`RecordTable`): the only column lists a projection expansion may write.
+    /// The only column lists a projection expansion may write.
     static let recordTables: [RecordTable] = [
         ClosedTabRecord.table, DownloadEntry.table, Favicon.table, Favorite.table, HistoryPlace.table,
         HistoryVisit.table, ProfileRecord.table, ReadingListItem.table, TabRecord.table, TabWindowRecord.table,
     ]
 
-    /// The text before the projection, and S0's and the candidate's projections, when the candidate
-    /// is S0's statement with one `SELECT *` (or `SELECT alias.*`) replaced by the column list of
-    /// the record whose table follows its `FROM`: `RecordTable.projection` (or
-    /// `projection(alias:)`), quoted and in order. Every other byte, before and after, must be S0's.
-    /// An alias may also name a record's table joined in that `FROM` (` JOIN table alias `), as
-    /// the reading list's search does (`SELECT r.* FROM readingListSearch s JOIN readingListItem r`).
+    /// The text before the projection, and both projections, when the candidate is S0's statement
+    /// with one `SELECT *` (or `SELECT alias.*`) replaced by the column list of the record whose
+    /// table follows its `FROM`, quoted and in order. Every other byte must be S0's. An alias may
+    /// also name a record's table joined there (` JOIN table alias `), as in the reading list's
+    /// search.
     static func projectionChange(_ s0: String, _ candidate: String) -> (prefix: String, old: String, new: String)? {
         var searchStart = s0.startIndex
         while let select = s0.range(of: "SELECT ", range: searchStart ..< s0.endIndex) {
@@ -319,7 +302,7 @@ enum SQLGate {
             let fromTable = leadingIdentifier(rest.dropFirst(" FROM ".count)).flatMap { name in
                 recordTables.first { $0.name == name }
             }
-            // The alias of a joined record table: exactly ` JOIN <table> <alias> `, once.
+            // Exactly ` JOIN <table> <alias> `, once.
             let joined = alias.flatMap { alias in
                 let matches = recordTables.filter { rest.contains("JOIN \($0.name) \(alias) ") }
                 return matches.count == 1 && fromTable == nil ? matches[0] : nil
@@ -332,7 +315,7 @@ enum SQLGate {
         return nil
     }
 
-    /// The whole text as one identifier, bare or double-quoted (no inner quotes), unquoted.
+    /// Bare or double-quoted (no inner quotes).
     private static func identifier(_ text: Substring) -> String? {
         var body = text
         if body.count >= 2, body.first == "\"", body.last == "\"" { body = body.dropFirst().dropLast() }
@@ -340,7 +323,6 @@ enum SQLGate {
         return String(body)
     }
 
-    /// The identifier the text starts with, unquoted.
     private static func leadingIdentifier(_ text: Substring) -> String? {
         if text.first == "\"" {
             guard let close = text.dropFirst().firstIndex(of: "\"") else { return nil }
@@ -350,10 +332,9 @@ enum SQLGate {
     }
 }
 
-/// The reviewed SQL differences from S0 (`Goldens/sql-allowlist.json`): the migration checkpoints
-/// compare through them, and the query-plan gate looks a rewritten SELECT up under S0's text.
+/// The reviewed SQL differences from S0 (`Goldens/sql-allowlist.json`).
 enum TranscriptGate {
-    /// One reviewed SQL difference: S0's statement and the candidate's, both normalized.
+    /// Both statements are normalized.
     struct AllowedSQL: Codable, Equatable {
         enum Kind: String, Codable { case projectionExpansion, returningRemoved }
         var s0: String
@@ -364,8 +345,8 @@ enum TranscriptGate {
         var mapping: [Int]
         var reason: String
 
-        /// The entry passes its kind's shape rule: only the record's projection, or only the
-        /// trailing ` RETURNING "rowid"`, differs; every other byte is S0's.
+        /// Only the record's projection, or only the trailing ` RETURNING "rowid"`, differs; every
+        /// other byte is S0's.
         var isShaped: Bool {
             switch kind {
             case .projectionExpansion: SQLGate.projectionChange(s0, candidate) != nil
@@ -374,7 +355,6 @@ enum TranscriptGate {
         }
     }
 
-    /// The reviewed differences, each checked against its kind's shape rule.
     static func allowlist() throws -> [AllowedSQL] {
         let entries = try JSONDecoder().decode([AllowedSQL].self, from: Data(contentsOf: Goldens.bundled("Goldens", "sql-allowlist.json")))
         for entry in entries {
@@ -389,8 +369,7 @@ enum TranscriptGate {
     enum TranscriptGateError: Error { case badAllowlistEntry(String, String) }
 }
 
-/// Every transcript this process captured, by scenario: the fresh capture later checks (the
-/// query-plan gate) read instead of the bundled goldens.
+/// By scenario, for the query-plan gate.
 enum FreshCaptures {
     private static let store = Mutex<[String: Transcript]>([:])
 

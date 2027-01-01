@@ -167,8 +167,8 @@ func TestDMRequests(t *testing.T) {
 	e.want(r, 200, "")
 	c := e.dmChat(ana, ad, ben)
 	path := "/v1/conversations/" + c.id.String()
-	// The DM is a request for Ben from its creation, generation 1 (add-friends-redesign §3.2:
-	// a phone that reads it before the first message lists it as one).
+	// The DM is a request for Ben from its creation, generation 1: a phone that
+	// reads it before the first message lists it as one.
 	if s := e.stateOf(btok, c.id); s != "request" {
 		t.Fatalf("before any message: %s", s)
 	}
@@ -283,10 +283,10 @@ func TestDMRequests(t *testing.T) {
 	e.want(e.call("POST", "/v1/conversations/x/accept", btok, nil), 404, "not_found")
 }
 
-// Review M17: a DM request its recipient deleted three times is not started
-// again. The sender's next message is answered as usual, reaches none of the
-// recipient's devices and starts no request; the recipient writing first
-// opens the conversation again both ways.
+// A DM request its recipient deleted three times is not started again. The
+// sender's next message is answered as usual, reaches none of the recipient's
+// devices and starts no request; the recipient writing first opens the
+// conversation again both ways.
 func TestDeletedRequestsStopRestarting(t *testing.T) {
 	e := newDeviceEnv(t)
 	e.gateOff()
@@ -337,9 +337,9 @@ func TestDeletedRequestsStopRestarting(t *testing.T) {
 	}
 }
 
-// Review round 2 (M17's group leftover): an account that deleted three of
-// someone's group requests is not added by them again ("Couldn't add
-// @ben."), whatever the group; one it accepted still is.
+// An account that deleted three of someone's group requests is not added by
+// them again ("Couldn't add @ben."), whatever the group; one it accepted still
+// is.
 func TestDeletedGroupRequestsStop(t *testing.T) {
 	e := newDeviceEnv(t)
 	e.gateOff()
@@ -370,7 +370,7 @@ func TestDeletedGroupRequestsStop(t *testing.T) {
 	_, r = e.group(cd, cat, ben)
 	e.want(r, 200, "")
 	// A request from an account deleted since is left without counting it
-	// (Codex round: nothing links to the deleted account).
+	// (nothing links to the deleted account).
 	dan, dpk, dtok := e.signUp("dan")
 	dd := dan.first(dtok)
 	gd, r := e.group(dd, dan, ben)
@@ -631,7 +631,6 @@ func TestBlocks(t *testing.T) {
 	if last := e.lastRow(btok); last["kind"] != "envelope" || last["sender_account"] != ana.account.String() {
 		t.Fatalf("%v", last)
 	}
-	// Refusals.
 	e.want(e.call("PUT", "/v1/blocks/"+ben.account.String(), btok, nil), 400, "malformed")
 	e.want(e.call("PUT", "/v1/blocks/"+ids.NewV4().String(), btok, nil), 404, "not_found")
 	e.want(e.call("PUT", "/v1/blocks/x", btok, nil), 404, "not_found")
@@ -639,8 +638,7 @@ func TestBlocks(t *testing.T) {
 	e.want(e.call("GET", "/v1/blocks", utok, nil), 403, "device_required")
 }
 
-// Wire §7 and the notifications spec's precedence table: what counts, read
-// positions, mute, retract.
+// Wire §7: what counts, read positions, mute, retract.
 func TestUnreadReadAndMute(t *testing.T) {
 	e := newDeviceEnv(t)
 	e.gateOff()
@@ -805,7 +803,6 @@ func TestUnreadReadAndMute(t *testing.T) {
 	if badge, _ := e.unread(btok); badge != 4 {
 		t.Fatal(badge)
 	}
-	// Shapes.
 	e.want(mute(btok, dm, map[string]any{}), 400, "malformed")
 	e.want(mute(btok, dm, map[string]any{"until": 0}), 400, "malformed")
 	e.want(mute(btok, dm, map[string]any{"until": "x"}), 400, "malformed")
@@ -831,7 +828,7 @@ func TestUnreadReadAndMute(t *testing.T) {
 }
 
 // Moderation 4.1: new requests a day (20 for an account under 7 days old),
-// groups created (3) and members added (30); a refusal writes nothing.
+// groups created (3) and members added; a refusal writes nothing.
 func TestRequestAndGroupLimits(t *testing.T) {
 	e := newDeviceEnv(t)
 	e.gateOff()
@@ -843,8 +840,8 @@ func TestRequestAndGroupLimits(t *testing.T) {
 		p.first(tok)
 		people = append(people, p)
 	}
-	// 20 new DMs with people who have not accepted Ana (each a request from its creation,
-	// add-friends-redesign §3.2); the 21st waits for tomorrow and writes nothing.
+	// 20 new DMs with people who have not accepted Ana (each a request from its
+	// creation); the 21st waits for tomorrow and writes nothing.
 	for i, p := range people[:20] {
 		c := e.dmChat(ana, ad, p)
 		if i%10 == 9 {
@@ -896,11 +893,11 @@ func TestRequestAndGroupLimits(t *testing.T) {
 	}
 }
 
-// App Review audit A11 (guideline 1.2): while a DM is a request, its sender
-// has one message bundle and at most two control bundles (the profile that
-// goes with the message, and one more): an edit, a profile or a group_meta
-// is something the person asked sees. A later one is request_pending, as a
-// second message is. A retract always goes. The accept ends the gate.
+// While a DM is a request, its sender has one message bundle and at most two
+// control bundles (the profile that goes with the message, and one more): an
+// edit, a profile or a group_meta is something the person asked sees (App
+// Review guideline 1.2). A later one is request_pending, as a second message
+// is. A retract always goes. The accept ends the gate.
 func TestRequestControlGate(t *testing.T) {
 	e := newDeviceEnv(t)
 	e.gateOff()
@@ -920,7 +917,7 @@ func TestRequestControlGate(t *testing.T) {
 	if n := e.count(`SELECT n FROM request_controls WHERE conversation_id = $1 AND sender = $2`, c.id, ana.account); n != 2 {
 		t.Fatalf("%d control bundles counted", n)
 	}
-	// retract_seq on a bundle that does not say retract is no unsend (review r1).
+	// retract_seq on a bundle that does not say retract is no unsend.
 	retract := uint64(seq)
 	e.want(c.send(ana, atok, protocol.ClassControl, protocol.NotifyNone, func(d *draft) { d.retract = &retract }), 403, "request_pending")
 	// The sender may still take its message back.

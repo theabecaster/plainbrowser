@@ -4,24 +4,19 @@ import DesignSystem
 import UIKit
 import WebEngine
 
-/// One tab's card: the site icon and title on top, the page preview under them. Swipe it up to
-/// close the tab, tap it to open it.
-///
-/// The gallery places the card with `center` and `transform` only, every frame of a scroll. Its
-/// subviews are laid out once per size (`setSize`), so moving a card never runs a layout pass, and
-/// images arrive already decoded.
+/// One tab's card. The gallery places it with `center` and `transform` only, every frame of a
+/// scroll.
+/// Its subviews are laid out once per size (`setSize`), so moving a card never runs a layout pass,
+/// and images arrive already decoded.
 final class TabCardView: UIView {
-    /// The tab this card shows; image loads check it before assigning.
+    /// Image loads check it before assigning.
     private(set) var tabID: UUID?
-    /// The image requests this card shows; a load that finishes for an older key is dropped.
+    /// A load that finishes for an older key is dropped.
     var thumbnailKey: ThumbnailPipeline.Key?
     var faviconKey: ThumbnailPipeline.Key?
 
-    /// The user tapped the card.
     var onOpen: (() -> Void)?
-    /// The card was swiped up far or fast enough.
     var onSwipeAway: (() -> Void)?
-    /// Close from VoiceOver.
     var onClose: (() -> Void)?
 
     /// The part that moves when swiped. The gallery owns the card's own center and transform.
@@ -32,40 +27,34 @@ final class TabCardView: UIView {
     private let headerContent = UIView()
     private let shadowView = UIView()
     private let imageView = UIImageView()
-    /// A tab with a page but no picture yet (never shown since launch): its site drawn on the
-    /// mode's paper, the icon over the title and the host.
+    /// For a tab with a page but no picture yet.
     private let siteFace = SiteFaceView()
     private let faviconView = SiteIconView(side: MetricsValues.favicon, iconSide: TabGalleryMetrics.faviconGlyphSide)
-    /// The site the card shows (its host), for the icon's letter until the icon arrives
-    /// (`setFavicon`).
+    /// For the icon's letter until the icon arrives.
     private var siteHostName: String?
-    /// Drawn in its own colour, not as a tint: under Increase Contrast the tint came out blue.
+    /// Drawn in its own colour, not as a tint: under Increase Contrast a tint comes out blue.
     private let privateIcon = UIImageView(
         image: UIImage(glyph: .privateMark)?.withTintColor(Palette.privateAccent, renderingMode: .alwaysOriginal)
     )
     private let titleLabel = UILabel()
-    /// The title row's text when the title doesn't fit (`ShortTitleBinding`).
     private lazy var titleBinding = ShortTitleBinding(label: titleLabel)
-    /// The × in the title row's trailing corner: a 44 pt target around a small plate. It is not
-    /// inside the title row (that row is masked and only as tall as the text); the gallery lists
-    /// it for VoiceOver next to the card.
+    /// Not inside the title row (that row is masked and only as tall as the text); the gallery
+    /// lists it for VoiceOver next to the card.
     let closeButton = UIButton(type: .custom)
     private let closePlate = UIView()
     private let closeGlyph = UIImageView()
-    /// The lift: swipe up to close (`CardDrag`).
     private lazy var drag = CardDrag(body: body) { [unowned self] in size.height - headerHeight }
     private let tap = UITapGestureRecognizer()
 
     private(set) var size: CGSize = .zero
     private var headerHeight: CGFloat = 0
-    /// The share of the card, from its leading edge, the site face's words keep to
-    /// (`TabGalleryMetrics.siteColumnShare`): what shows of a cascade card next to the focus.
+    /// The share of the card, from its leading edge, the site face's words keep to: what shows of a
+    /// cascade card next to the focus.
     private var siteColumn: CGFloat = 1
     private var isSelectedTab = false
     /// Half of a split card: true left, false right, nil a card of its own (`setSplitHalf`).
     private var splitSide: Bool?
     private var splitSeamWidth: CGFloat = 0
-    /// The one outline of a split card (`updateSplitShape`).
     private let splitRing = CAShapeLayer()
     private var marksSelection = true
     /// A zoom's moving page is over this card and draws its edge (`setEdgeHidden`).
@@ -75,12 +64,10 @@ final class TabCardView: UIView {
     private var isPrivateTab = false
     private let blankMark = MarkView()
     private var titleAlpha: CGFloat = 1
-    /// Watches the window's appearance for a new tab's paper (`didMoveToWindow`). The window is
-    /// held weakly: it owns the card.
+    /// Weak: the window owns the card.
     private weak var watchedWindow: UIWindow?
     private var windowStyleWatch: (any UITraitChangeRegistration)?
     private var visibleWidth: CGFloat = 0
-    /// Whether a finger is moving this card, or it is still springing back from one.
     var isSwiping: Bool { drag.isActive }
     /// Set while the card flies off; it no longer belongs to a tab.
     private(set) var isLeaving = false
@@ -92,9 +79,7 @@ final class TabCardView: UIView {
         super.init(frame: frame)
         addSubview(body)
 
-        // Hardware scissor-rect clip instead of `CALayer.mask` (avoids an offscreen pass per card
-        // during 120 Hz gallery scrolling). `header` carries the exact bleed margins `headerMask`
-        // used, while `headerContent` holds the row at `(0, 0)` in `body` coordinates.
+        // A clip, not `CALayer.mask`, which costs an offscreen pass per card during a scroll.
         header.clipsToBounds = true
         header.isUserInteractionEnabled = false
         header.addSubview(headerContent)
@@ -161,7 +146,6 @@ final class TabCardView: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    /// The title's text style: a step down in the grid, where cards are small.
     static func titleFont(for traits: UITraitCollection) -> UIFont {
         let style: UIFont.TextStyle = traits.horizontalSizeClass == .regular ? .footnote : .subheadline
         let descriptor = UIFontDescriptor.preferredFontDescriptor(withTextStyle: style, compatibleWith: traits)
@@ -171,8 +155,6 @@ final class TabCardView: UIView {
 
     // MARK: Content
 
-    /// - Parameter showsPrivateBadge: the private mark before a private card's title (the gallery
-    ///   shows it on every private card, so a card says what it is wherever it is seen).
     /// - Parameter marksSelection: whether the active tab gets its ring (the grid only).
     /// - Parameter shortTitles: short forms for a title the row cuts (nil: the full title, cut).
     func configure(
@@ -219,21 +201,18 @@ final class TabCardView: UIView {
         ]
     }
 
-    /// A short title changed somewhere: the row refits, crossfading when its text changes.
     func refitTitle() {
         titleBinding.fit(animated: true)
     }
 
-    /// Half of a split card (the wide switcher, docs/research/tab-model-2026-11-30.md, section
-    /// 6.1): `isLeft` true or false, nil for a card of its own. The left half has no ×; the
-    /// right half's × closes the split. Call after `configure`.
+    /// Half of a split card, nil for a card of its own. The left half has no ×; the right half's ×
+    /// closes the split. Call after `configure`.
     func setSplitHalf(isLeft: Bool?, partnerTitle: String, seam: CGFloat = 0) {
         let changed = splitSide != isLeft
         splitSide = isLeft
         splitSeamWidth = seam
         if changed {
             applyColors()
-            // A card of its own again (a split separated): its four round corners, no outline.
             updateSplitShape()
         }
         guard let isLeft else {
@@ -259,27 +238,23 @@ final class TabCardView: UIView {
         layoutImage()
     }
 
-    /// The site's icon (`style`: how it sits on its ground), or nil for the site's letter; a New
-    /// Tab has no site and shows the magnifier, as its row in the strip and the sidebar.
+    /// `style`: how the icon sits on its ground. Nil: the site's letter; a New Tab shows the
+    /// magnifier.
     func setFavicon(_ image: UIImage?, style: SiteIconStyle?, animated: Bool = false) {
         faviconView.show(icon: image, style: style, host: siteHostName, isPrivate: isPrivateTab, isBlank: isBlankTab, animated: animated)
-        // The site face's icon is the same image, larger.
         siteFace.setIcon(image, style: style, host: siteHostName, isPrivate: isPrivateTab, isBlank: isBlankTab)
         updatePlaceholder()
     }
 
-    /// The site face's words, and the letter its tile shows until the icon arrives.
     private func setSite(of item: TabGalleryItem) {
-        // For the letter: the gallery sets the icon (or none) whenever the site changes, as its
-        // icon's key holds the host, so nothing is drawn here on a scroll frame.
+        // The gallery sets the icon whenever the site changes, so nothing is drawn here on a scroll
+        // frame.
         siteHostName = item.host
         siteFace.setWords(of: item)
     }
 
-    /// The page's picture, if the card shows one.
     var picture: UIImage? { imageView.image }
 
-    /// Hides the preview while the open/close transition stands in for it.
     func setThumbnailHidden(_ hidden: Bool) {
         let alpha: CGFloat = hidden ? 0 : 1
         if thumbnailContainer.alpha != alpha {
@@ -288,34 +263,31 @@ final class TabCardView: UIView {
         }
     }
 
-    /// The preview's shadow, for transitions: the page zooming onto this card takes it on as it
-    /// lands, so it never appears in one frame.
+    /// The page zooming onto this card takes the shadow on as it lands, so it never appears in one
+    /// frame.
     func setShadowFade(_ fade: CGFloat) {
         let alpha = thumbnailContainer.alpha == 0 ? 0 : fade
         if shadowView.alpha != alpha { shadowView.alpha = alpha }
     }
 
-    /// A transition ended: its fades on this card (title row, close button, shadow) stop where they
-    /// show; the values set after are final.
+    /// The title row's, the close button's and the shadow's fades stop where they show; the values
+    /// set after are final.
     func stopTransitionFades() {
         header.stopSpringsWhereShown()
         closeButton.stopSpringsWhereShown()
         shadowView.stopSpringsWhereShown()
     }
 
-    /// A transition ended: the shadow at rest, its fade stopped.
     func endShadowFade() {
         shadowView.layer.removeAllAnimations()
         shadowView.alpha = thumbnailContainer.alpha
     }
 
-    /// The whole title row's visibility, for transitions (see `TabGalleryViewController.headerFade`).
     func setHeaderFade(_ fade: CGFloat) {
         if header.alpha != fade { header.alpha = fade }
         if closeButton.alpha != fade { closeButton.alpha = fade }
     }
 
-    /// How much of the title shows (0 under a covering card) and how wide the uncovered part is.
     /// Called every frame of a scroll: it only touches alpha and the clip frame's width when they change.
     func setHeader(titleAlpha alpha: CGFloat, visibleWidth width: CGFloat) {
         if abs(alpha - titleAlpha) > 0.01 || (alpha != titleAlpha && (alpha == 0 || alpha == 1)) {
@@ -323,15 +295,13 @@ final class TabCardView: UIView {
             titleLabel.alpha = alpha
             privateIcon.alpha = alpha
         }
-        // Deep in the stack the uncovered strip is narrower than the icon: icons there would pile
-        // on top of each other, so they fade out.
+        // Icons deep in the stack would pile on top of each other, so they fade out.
         let iconAlpha = ((width - MetricsValues.favicon - Self.iconGap) / Self.iconGap).clamped(to: 0...1)
         if abs(iconAlpha - faviconView.alpha) > 0.01 || (iconAlpha != faviconView.alpha && (iconAlpha == 0 || iconAlpha == 1)) {
             faviconView.alpha = iconAlpha
         }
-        // The × sits at the edge of the part of the card that shows (the next card covers the rest
-        // of a cascade card), and goes when less than half of the card shows: a covered corner
-        // offers no target. The title row stops before it.
+        // The × sits at the edge of the part of the card that shows, and goes when less than half
+        // of the card shows: a covered corner offers no target.
         let shownEdge = min(width, size.width)
         // A split card's one × is at its trailing end, on its right half.
         let showsClose = shownEdge >= size.width * TabGalleryMetrics.closeMinimumShownFraction && splitSide != true
@@ -355,20 +325,17 @@ final class TabCardView: UIView {
     }
 
     private func updatePlaceholder() {
-        // A new tab has no page: its card is its start screen, the resting picture of its look the
-        // shell draws (`startPicture(for:)`), else the mark on paper (before the start screen was
-        // ever laid out), never a blank white card.
+        // A new tab's card is the picture of its start screen (`startPicture(for:)`), else the mark
+        // on paper.
         let drawsPaper = imageView.image == nil
         let drawsStart = isBlankTab && drawsPaper
         blankMark.isHidden = !drawsStart
         blankMark.isPrivate = isPrivateTab
         siteFace.isHidden = isBlankTab || !drawsPaper
         imageView.isHidden = drawsPaper
-        // A new tab's card shows its start screen as the tab shows it: in the window's own
-        // appearance (the Appearance setting's override, else the system's), not the gallery's
-        // always-dark one; a private one on Coal, drawn dark, as the private start screen.
+        // In the window's own appearance, not the gallery's always-dark one; a private one on Coal,
+        // drawn dark.
         let pageStyle = SiteFaceView.pageStyle(around: self)
-        // A tab with a page and no picture yet draws its site on the same paper.
         if drawsPaper {
             SiteFaceView.applyPaper(to: thumbnailContainer, isPrivate: isPrivateTab, style: pageStyle)
         } else {
@@ -379,11 +346,9 @@ final class TabCardView: UIView {
 
     private func applyColors() {
         let dark = traitCollection.userInterfaceStyle == .dark
-        // Light mode lifts the card off the paper with a shadow; dark mode deepens it and adds an
-        // edge, so stacked dark pages stay apart.
+        // Dark mode deepens the shadow and adds an edge, so stacked dark pages stay apart.
         shadowView.layer.shadowColor = Palette.floatingShadow.resolvedColor(with: traitCollection).cgColor
         shadowView.layer.shadowOpacity = dark ? 0.5 : 0.16
-        // A quiet plate: a veil of ink on paper; private cards take the private chrome's Coal.
         closePlate.backgroundColor = isPrivateTab
             ? Palette.privateGlassTint
             : UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.16) : UIColor(white: 0, alpha: 0.07) }
@@ -402,20 +367,18 @@ final class TabCardView: UIView {
         }
     }
 
-    /// The edge the preview draws at rest, whether or not a zoom hides it now: Lagoon (the
-    /// accent) marks the active tab, and only in the grid (in the cascade the tab on screen is
-    /// the one in the middle, as in the app switcher); otherwise dark mode's hairline, none in
-    /// light. A split card draws it once around both halves.
+    /// The edge the preview draws at rest, whether or not a zoom hides it now: the accent marks the
+    /// active tab, only in the grid (in the cascade the tab on screen is the one in the middle);
+    /// otherwise dark mode's hairline.
     var restingEdge: (width: CGFloat, color: CGColor?) {
         if isSelectedTab, marksSelection { return (Self.selectionWidth, (isPrivateTab ? Palette.privateAccent : Palette.lagoon).cgColor) }
         guard traitCollection.userInterfaceStyle == .dark else { return (0, nil) }
         return (1, Palette.cardEdge.resolvedColor(with: traitCollection).cgColor)
     }
 
-    /// A zoom's moving page covers this card and draws the edge itself (`TabGalleryTransition`),
-    /// so the edge has one owner for the run. Left on, the card's own edge lay exactly under the
-    /// page's edge and showed through it by a changing sliver as the finger moved it: a border
-    /// flickering in and out. Set at the run's ends only, never in an animation.
+    /// A zoom's moving page covers this card and draws the edge itself, so the edge has one owner
+    /// for the run: the card's own would show through as a flickering border. Set at the run's ends
+    /// only, never in an animation.
     func setEdgeHidden(_ hidden: Bool) {
         guard hidden != isEdgeHidden else { return }
         isEdgeHidden = hidden
@@ -427,8 +390,8 @@ final class TabCardView: UIView {
 
     // MARK: Layout
 
-    /// Sets the card's size and lays out its parts once. The gallery anchors the card at its
-    /// preview's center, so scaling a card in the stack keeps the preview centered.
+    /// Lays out the card's parts once. The gallery anchors the card at its preview's center, so
+    /// scaling a card in the stack keeps the preview centered.
     func setSize(_ size: CGSize, headerHeight: CGFloat, siteColumn: CGFloat = 1) {
         if siteColumn != self.siteColumn, size == self.size, headerHeight == self.headerHeight {
             self.siteColumn = siteColumn
@@ -451,7 +414,6 @@ final class TabCardView: UIView {
         shadowView.layer.shadowPath = UIBezierPath(roundedRect: CGRect(origin: .zero, size: thumbFrame.size), cornerRadius: Radius.large).cgPath
         layoutImage()
         layoutSiteFace()
-        // A new tab's card shows the start screen in small: the mark a little above the middle.
         let markSide = (size.width * 0.42).rounded()
         blankMark.frame = CGRect(x: ((size.width - markSide) / 2).rounded(), y: (thumbHeight * 0.4 - markSide / 2).rounded(), width: markSide, height: markSide)
         layoutHeader()
@@ -460,9 +422,8 @@ final class TabCardView: UIView {
         updateSplitShape()
     }
 
-    /// A split card's halves are one shape: square corners at the seam and one outline around
-    /// both (each half draws its outer three sides and half the seam's width of the top and
-    /// bottom edges), never a ring per half.
+    /// Square corners at the seam and one outline around both halves: each half draws its outer
+    /// three sides and half the seam's width of the top and bottom edges.
     private func updateSplitShape() {
         let all: CACornerMask = [.layerMinXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMinYCorner, .layerMaxXMaxYCorner]
         guard let isLeft = splitSide else {
@@ -524,8 +485,7 @@ final class TabCardView: UIView {
         let titleEnd = width - TabGalleryMetrics.closeInset - plate - Spacing.xs
         titleLabel.frame = CGRect(x: titleX, y: (midY - titleHeight / 2).rounded(), width: max(0, titleEnd - titleX), height: titleHeight)
         titleBinding.fit(animated: false)
-        // The target sits inside the card's bounds (touches outside them never reach it); the
-        // plate sits at the target's trailing edge, centered on the title row.
+        // The target sits inside the card's bounds: touches outside them never reach it.
         let target = min(Metrics.tapTarget, width)
         closeButton.frame = CGRect(x: width - target, y: 0, width: target, height: Metrics.tapTarget)
         closePlate.frame = CGRect(
@@ -534,9 +494,8 @@ final class TabCardView: UIView {
         closeGlyph.frame = closePlate.bounds
     }
 
-    /// The preview is the top of the page at the card's width: pages are anchored at the top. A
-    /// picture shorter than the card (a page wider than the card's shape, in the grid) grows to
-    /// the card's height and centers sideways, so the card's own surface never shows as a band.
+    /// Pages are anchored at the top. A picture shorter than the card grows to the card's height
+    /// and centers sideways, so the card's own surface never shows as a band.
     private func layoutImage() {
         let width = size.width
         let cardHeight = size.height - headerHeight
@@ -553,10 +512,8 @@ final class TabCardView: UIView {
         }
     }
 
-    /// A new tab's card shows paper in the window's appearance (the Appearance setting, else the
-    /// system's), which the card's own traits never see: the gallery is always dark. So the card
-    /// watches its window's style and draws the paper again when it changes; before, the paper
-    /// stayed as it was until the card was configured again.
+    /// The card's own traits never see the window's appearance (the gallery is always dark), so the
+    /// card watches its window's style and draws the paper again when it changes.
     override func didMoveToWindow() {
         super.didMoveToWindow()
         if let registration = windowStyleWatch, watchedWindow !== window {
@@ -574,7 +531,6 @@ final class TabCardView: UIView {
         if window != nil, imageView.image == nil { updatePlaceholder() }
     }
 
-    /// Ready for another tab: no motion, no handlers.
     func prepareForReuse() {
         splitSide = nil
         updateSplitShape()
@@ -598,10 +554,8 @@ final class TabCardView: UIView {
         onOpen?()
     }
 
-    /// Sends the card up and off the screen, shrinking slightly and fading as it rises, then calls
-    /// `completion`. After a swipe it flies on with the release velocity, frame by frame
-    /// (`CardDrag.fly`), so there is no hand-off. From a button or menu the card is at rest and
-    /// simply rises away.
+    /// Sends the card up and off the screen, then calls `completion`. After a swipe it flies on
+    /// with the release velocity (`CardDrag.fly`).
     func throwAway(completion: @escaping () -> Void) {
         isLeaving = true
         isUserInteractionEnabled = false
@@ -609,30 +563,25 @@ final class TabCardView: UIView {
             UIView.animate(withDuration: Motion.crossfadeDuration, animations: { self.alpha = 0 }, completion: { _ in completion() })
             return
         }
-        // Far enough that the card's bottom edge clears the top of the screen.
         let bottomOnScreen = superview.map { convert(CGPoint(x: 0, y: bounds.maxY), to: $0).y - $0.bounds.minY } ?? frame.maxY
         // In the card's own units (it may be scaled), so the body clears the top on screen.
         let scale = max(transform.a, 0.01)
         drag.fly(to: -(bottomOnScreen + Spacing.xl) / scale, spring: Motion.cardThrowSpring, completion: completion)
     }
 
-    /// Finishes an active close flight at once when the card leaves the window and its update link
-    /// stops firing.
+    /// For a card that leaves the window: its update link stops firing.
     func finishFlight() {
         // Reduce Motion's fade: gone now, and its own end retires the card.
         if isLeaving { layer.removeAnimation(forKey: "opacity") }
         drag.finishFlight()
     }
 
-    /// Progress of an active close flight in 0...1, or nil when not flying off (tests).
     var closeProgressForTesting: CGFloat? { drag.closeProgress }
 
-    /// Advances an active close flight by `delta` seconds without a display (tests).
     func stepFlightForTesting(by delta: TimeInterval = 1.0 / 120) {
         drag.stepForTesting(by: delta)
     }
 
-    /// Runs an active close flight to completion in 120 Hz steps, without a display (tests).
     func settleFlightForTesting() {
         var frames = 0
         while drag.isFlying, frames < 600 {
@@ -643,8 +592,7 @@ final class TabCardView: UIView {
 
     // MARK: Accessibility
 
-    /// Where the card's content is on screen, lifted or not, so VoiceOver's outline (and UI
-    /// tests) follow the body a finger moves.
+    /// Where the card's content is on screen, lifted or not.
     override var accessibilityFrame: CGRect {
         get { UIAccessibility.convertToScreenCoordinates(body.frame, in: self) }
         set { super.accessibilityFrame = newValue }
@@ -656,7 +604,6 @@ final class TabCardView: UIView {
     }
 }
 
-/// Sizes the card uses that come from the gallery's metrics.
 private enum MetricsValues {
     static let favicon = TabGalleryMetrics.faviconSize
 }

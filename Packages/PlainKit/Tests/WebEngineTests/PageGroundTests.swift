@@ -7,8 +7,7 @@ import UIKit
 import WebKit
 @testable import WebEngine
 
-/// A tab's own ground covers its web view until its first page paints, and is gone after
-/// (docs/decisions.md, "A tab shows its own ground until its page paints"). What it looks like on
+/// docs/decisions.md, "A tab shows its own ground until its page paints". What it looks like on
 /// screen is `PlainUITests/PageGroundTests`.
 @Suite(.serialized) @MainActor
 struct PageGroundTests {
@@ -32,16 +31,15 @@ struct PageGroundTests {
         try await waitUntil("the ground is gone") { harness.pool.slot(for: tab)?.ground == nil }
         #expect(cover.superview == nil)
         #expect(webView.isOpaque)
-        // The edges are the page's again: a page with no background is white.
+        // A page with no background is white.
         try await waitUntil("the page's own edges") { Self.rgb(webView.underPageBackgroundColor) == [255, 255, 255] }
 
-        // Once in the web view's life: the next page replaces a page, not an empty document.
+        // The next page replaces a page, not an empty document.
         try await harness.load("/b", in: tab)
         #expect(harness.pool.slot(for: tab)?.ground == nil)
     }
 
-    /// A window a script opened has the ground too, until its opener writes into it: at once, or
-    /// later, with or without an address on its way.
+    /// The opener writes at once or later, with or without an address on its way.
     @Test(arguments: ["", "/slow"], [true, false])
     func whatAnOpenerWritesShows(address: String, atOnce: Bool) async throws {
         let harness = try await Harness { request in
@@ -57,7 +55,6 @@ struct PageGroundTests {
         let child = try #require(harness.host.opened.last?.child)
         harness.pool.attach(child, to: harness.container)
         if !atOnce, !address.isEmpty {
-            // Nothing is in it and its page is on its way: the ground stays.
             try await waitUntil("asked for") { harness.server.requests.contains { $0.path == "/slow" } }
             try await Self.drawFrames(in: child, harness)
             #expect(harness.pool.slot(for: child)?.ground != nil)
@@ -85,7 +82,7 @@ struct PageGroundTests {
         try await waitUntil("the ground is gone") { harness.pool.slot(for: child)?.ground == nil }
     }
 
-    /// The wait for an opener to write ends with its window, and does not hold the web view.
+    /// The wait does not hold the web view.
     @Test func aClosedWindowIsLetGo() async throws {
         let harness = try await Harness()
         defer { harness.cleanUp() }
@@ -106,8 +103,7 @@ struct PageGroundTests {
         try await waitUntil("the ground is let go") { ground == nil }
     }
 
-    /// A tab left before its page has painted has no picture, however the paper over it looks: its
-    /// card draws the site. The page's own picture comes the next time the tab is left.
+    /// Its card draws the site. The page's own picture comes the next time the tab is left.
     @Test(arguments: [true, false])
     func aTabLeftUnderItsGroundHasNoPicture(isPrivate: Bool) async throws {
         let gate = DispatchSemaphore(value: 0)
@@ -119,8 +115,7 @@ struct PageGroundTests {
             gate.signal()
             harness.cleanUp()
         }
-        // The test window is never drawn, so every picture in it is one flat color: kept here, as
-        // the paper's was where its grain showed.
+        // The test window is never drawn, so every picture in it is one flat color: kept here.
         harness.pool.thumbnails.keepsFlatSnapshots = true
         let tab = harness.pool.makeTab(isPrivate: isPrivate)
         harness.pool.attach(tab, to: harness.container)
@@ -143,7 +138,6 @@ struct PageGroundTests {
         #expect(await harness.pool.thumbnail(for: tab) != nil, "no picture of the page")
     }
 
-    /// The page on screen stays up while it loads again, and so does its card's picture.
     @Test func aTabLeftWhileItsPageReloadsKeepsAPicture() async throws {
         let answers = OSAllocatedUnfairLock(initialState: 0)
         let harness = try await Harness { request in
@@ -171,8 +165,8 @@ struct PageGroundTests {
         #expect(await harness.pool.thumbnail(for: tab) != nil, "the picture is gone")
     }
 
-    /// The window has had time for 30 frames: many times what the ground needs to go once it is told
-    /// to. A window whose first load is on its way may get no frames: a short timer stands in.
+    /// 30 frames are many times what the ground needs to go. A window whose first load is on its
+    /// way may get no frames: a short timer stands in.
     private static func drawFrames(in tab: Tab, _ harness: Harness) async throws {
         let webView = try #require(harness.pool.existingWebView(for: tab))
         _ = try await webView.callAsyncJavaScript(

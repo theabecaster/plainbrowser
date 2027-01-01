@@ -138,10 +138,9 @@ func TestAppleNonces(t *testing.T) {
 	e.want(e.call("POST", "/v1/auth/apple", "", body), 401, "apple_nonce")
 }
 
-// The gate-on Apple path: ticket, invite, one Apple sheet (I1).
-// Open sign-up (decisions 2026-12-05): a fresh database has the gate off,
-// so Sign in with Apple creates an account with no code and no ticket, and
-// the account cap still answers invite_required.
+// A fresh database has the invite gate off, so Sign in with Apple creates an
+// account with no code and no ticket, and the account cap still answers
+// invite_required.
 func TestAppleSignUpOpenByDefault(t *testing.T) {
 	e := newEnv(t)
 	if e.count(`SELECT count(*) FROM settings WHERE NOT invite_gate`) != 1 {
@@ -368,8 +367,8 @@ func TestAppleNotices(t *testing.T) {
 	if got := e.hooks.devicesSignedOut(); len(got) != 1 || got[0] != device {
 		t.Fatalf("S4: device not signed out: %v", got)
 	}
-	// The user signs in again and reaches the same account; the replayed
-	// and the delayed notices do nothing (A14).
+	// The user signs in again and reaches the same account; the replayed and
+	// the delayed notices do nothing.
 	e.clock.Advance(time.Minute)
 	tok2, r := e.appleSignIn(subA)
 	if r.Status != 200 {
@@ -498,8 +497,8 @@ func TestRevocationOutbox(t *testing.T) {
 		t.Fatalf("held row not revoked when due: %d", n)
 	}
 
-	// A13: a due row for a sub with a live identity is dropped, not
-	// revoked: revoking could end the live authorization.
+	// A due row for a sub with a live identity is dropped, not revoked:
+	// revoking could end the live authorization.
 	e.exec(`INSERT INTO apple_revocations (sub, client_id, token, state, due_at, created_at) VALUES ($1, $2, 'old-token', 'held', $3, $3)`,
 		subA, prodAud, e.clock.Now().Add(-time.Minute))
 	e.run("apple_revocations")

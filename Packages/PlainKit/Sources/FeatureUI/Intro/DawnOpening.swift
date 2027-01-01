@@ -3,14 +3,12 @@ import BrowserCore
 import CoreGraphics
 import SwiftUI
 
-/// How the first page's dawn comes out of the mark (docs/decisions.md, "First run: one logo"): a band all
-/// round the ring, centred on the mark's own window and going with it, until it is clearly larger than the
-/// mark; then it takes its place on the page. Small, it has no sun of its own: the one in the mark's window
-/// is the only one. Its own comes up as the picture opens.
-///
-/// It runs on the mark's own spring (`IntroMotion.dawn`), so the two move as one.
+/// How the first page's dawn comes out of the mark (docs/decisions.md, "First run: one logo"): a
+/// band round the ring, going with the mark until it is clearly larger, then taking its place on
+/// the page. Its own sun comes up only as the picture opens: until then the one in the mark's
+/// window is the only one. It runs on the mark's own spring (`IntroMotion.dawn`), so the two move
+/// as one.
 struct DawnOpening {
-    /// The ring's centre and its outer radius in the view, as the mark starts and at its place.
     let from: (center: CGPoint, radius: CGFloat)
     let to: (center: CGPoint, radius: CGFloat)
     let target: DawnView.Scene
@@ -24,15 +22,14 @@ struct DawnOpening {
     private static func smooth(_ x: CGFloat) -> CGFloat { CGFloat(SplashTimeline.smooth(Double(x))) }
     private static func mix(_ a: CGFloat, _ b: CGFloat, _ s: CGFloat) -> CGFloat { a + (b - a) * s }
 
-    /// When the page's own sun starts to come up: once the picture is one and a half times the ring both ways,
-    /// and never before the mark is well on its way. A low window (a phone on its side) gets there later.
+    /// When the page's own sun starts to come up: once the picture is one and a half times the ring
+    /// both ways, and never before the mark is well on its way.
     private var sunrise: CGFloat {
         let side = min(target.frame.width, target.frame.height) / 2, start = from.radius * (1 + Self.band)
         let gains = side - start - 1.5 * (to.radius - from.radius)
         return gains > 0 ? min(max((1.5 * from.radius - start) / gains, 0.42), 0.7) : 0.7
     }
 
-    /// The dawn when the mark is `s` of its way along.
     func moment(at s: CGFloat) -> Moment {
         let mix = Self.mix, start = from.radius * (1 + Self.band)
         let ring = CGPoint(x: mix(from.center.x, to.center.x, s), y: mix(from.center.y, to.center.y, s))
@@ -48,7 +45,6 @@ struct DawnOpening {
         return (scene, Self.smooth((s - sunrise) / 0.3))
     }
 
-    /// The moments, evenly spaced over `duration`: the spring's way there, the last one the page's own scene.
     static let duration: CFTimeInterval = 1.4
     static let steps = 84
 

@@ -7,6 +7,8 @@
 #                                never hangs on the cable
 # Each cut has a token: a verdict from another run (a late one) is never read. The check runs in a
 # process group of its own, so ending it ends everything it started (the queue's client and its job).
+# The queue may run the check on a test Mac (PLAIN_PHONE_HOST): the check writes to the folder the
+# queue gives it in PLAIN_REMOTE_OUT, and the queue brings that home, the verdict first.
 # PLAIN_PHONE_CHECK_CMD stands in for the queue command (the self-test, scripts/lib/phone-gate-test.zsh):
 # it gets the out dir and the token as $1 and $2.
 
@@ -26,8 +28,10 @@ phone_gate_start() {
   if [[ -n ${PLAIN_PHONE_CHECK_CMD:-} ]]; then
     $group zsh -c "$PLAIN_PHONE_CHECK_CMD" phone-gate "$PHONE_GATE_OUT" "$PHONE_GATE_TOKEN" > $PHONE_GATE_LOG 2>&1 &
   else
-    PLAIN_PRIORITY=1 PLAIN_NO_XCODEGEN=1 $group zsh $HOME/.claude/scripts/plain-remote.zsh device "$lane" \
-      "PLAIN_NO_XCODEGEN=1 scripts/phone-check.sh --out $PHONE_GATE_OUT --token $PHONE_GATE_TOKEN" > $PHONE_GATE_LOG 2>&1 &
+    # PLAIN_NO_XCODEGEN reaches a job on this Mac only, where an archive builds from the same project;
+    # on a test Mac the lane's project may be an old one.
+    PLAIN_PRIORITY=1 PLAIN_NO_XCODEGEN=1 PLAIN_REMOTE_OUT=$PHONE_GATE_OUT $group zsh $HOME/.claude/scripts/plain-remote.zsh device "$lane" \
+      "scripts/phone-check.sh --out \"\$PLAIN_REMOTE_OUT\" --token $PHONE_GATE_TOKEN" > $PHONE_GATE_LOG 2>&1 &
   fi
   PHONE_GATE_PID=$!
 }

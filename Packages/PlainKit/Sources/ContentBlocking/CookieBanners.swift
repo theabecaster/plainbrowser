@@ -4,22 +4,20 @@ import os
 import PerfSignposts
 import WebKit
 
-/// The sites where the user turned cookie banner handling off, remembered automatically like the
-/// other per-site choices. Read on every page's first message, so it answers from memory: load
-/// the stored list after launch and write changes behind it.
+/// Read on every page's first message, so it answers from memory: load the stored list after launch
+/// and write changes behind it.
 public protocol SiteCookieBannersStore: AnyObject {
     var offSites: Set<String> { get }
     func setCookieBannersOff(_ off: Bool, forSite site: String)
 }
 
-/// Choices kept in memory: the default until Storage provides a persistent store, and the store
-/// for private tabs (layered over the persistent one).
+/// The default until Storage provides a persistent store, and the store for private tabs.
 public final class InMemorySiteCookieBannersStore: SiteCookieBannersStore {
     public private(set) var offSites: Set<String> = []
     private let base: (any SiteCookieBannersStore)?
     private var own: [String: Bool] = [:]
 
-    /// - Parameter base: read through it, with this store's own choices on top (private tabs).
+    /// `base` is read through, with this store's own choices on top (private tabs).
     public init(base: (any SiteCookieBannersStore)? = nil) {
         self.base = base
         offSites = base?.offSites ?? []
@@ -44,46 +42,30 @@ public final class InMemorySiteCookieBannersStore: SiteCookieBannersStore {
     }
 }
 
-/// Answers cookie consent banners on every page, rejecting where the banner allows it
-/// (`FixedChoices.cookieBannersHandled`). Research and the choice of engine:
-/// docs/research/cookie-banners.md and docs/decisions.md.
-///
-/// The engine is DuckDuckGo's autoconsent (MPL-2.0), built by tools/autoconsent into
-/// `Resources/CookieBanners`. It runs in Plain's own content world, so pages can't see it:
-/// - **Main frames** get a small probe at document start, not the 129 KB engine: parsing the engine
-///   on every page cost a long article 20–50 ms of load. The probe reports the page's address; a
-///   site with a rule of its own gets the engine at once. Otherwise the probe watches for signs of
-///   a consent manager (its script or frame host among the page's resources, or one of the common
-///   banner containers in the document, checked at DOMContentLoaded, at load and twice after) until
-///   `FixedChoices.cookieBannerWatchMilliseconds` after load; the engine goes into the page only
-///   when one shows. Pages without a banner never load the engine; the EasyList Cookie List still hides the
-///   long tail the probe doesn't know.
-/// - **The engine** asks for its config and rules (`init`); the reply carries the generic rules
-///   plus the site-specific rules whose address pattern matches the page, matched here off the
-///   main thread, so a page never parses rules it can't use.
+/// Answers cookie consent banners, rejecting where the banner allows it (docs/decisions.md, "Cookie
+/// banners"). The engine is DuckDuckGo's autoconsent (MPL-2.0), built by tools/autoconsent. It runs
+/// in Plain's own content world, so pages can't see it:
+/// - **Main frames** get a small probe at document start, not the 129 KB engine, whose parsing
+///   would slow every page. Only a site with a rule of its own, or a sign of a consent manager,
+///   brings the engine.
+/// - **The engine** gets the generic rules plus the site-specific ones that match the page, matched
+///   here off the main thread, so a page never parses rules it can't use.
 /// - **Subframes** get a one-line script that reports the frame's address. Only a frame a rule
-///   targets (a consent dialog in an iframe, such as Sourcepoint's) gets the engine, injected into
-///   that frame alone; ad and video frames cost nothing.
-/// - **Eval steps** (a few rules call a consent manager's own JavaScript API, for example
-///   `OneTrust.RejectAll()`) run in the asking frame's page world, wrapped so they only ever return
-///   a Boolean.
-/// - **Per-site off** answers `init` with the engine disabled; nothing is clicked or hidden.
-/// - **Loop guard:** a site whose banner comes back after every answer (a page that reloads
-///   itself on consent) is left alone in that tab for the rest of the launch after
-///   `FixedChoices.cookieBannerLoopLimit` answers in `cookieBannerLoopWindow`.
+///   targets gets the engine.
+/// - **Eval steps** (a few rules call a consent manager's own JavaScript API) run in the asking
+///   frame's page world, wrapped so they only ever return a Boolean.
+/// - **Loop guard:** a site whose banner comes back after every answer is left alone in that tab
+///   for the rest of the launch (`FixedChoices.cookieBannerLoopLimit`).
 ///
-/// The EasyList Cookie List in the content-blocking lists still hides banners this engine has no
-/// rule for (and some it does: a banner hidden by the list is not visible, so it is left
-/// unanswered, which for consent means "no").
+/// The EasyList Cookie List hides banners this engine has no rule for. A banner it hides first is
+/// left unanswered, which for consent means "no".
 @MainActor
 public final class CookieBanners {
     /// The message handler both scripts post to.
     static let handlerName = "plainCookieBanners"
-    /// Plain's world for the engine: separate from the page and from the engine's other scripts.
     static let world = WKContentWorld.world(name: "PlainCookieBanners")
 
-    /// Called when a frame's banner was answered (true: rejected or dismissed by the rules) or the
-    /// engine gave up on it (false), with the page's web view. For tests and logs.
+    /// True: rejected or dismissed by the rules; false: the engine gave up. For tests and logs.
     public var onAnswered: ((WKWebView, Bool) -> Void)?
     /// Every message the engine sends, by type, for tests.
     var onMessage: ((String, [String: Any]) -> Void)?
@@ -98,10 +80,9 @@ public final class CookieBanners {
     private var isPrepared = false
     /// Controllers made before the resources were read; they get the scripts when they are.
     private let waiting = NSHashTable<WKUserContentController>.weakObjects()
-    /// Controllers that already have the scripts and the handler (a handler can be added once).
+    /// A handler can be added to a controller only once.
     private let installed = NSHashTable<WKUserContentController>.weakObjects()
-    /// Recent answers per web view and site, for the loop guard (a page that reloads itself after
-    /// each answer), and the sites that tripped it in that web view; gone with the web view.
+    /// For the loop guard; gone with the web view.
     private let loops = NSMapTable<WKWebView, LoopState>.weakToStrongObjects()
 
     private final class LoopState {
@@ -118,9 +99,7 @@ public final class CookieBanners {
     /// The probe for main frames, made once the resources are read.
     private var probeScript: WKUserScript?
 
-    /// - Parameters:
-    ///   - store: the sites where the user turned it off (private tabs layer their own on top).
-    ///   - resourceDirectory: where `autoconsent.js` and `rules.json` are; the bundle by default.
+    /// `resourceDirectory` holds `autoconsent.js` and `rules.json`; the bundle by default.
     public init(store: any SiteCookieBannersStore = InMemorySiteCookieBannersStore(), resourceDirectory: URL? = nil) {
         self.store = store
         self.resourceDirectory = resourceDirectory
@@ -131,8 +110,7 @@ public final class CookieBanners {
         Bundle.module.resourceURL?.appending(path: "CookieBanners")
     }
 
-    /// Reads the engine and the rules' index off the main thread (about 0.2 MB), then installs the scripts
-    /// in every controller made meanwhile. Call once after the first frame.
+    /// Call once after the first frame. Controllers made meanwhile get the scripts then.
     public func prepare() async {
         if prepareTask == nil {
             let directory = resourceDirectory ?? Self.bundledDirectory
@@ -158,8 +136,7 @@ public final class CookieBanners {
         await prepareTask?.value
     }
 
-    /// Adds the scripts and the handler to a tab's controller. Cheap and synchronous; a controller
-    /// made before `prepare()` finished gets them when it does.
+    /// A controller made before `prepare()` finished gets the scripts when it does.
     public func install(in controller: WKUserContentController) {
         guard !installed.contains(controller) else { return }
         guard let probeScript else {
@@ -172,12 +149,7 @@ public final class CookieBanners {
         controller.addUserScript(Self.frameScript)
     }
 
-    /// Consent managers' script and frame hosts (a page's resource from one of these, or a
-    /// subdomain, means a banner is likely). The common ones by reach: OneTrust and CookiePro,
-    /// Cookiebot, Didomi, Usercentrics, TrustArc, Quantcast and the IAB's consensu.org, Sourcepoint,
-    /// consentmanager, Google's Funding Choices, iubenda, Termly, Osano, CookieYes, Axeptio, Civic,
-    /// CookieFirst, Sirdata, Commanders Act, Ketch, Crownpeak, LiveRamp, Cookie Information,
-    /// CookieHub, Cookie-Script, Clym.
+    /// A page's resource from one of these, or a subdomain, means a banner is likely.
     static let consentHosts = [
         "cookielaw.org", "onetrust.com", "cookiepro.com", "cookiebot.com", "privacy-center.org",
         "usercentrics.eu", "trustarc.com", "truste.com", "consensu.org", "quantcast.com",
@@ -188,10 +160,8 @@ public final class CookieBanners {
         "cookiehub.net", "cookie-script.com", "clym-widget.net", "clym-sdk.net",
     ]
 
-    /// Banner containers of consent managers the engine has rules for: the hosted managers above
-    /// when a site serves them itself, and the common self-hosted plugins (Complianz, Borlabs,
-    /// CookieYes, Cookie Notice, GDPR Cookie Compliance, Cookie Law Info, Klaro, Shopify). The
-    /// probe hides these from the first frame until the engine has answered (`prehideCSS`).
+    /// Containers of consent managers the engine has rules for. The probe hides these from the
+    /// first frame until the engine has answered (`prehideCSS`).
     static let managerSelectors = [
         "#onetrust-consent-sdk", "#onetrust-banner-sdk", "#CybotCookiebotDialog", "#didomi-host",
         "#usercentrics-root", "#usercentrics-cmp-ui", "#truste-consent-track", "#consent_blackbar",
@@ -202,32 +172,26 @@ public final class CookieBanners {
         "#BorlabsCookieBox", "#moove_gdpr_cookie_info_bar", "#klaro", "#shopify-pc__banner",
     ]
 
-    /// Banner containers the probe looks for: the consent managers above, Civic's and CookieHub's
-    /// short ids (too plain to hide ahead), and a few generic names (never hidden ahead: the
-    /// engine may have no rule for them). Ids and classes only, so the
-    /// check stays well under a millisecond on a long page.
+    /// Also Civic's and CookieHub's short ids (too plain to hide ahead) and a few generic names
+    /// (the engine may have no rule for them). Ids and classes only, so the check stays fast on a
+    /// long page.
     static let bannerSelectors = managerSelectors + [
         "#ccc", "#ch2", "#cookie-banner", "#cookieBanner", "#cookie-consent", "#cookieConsent", "#cookiebanner",
         ".cookie-banner", ".cookie-consent", ".cookieconsent", ".cc-window", "#gdpr-cookie-message",
     ]
 
-    /// How the probe hides a known consent manager's banner until the engine has answered it:
-    /// the engine's own prehide style (transparent, behind the page, no touches), so the engine
-    /// still finds the banner and clicks through it.
+    /// The engine's own prehide style (transparent, behind the page, no touches), so it still finds
+    /// the banner and clicks through it.
     static let prehideCSS = managerSelectors.joined(separator: ",")
         + " { opacity: 0 !important; z-index: -1 !important; pointer-events: none !important; }"
 
-    /// The main frame's probe: reports the page (a site rule starts the engine at once), then
-    /// watches for a consent manager and asks for the engine when it sees one.
+    /// The main frame's probe: reports the page, then watches for a consent manager and asks for
+    /// the engine when it sees one.
     ///
-    /// From document start it also hides the banners of the consent managers the engine knows
-    /// (`prehideCSS`, one constructed style sheet, never a DOM node). The engine comes only after
-    /// the probe has seen a sign (DOMContentLoaded at the earliest) and has its own prehide only
-    /// from then on, so without this a known banner showed for up to a second before it was
-    /// rejected. The sheet goes when the engine has answered (the app calls
-    /// `__plainCookieUnhide`), `FixedChoices.cookieBannerPrehideTimeout` after the engine started
-    /// (as the engine's own prehide does), at once on a site turned off, and when the watch ends
-    /// without a sign.
+    /// It hides known managers' banners from document start (one constructed style sheet, never a
+    /// DOM node), since the engine comes at DOMContentLoaded at the earliest. The sheet goes when
+    /// the engine has answered (`__plainCookieUnhide`), `FixedChoices.cookieBannerPrehideTimeout`
+    /// after it started, at once on a site turned off, and when the watch ends without a sign.
     static let probe = WKUserScript(
         source: """
             (() => {
@@ -324,8 +288,7 @@ public final class CookieBanners {
         return SiteKey.host(url?.host(), isIn: sites)
     }
 
-    /// The page menu's switch: remembered for the site (for the private session only in a private
-    /// tab). Reload the page to apply it.
+    /// Kept for the private session only in a private tab. Reload the page to apply it.
     public func setOff(_ off: Bool, for url: URL?, isPrivate: Bool) {
         guard let site = SiteKey.site(forHost: url?.host()) else { return }
         Signposts.signposter.emitEvent(Signposts.cookieBannersToggle, "\(off ? "off" : "on")")
@@ -361,8 +324,8 @@ public final class CookieBanners {
 
     // MARK: Messages
 
-    /// The engine's config: reject automatically, hide known banners while they are judged (so
-    /// they don't flash), no heuristic guessing (a wrong click is worse than a visible banner).
+    /// Known banners are hidden while they are judged, so they don't flash. No heuristic guessing:
+    /// a wrong click is worse than a visible banner.
     private static func config(enabled: Bool) -> [String: Any] {
         [
             "enabled": enabled,
@@ -382,8 +345,8 @@ public final class CookieBanners {
         ]
     }
 
-    /// How a banner was answered, for the signpost, once a message settles it. Only the last
-    /// message of a success says whether the rule clicked a rejection or just hid the banner.
+    /// For the signpost. Only the last message of a success says whether the rule clicked a
+    /// rejection or just hid the banner.
     static func answer(type: String, body: [String: Any]) -> String? {
         switch type {
         case "optOutResult": body["result"] as? Bool == true ? nil : "failed"
@@ -402,8 +365,8 @@ public final class CookieBanners {
         }
         switch type {
         case "page":
-            // The probe's first word: a site turned off stops it, a site with its own rule gets
-            // the engine now (near document start, so its banner is hidden before it shows).
+            // A site turned off stops the probe; a site with its own rule gets the engine now, so
+            // its banner is hidden before it shows.
             guard frame.isMainFrame else { return nil }
             let page = (body["url"] as? String).flatMap(URL.init(string:)) ?? webView.url
             let isPrivate = !webView.configuration.websiteDataStore.isPersistent
@@ -424,9 +387,9 @@ public final class CookieBanners {
             return nil
         case "init":
             let isMain = frame.isMainFrame
-            // The page's site decides. A main frame reports its own address (`location.href`,
-            // read in Plain's world, so the page can't fake it), which is right even before the
-            // web view's `url` catches up and for pages loaded from a string.
+            // The page's site decides. A main frame reports its own address (read in Plain's world,
+            // so the page can't fake it), which is right even before the web view's `url` catches
+            // up.
             let page = isMain ? ((body["url"] as? String).flatMap(URL.init(string:)) ?? webView.url) : webView.url
             let isPrivate = !webView.configuration.websiteDataStore.isPersistent
             let site = SiteKey.site(forHost: page?.host())
@@ -494,7 +457,7 @@ public final class CookieBanners {
         webView.evaluateJavaScript(resources.engine, in: frame, in: Self.world) { _ in }
     }
 
-    /// Runs `source` in one frame and returns its Boolean result (nil for anything else or an error).
+    /// Nil for anything but a Boolean, or an error.
     private static func evaluate(_ source: String, in webView: WKWebView, frame: WKFrameInfo, world: WKContentWorld) async -> Bool? {
         await withCheckedContinuation { continuation in
             webView.evaluateJavaScript(source, in: frame, in: world) { result in
@@ -538,19 +501,12 @@ public final class CookieBanners {
     }
 }
 
-/// autoconsent's rules, split by tools/autoconsent: `generic` for every main frame, and one
-/// self-contained ruleset per site-specific rule with the address pattern that selects it.
-/// Immutable after loading; matching runs off the main thread.
+/// autoconsent's rules, split by tools/autoconsent. The site-specific rulesets stay in their mapped
+/// file (`rulesets.txt`), and one is read as a string only for a frame that gets it, to save
+/// memory.
 ///
-/// The rulesets themselves (0.8 MB) stay in their mapped file (`rulesets.txt`), and one is read as a string
-/// only for a frame that gets it: held as strings they took 1.6 MB of every launch.
-///
-/// A frame's address is checked against a host index, not against every pattern: almost every
-/// pattern is `^https?://`, an optional subdomain group, a literal host and `/`
-/// (`HostKeys.keys(for:)`), so only rules keyed by one of the address's host suffixes, plus the
-/// few patterns the index can't read, run their regular expression. That is O(labels + C log C) per
-/// frame for its C candidates (the unindexed ones and the host's own) instead of O(rules), and each pattern is compiled the first time it runs, so the ICU
-/// programs of the ~880 sites the user never visits are never built (docs/research/perf-pass-3.md).
+/// A frame's address is checked against a host index (`HostKeys`): only rules keyed by one of its
+/// host suffixes, plus the few patterns the index can't read, run their regular expression.
 struct CookieBannerRules: Sendable {
     struct Specific: Sendable {
         let pattern: String
@@ -564,8 +520,8 @@ struct CookieBannerRules: Sendable {
     /// The generic main-frame ruleset as JSON, sent as is. Read off the main thread: 0.4 MB.
     var generic: String { text(genericPlace) }
     let specific: [Specific]
-    /// Rule indexes by the literal host they need (`deezer.com`): a matching address's host is that
-    /// host or ends with `.` and it.
+    /// By the literal host they need: a matching address's host is that host or ends with `.` and
+    /// it.
     private let byHost: [String: [Int]]
     /// Rules whose pattern the index can't read: checked for every address.
     private let unindexed: [Int]
@@ -625,7 +581,6 @@ struct CookieBannerRules: Sendable {
         return String(decoding: texts[(start + place.lowerBound)..<(start + place.upperBound)], as: UTF8.self)
     }
 
-    /// The rulesets whose pattern matches `url` and that run in this kind of frame, in file order.
     func specificRules(for url: String, mainFrame: Bool) -> [String] {
         // ICU's `$` also matches before a final line break, which the host suffixes don't model:
         // such an address (never a real page's) takes the full check.
@@ -637,12 +592,12 @@ struct CookieBannerRules: Sendable {
         return matches(url, among: candidates.sorted(), mainFrame: mainFrame)
     }
 
-    /// Every pattern against `url`, without the index: the reference `specificRules` must equal.
+    /// Without the index: the reference `specificRules` must equal.
     func scannedRules(for url: String, mainFrame: Bool) -> [String] {
         matches(url, among: Array(specific.indices), mainFrame: mainFrame)
     }
 
-    /// How many patterns the index reads (the rest are checked for every address), for the tests.
+    /// For the tests; the rest are checked for every address.
     var indexedCount: Int { specific.count - unindexed.count }
 
     private func matches(_ url: String, among indexes: [Int], mainFrame: Bool) -> [String] {
@@ -657,8 +612,8 @@ struct CookieBannerRules: Sendable {
         }
     }
 
-    /// A subframe gets the engine when a rule targets it, or when it is a Sourcepoint consent
-    /// dialog (the engine's built-in `Sourcepoint-frame`, which matches by path and query).
+    /// When a rule targets it, or it is a Sourcepoint consent dialog (the engine's built-in
+    /// `Sourcepoint-frame`, which matches by path and query).
     func subframeNeedsEngine(_ url: String) -> Bool {
         if !specificRules(for: url, mainFrame: false).isEmpty { return true }
         guard let components = URLComponents(string: url) else { return false }
@@ -669,9 +624,8 @@ struct CookieBannerRules: Sendable {
     }
 }
 
-/// Each rule's ICU program, built the first time an address reaches its pattern. autoconsent's
-/// patterns are JavaScript regular expressions; the few ICU can't read never match (their sites
-/// get the generic rules and the cosmetic list), as when they were skipped at load.
+/// Built the first time an address reaches a pattern. autoconsent's patterns are JavaScript regular
+/// expressions; the few ICU can't read never match.
 ///
 /// `@unchecked Sendable`: every access to the arrays is under the lock. `NSRegularExpression` is
 /// immutable and documented thread-safe, so a built one is used outside it.
@@ -696,18 +650,14 @@ private final class CompiledPatterns: @unchecked Sendable {
     }
 }
 
-/// The literal hosts a cookie banner rule's pattern needs, for `CookieBannerRules`' index.
+/// The literal hosts a pattern needs, for `CookieBannerRules`' index.
 ///
-/// A pattern is indexed only in this shape: a scheme (`^https?://`, `^https://`, `^http://`), at
-/// most one optional subdomain group from `subdomainGroups`, then a host made of literal
-/// characters, `\.` and groups of literal alternatives (`(nfl|49ers)`), then `/`, `(/|$)` or `$`,
-/// not quantified; no inline flags or lookarounds anywhere (`(?i)` would reach other alternatives).
-/// Each subdomain group matches nothing or a run that ends in `.` and holds no `/`, and the host
-/// holds no `/` either, so in an address the pattern matches, the text from `://` to the first `/`
-/// is that run and one spelling of the host: the host is that text or a suffix of it after a
-/// `.`. `hostSuffixes(of:)` lists exactly those suffixes, so looking each one up finds every rule
-/// that can match, and the rule's own pattern still decides. Anything else is not indexed and is
-/// checked against every address.
+/// Indexed only in this shape: a scheme (`^https?://`, `^https://`, `^http://`), at most one
+/// optional subdomain group from `subdomainGroups`, a host of literal characters, `\.` and groups
+/// of literal alternatives (`(nfl|49ers)`), then an unquantified `/`, `(/|$)` or `$`; no inline
+/// flags or lookarounds anywhere. The host is then the text from `://` to the first `/`, or a
+/// suffix of it after a `.`: exactly what `hostSuffixes(of:)` lists. Any other pattern is checked
+/// against every address.
 enum HostKeys {
     static let schemes = ["^https?://", "^https://", "^http://"]
     /// The optional subdomain groups in autoconsent's rules, with their quantifiers.
@@ -722,9 +672,8 @@ enum HostKeys {
     /// A host with more spellings than this is left to the full check.
     static let maxKeys = 64
 
-    /// The host's spellings (`["deezer.com"]`), or nil when the pattern is not in the indexed shape.
-    /// A pattern that is several alternatives at its top level (`^…\.de/|^…\.fr/`) is indexed only
-    /// when every one is, under all of their hosts.
+    /// Nil when the pattern is not in the indexed shape. One with several alternatives at its top
+    /// level (`^…\.de/|^…\.fr/`) is indexed only when every one is, under all of their hosts.
     static func keys(for pattern: String) -> [String]? {
         guard !hasSpecialGroups(pattern) else { return nil }
         let alternatives = topLevelAlternatives(of: pattern)
@@ -803,8 +752,8 @@ enum HostKeys {
         return keys
     }
 
-    /// Whether `pattern` has a group that is not a plain `(…)` or `(?:…)`: inline flags (`(?i)`,
-    /// which also reach later alternatives), lookarounds, named groups. Such a pattern is not indexed.
+    /// Inline flags (`(?i)`, which also reach later alternatives), lookarounds, named groups: such
+    /// a pattern is not indexed.
     static func hasSpecialGroups(_ pattern: String) -> Bool {
         var rest = Substring(pattern)
         while let open = rest.range(of: "(?") {

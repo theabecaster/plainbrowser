@@ -2,7 +2,7 @@ import BrowserCore
 import Foundation
 import Testing
 
-/// The error page's sentence comes from the error's kind, never the raw text (docs/ui-reference.md).
+/// The sentence comes from the error's kind, never the raw text (docs/ui-reference.md).
 @Suite struct LoadFailureTests {
     @Test func networkErrorsMapToPlainSentences() {
         func failure(_ code: Int) -> LoadFailure { LoadFailure(domain: NSURLErrorDomain, code: code) }

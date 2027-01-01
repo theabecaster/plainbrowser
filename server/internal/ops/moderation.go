@@ -18,7 +18,7 @@ import (
 )
 
 // The moderation terminal app's commands and the --json forms
-// (docs/moderation-cli.md). Human output elsewhere stays as it was.
+// (docs/moderation-cli.md).
 
 // jsonVersion is the contract's "v".
 const jsonVersion = 1
@@ -102,7 +102,6 @@ func (e *Env) heldBy(ctx context.Context, comment ids.ID) (string, *time.Time, e
 	return "operator", &at, nil
 }
 
-// commentRef is a comment report's "comment".
 type commentRef struct {
 	ID       ids.ID  `json:"id"`
 	Host     string  `json:"host"`
@@ -193,7 +192,6 @@ func (e *Env) aiReportJSON(ctx context.Context, r *aiReport) reportJSON {
 		AI: &aiRef{Feature: r.Feature, Model: devices.Safe(r.Model), Platform: r.Platform}}
 }
 
-// reportsListJSON is `reports list --json`.
 func (e *Env) reportsListJSON(ctx context.Context) error {
 	rows, err := e.Pool.Query(ctx, `SELECT `+reportColumns+` FROM reports WHERE state = 'open' OR hold
 		ORDER BY least(category, 3), received_at`)
@@ -245,7 +243,6 @@ func merge(j reportJSON, extra map[string]any) (map[string]any, error) {
 	return m, nil
 }
 
-// reportsShowJSON is `reports show <id> --json`.
 func (e *Env) reportsShowJSON(ctx context.Context, id, kind string) error {
 	now := e.Clock.Now()
 	var m map[string]any
@@ -383,7 +380,6 @@ func (e *Env) reportsShowJSON(ctx context.Context, id, kind string) error {
 	return e.printJSON(m)
 }
 
-// commentJSON is the contract's Comment.
 type commentJSON struct {
 	ID        ids.ID  `json:"id"`
 	Host      string  `json:"host"`
@@ -396,8 +392,8 @@ type commentJSON struct {
 	CreatedAt jtime   `json:"created_at"`
 	ExpiresAt *jtime  `json:"expires_at"`
 	AutoHeld  bool    `json:"auto_held"`
-	// Incarnation: pass it to comments hold|remove --incarnation, so they
-	// never act on a comment posted again under the id (additive, v 1).
+	// Incarnation: pass it to comments hold|remove --incarnation, so they never
+	// act on a comment posted again under the id.
 	Incarnation string `json:"incarnation"`
 }
 
@@ -408,7 +404,8 @@ func (e *Env) commentJSON(ctx context.Context, id ids.ID) (*commentJSON, error) 
 	var created time.Time
 	var expires *time.Time
 	var inc comments.IncarnationParts
-	// The token in the same statement as the text (review 92-1).
+	// The token in the same statement as the text, so the two are of one
+	// comment.
 	err := e.Pool.QueryRow(ctx, `SELECT host, parent_id, account_id, body, state, like_count, reply_count, created_at, expires_at, `+comments.IncarnationSQL+`
 		FROM comments c WHERE id = $1`, id).Scan(append([]any{&c.Host, &c.ParentID, &author, &body, &c.State, &c.Likes, &c.Replies, &created, &expires}, inc.Dest()...)...)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -434,7 +431,6 @@ func (e *Env) commentJSON(ctx context.Context, id ids.ID) (*commentJSON, error) 
 	return &c, nil
 }
 
-// commentsShowJSON is `comments show <id> --json`.
 func (e *Env) commentsShowJSON(ctx context.Context, s string) error {
 	id, err := ids.Parse(s)
 	if err != nil {
@@ -540,7 +536,7 @@ func (e *Env) commentsHeld(ctx context.Context) error {
 			h.HeldBy, h.HeldAt, h.heldAt = &by, jtp(at), *at
 		}
 	}
-	// Oldest hold first; a hold the log no longer holds counts as oldest.
+	// A hold the log no longer holds counts as oldest.
 	sort.SliceStable(list, func(i, j int) bool { return list[i].heldAt.Before(list[j].heldAt) })
 	now := e.Clock.Now()
 	if e.JSON {

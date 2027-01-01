@@ -7,10 +7,9 @@ import Testing
 import UserNotifications
 
 /// The system calls the notification delegate through Objective-C, with a completion handler, and
-/// UIKit raises when that handler runs off the main thread: a `nonisolated async` `didReceive`
-/// crashed every tap on a notification in TestFlight 2612070100. These tests call the real
-/// Objective-C methods by selector, as the system does (for an `async` method that is the thunk
-/// the compiler makes), from the main thread, and check where and how often the handler runs.
+/// UIKit raises when that handler runs off the main thread, as it does with a `nonisolated async`
+/// `didReceive`. These tests call the real methods by selector (for an `async` method that is the
+/// thunk the compiler makes) and check where and how often the handler runs.
 @MainActor
 @Suite struct NotificationDelegateTests {
     // MARK: The response to a tap or an action
@@ -43,7 +42,6 @@ import UserNotifications
         let response = try Self.response(category: NotificationChoices.requestCategory, action: UNNotificationDefaultActionIdentifier, conversation: "c1")
         #expect(await Self.didReceive(delegate, response) == [true])
         #expect(requests == 1 && opened.isEmpty)
-        // A dismissal opens nothing.
         let dismissed = try Self.response(category: NotificationChoices.requestCategory, action: UNNotificationDismissActionIdentifier, conversation: "c1")
         #expect(await Self.didReceive(delegate, dismissed) == [true])
         #expect(requests == 1)
@@ -97,25 +95,22 @@ import UserNotifications
             }
         )
 
-        // Generic notification without a direct conversation ID awaits `service.conversationID(forPushThread:)`:
-        // `prepareOpen` must capture the ticket synchronously before that suspension (F1).
+        // A generic notification waits for `service.conversationID(forPushThread:)`: `prepareOpen`
+        // must capture the ticket before that suspension.
         let generic = try Self.genericResponse(category: NotificationChoices.category, action: UNNotificationDefaultActionIdentifier, thread: "push-ref")
         let task = Task { await delegate.respond(to: MessagesNotifications.ReceivedResponse(generic)) }
         await Task.yield()
         #expect(capturedTicket != nil)
         #expect(events == ["prepareOpen"])
-        // A newer user pane change while resolution awaits invalidates the captured ticket.
         gate.request()
         await task.value
         #expect(capturedTicket.map { !gate.isCurrent($0) } == true)
 
-        // Direct message notification: `prepareOpen` runs and hands off to its returned closure.
         events.removeAll()
         let direct = try Self.response(category: NotificationChoices.category, action: UNNotificationDefaultActionIdentifier, conversation: "c1")
         await delegate.respond(to: MessagesNotifications.ReceivedResponse(direct))
         #expect(events == ["prepareOpen", "deliver:c1"])
 
-        // Request notification: `prepareOpenRequests` runs and hands off to its returned closure.
         events.removeAll()
         let req = try Self.response(category: NotificationChoices.requestCategory, action: UNNotificationDefaultActionIdentifier, conversation: "c1")
         await delegate.respond(to: MessagesNotifications.ReceivedResponse(req))
@@ -131,7 +126,7 @@ import UserNotifications
         #expect(starts == 1)
     }
 
-    // MARK: The badge at Sign Out (iPhone 14 Pro, 2026-12-08: badge 1 stayed after Sign Out)
+    // MARK: The badge at Sign Out
 
     final class FakeBadgeCenter: BadgeCenter {
         var calls: [String] = []
@@ -146,13 +141,12 @@ import UserNotifications
             service: service, secrets: nil, environment: nil, outbox: nil, registerForRemote: {}, keepAlive: { {} }, open: { _ in },
             badgeCenter: center
         )
-        // The preview's account arrives through its event stream.
         for _ in 0..<50 where service.account != .signedOut { try await Task.sleep(for: .milliseconds(10)) }
         #expect(service.account == .signedOut)
         n.apply()
         #expect(center.calls == ["badge 0", "rows"])
-        // A push sent before the server heard of the sign-out re-badged the icon while Plain was
-        // away: the return to Plain clears it again.
+        // A push sent before the server heard of the sign-out set the badge again while Plain was
+        // away.
         n.clearIfSignedOut()
         #expect(center.calls == ["badge 0", "rows", "badge 0", "rows"])
     }
@@ -193,8 +187,7 @@ import UserNotifications
 
     // MARK: A request's row
 
-    /// A request alerts as a message does (owner, 2026-12-28): the server's sound and level, never
-    /// more, in the requests thread.
+    /// The server's sound and level, never more.
     @Test func aRequestRowAlertsAsItsPushAskedInItsThreadAndKnowsItsRequest() {
         let original = UNMutableNotificationContent()
         original.body = "New friend request"
@@ -208,7 +201,6 @@ import UserNotifications
         #expect(c.categoryIdentifier == "req" && c.threadIdentifier == "requests")
         #expect(c.userInfo["plain.c"] as? String == conversation.uuidString && c.userInfo["plain.a"] as? String == asker.uuidString)
         #expect(c.userInfo["p"] != nil)
-        // An older server's push, or a retry: quiet stays quiet.
         original.sound = nil
         original.interruptionLevel = .passive
         let row = RequestRow(body: "Ana wants to add you", requester: asker, conversation: conversation)
@@ -219,8 +211,7 @@ import UserNotifications
         #expect(NotificationPresenter.request(row, original: original).interruptionLevel == .active)
     }
 
-    /// A request the extension could not open keeps the push's sound: it is a real one, and says
-    /// nothing of anyone.
+    /// It is a real one, and says nothing of anyone.
     @Test func anUnopenedRequestAlertsWithTheGenericWords() {
         let original = UNMutableNotificationContent()
         original.body = "New friend request"
@@ -232,9 +223,9 @@ import UserNotifications
         #expect(c.body == NotificationChoices.requestGenericBody && c.sound == .default && c.interruptionLevel == .active)
     }
 
-    /// Someone blocked here whose block the server has not heard of yet. iOS drops no push without
-    /// the filtering entitlement, and may show an emptied one as it was sent, with its sound now:
-    /// the row is lowered instead, as a blocked sender's message is.
+    /// The server has not heard of the block yet. iOS drops no push without the filtering
+    /// entitlement, and may show an emptied one as it was sent, so the row is lowered instead, as a
+    /// blocked sender's message is.
     @Test func aBlockedAskersPushNeverAlerts() async throws {
         let original = UNMutableNotificationContent()
         original.body = "New friend request"
@@ -245,7 +236,6 @@ import UserNotifications
         original.userInfo = ["p": ["k": "r", "r": "x", "s": 0, "rs": 0, "h": "AAAA"]]
         let c = NotificationPresenter.nothing(original)
         #expect(c.body == NotificationChoices.requestGenericBody && c.sound == nil && c.interruptionLevel == .passive && c.badge == 3)
-        // With Plain in front: neither iOS nor the app's card shows it.
         let service = MessagesService.preview()
         try await eventually("the account") { await MainActor.run { service.account.isReady } }
         let delegate = MessagesNotifications(
@@ -277,8 +267,8 @@ import UserNotifications
         }
     }
 
-    /// A message that comes while Plain is in front: iOS is told to show nothing, and the app's card
-    /// gets the row's words. With Plain's notifications off, or no chat unread, nobody hears of it.
+    /// iOS shows nothing, and the app's card gets the row's words. With Plain's notifications off,
+    /// or no chat unread, neither does.
     @Test func aPushInFrontGoesToTheAppsCardAndNeverToBoth() async throws {
         let service = MessagesService.preview()
         try await eventually("the list") { await MainActor.run { service.account.isReady && !service.conversations.isEmpty } }
@@ -296,7 +286,6 @@ import UserNotifications
         #expect(await Self.willPresent(delegate, try push("See you at 7")).map(\.options) == [0], "iOS shows nothing")
         try await eventually("the card") { await MainActor.run { !card.notices.isEmpty } }
         #expect(card.notices.first?.title == chat.title, "the name the app knows the chat by")
-        // Off is off: the next one through is the one after.
         off = true
         #expect(await Self.willPresent(delegate, try push("While off")).map(\.options) == [0])
         off = false
@@ -305,8 +294,7 @@ import UserNotifications
         #expect(card.notices.map(\.body) == ["See you at 7", "On again"])
     }
 
-    /// A friend request while Plain is in front gets the same notice a message does, with its words
-    /// and its haptic (felt when the push would have sounded), and never one from iOS too.
+    /// The haptic plays when the push would have sounded.
     @Test func aRequestInFrontGoesToTheAppsCard() async throws {
         let service = MessagesService.preview()
         try await eventually("the account") { await MainActor.run { service.account.isReady } }
@@ -333,7 +321,7 @@ import UserNotifications
         #expect(delegate.inAppStanding(notice) == .unread, "it stays its time")
     }
 
-    /// A countdown's reminder is not shown over its own chat, however the push spells the chat's id.
+    /// However the push spells the chat's id.
     @Test func aReminderStaysOffItsOwnChat() async throws {
         let service = MessagesService.preview()
         let delegate = MessagesNotifications(
@@ -357,9 +345,8 @@ import UserNotifications
         #expect(try await reminder() == [shown])
     }
 
-    /// The extension could not open it and the message is not here either: after the wait, the
-    /// chat's name and "New message", then its own words in the same notice. Never another
-    /// message's.
+    /// The extension could not open it and the message is not here yet: after the wait, the chat's
+    /// name and "New message", then its own words in the same notice.
     @Test func anUnopenedPushTakesItsWordsWhenTheyCome() async throws {
         let service = MessagesService.preview()
         try await eventually("the list") { await MainActor.run { service.account.isReady && !service.conversations.isEmpty } }
@@ -389,7 +376,6 @@ import UserNotifications
         try await eventually("its words") { await MainActor.run { card.notices.count == 2 } }
         #expect(card.notices.last?.body == "Its line" && card.notices.last?.isLate == true)
         #expect(asked == ["true 41"], "only the message the push names")
-        // There from the start: its words at once, and once.
         let again = try Self.notification(
             category: NotificationChoices.category, conversation: nil, body: NotificationChoices.genericBody, thread: "ref",
             p: ["k": "m", "r": "ref", "s": 42, "rs": 2, "n": 1, "w": 0, "f": 9]
@@ -397,7 +383,6 @@ import UserNotifications
         #expect(await Self.willPresent(delegate, again).map(\.options) == [0])
         try await eventually("the next") { await MainActor.run { card.notices.count == 3 } }
         #expect(card.notices.last?.body == "Its line" && card.notices.last?.isLate == false)
-        // Read or unsent meanwhile, with others in the chat still unread: it goes.
         let shown = try #require(card.notices.last)
         #expect(delegate.inAppStanding(shown) == .unread)
         store = .over
@@ -407,24 +392,21 @@ import UserNotifications
 
     // MARK: Calling as the system does
 
-    /// Calls `userNotificationCenter:didReceiveNotificationResponse:withCompletionHandler:` and
-    /// returns, for each time the handler ran, whether that was on the main thread. Empty: it
-    /// never ran within the wait.
+    /// For each time the handler ran, whether that was on the main thread. Empty: it never ran
+    /// within the wait.
     private static func didReceive(_ delegate: NSObject, _ response: UNNotificationResponse) async -> [Bool] {
         let selector = NSSelectorFromString("userNotificationCenter:didReceiveNotificationResponse:withCompletionHandler:")
         guard delegate.responds(to: selector) else { return [] }
         typealias Function = @convention(c) (NSObject, Selector, AnyObject?, UNNotificationResponse, @escaping @Sendable @convention(block) () -> Void) -> Void
         let function = unsafeBitCast(delegate.method(for: selector), to: Function.self)
         let calls = Calls<Bool>()
-        // The blocks are `@Sendable`, so they belong to no actor: one called off the main thread
-        // is recorded, not trapped.
+        // The blocks are `@Sendable`, so one called off the main thread is recorded, not trapped.
         // No center: neither delegate reads it, and a test process has none of its own.
         function(delegate, selector, nil, response) { calls.add(Thread.isMainThread) }
         return await calls.settled()
     }
 
-    /// The same for `userNotificationCenter:willPresentNotification:withCompletionHandler:`, with
-    /// the options the handler got.
+    /// The same for `willPresent`, with the options the handler got.
     private static func willPresent(_ delegate: NSObject, _ notification: UNNotification) async -> [(onMain: Bool, options: UInt)] {
         let selector = NSSelectorFromString("userNotificationCenter:willPresentNotification:withCompletionHandler:")
         guard delegate.responds(to: selector) else { return [] }
@@ -435,10 +417,8 @@ import UserNotifications
         return await calls.settled()
     }
 
-    /// What the app's card was given.
     @MainActor private final class Shown { var notices: [InAppNotice] = [] }
 
-    /// What a completion handler was called with, from any thread.
     private final class Calls<Value: Sendable>: @unchecked Sendable {
         private let lock = NSLock()
         private var values: [Value] = []
@@ -447,8 +427,8 @@ import UserNotifications
             lock.withLock { values.append(value) }
         }
 
-        /// Waits up to 10 s for the first call, then a little longer for a second one that must
-        /// not come. The main thread stays free meanwhile.
+        /// Waits up to 10 s for the first call, then a little longer for a second one that must not
+        /// come. The main thread stays free meanwhile.
         func settled() async -> [Value] {
             let deadline = ContinuousClock.now + .seconds(10)
             while lock.withLock({ values.isEmpty }), ContinuousClock.now < deadline {

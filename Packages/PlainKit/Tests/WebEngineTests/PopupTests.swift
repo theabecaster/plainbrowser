@@ -6,17 +6,14 @@ import UIKit
 import WebKit
 @testable import WebEngine
 
-/// Pop-ups a page opens without a tap (docs/decisions.md, "Pop-ups: held back without a tap, said
-/// once, allowed per site"): WebKit refuses them, Plain hears of it and says so once, the notice's
-/// Open opens exactly the one asked for, and a site the user allowed opens a few by itself.
+/// docs/decisions.md, "Pop-ups: held back without a tap, said once, allowed per site".
 @Suite(.serialized) @MainActor
 struct PopupTests {
-    /// The test site, as the engine keys its choices.
+    /// As the engine keys its choices.
     private static let site = "127.0.0.1"
 
-    /// A harness whose opened children attach at once, as the shell would show them, with a
-    /// popup clock that never counts two asks inside one burst (the per-tab rate limit is not what
-    /// these tests check).
+    /// Children attach at once, and the popup clock never counts two asks inside one burst: the
+    /// per-tab rate limit is not what these tests check.
     private func harness(popups: any SitePopupStore = InMemorySitePopupStore()) async throws -> Harness {
         let harness = try await Harness(popups: popups)
         harness.host.childContainer = harness.makePane(size: CGSize(width: 390, height: 780))
@@ -28,7 +25,7 @@ struct PopupTests {
         return harness
     }
 
-    /// Long enough for a page's script reports and any window they could open to arrive.
+    /// For a page's script reports and any window they could open to arrive.
     private func settle() async throws {
         try await Task.sleep(for: .milliseconds(600))
     }
@@ -75,9 +72,9 @@ struct PopupTests {
         try await waitUntil("child tab") { harness.host.opened.count == 1 }
         let child = harness.host.opened[0].child
         #expect(child.openerID == tab.id)
-        // The first one held back, which the notice spoke for; later ones never replace it.
+        // The one the notice spoke for; later ones never replace it.
         try await harness.waitForLoad(of: harness.server.url("/child-2"), in: child)
-        // The child reached its opener through window.opener (sign-in pop-ups depend on it).
+        // Sign-in pop-ups depend on `window.opener`.
         try await waitUntil("opener got the message") { tab.title == "got hello" }
 
         try await settle()
@@ -173,7 +170,6 @@ struct PopupTests {
         try await waitUntil("opened by itself") { harness.host.opened.count == 1 }
         #expect(harness.host.opened[0].child.isPrivate, "the private page's child is private")
 
-        // A regular tab of the same site is not allowed.
         let regular = harness.pool.makeTab()
         harness.pool.attach(regular, to: harness.makePane(size: CGSize(width: 390, height: 780)))
         try await harness.load("/b", in: regular)
@@ -198,7 +194,7 @@ struct PopupTests {
         harness.pool.attach(tab, to: harness.container)
         try await harness.load("/b", in: tab)
         #expect(harness.pool.popupsAllowed(in: tab))
-        // Taken back in private: for the private session only.
+        // For the private session only.
         harness.pool.setPopupsAllowed(false, in: tab, shown: tab.url)
         #expect(!harness.pool.popupsAllowed(in: tab))
         #expect(popups.popupsAllowed(forSite: Self.site))
@@ -210,7 +206,7 @@ struct PopupTests {
         let tab = harness.pool.makeTab()
         harness.pool.attach(tab, to: harness.container)
         try await harness.load("/opener", in: tab)
-        // A page that answers its own opener's `window.open` with two more: Open still opens one.
+        // Open still opens one.
         _ = try await harness.evaluate("""
             window.webkit.messageHandlers.plainPopup.postMessage({ url: location.origin + '/child', name: '', features: '' });
             window.addEventListener('blur', () => { window.open('/child-2'); window.open('/child-3'); });
@@ -249,7 +245,6 @@ struct PopupTests {
         let tab = harness.pool.makeTab()
         harness.pool.attach(tab, to: harness.container)
         try await harness.load("/b", in: tab)
-        // A menu built on another site's page, picked after the tab moved on.
         let other = try #require(URL(string: "https://elsewhere.example/page"))
         #expect(!harness.pool.setPopupsAllowed(true, in: tab, shown: other))
         #expect(!popups.popupsAllowed(forSite: Self.site))
@@ -307,8 +302,8 @@ struct PopupTests {
             }
         }
 
-        // FakeHost implements only `tab(_:open:placement:)` and inherits PopupPresenter's default
-        // `tab(_:openPopupFallback:ticket:)`: replay failure must open a new tab, not overwrite the opener.
+        // FakeHost inherits PopupPresenter's default `tab(_:openPopupFallback:ticket:)`: a replay
+        // failure must open a new tab, not overwrite the opener.
         #expect(harness.pool.openHeldPopup(in: tab))
         try await waitUntil("fallback opened in new tab") { harness.host.openedLinks.count == 1 }
         #expect(harness.host.openedLinks.first?.url == harness.server.url("/child"))

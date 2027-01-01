@@ -4,23 +4,20 @@ import PlainSQLite
 @testable import Storage
 import Testing
 
-/// One migration's statements and the schema and rows after it.
 struct MigrationCheckpoint: Codable, Equatable {
     var order: Int
     var identifier: String
     var statements: [CapturedStatement]
     var schema: SchemaSnapshot
-    /// Tables whose rows the migration changed (data moves: v2's loop, v9's defaults, v11's move,
-    /// v12's ordering), in the exact cell encoding.
+    /// Tables whose rows the migration changed, in the exact cell encoding.
     var dumps: [String: TableDump]
 }
 
 /// Each migration, in registration order (not sorted: `v16.siteHiddenItems`, `v16.trackerBlock`,
 /// `v16.historyImport`, `v16.sync`), on a database seeded with each era's own rows, so dropped
-/// objects, v2's data loop, v12's size-dependent branch and FTS rebuilds are compared, not only
-/// the final schema.
+/// objects, v2's data loop, v12's size-dependent branch and FTS rebuilds are compared, not only the
+/// final schema.
 @Suite struct MigrationCheckpointTests {
-    /// Raw rows written right after a migration, in that era's columns.
     static let seeds: [String: [String]] = [
         "v1.history": [
             "INSERT INTO historyVisit (url, title, visitedAt) VALUES ('https://www.a.example/', 'Alpha', '2024-03-01 00:00:00.000')",
@@ -68,20 +65,20 @@ struct MigrationCheckpoint: Codable, Equatable {
             "v18.syncExcludedRelease", "v19.downloadFileNumber", "v20.requeuePackages",
             "v21.archiveOneWeek",
         ])
-        // The data the seeds put in moved as each era's migration says.
         let (places, appearance, checked) = try writer.bootstrapWrite { db in
             (try Int.fetchOne(db, sql: "SELECT count(*) FROM historyPlace"),
              try String.fetchOne(db, sql: "SELECT appearance FROM sitePageAppearance WHERE site = 'dark.example'"),
              try FTSIntegrity.check(db))
         }
-        // Three: the v2 loop keeps "not a url", which Foundation's `URL(string:)` accepts (percent-encoded).
+        // Three: the v2 loop keeps "not a url", which Foundation's `URL(string:)` accepts
+        // (percent-encoded).
         #expect(places == 3)
         #expect(appearance == "off")
         #expect(checked.contains("historyRanked"))
     }
 
-    /// v12 with more than `searchIndexInlineLimit` pages takes the background branch: the first
-    /// index stays and the ordered one starts empty. Its SQL is captured on its own.
+    /// More than `searchIndexInlineLimit` pages: the first index stays and the ordered one starts
+    /// empty.
     @Test func v12TakesTheBackgroundBranchOnALargeHistory() throws {
         let migrator = AppDatabase.migrator
         let writer = try HarnessBackend.inMemory()
@@ -106,17 +103,17 @@ struct MigrationCheckpoint: Codable, Equatable {
 
     // MARK: Comparing with S0
 
-    /// The S0 checkpoint GRDB's migrator recorded. Never regenerated: Plain's migrator is checked
-    /// against it, so GRDB's DDL stays the oracle.
+    /// The checkpoint GRDB's migrator recorded (S0). Never regenerated, so GRDB's DDL stays the
+    /// oracle.
     static func golden<T: Decodable>(_: T.Type, _ relative: String) throws -> T {
         try JSONDecoder().decode(T.self, from: Data(contentsOf: Goldens.bundled("Goldens", relative)))
     }
 
-    /// Schema and rows exactly; statements through the SQL gate (`sql-allowlist.json`), with
-    /// GRDB's own builder statements left out of S0's side (`withoutGRDBBuilderStatements`).
+    /// Schema and rows exactly; statements through the SQL gate (`sql-allowlist.json`), with GRDB's
+    /// own builder statements left out of S0's side.
     static func check(_ checkpoint: MigrationCheckpoint, _ relative: String, sourceLocation: SourceLocation = #_sourceLocation) throws {
-        // A new migration's checkpoint: written as it runs now (reviewed in the diff), with
-        // `PLAIN_REGENERATE_GOLDENS=1`; an existing one is never rewritten (the S0 transcripts).
+        // A new migration's checkpoint is written as it runs now, with
+        // `PLAIN_REGENERATE_GOLDENS=1`; an existing one is never rewritten.
         if Goldens.regenerating, (try? Data(contentsOf: Goldens.bundled("Goldens", relative))) == nil {
             let url = Goldens.sourceDirectory.appending(path: "Goldens").appending(path: relative)
             try Goldens.encode(checkpoint).write(to: url)
@@ -140,11 +137,10 @@ struct MigrationCheckpoint: Codable, Equatable {
         return problems
     }
 
-    /// GRDB's FTS5 builder ran these on its own: `SELECT QUOTE(?)`, quoting the tokenizer and
-    /// the options through SQLite before writing them into the DDL, and a savepoint around
-    /// `synchronize(withTable:)`. Neither reaches the schema or the rows: the quoted text is in
-    /// the DDL Plain runs, and the savepoint sat inside the migration's own transaction, which
-    /// rolls back on any error just the same.
+    /// GRDB's FTS5 builder ran these on its own: `SELECT QUOTE(?)` for the tokenizer and the
+    /// options, and a savepoint around `synchronize(withTable:)`. Neither reaches the schema or the
+    /// rows: the quoted text is in the DDL Plain runs, and the savepoint sat inside the migration's
+    /// own transaction.
     static func isGRDBBuilderStatement(_ statement: CapturedStatement) -> Bool {
         switch statement.kind {
         case .application: statement.sql == "SELECT QUOTE(?)" && statement.readonly
@@ -161,15 +157,13 @@ struct MigrationCheckpoint: Codable, Equatable {
 }
 
 extension HarnessBackend {
-    /// Registers `plain_sync_tracking()` as `AppDatabase`'s connections do, for databases the
-    /// harness makes without `AppDatabase` (migrations, fixtures).
+    /// For databases the harness makes without `AppDatabase`, whose connections register it.
     static func prepare(tracking: Bool = false) -> @Sendable (Database) throws -> Void {
         let flags = SyncFlags()
         flags.setTracking(tracking)
         return { db in flags.register(in: db) }
     }
 
-    /// An empty in-memory database whose connection answers `plain_sync_tracking()`.
     static func inMemory(tracking: Bool = false) throws -> any DatabaseWriter {
         try InMemoryDatabase(prepare: prepare(tracking: tracking))
     }

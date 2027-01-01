@@ -5,14 +5,13 @@ import MessagesCore
 import PlainSQLite
 import Testing
 
-/// Who has read a group message (docs/decisions.md, "Messages: who has read a group message";
-/// docs/research/group-seen.md): each member's face stands under the last message they read, a
-/// read goes once per reader per position to every member, and Read Receipts Off sends none
-/// and shows none. Three people (and a second phone, and a relaunch) on the scripted server.
+/// Who has read a group message: each member's face stands under the last message they read, a read
+/// goes once per reader per position to every member, and Read Receipts Off sends none and shows
+/// none.
 @Suite(.serialized, .timeLimit(.minutes(2))) struct GroupSeenTests {
     let server = FakeServer()
     /// The outbox's wake-ups sleep milliseconds, but an item is due by the real clock: a bundle
-    /// held back goes again on its real ladder (0.5 s, 1 s, 2 s, ...), once it is due.
+    /// held back goes again on its real ladder (0.5 s, 1 s, 2 s, ...).
     static let fastSleep: @Sendable (TimeInterval) async -> Void = { _ in try? await Task.sleep(for: .milliseconds(5)) }
 
     private func person(_ name: String, secrets: InMemorySecretStore = InMemorySecretStore(), directory: URL? = nil) async throws -> TestDevice {
@@ -30,7 +29,6 @@ import Testing
         try await eventually("the settings record is read") { await d.engine.readReceipts() }
     }
 
-    /// Ana makes a group with the others; it has reached everyone.
     private func group(of ana: TestDevice, with others: [TestDevice], everyone: [TestDevice]? = nil) async throws -> String {
         var ids = [String]()
         for d in others {
@@ -45,19 +43,17 @@ import Testing
         return group
     }
 
-    /// Under which message each face stands, as `d` shows them: "text: name, name".
+    /// Written as "text: name, name".
     private func faces(_ d: TestDevice, _ group: String) async -> [String] {
         await d.engine.messages(conversationID: group, limit: 200).items.compactMap { item in
             item.seenBy.isEmpty ? nil : "\(item.text ?? "-"): \(item.seenBy.map(\.shownName).joined(separator: ", "))"
         }
     }
 
-    /// The `read` receipts `d` still has to send.
     private func waitingReads(_ d: TestDevice) async -> Int {
         await waiting(d) { if case .receipt(.read, _, _)? = try? Body.parse($0) { true } else { false } }
     }
 
-    /// Outbox rows of kind `receipt` (4) whose body passes `filter`.
     private func waiting(_ d: TestDevice, _ filter: @escaping @Sendable (Data) -> Bool = { _ in true }) async -> Int {
         let store = await d.engine.store
         return (try? await store?.read { db in
@@ -83,20 +79,16 @@ import Testing
         _ = await ana.send("two", in: group)
         for d in [ben, cy] { try await eventually("both messages") { await d.said(in: group) == ["one", "two"] } }
 
-        // Ben reads: Ana and Cy see his face under the newest message, and nobody sees their own.
         await ben.engine.markRead(conversationID: group)
         try await eventually("Ana sees Ben under two") { await faces(ana, group) == ["two: ben"] }
         try await eventually("Cy sees Ben under two") { await faces(cy, group) == ["two: ben"] }
         #expect(await faces(ben, group).isEmpty)
 
-        // Cy writes: her own message says she read up to it, and a face never stands under the
-        // message its own person wrote.
+        // A face never stands under a message its own person wrote.
         _ = await cy.send("three", in: group)
         try await eventually("three reaches Ana") { await ana.said(in: group) == ["one", "two", "three"] }
         #expect(await faces(ana, group) == ["two: ben"])
 
-        // Ben reads on: his face moves down for everyone; Cy reads, and both stand under three
-        // on Ana's phone, in name order.
         try await eventually("three reaches Ben") { await ben.said(in: group).count == 3 }
         await ben.engine.markRead(conversationID: group)
         try await eventually("Cy sees Ben under three") { await faces(cy, group) == ["three: ben"] }
@@ -108,14 +100,12 @@ import Testing
         await stop([ana, ben, cy])
     }
 
-    /// One read per reader per position, whoever wrote what was read: three messages from two
-    /// people cost Ben one envelope, and reading again at the same place costs none.
+    /// Three messages from two people cost Ben one envelope.
     @Test func aReadGoesOncePerPosition() async throws {
         let ana = try await person("ana"), ben = try await person("ben"), cy = try await person("cy")
         let group = try await group(of: ana, with: [ben, cy])
-        // One at a time: a send returns once it is queued, so Cy's "two" and Ana's "three" went
-        // up together and, under load, "two" reached the server last. Ben's read then rightly
-        // sat under "two", and the check for "three" timed out.
+        // One at a time: a send returns once it is queued, so without the waits "two" could reach
+        // the server last, and Ben's read would rightly sit under it.
         for (who, text) in [(ana, "one"), (cy, "two"), (ana, "three")] {
             _ = await who.send(text, in: group)
             try await eventually(text) { await ben.said(in: group).contains(text) }
@@ -124,7 +114,6 @@ import Testing
         await server.holdBundles(of: "ben", true)
         await ben.engine.markRead(conversationID: group)
         try await eventually("one read waits") { await waitingReads(ben) == 1 }
-        // The same position again sends nothing new.
         let store = try #require(await ben.engine.store)
         let conversationRow = try await store.read { db in try db.int("SELECT id FROM conversation WHERE server_id = ?", [group]) ?? 0 }
         let top = try await store.read { db in try db.int("SELECT max(seq) FROM message WHERE conversation_id = ?", [conversationRow]) ?? 0 }
@@ -139,9 +128,7 @@ import Testing
         await stop([ana, ben, cy])
     }
 
-    /// The server's order is the order: a message that lands last is the newest, whoever wrote
-    /// it first. Cy's "two" is held back until Ana's "three" is in, so Ben, reading everything,
-    /// stands under "two" on every phone.
+    /// Cy's "two" is held back until Ana's "three" is in, so Ben stands under "two" on every phone.
     @Test func aReadStandsUnderWhatLandedLast() async throws {
         let ana = try await person("ana"), ben = try await person("ben"), cy = try await person("cy")
         let group = try await group(of: ana, with: [ben, cy])
@@ -165,8 +152,7 @@ import Testing
         await stop([ana, ben, cy])
     }
 
-    /// A read from a build before positions names only Ana's messages, sent to Ana: Ben's face
-    /// goes to the newest of them on Ana's phone.
+    /// A read from a build before positions names only Ana's messages, and goes only to Ana.
     @Test func aReadFromAnOlderBuildMovesTheFaceToo() async throws {
         let ana = try await person("ana"), ben = try await person("ben"), cy = try await person("cy")
         let group = try await group(of: ana, with: [ben, cy])
@@ -200,7 +186,6 @@ import Testing
 
         await ben.engine.markRead(conversationID: group)
         try await eventually("Ana sees Ben") { await faces(ana, group) == ["one: ben"] }
-        // Cy turned it off: she sees no face, and her reading sends nothing.
         #expect(await faces(cy, group).isEmpty)
         await cy.engine.markRead(conversationID: group)
         #expect(await waitingReads(cy) == 0)
@@ -210,13 +195,12 @@ import Testing
         try await Task.sleep(for: .milliseconds(400))
         #expect(await faces(ana, group) == ["one: ben"])
         #expect(await faces(cy, group).isEmpty)
-        // Ben's read did reach Cy: On again, she sees it.
         try await cy.engine.setReadReceipts(true)
         try await eventually("Cy sees Ben once On") { await faces(cy, group) == ["one: ben"] }
         await stop([ana, ben, cy])
     }
 
-    /// Turning Off drops a group read still waiting to go (M18), in the same transaction.
+    /// In the same transaction.
     @Test func turningOffDropsAWaitingRead() async throws {
         let ana = try await person("ana"), ben = try await person("ben"), cy = try await person("cy")
         let group = try await group(of: ana, with: [ben, cy])
@@ -263,7 +247,6 @@ import Testing
 
     // MARK: Devices
 
-    /// Ana's second phone shows the same faces: every member's read goes to all of Ana's phones.
     @Test func aSecondPhoneShowsTheSameFaces() async throws {
         let ana = try await person("ana")
         let secrets = InMemorySecretStore()
@@ -285,7 +268,6 @@ import Testing
         await stop([ana, ana2, ben, cy])
     }
 
-    /// The faces are stored: Plain opened again shows them where they were.
     @Test func facesSurviveARelaunch() async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: "plain-group-seen-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -308,9 +290,8 @@ import Testing
 
     // MARK: Older builds
 
-    /// A control whose `t` this build does not know is dropped, never shown (protocol §9). Builds
-    /// before 2026-12-09 showed one as "needs a newer Plain", so the read position rides on
-    /// `receipt` and no new control kind is ever sent to them.
+    /// An unknown `t` is dropped (protocol §9). Some older builds show one as "needs a newer
+    /// Plain", so the read position rides on `receipt` and no new control kind is sent.
     @Test func anUnknownControlIsDroppedNotShown() async throws {
         let ana = try await person("ana"), ben = try await person("ben"), cy = try await person("cy")
         let group = try await group(of: ana, with: [ben, cy])
@@ -327,7 +308,7 @@ import Testing
             try MessagesEngine.enqueue(content, kind: .receipt, clientID: later, conversationRow: row, messageID: nil, nowMs: now, in: db)
         }
         await ana.engine.wakeOutbox()
-        // Ben opened it and wrote its replay record: it came, and it was dropped.
+        // The replay record shows that Ben opened it, so it was dropped.
         let benStore = try #require(await ben.engine.store)
         try await eventually("Ben has the control") {
             (try? await benStore.read { db in try db.int("SELECT count(*) FROM replay WHERE client_id = ?", [later.bytes]) ?? 0 }) == 1
@@ -340,15 +321,13 @@ import Testing
 
     // MARK: Membership periods and the log
 
-    /// A read queued before Dan was added never reaches him: he learns nobody's position from
-    /// before he came (review round 1).
+    /// He learns nobody's position from before he came.
     @Test func aReadFromBeforeAJoinSkipsTheNewMember() async throws {
         let ana = try await person("ana"), ben = try await person("ben"), cy = try await person("cy"), dan = try await person("dan")
         let group = try await group(of: ana, with: [ben, cy])
         _ = await ana.send("one", in: group)
         try await eventually("one") { await ben.said(in: group) == ["one"] }
-        // Ben reads with Plain closed to the network: the read waits in his outbox while Dan is
-        // added, and goes when he is back, sealed with Dan in the group.
+        // The read waits in Ben's outbox while Dan is added, and is sealed with Dan in the group.
         try await ben.engine.closeForTest()
         await ben.engine.markRead(conversationID: group)
         #expect(await waitingReads(ben) == 1)
@@ -361,7 +340,6 @@ import Testing
         try await eventually("Ana sees Ben") { await faces(ana, group) == ["one: ben"] }
         try await eventually("Cy sees Ben") { await faces(cy, group) == ["one: ben"] }
         try await eventually("the read went") { await waitingReads(ben) == 0 }
-        // What Ben sent before this has reached Dan, had it been sealed to him.
         _ = await ben.send("two", in: group)
         try await eventually("two reaches Dan") { await dan.said(in: group).contains("two") }
         let store = try #require(await dan.engine.store)
@@ -376,8 +354,7 @@ import Testing
         await stop([ana, ben, cy, dan])
     }
 
-    /// A new phone of Ana's reads the group from the account's history log and shows the faces
-    /// Ana's first phone shows, a member who wrote and unsent included (review round 1).
+    /// A member who wrote and unsent included.
     @Test func aNewPhoneFromTheLogShowsTheSameFaces() async throws {
         let ana = try await person("ana"), ben = try await person("ben"), cy = try await person("cy")
         let group = try await group(of: ana, with: [ben, cy])
@@ -390,8 +367,8 @@ import Testing
             let a = await ana.said(in: group), b = await ben.said(in: group)
             return a == ["one", "two"] && b == ["one", "two"]
         }
-        // Ben reads two, then Cy unsends it: Ben's and Cy's places are the unsent message, so
-        // neither face shows, never stepping back onto one.
+        // Ben's and Cy's places are then the unsent message: neither face shows, and neither steps
+        // back.
         await ben.engine.markRead(conversationID: group)
         try await eventually("Ana sees Ben under two") { await faces(ana, group) == ["two: ben"] }
         try await cy.engine.unsend(messageID: two, conversationID: group)
@@ -410,9 +387,8 @@ import Testing
             return texts.contains("one") && texts.contains("<unsent>")
         }
         try await Task.sleep(for: .milliseconds(500))
-        // Had Ben's read of two been lost on the way, his face would stand under one here.
+        // Had Ben's read been lost on the way, his face would stand under "one".
         #expect(await faces(ana2, group).isEmpty)
-        // And his position came back from the log: the place of two, as on Ana's first phone.
         @Sendable func position(_ d: TestDevice) async -> Int64 {
             let store = await d.engine.store
             let benID = await ben.accountID

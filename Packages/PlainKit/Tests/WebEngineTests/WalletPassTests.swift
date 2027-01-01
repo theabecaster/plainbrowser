@@ -6,11 +6,11 @@ import UIKit
 import WebKit
 @testable import WebEngine
 
-/// A page's "Add to Apple Wallet" (owner, TestFlight, 2026-12-07: "it just downloaded the file and
-/// didn't add it to my wallet"). The fixtures in Fixtures/Wallet are made for these tests
-/// (unsigned, and signed with a throwaway self-signed certificate): PassKit refuses both, as it
-/// refuses any pass not signed through Apple, so the engine tests read them with the stand-in
-/// reader (`WalletPassReader.standIn`) and check PassKit's refusal on its own.
+/// The fixtures in Fixtures/Wallet are made for these tests (unsigned, and signed with a throwaway
+/// self-signed certificate). PassKit refuses any pass not signed through Apple, so the engine tests
+/// read them with the stand-in reader (`WalletPassReader.standIn`) and check PassKit's refusal on
+/// its own.
+///
 /// Holds `canAddPasses` open until the test lets it answer.
 @MainActor
 private final class AskGate {
@@ -36,7 +36,7 @@ struct WalletPassTests {
         let url = URL(string: "https://tickets.example/get")!
         #expect(WalletPassRules.isPass(mimeType: "application/vnd.apple.pkpass", filename: nil, url: url))
         #expect(WalletPassRules.isPass(mimeType: "Application/VND.Apple.PKPasses; charset=binary", filename: nil, url: url))
-        // octet-stream and zip: the name decides, the file's name before the address's.
+        // The file's name before the address's.
         #expect(WalletPassRules.isPass(mimeType: "application/octet-stream", filename: "Boarding.PKPASS", url: url))
         #expect(WalletPassRules.isPass(mimeType: "application/zip", filename: "family.pkpasses", url: url))
         #expect(WalletPassRules.isPass(mimeType: "binary/octet-stream", filename: nil, url: URL(string: "https://a.example/t/pass.pkpass?x=1")!))
@@ -89,15 +89,14 @@ struct WalletPassTests {
         #expect(await WalletPassReader.decode(Data("not a pass".utf8)) == nil)
     }
 
-    /// PassKit is loaded on the first pass and called through the Objective-C runtime, never
-    /// linked (launch paid 50 to 70 ms for it, perf A/B 2026-12-07). The calls reach PassKit:
-    /// its own error comes back for bytes that are no pass, and the names used are its names.
+    /// PassKit is called through the Objective-C runtime, never linked: linked, it costs 50 to 70
+    /// ms at launch. PassKit's own error for bytes that are no pass shows that the calls reach it.
     @Test func passKitLoadsOnAskAndAnswersThroughTheRuntime() async throws {
         #expect(await WalletPassKit.load())
         let answer = WalletPassKit.pass(Data("not a pass".utf8))
         #expect(answer.pass == nil)
         #expect(answer.error != nil, "PKPass(data:) was not reached")
-        // Asked on the main thread, as the app asks; the simulator's answer is its own.
+        // As the app asks; the simulator's answer is its own.
         _ = WalletPassKit.canAddPasses()
         let sheet = try #require(NSClassFromString("PKAddPassesViewController") as? NSObject.Type)
         #expect(sheet.isSubclass(of: UIViewController.self))
@@ -130,8 +129,8 @@ struct WalletPassTests {
         #expect(harness.host.walletOffers[0].count == 1)
         try await waitUntil("download end") { !harness.host.endedDownloads.isEmpty }
         #expect(harness.host.endedDownloads[0].state == .inWallet)
-        // The page stays where it was, with no error, and nothing is kept. The address goes back
-        // when WebKit reports the stopped navigation, which may come after the sheet.
+        // The address goes back when WebKit reports the stopped navigation, which may come after
+        // the sheet.
         try await waitUntil("the page's address") { tab.url == harness.server.url("/page") }
         #expect(tab.loadError == nil)
         #expect(harness.pool.downloads.downloads.isEmpty)
@@ -200,8 +199,8 @@ struct WalletPassTests {
         #expect(Self.files(in: harness).isEmpty)
     }
 
-    /// PassKit can't read it (here: the real reader, which refuses an unsigned pass): the file is
-    /// saved as a download, marked so its toast says Wallet couldn't read it.
+    /// The real reader refuses an unsigned pass. The download is marked, so its toast says Wallet
+    /// couldn't read it.
     @Test func aPassWalletCannotReadIsSavedAsADownload() async throws {
         let harness = try await Self.harness(standIn: false)
         defer { harness.cleanUp() }
@@ -223,8 +222,7 @@ struct WalletPassTests {
         try await waitUntil("the page's address") { tab.url == harness.server.url("/page") }
     }
 
-    /// Cancelled while Wallet is asked (the first ask loads PassKit, off the main thread): the
-    /// download is a cancelled download like any other, its row still in the list.
+    /// The first ask loads PassKit, off the main thread.
     @Test func aPassCancelledWhileWalletIsAskedStaysACancelledDownload() async throws {
         let harness = try await Self.harness()
         defer { harness.cleanUp() }
@@ -249,7 +247,7 @@ struct WalletPassTests {
         #expect(Self.files(in: harness).isEmpty)
     }
 
-    /// The sheet can't be shown (the window is going): the pass is saved instead.
+    /// The window is going.
     @Test func aSheetThatCannotShowSavesThePass() async throws {
         let harness = try await Self.harness()
         defer { harness.cleanUp() }

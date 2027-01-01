@@ -3,13 +3,9 @@ import BrowserCore
 import Foundation
 import SwiftUI
 
-/// A comment's text as the row draws it: plain text, with each link shown in the accent as its
-/// host and the start of its path (`nytimes.com/2026/12/04/tech…`), never the raw text, so the
-/// reader sees where a tap goes (docs/research/site-comments.md, sections 7 and 8). The links
-/// are `CommentLinks`': the parser the app and the server share as fixtures. A friend the comment
-/// mentions shows by the name the writer's phone knew (`@handle` without one), semibold in the
-/// accent; the reader's own looks the same, with no wash behind it (owner, 2026-12-10;
-/// docs/research/comment-mentions-design.md §1.5).
+/// A comment's text as the row draws it: each link (`CommentLinks`) in the accent as its host and the
+/// start of its path, so the reader sees where a tap goes; each mention by the name the writer's phone
+/// knew, or `@handle`.
 nonisolated enum SiteCommentText {
     /// The address a mention's run carries: the row's link handler opens the person, never a page.
     static let mentionScheme = "plain-mention"
@@ -18,20 +14,17 @@ nonisolated enum SiteCommentText {
         URL(string: "\(mentionScheme)://\(mention.accountID)")
     }
 
-    /// The account a mention's address names; nil for any other address.
     static func mentionAccount(_ url: URL) -> String? {
         guard url.scheme == mentionScheme, let host = url.host(), UUID(uuidString: host) != nil else { return nil }
         return host.lowercased()
     }
 
-    /// The text's pieces in order: words, a link, a mention.
     fileprivate enum Piece {
         case words(Substring)
         case link(CommentLinks.Link)
         case mention(SiteCommentMention)
     }
 
-    /// The links, drawable mentions, and ordered text pieces parsed once per row.
     struct Parsed {
         let links: [CommentLinks.Link]
         let mentions: [SiteCommentMention]
@@ -63,9 +56,8 @@ nonisolated enum SiteCommentText {
         return Parsed(links: links, mentions: drawable, pieces: out)
     }
 
-    /// The row's text. `prefix` is the replied-to handle ("@ana"), drawn quieter before the words.
-    /// - Parameters:
-    ///   - tappable: a mention opens its person (its run carries `mentionURL`).
+    /// The row's text. `prefix` is the replied-to handle, drawn quieter before the words. `tappable`: a
+    /// mention opens its person (its run carries `mentionURL`).
     static func attributed(
         _ body: String, prefix: String? = nil, accent: Color, quiet: Color, mentions: [SiteCommentMention] = [],
         tappable: Bool = false
@@ -123,9 +115,8 @@ nonisolated enum SiteCommentText {
         return result
     }
 
-    /// Each link as VoiceOver names it: its host, "nytimes.com". Two links to one site differ:
-    /// each adds its path's last part as words ("nytimes.com, gift cookies"), or, where that does
-    /// not tell them apart, its place among them ("nytimes.com 2").
+    /// Each link as VoiceOver names it: its host. Two links to one site each add their path's last part as
+    /// words ("nytimes.com, gift cookies"), or else their place among them ("nytimes.com 2").
     static func spokenNames(_ links: [CommentLinks.Link]) -> [String] {
         let hosts = links.map(\.host)
         return links.enumerated().map { index, link in
@@ -138,8 +129,7 @@ nonisolated enum SiteCommentText {
         }
     }
 
-    /// A path's last part as words: "gift-cookies.html" reads "gift cookies". Nil when it has no
-    /// letters (an id or a date reads as noise).
+    /// A path's last part as words: "gift-cookies.html" reads "gift cookies". Nil when it has no letters.
     private static func pathWords(_ url: URL) -> String? {
         guard let last = url.pathComponents.last(where: { $0 != "/" }) else { return nil }
         let stem = last.split(separator: ".").first.map(String.init) ?? last

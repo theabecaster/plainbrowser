@@ -1,15 +1,14 @@
 package devices
 
-// Countdowns, tier B (docs/research/chat-timer-plan.md §5.3, §14.7, §14.8 R7,
-// R13, R15; wire §5 and §13): a countdown message's bundle may carry
+// Countdowns (wire §5 and §13): a countdown message's bundle may carry
 // `countdown` or `countdown_change`. The server never refuses the bundle for
-// them (R13): metadata it does not take is skipped, the answer says so, and
-// the message is delivered and pushed as any other. A taken start puts a Live
-// Activity on its recipients' Lock Screens by push-to-start, bound to one
-// APNs broadcast channel per push environment; changes go on the channel.
+// them: metadata it does not take is skipped, the answer says so, and the
+// message is delivered and pushed as any other. A taken start puts a Live
+// Activity on its recipients' Lock Screens by push-to-start, bound to one APNs
+// broadcast channel per push environment; changes go on the channel.
 //
-// Logging: nothing here logs a key, a token, a channel id or an account id
-// (operations §8, plan §14 V4). The worker logs only "countdown" and a kind.
+// Nothing here logs a key, a token, a channel id or an account id (operations
+// §8). The worker logs only "countdown" and a kind.
 
 import (
 	"bytes"
@@ -49,8 +48,8 @@ const (
 	countdownSweepBatch  = 200
 	countdownSweepBudget = 2 * time.Minute
 	countdownMaxAttempts = 5
-	// countdownWait is how long a channel job waits for the countdown's
-	// pending start job (which creates the channels) before looking again.
+	// countdownWait is how long a channel job waits for the countdown's pending
+	// start job, which creates the channels, before looking again.
 	countdownWait = 5 * time.Second
 	// countdownJobLife keeps finished jobs this long for the ops view.
 	countdownJobLife = 24 * time.Hour
@@ -58,43 +57,40 @@ const (
 	countdownUsageLife = 90 * 24 * time.Hour
 )
 
-// Countdown advisory lock classes live in internal/db/advisorylocks.go
-// (db.AdvisoryClassCountdownChannel, db.AdvisoryClassCountdownPublish).
+// The lock order, everywhere:
 //
-// Lock order everywhere (§13.5):
-//  1. accounts / account_guard / conversations / account_identity / prekeys / device_queues (wire locks)
+//  1. accounts / account_guard / conversations / account_identity / prekeys /
+//     device_queues (wire locks)
 //  2. push_token -> activity_token advisory locks (HandlePutPush only)
-//  3. per-environment channel lock (db.AdvisoryClassCountdownChannel, ascending env, xact)
+//  3. per-environment channel lock (db.AdvisoryClassCountdownChannel,
+//     ascending env, xact)
 //  4. countdown publish locks (db.AdvisoryClassCountdownPublish, ascending key;
-//     session-level in publisher outside-call cycles, xact-level in deletion,
-//     expiry, channel reservation/conversion, and fenced target triage)
+//     session-level around an APNs call, xact-level everywhere else)
 //  5. countdown row locks (ascending key, FOR UPDATE), then countdown_channels
 //     rows (ascending id) / countdown_targets rows (ascending device_id)
-//  6. devices rows (FOR SHARE in start fence/triage; UPDATE in token/sign-out paths)
+//  6. devices rows (FOR SHARE in the start fence and triage; UPDATE in token
+//     and sign-out paths)
 //
-// Every eligibility-changing path (HandlePutPush, HandleDeletePush, 410 token
-// clears, endDevices/sign-out, HandleCommit removals, HandleBlock, setMute,
-// BanCountdowns) takes affected countdowns row locks in ascending key order
-// before modifying eligibility or devices rows. No path ever acquires the
-// channel lock while already holding a session publish lock: channel
-// creation/conversion (channelFor, storeChannel) runs in short transactions
-// before the start loop, each taking channel -> publish (xact) -> row and
-// committing before any APNs call, while publisher outside call cycles
+// Every path that changes eligibility (push registration, a gone token, a
+// sign-out, a membership removal, a block, a mute, a ban) takes the affected
+// countdowns row locks in ascending key order before it modifies eligibility or
+// devices rows. That is the start's fence.
+//
+// No path acquires the channel lock while holding a session publish lock.
+// Channel creation and conversion (channelFor, storeChannel) run in short
+// transactions that commit before any APNs call. The senders
 // (sendCountdownStartOne, sendCountdownChannelOne, sendCountdownPurgeBroadcast,
-// and deleteChannel) take only the session publish lock and run separate short
-// fence and record transactions on that connection so no row lock is held
-// across APNs calls. Account deletion (row 9) and expiry/sweep (row 10) take
-// channel -> publish (xact) -> rows, so they wait for at most the one outside
-// call in flight and never invert the order against any publisher or channel
-// path.
+// deleteChannel) take only the session publish lock and use separate short
+// fence and record transactions, so no row lock is held across an APNs call.
+// Account deletion and expiry take channel -> publish (xact) -> rows, so they
+// wait for at most the one call in flight.
 
-// countdownEnvs lists every push environment in ascending order, for paths
-// that take the per-environment channel lock across environments before
-// taking publish and row locks.
+// countdownEnvs lists every push environment in ascending order, for paths that
+// take the channel lock across environments.
 var countdownEnvs = []string{string(apns.Production), string(apns.Sandbox)}
 
 // lockCountdownChannelEnv takes the per-environment channel advisory lock for
-// the duration of tx (plan §13.5).
+// the duration of tx.
 func lockCountdownChannelEnv(ctx context.Context, tx pgx.Tx, env string) error {
 	if err := db.XactLock(ctx, tx, db.AdvisoryClassCountdownChannel, env); err != nil {
 		return fmt.Errorf("countdown channel lock: %w", err)
@@ -103,9 +99,7 @@ func lockCountdownChannelEnv(ctx context.Context, tx pgx.Tx, env string) error {
 }
 
 // lockCountdownPublish takes the countdown's publish advisory lock for the
-// duration of tx (plan §13.5: taken as a transaction lock by account deletion
-// row 9, expiry row 10, channel reservation/conversion, and non-call publish
-// state transitions; conflicts with withCountdownPublishLock's session lock).
+// duration of tx. It conflicts with withCountdownPublishLock's session lock.
 func lockCountdownPublish(ctx context.Context, tx pgx.Tx, key string) error {
 	if err := db.XactLock(ctx, tx, db.AdvisoryClassCountdownPublish, key); err != nil {
 		return fmt.Errorf("countdown publish lock: %w", err)
@@ -113,13 +107,10 @@ func lockCountdownPublish(ctx context.Context, tx pgx.Tx, key string) error {
 	return nil
 }
 
-// countdownPublishCap returns the concurrency cap on in-flight countdown
-// publish calls holding a session advisory lock (and pooled connection) across
-// an outside APNs call. When CountdownPublishConcurrency is unset (<= 0), it
-// defaults to max(1, poolMax/4). The defensive clamp to poolMax-2 (or poolMax-1
-// when poolMax == 2) is kept only for tests that build a Service directly:
-// startup (app.go) refuses any configuration the clamp would change, so in
-// production the clamp never fires.
+// countdownPublishCap is the cap on in-flight countdown publish calls, each of
+// which holds a pooled connection across an APNs call; by default max(1,
+// poolMax/4). Startup refuses any configuration the clamp would change, so the
+// clamp is only for tests that build a Service directly.
 func (s *Service) countdownPublishCap() int {
 	var poolMax int
 	if s.Pool != nil {
@@ -151,18 +142,16 @@ func (s *Service) callTimeout() time.Duration {
 	return countdownCallTimeout
 }
 
-// withCountdownPublishLock acquires a publish concurrency slot (leaving DB
-// pool headroom for normal traffic), then delegates to
-// db.WithSessionAdvisoryLock on db.AdvisoryClassCountdownPublish so fn can
-// commit its fence transaction before making an outside APNs call and run a
-// second short transaction to record the result without holding any database
-// transaction or row lock during the call (plan §13.5). All database work
-// inside fn must use conn (never s.Pool) so one call cycle never consumes a
-// second pooled connection, and fn must never acquire
-// db.AdvisoryClassCountdownChannel (which precedes the publish lock in
-// §13.5's lock order). fn returns discard=true when a child call context timed
-// out or was cancelled, instructing WithSessionAdvisoryLock to destroy conn
-// after unlocking while preserving fn's returned error.
+// withCountdownPublishLock takes a publish slot, then runs fn under the key's
+// session publish lock on a dedicated connection. fn commits its fence
+// transaction before the APNs call and records the result in a second short
+// one, so no database transaction or row lock is held during the call.
+//
+// All database work inside fn must use conn, never s.Pool, so one call cycle
+// never takes a second pooled connection. fn must never acquire
+// db.AdvisoryClassCountdownChannel (lock order). fn returns discard=true when a
+// child call context timed out or was cancelled: conn is then destroyed after
+// unlocking, and fn's error is kept.
 func (s *Service) withCountdownPublishLock(ctx context.Context, key string, fn func(conn *pgxpool.Conn) (discard bool, err error)) error {
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("countdown publish lock: %w", err)
@@ -177,8 +166,6 @@ func (s *Service) withCountdownPublishLock(ctx context.Context, key string, fn f
 	return db.WithSessionAdvisoryLock(ctx, s.Pool, db.AdvisoryClassCountdownPublish, key, fn)
 }
 
-// lockCountdownPublishKeys takes the publish advisory locks for keys in
-// ascending key order for the duration of tx.
 func lockCountdownPublishKeys(ctx context.Context, tx pgx.Tx, keys []string) error {
 	sorted := append([]string(nil), keys...)
 	slices.Sort(sorted)
@@ -192,7 +179,7 @@ func lockCountdownPublishKeys(ctx context.Context, tx pgx.Tx, keys []string) err
 }
 
 // lockTargetCountdownsForDevices locks every countdowns row targeting any
-// device in deviceIDs in ascending key order (plan §13.5 "The start's fence").
+// device in deviceIDs, in ascending key order (the start's fence).
 func lockTargetCountdownsForDevices(ctx context.Context, tx pgx.Tx, deviceIDs []ids.ID) ([]string, error) {
 	if len(deviceIDs) == 0 {
 		return nil, nil
@@ -231,11 +218,10 @@ func hasUnlockedTargetCountdowns(ctx context.Context, tx pgx.Tx, deviceIDs []ids
 	return extra, nil
 }
 
-// clearGonePushTokenTx forgets a device's push token (and its dependent
-// activity_token/activity_tag) when push_token still matches token, locking
-// affected countdowns rows in ascending key order before modifying the devices
-// row and returning errRestart if a new target countdown appeared meanwhile
-// (§13.5 "The start's fence").
+// clearGonePushTokenTx forgets a device's push token, with its activity token
+// and tag, when push_token still matches token. It locks the affected
+// countdowns rows first, and returns errRestart if a new target countdown
+// appeared meanwhile.
 func clearGonePushTokenTx(ctx context.Context, tx pgx.Tx, device ids.ID, token string) error {
 	devs := []ids.ID{device}
 	lockedKeys, err := lockTargetCountdownsForDevices(ctx, tx, devs)
@@ -258,11 +244,9 @@ func clearGonePushTokenTx(ctx context.Context, tx pgx.Tx, device ids.ID, token s
 	return nil
 }
 
-// ClearGonePushToken forgets a push token APNs called gone (410) along with
-// its activity token and tag, only if push_token still equals token, inside a
-// transaction that takes affected countdowns row locks in ascending key order
-// first (§13.5 "The start's fence"). Used by out-of-package push senders such
-// as moderation notices so every token-removal path shares one lock protocol.
+// ClearGonePushToken is clearGonePushTokenTx in a transaction of its own, for a
+// token APNs called gone (410). Push senders outside this package use it, so
+// every token removal shares one lock protocol.
 func ClearGonePushToken(ctx context.Context, pool db.Beginner, device ids.ID, token string) error {
 	return db.Tx(ctx, pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
 		return clearGonePushTokenTx(ctx, tx, device, token)
@@ -270,8 +254,8 @@ func ClearGonePushToken(ctx context.Context, pool db.Beginner, device ids.ID, to
 }
 
 // lockTargetCountdownsForConversationAccounts locks every countdowns row in
-// conv targeting any device of accounts in ascending key order (§13.5 "The
-// start's fence").
+// conv targeting any device of accounts, in ascending key order (the start's
+// fence).
 func lockTargetCountdownsForConversationAccounts(ctx context.Context, tx pgx.Tx, conv ids.ID, accounts []ids.ID) error {
 	if len(accounts) == 0 {
 		return nil
@@ -289,9 +273,9 @@ func lockTargetCountdownsForConversationAccounts(ctx context.Context, tx pgx.Tx,
 	return nil
 }
 
-// lockTargetCountdownsBetweenAccounts locks every countdowns row sent by one
-// of (a, b) targeting any device of the other in ascending key order (§13.5
-// "The start's fence").
+// lockTargetCountdownsBetweenAccounts locks every countdowns row sent by one of
+// (a, b) targeting any device of the other, in ascending key order (the start's
+// fence).
 func lockTargetCountdownsBetweenAccounts(ctx context.Context, tx pgx.Tx, a, b ids.ID) error {
 	if _, err := tx.Exec(ctx, `SELECT 1 FROM countdowns c
 		WHERE (c.sender = $1 AND EXISTS (
@@ -309,7 +293,7 @@ func lockTargetCountdownsBetweenAccounts(ctx context.Context, tx pgx.Tx, a, b id
 }
 
 // checkJobFenceTx reports whether j's claim is still the active, non-expired
-// owner of its countdown_jobs row (plan §13.5).
+// owner of its countdown_jobs row.
 func checkJobFenceTx(ctx context.Context, tx pgx.Tx, j countdownJob, now time.Time) (bool, error) {
 	var ok bool
 	err := tx.QueryRow(ctx, `SELECT EXISTS (
@@ -330,9 +314,9 @@ type countdownMeta struct {
 	bad    bool // a member out of shape, or both members
 }
 
-// parseCountdownMembers reads `countdown` and `countdown_change` from a
-// bundle body that already passed the wire's JSON checks. nil: neither is
-// present (or both are JSON null). Member names match exactly (wire §3).
+// parseCountdownMembers reads `countdown` and `countdown_change` from a bundle
+// body that already passed the wire's JSON checks. nil: neither is present (or
+// both are null). Member names match exactly (wire §3).
 func parseCountdownMembers(body []byte) *countdownMeta {
 	if !bytes.Contains(body, []byte(`"countdown`)) {
 		return nil
@@ -382,13 +366,13 @@ type countdownRow struct {
 	PublishedZ   *int16
 	PublishedW   *int64
 	PublishedEnd bool
-	// Inherits is the replaced countdown whose channel this one took (a
-	// sender's replace moved the recipients' cards in place); nil otherwise.
+	// Inherits is the replaced countdown whose channel this one took; nil
+	// otherwise.
 	Inherits *string
 }
 
-// shownKey is what a channel push carries as "k": this countdown's key when
-// it inherited a channel (cards started for the old key show it), else "".
+// shownKey is what a channel push carries as "k": this countdown's key when it
+// inherited a channel, else "".
 func (r *countdownRow) shownKey() string {
 	if r.Inherits == nil {
 		return ""
@@ -409,8 +393,7 @@ func lockCountdown(ctx context.Context, tx pgx.Tx, key string) (*countdownRow, e
 	return &r, err
 }
 
-// countdownStamp is a published content state (e, z) and its monotonic stamp w
-// (§13.4, §13.5 The publisher).
+// countdownStamp is a published content state (e, z) and its monotonic stamp w.
 type countdownStamp struct {
 	End  time.Time
 	Zero bool
@@ -418,12 +401,10 @@ type countdownStamp struct {
 }
 
 // publishStampInTx allocates or reuses the countdown's monotonic stamp w while
-// row is locked FOR UPDATE (§13.4, §13.5 The publisher). When reuseCurrent is
-// true (push-to-start), an already-published (e, z, w) is returned as is so
-// starts carry the current published content and retries reuse the stamp; on
-// the first publish it allocates for (row.EndsAt, false). Otherwise, if (e, z)
-// equals the published (e, z), published_w is reused; if content changed,
-// w = max(now in whole seconds, published_w + 1) and (e, z, w) is stored.
+// row is locked FOR UPDATE. When (e, z) equals the published one, its w is
+// reused; when it changed, w = max(now in whole seconds, published_w + 1) and
+// (e, z, w) is stored. With reuseCurrent (push-to-start) the published (e, z,
+// w) is returned as is, so starts carry the current published content.
 func publishStampInTx(ctx context.Context, tx pgx.Tx, row *countdownRow, end time.Time, zero bool, now time.Time, reuseCurrent bool) (countdownStamp, error) {
 	have := row.PublishedE != nil && row.PublishedZ != nil && row.PublishedW != nil
 	if reuseCurrent {
@@ -459,12 +440,10 @@ func publishStampInTx(ctx context.Context, tx pgx.Tx, row *countdownRow, end tim
 	return countdownStamp{End: time.Unix(e, 0).UTC(), Zero: zero, W: w}, nil
 }
 
-// publishEndStampInTx stores or reuses the countdown's final end tuple
-// (e, z, w) while row is locked FOR UPDATE (§13.5 "The publisher"): once an
-// end is stored (published_end = true), it is final and reused unchanged on
-// every retry; storing the end takes a strictly higher monotonic stamp w =
-// max(now, published_w + 1) and invalidates all pending zero/update jobs so no
-// non-end publish can follow.
+// publishEndStampInTx stores or reuses the countdown's final end tuple (e, z,
+// w) while row is locked FOR UPDATE. A stored end (published_end) is final and
+// reused unchanged on every retry. Storing it takes a strictly higher stamp and
+// invalidates all pending zero and update jobs, so no other publish can follow.
 func publishEndStampInTx(ctx context.Context, tx pgx.Tx, row *countdownRow, end time.Time, zero bool, now time.Time) (countdownStamp, error) {
 	have := row.PublishedE != nil && row.PublishedZ != nil && row.PublishedW != nil
 	if row.PublishedEnd && have {
@@ -498,10 +477,9 @@ func publishEndStampInTx(ctx context.Context, tx pgx.Tx, row *countdownRow, end 
 	return countdownStamp{End: time.Unix(e, 0).UTC(), Zero: zero, W: w}, nil
 }
 
-// publishCountdownStamp runs publishStampInTx in a transaction that takes
-// key's publish lock and locks its countdowns row. When key is nil or the row
-// is already gone (as in a channel purge after account deletion), it falls
-// back to now.Unix() and returns found = false.
+// publishCountdownStamp runs publishStampInTx under key's publish lock and row
+// lock. When key is nil or the row is gone (a channel purge after account
+// deletion), it falls back to now.Unix() and found = false.
 func (s *Service) publishCountdownStamp(ctx context.Context, key *string, end time.Time, zero bool, now time.Time, reuseCurrent bool) (countdownStamp, bool, error) {
 	if key == nil {
 		return countdownStamp{End: end, Zero: zero, W: now.Unix()}, false, nil
@@ -528,12 +506,10 @@ func (s *Service) publishCountdownStamp(ctx context.Context, key *string, end ti
 	return st, found, err
 }
 
-// detachChannelFinalSetSQL returns the SQL SET clause that detaches
-// countdown_channels cc from countdowns c and persists the complete final end
-// content tuple (final_e, final_z, final_w) across all environments before c
-// is deleted (§13.5 rows 9-10): if c already stored an end (published_end),
-// reuse its stored (published_e, published_z, published_w) unchanged; else
-// store (ends_at, zeroReached, max(nowSec, published_w + 1)).
+// detachChannelFinalSetSQL returns the SET clause that detaches
+// countdown_channels cc from countdowns c and keeps the final end tuple
+// (final_e, final_z, final_w) before c is deleted: c's stored end unchanged if
+// it has one, else (ends_at, zeroReached, max(nowSec, published_w + 1)).
 func detachChannelFinalSetSQL(nowParam, nowSecParam string) string {
 	return `key = NULL,
 		publish_key = coalesce(cc.publish_key, cc.key),
@@ -573,13 +549,12 @@ func countUsage(ctx context.Context, q db.Querier, now time.Time, column string,
 	return err
 }
 
-// applyCountdown runs in the accepting transaction, after the bundle's rows
-// and before its pushes (wire §5 step 5). It returns the devices whose
-// message push goes passive (they get the push-to-start instead, §5.3) and
-// the answer. Any refusal is "skipped" and changes nothing it already did
-// for the bundle (a running-cap or breaker skip still records a
-// card-less countdown row so phones and server agree on which countdowns are
-// running); errors are only database errors.
+// applyCountdown runs in the accepting transaction, after the bundle's rows and
+// before its pushes (wire §5 step 5). It returns the devices whose message push
+// goes passive, as they get the push-to-start instead, and the answer. A
+// refusal is "skipped"; a skip by the running cap or the breaker still records
+// a card-less countdown row, so phones and server agree on which countdowns are
+// running. Errors are only database errors.
 func (s *Service) applyCountdown(ctx context.Context, tx pgx.Tx, c *conversation, b *bundle, d *delivery, sender ids.ID,
 	owner map[ids.ID]ids.ID, seq int64, now time.Time) (map[ids.ID]bool, string, error) {
 	m := b.cd
@@ -600,8 +575,8 @@ func (s *Service) applyCountdown(ctx context.Context, tx pgx.Tx, c *conversation
 		return nil, countdownAccepted, nil
 	}
 	st := m.start
-	// The bundle: a message (never a reaction: every envelope to another
-	// account is normal or ping), not an unsend, from the key's own sender.
+	// A message (never a reaction: every envelope to another account is normal
+	// or ping), not an unsend, from the key's own sender.
 	if b.class != protocol.ClassMessage || b.retract != nil {
 		return skip()
 	}
@@ -620,35 +595,24 @@ func (s *Service) applyCountdown(ctx context.Context, tx pgx.Tx, c *conversation
 	if exists {
 		return skip()
 	}
-	// Phones see the accept time in whole milliseconds (queue rows carry
-	// at.UnixMilli()), and their fold decides which countdowns are real at
-	// that precision. So both checks below compare at milliseconds too, or a
-	// start within the same millisecond as an end would be judged one way here
-	// and the other way on every phone. "Its millisecond is after nowMs" is
-	// written as ">= nowMs + 1 ms" so the columns stay plain for their indexes.
+	// Phones see the accept time in whole milliseconds and decide at that
+	// precision which countdowns are real, so both checks below compare at
+	// milliseconds too. "Its millisecond is after nowMs" is written as ">=
+	// nowMs + 1 ms" so the columns stay plain for their indexes.
 	nowMs := now.Truncate(time.Millisecond)
-	// One running countdown per conversation (owner, 2026-12-14), and a
-	// sender replaces their own (owner, 2026-12-15: "you should be able to
-	// replace your own countdowns but not others in a group chat"): while
-	// another sender's countdown in this chat is still running (ends_at > now,
-	// in milliseconds as the phones see it), a newer start is skipped; while
-	// the sender's own runs, the new one replaces it, so the Lock Screen
-	// follows the bubbles (§13.1, L1). No hourly cap per chat (owner,
-	// 2026-12-15). Two starts in one chat cannot both pass: the bundle already
-	// holds the conversation's lock (bundles.go), which serializes them. FOR
-	// UPDATE then keeps a running row from changing under this check (lock
-	// order step 5).
+	// One running countdown per conversation: while another sender's runs, a
+	// newer start is skipped; the sender's own is replaced, so the Lock Screen
+	// follows the bubbles. The bundle holds the conversation's lock, so two
+	// starts in one chat cannot both pass; FOR UPDATE keeps a running row from
+	// changing under this check (lock order step 5).
 	//
-	// The same query takes the sender's own countdowns in this chat whose
-	// card is still up though they no longer run: past zero (the card shows
-	// Now until the end job, 15 minutes on). A cancelled one is not taken: its
-	// end push is already due, and its phones may have ended the card. The new countdown takes that card too (TestFlight b84: a
-	// replace 76 s after zero left two cards), in place where every holder can
-	// follow, else that card ends at once when every holder gets the new one's
-	// card (lingering, below). Their state and the chat stay as they are. Not
-	// one past settle (its phones dismissed the card), nor one a later start
-	// of the sender came after (some phones may have ended its card for that
-	// one's): the new countdown's start ends those (endLingeringAfterStart).
+	// The same query takes the sender's own countdowns in this chat that are
+	// past zero but whose card is still up (it shows Now until the end job).
+	// The new countdown takes that card too, in place where every holder can
+	// follow; else it ends at once when every holder gets the new one's card
+	// (lingering, below). Not taken: a cancelled one, whose end push is already
+	// due; one past settle; and one a later start of the sender came after,
+	// which the new countdown's start ends (endLingeringAfterStart).
 	rows, err := tx.Query(ctx, `SELECT key, sender, ends_at >= $2 AND state = 'running' FROM countdowns c
 		WHERE conversation_id = $1 AND ((state = 'running' AND ends_at >= $2)
 		  OR (sender = $3 AND state IN ('running', 'ended') AND NOT published_end AND ends_at > $4
@@ -684,8 +648,7 @@ func (s *Service) applyCountdown(ctx context.Context, tx pgx.Tx, c *conversation
 		replaced = append(replaced, r.Key)
 	}
 	if len(lingering) > 0 {
-		// The nearest card first: the latest of them (a fallback ended the
-		// earlier ones' channels, or they end now).
+		// The nearest card first: the latest of them.
 		if err := sortByStart(ctx, tx, lingering); err != nil {
 			return nil, "", err
 		}
@@ -702,12 +665,11 @@ func (s *Service) applyCountdown(ctx context.Context, tx pgx.Tx, c *conversation
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`, st.Key, c.ID, sender, seq, now, st.Duration, end, expires)
 		return err
 	}
-	// The per-sender running cap and channel breaker only decide whether the
-	// server starts cards, never whether the countdown is real: phones accept
-	// any countdown that passes the per-chat hourly cap and one-running-per-chat
-	// rule. The running cap counts only rows that started cards (at least one
-	// countdown_targets row) so card-less rows do not use up the 2-card
-	// allowance. No daily cap (owner, 2026-12-15).
+	// The per-sender running cap and the channel breaker only decide whether
+	// the server starts cards, never whether the countdown is real: phones
+	// accept any countdown that passes the one-running-per-chat rule. The
+	// running cap counts only rows that started cards (at least one
+	// countdown_targets row).
 	var running int
 	if err := tx.QueryRow(ctx, `SELECT count(*) FROM countdowns c WHERE c.sender = $1 AND c.state = 'running' AND c.ends_at > $2
 			AND EXISTS (SELECT 1 FROM countdown_targets t WHERE t.key = c.key)`,
@@ -723,10 +685,10 @@ func (s *Service) applyCountdown(ctx context.Context, tx pgx.Tx, c *conversation
 		}
 		return skip()
 	}
-	// Fan-out (§5.3): the devices the bundle itself was addressed to, of
-	// accounts that would get a push for a normal message now (accepted, not
-	// muted, not blocked, not banned), never the sender's own, with a
-	// push-to-start token and account tag, each under its hourly cap.
+	// Fan-out: the devices the bundle itself was addressed to, of accounts that
+	// would get a push for a normal message now (accepted, not muted, not
+	// blocked, not banned), never the sender's own, with a push-to-start token
+	// and account tag, each under its hourly cap.
 	var candidates []ids.ID
 	for _, e := range b.Envelopes {
 		acct := owner[e.Device]
@@ -752,31 +714,30 @@ func (s *Service) applyCountdown(ctx context.Context, tx pgx.Tx, c *conversation
 			return nil, "", err
 		}
 	}
-	// A sender's replace moves the replaced countdown's cards in place (owner,
-	// 2026-12-15): its channel goes to the new countdown, and the devices that
-	// hold its card get an update on it, never an end and a new start. Those
-	// devices are not started again (nor counted by the per-device cap).
+	// A sender's replace moves the replaced countdown's cards in place: its
+	// channel goes to the new countdown, and the devices that hold its card get
+	// an update, never an end and a new start. They are not started again, nor
+	// counted by the per-device cap.
 	var handedFrom string
 	var handed []ids.ID
-	// Only the nearest card is tried: the running one replaced, else the
-	// latest lingering one. A phone keeps that card for the move and ends the
-	// others once a newer card is there, so moving any other one could leave
-	// it with none.
+	// Only the nearest card is tried: the running one replaced, else the latest
+	// lingering one. A phone keeps that card and ends the others once a newer
+	// card is there, so moving any other one could leave it with none.
 	if nearest := append(append([]string(nil), replaced...), lingering...); len(nearest) > 0 {
 		movable := true
 		if len(replaced) == 0 {
 			// A card past zero moves only well before its phones dismiss it at
 			// settle, judged by the clock now (this bundle may have waited on
 			// the conversation's lock), with room for the move's update and its
-			// own retries.
+			// retries.
 			if err := tx.QueryRow(ctx, `SELECT ends_at > $2 FROM countdowns WHERE key = $1`,
 				nearest[0], s.now().Add(-countdowns.Settle+8*time.Minute)).Scan(&movable); err != nil {
 				return nil, "", err
 			}
 		}
 		if movable {
-			// The moved activity must outlive the new countdown's longest end and
-			// its settle (a Live Activity lives 8 hours from its start).
+			// The moved activity must outlive the new countdown's longest end
+			// and its settle: a Live Activity lives 8 hours from its start.
 			until := end.Add(countdowns.Settle + time.Duration(countdowns.MaxExtensions*countdowns.ExtendStep)*time.Second)
 			devs, err := handOffCountdownChannel(ctx, tx, nearest[0], candidates, until)
 			if err != nil {
@@ -801,8 +762,8 @@ func (s *Service) applyCountdown(ctx context.Context, tx pgx.Tx, c *conversation
 		targets = kept
 	}
 	if len(targets) > 0 {
-		// The breaker: no new channels above 8,000 live ones (the countdown
-		// row is still recorded card-less so +5/Cancel/one-per-chat agree).
+		// Above the breaker the countdown row is still recorded card-less, so
+		// +5, Cancel and one-per-chat agree.
 		var live int
 		if err := tx.QueryRow(ctx, `SELECT count(*) FROM countdown_channels`).Scan(&live); err != nil {
 			return nil, "", err
@@ -819,10 +780,9 @@ func (s *Service) applyCountdown(ctx context.Context, tx pgx.Tx, c *conversation
 	}
 	// A lingering card not handed on ends once every device that may hold it
 	// shows the new countdown: at once when they all got the moved card, else
-	// after the new countdown's push-to-start went to them
-	// (endLingeringAfterStart). A device the new one cannot reach (its hourly
-	// start cap, no token) keeps it to its own end, so no phone is left with
-	// none.
+	// after the new push-to-start went to them (endLingeringAfterStart). A
+	// device the new one cannot reach keeps it to its own end, so no phone is
+	// left with none.
 	for _, k := range lingering {
 		if k == handedFrom {
 			continue
@@ -841,24 +801,23 @@ func (s *Service) applyCountdown(ctx context.Context, tx pgx.Tx, c *conversation
 		return nil, "", err
 	}
 	if len(handed) > 0 {
-		// The new countdown takes the old one's channel, its targets and its
-		// stamp floor (a push on the channel must carry a higher stamp than any
-		// before it, or the card keeps the old content). The old one's end job
-		// goes: its end push would end the moved cards. Channel rows after the
+		// The new countdown takes the old one's channel, targets and stamp
+		// floor: a push on the channel must carry a higher stamp than any
+		// before it, or the card keeps the old content. The old one's end job
+		// goes, as its push would end the moved cards. Channel rows after the
 		// countdown rows (lock order step 5).
 		if _, err := tx.Exec(ctx, `UPDATE countdown_jobs SET done_at = $2, outcome = 'handed'
 			WHERE key = $1 AND kind = 'end' AND done_at IS NULL`, handedFrom, now); err != nil {
 			return nil, "", err
 		}
-		// A countdown past zero handed on: none of its other jobs may reach
-		// the channel either (a replaced one's went with endCountdown).
+		// None of the other jobs of one past zero may reach the channel either
+		// (a replaced one's went with endCountdown).
 		if _, err := tx.Exec(ctx, `UPDATE countdown_jobs SET done_at = $2, outcome = 'dropped'
 			WHERE key = $1 AND kind IN ('zero', 'update', 'redraw') AND done_at IS NULL`, handedFrom, now); err != nil {
 			return nil, "", err
 		}
 		// The stamp floor goes up by one at each hand-off, so a chain of
-		// replaces (A by B by C) keeps every push above the last one the
-		// moved cards took.
+		// replaces keeps every push above the last one the moved cards took.
 		if _, err := tx.Exec(ctx, `UPDATE countdowns SET inherits = $2,
 				published_w = (SELECT published_w + 1 FROM countdowns WHERE key = $2)
 			WHERE key = $1`, st.Key, handedFrom); err != nil {
@@ -891,8 +850,8 @@ func (s *Service) applyCountdown(ctx context.Context, tx pgx.Tx, c *conversation
 			return nil, "", err
 		}
 	}
-	// One redraw after the cards first show this countdown, started or moved here in place: a
-	// card that drew it before its phone wrote the words draws them then (countdown-card-closed).
+	// One redraw after the cards first show this countdown: a card that drew it
+	// before its phone wrote the words draws them then.
 	if _, err := tx.Exec(ctx, `INSERT INTO countdown_jobs (key, kind, due_at, expires_at) VALUES ($1, 'redraw', $2, $3)`,
 		st.Key, now.Add(countdowns.RedrawAfterStart), end); err != nil {
 		return nil, "", err
@@ -903,8 +862,8 @@ func (s *Service) applyCountdown(ctx context.Context, tx pgx.Tx, c *conversation
 		return nil, "", err
 	}
 	if len(handed) > 0 {
-		// The moved cards change to the new countdown now (an update of a
-		// countdown that inherited a channel does not wait for its start job).
+		// The moved cards change now: this update does not wait for the start
+		// job.
 		if _, err := tx.Exec(ctx, `INSERT INTO countdown_jobs (key, kind, due_at, expires_at) VALUES ($1, 'update', $2, $3)`,
 			st.Key, now, expires); err != nil {
 			return nil, "", err
@@ -920,21 +879,22 @@ func (s *Service) applyCountdown(ctx context.Context, tx pgx.Tx, c *conversation
 	return passive, countdownAccepted, nil
 }
 
-// handOffCountdownChannel decides whether the replaced countdown from's
-// channel can go to its replacement (owner, 2026-12-15): only when every
-// phone that may hold from's card can follow it, since a channel push reaches
-// every card on it. from's start job finished, every channel of from exists
-// at APNs and has not ended, every device its start may have reached (sent,
-// or no answer: APNs may have delivered it) registered activity_in_place
-// (b77 on) and is among candidates (the new countdown's fan-out: still
-// accepted, not muted, not blocked), and no publisher of from is in flight
-// (its publish lock is free now and held to the end of this transaction;
-// taken without waiting, since this transaction already holds countdown rows
-// that publishers lock after it). It returns the devices that may hold from's
-// card, or nil (from ends as before and the new countdown starts its own
-// cards). It changes nothing else: applyCountdown moves the channel. Runs in
-// applyCountdown's transaction after endCountdown(from), holding from's row
-// lock.
+// handOffCountdownChannel decides whether the replaced countdown from's channel
+// can go to its replacement: only when every phone that may hold from's card
+// can follow it, since a channel push reaches every card on it. So:
+//
+//   - from's start job finished, and every channel of from exists at APNs and
+//     has not ended;
+//   - every device its start may have reached (sent, or no answer: APNs may
+//     have delivered it) registered activity_in_place and is among candidates,
+//     the new countdown's fan-out;
+//   - no publisher of from is in flight: its publish lock is free now and held
+//     to the end of this transaction. It is taken without waiting, since this
+//     transaction already holds countdown rows that publishers lock after it.
+//
+// It returns the devices that may hold from's card, or nil: from then ends and
+// the new countdown starts its own cards. applyCountdown moves the channel. The
+// caller holds from's row lock, after endCountdown(from).
 func handOffCountdownChannel(ctx context.Context, tx pgx.Tx, from string, candidates []ids.ID, until time.Time) ([]ids.ID, error) {
 	var ok bool
 	if err := tx.QueryRow(ctx, `SELECT
@@ -984,13 +944,11 @@ func sortByStart(ctx context.Context, tx pgx.Tx, keys []string) error {
 	return nil
 }
 
-// endLingeringCountdown sends the end push of a countdown past zero whose sender started a new one in the chat and whose card did not
-// move to it (TestFlight b84), at once instead of at its own end time, when
-// every device its card may be on (sent, or no answer) took a push of by, the
-// countdown whose card moved to the new one (sent: APNs accepted it; no
-// answer is not proof of a card; a target with no answer or still sending
-// counts as a holder of the old card). Its state stays: the chat still shows
-// it ended.
+// endLingeringCountdown sends the end push of a countdown past zero at once
+// instead of at its own time, when every device its card may be on took a push
+// of by, the countdown whose card moved to the new one. "May be on" counts
+// sent, no answer and still sending; "took" counts only sent, as no answer is
+// no proof of a card. Its state stays: the chat still shows it ended.
 func endLingeringCountdown(ctx context.Context, tx pgx.Tx, key, by string, now time.Time) error {
 	if by == "" {
 		return nil
@@ -1008,13 +966,12 @@ func endLingeringCountdown(ctx context.Context, tx pgx.Tx, key, by string, now t
 	return err
 }
 
-// endLingeringAfterStart runs after the push-to-start job of key: the
-// sender's own earlier countdowns in the chat that no longer run but whose end
-// push has not gone (past zero; TestFlight b84) and whose every
-// holder now has key's card (APNs accepted its push-to-start or the push of
-// the countdown whose card moved to it; no answer is no proof) end at once,
-// while key still runs. Their state stays. It reads only what is stored, so
-// a retried or resumed start job finishes it too.
+// endLingeringAfterStart runs after the push-to-start job of key, while key
+// still runs: the sender's own earlier countdowns in the chat that are past
+// zero, whose end push has not gone and whose every holder now has key's card
+// (APNs accepted its push; no answer is no proof), end at once. Their state
+// stays. It reads only what is stored, so a retried or resumed start job
+// finishes it too.
 func endLingeringAfterStart(ctx context.Context, q db.Querier, key string, now time.Time) error {
 	tag, err := q.Exec(ctx, `UPDATE countdown_jobs j SET due_at = $2
 		FROM countdowns b, countdowns a
@@ -1034,12 +991,11 @@ func endLingeringAfterStart(ctx context.Context, q db.Querier, key string, now t
 	return err
 }
 
-// applyCountdownChange applies a `countdown_change` (§14.7 amendments, R13):
-// only by the countdown's sender, in its conversation; add and cancel ride a
-// message bundle while it runs (the bundle's own time before the end the row
-// holds: the conversation lock orders them by seq); unsend rides the sender's
+// applyCountdownChange applies a `countdown_change`, only by the countdown's
+// sender, in its conversation. add and cancel ride a message bundle while it
+// runs (the conversation lock orders them by seq); unsend rides the sender's
 // unsend of the countdown message, in any state, within the retract window
-// (wire §5 check 9 already held it to 24 h). false: skipped.
+// (wire §5 check 9). false: skipped.
 func (s *Service) applyCountdownChange(ctx context.Context, tx pgx.Tx, c *conversation, b *bundle, sender ids.ID, seq int64, now time.Time) (bool, error) {
 	ch := b.cd.change
 	row, err := lockCountdown(ctx, tx, ch.Key)
@@ -1085,9 +1041,9 @@ func (s *Service) applyCountdownChange(ctx context.Context, tx pgx.Tx, c *conver
 		return false, err
 	}
 	// One update on the channels, unless one is already waiting (it reads the
-	// row when it runs). Only when the countdown has targets (channels). Never
-	// folded into a moved card's first update, which does not wait for the
-	// start job: a +5 must also reach a channel that start makes.
+	// row when it runs), and only when the countdown has targets. Never folded
+	// into a moved card's first update, which does not wait for the start job:
+	// a +5 must also reach a channel that start makes.
 	tag, err := tx.Exec(ctx, `INSERT INTO countdown_jobs (key, kind, due_at, expires_at)
 		SELECT $1, 'update', $2, $3 WHERE EXISTS (SELECT 1 FROM countdown_targets WHERE key = $1)
 		  AND NOT EXISTS (SELECT 1 FROM countdown_jobs w WHERE w.key = $1 AND w.kind = 'update' AND w.done_at IS NULL AND w.claimed_at IS NULL
@@ -1105,9 +1061,8 @@ func (s *Service) applyCountdownChange(ctx context.Context, tx pgx.Tx, c *conver
 	return true, nil
 }
 
-// endCountdown moves a countdown to a terminal state now (cancelled,
-// replaced by its sender's newer one, unsent): its zero job is dropped and
-// its end push goes at once.
+// endCountdown moves a countdown to a terminal state now (cancelled, replaced,
+// unsent): its zero job is dropped and its end push goes at once.
 func endCountdown(ctx context.Context, tx pgx.Tx, key, state string, now time.Time) error {
 	if _, err := tx.Exec(ctx, `UPDATE countdowns SET state = $2 WHERE key = $1`, key, state); err != nil {
 		return err
@@ -1124,20 +1079,16 @@ func endCountdown(ctx context.Context, tx pgx.Tx, key, state string, now time.Ti
 	return err
 }
 
-// deleteAccountCountdowns runs in Delete Account (§5.3 retention, §13.5 row 9,
-// P10): the account's countdowns are deleted at once; each of their channels
-// loses its key, persists its complete final end tuple (final_e, final_z,
-// final_w) computed before the countdown row goes, and gets a purge job, which
-// ends it and deletes it at APNs.
+// deleteAccountCountdowns runs in Delete Account: the account's countdowns are
+// deleted at once; each of their channels loses its key, keeps its final end
+// tuple, and gets a purge job, which ends it and deletes it at APNs.
 func deleteAccountCountdowns(ctx context.Context, tx pgx.Tx, account ids.ID, now time.Time) error {
 	return deleteAccountCountdownsWithTargets(ctx, tx, account, nil, now)
 }
 
-// deleteAccountCountdownsWithTargets performs deleteAccountCountdowns and also
-// locks any countdowns rows targeting targetDevices in the same ascending key
-// order (after channel and publish locks), so DeleteAccountData can lock all
-// affected countdown rows before endDevices updates the account's devices rows
-// without inverting the global lock order.
+// deleteAccountCountdownsWithTargets is deleteAccountCountdowns that also locks
+// the countdowns rows targeting targetDevices, in the same ascending key order,
+// before endDevices updates the account's devices rows (lock order).
 func deleteAccountCountdownsWithTargets(ctx context.Context, tx pgx.Tx, account ids.ID, targetDevices []ids.ID, now time.Time) error {
 	rows, err := tx.Query(ctx, `SELECT key FROM countdowns WHERE sender = $1 ORDER BY key`, account)
 	if err != nil {
@@ -1226,14 +1177,13 @@ func deleteAccountCountdownsWithTargets(ctx context.Context, tx pgx.Tx, account 
 	return nil
 }
 
-// BanCountdowns runs in the ban's transaction (moderation 7.1, plan P10,
-// §13.5 "The start's fence"): the banned account's running countdowns are
-// cancelled so live cards end at once, and any countdowns targeting the banned
-// account's devices are locked in the same ascending key order so concurrent
-// start fences see the ban.
+// BanCountdowns runs in the ban's transaction (moderation 7.1): the banned
+// account's running countdowns are cancelled so live cards end at once. Those
+// targeting its devices are locked in the same ascending key order, so
+// concurrent start fences see the ban.
 func (s *Service) BanCountdowns(ctx context.Context, tx pgx.Tx, account ids.ID, already bool) error {
 	// Ended ones too: their "Now" cards stay until settle, so their end moves
-	// to now as well (they stay "ended").
+	// to now as well.
 	rows, err := tx.Query(ctx, `SELECT key, sender = $1, state FROM countdowns
 		WHERE (sender = $1 AND state IN ('running', 'ended'))
 		   OR key IN (
@@ -1335,10 +1285,9 @@ func countdownBackoff(n int) time.Duration {
 }
 
 // finishCountdownJob ends a job, or with retry sets it due again. A start is
-// retried at most countdownMaxAttempts times (it is worthless after its
-// end); a change, zero, end or purge is retried until its expiry (§5.3: "a
-// job retried until then"). A write that names a claim no longer held does
-// nothing.
+// retried at most countdownMaxAttempts times, as it is worthless after its end;
+// any other job until its expiry. A write that names a claim no longer held
+// does nothing.
 func (s *Service) finishCountdownJob(ctx context.Context, j countdownJob, outcome string, retry bool, due time.Time) error {
 	now := s.now()
 	if retry && due.Before(j.ExpiresAt) && (j.Kind != "start" || j.Attempts+1 < countdownMaxAttempts) {
@@ -1359,9 +1308,7 @@ func (s *Service) finishCountdownJob(ctx context.Context, j countdownJob, outcom
 }
 
 // finishStartTx writes a job's outcome; for a start job, in one transaction
-// with endLingeringAfterStart, since what the start stored may prove the new
-// card on every holder of the sender's card past zero (TestFlight b84), and a
-// finished job is never claimed again.
+// with endLingeringAfterStart, since a finished job is never claimed again.
 func (s *Service) finishStartTx(ctx context.Context, j countdownJob, now time.Time, write func(db.Querier) error) error {
 	if j.Kind != "start" || j.Key == nil {
 		return write(s.Pool)
@@ -1407,9 +1354,9 @@ func (s *Service) CountdownOnce(ctx context.Context) (int, error) {
 	return len(jobs), errs
 }
 
-// RunCountdowns is the countdown worker: its own loop, so a large fan-out
-// never holds up message pushes. It runs until ctx ends, woken by NOTIFY
-// push and at least every 2 seconds.
+// RunCountdowns is the countdown worker: its own loop, so a large fan-out never
+// holds up message pushes. It is woken by NOTIFY push and at least every 2
+// seconds.
 func (s *Service) RunCountdowns(ctx context.Context) {
 	if s.Push == nil {
 		return
@@ -1471,19 +1418,15 @@ type channelResult struct {
 	reason    string
 }
 
-// channelFor returns the countdown's channel in env, creating it if this
-// worker is the first to ask. Every database step that reads, reserves,
-// converts or releases a channel reservation runs in its own short
-// transaction (never holding any lock or transaction across APNs calls) in
-// §13.5's lock order: per-environment channel lock -> publish lock (xact) ->
-// countdown row (re-read after all three). It does NOT hold a session publish
-// lock across CreateChannel because the reservation and conversion
-// transactions require the per-environment channel lock, which precedes the
-// publish lock in §13.5's order (taking the channel lock after a session
-// publish lock would invert the order against account deletion and sweep);
-// instead the intent row (channel_id IS NULL) serializes channel creation and
-// storeChannel reconciles any concurrent deletion or expiry under channel ->
-// publish -> row.
+// channelFor returns the countdown's channel in env, creating it if this worker
+// is the first to ask. Every step that touches a reservation runs in its own
+// short transaction in the lock order (channel, publish, row, re-read after all
+// three).
+//
+// It must not hold a session publish lock across CreateChannel: the reservation
+// and the conversion need the channel lock, which comes first in the order.
+// Instead the intent row (channel_id IS NULL) serializes channel creation, and
+// storeChannel settles any concurrent deletion or expiry.
 func (s *Service) channelFor(ctx context.Context, bc apns.Broadcaster, j countdownJob, key, env string) (channelResult, error) {
 	var res channelResult
 	var rowID int64
@@ -1536,7 +1479,7 @@ func (s *Service) channelFor(ctx context.Context, bc apns.Broadcaster, j countdo
 				return nil
 			}
 			// A stale intent: its creator died. The reconcile job deletes the
-			// channel at APNs if one was made; this worker tries again.
+			// channel at APNs if one was made.
 			if _, err := tx.Exec(ctx, `DELETE FROM countdown_channels WHERE id = $1 AND channel_id IS NULL`, existingID); err != nil {
 				return fmt.Errorf("countdown channel delete stale intent: %w", err)
 			}
@@ -1621,11 +1564,9 @@ func (s *Service) channelFor(ctx context.Context, bc apns.Broadcaster, j countdo
 	return channelResult{id: created}, nil
 }
 
-// storeChannel records the channel APNs made for an intent row, converting
-// the reservation into a lease in §13.5 lock order: per-environment channel
-// lock first, then publish lock, then countdown row (re-read after all three).
-// If the countdown went meanwhile (account deletion or expiry detached the
-// row), the channel is queued for purge at once and attached is false.
+// storeChannel records the channel APNs made for an intent row, in the lock
+// order (channel, publish, row, re-read after all three). If the countdown went
+// meanwhile, the channel is queued for purge at once and attached is false.
 func (s *Service) storeChannel(ctx context.Context, row int64, key, env, id string) (bool, error) {
 	attached := false
 	err := db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
@@ -1674,17 +1615,14 @@ func (s *Service) storeChannel(ctx context.Context, row int64, key, env, id stri
 	return attached, err
 }
 
-// runCountdownStart sends the push-to-start to each pending target (§5.3,
-// §13.5 The publisher), creating the countdown's channel for each environment
-// its targets use. Each start push runs one outside call at a time under the
-// countdown's publish lock with a 10 s timeout, re-reading the row and its
-// current published content (e, z, w) and re-checking both the job fence and
-// the target's start fence before sending.
+// runCountdownStart sends the push-to-start to each pending target, creating
+// the countdown's channel for each environment its targets use. One APNs call
+// at a time under the publish lock, with the current published content and both
+// the job fence and the target's start fence checked before each.
 //
-// Target outcomes: 'sending' (in flight), 'sent', 'retry', 'no_token',
-// 'no_tag' (activity_token set without activity_tag: a card without "a"
-// would be ended at once, plan §13.4 row 8a, so no push is sent),
-// 'ineligible', 'token_gone', 'no_answer', 'invalid', 'rejected:<reason>'.
+// Target outcomes: 'sending' (in flight), 'sent', 'retry', 'no_token', 'no_tag'
+// (a phone ends a card without "a" at once, so no push is sent), 'ineligible',
+// 'token_gone', 'no_answer', 'invalid', 'rejected:<reason>'.
 type startTargetsPrep struct {
 	targets    []startTarget
 	ineligible []ids.ID
@@ -1696,12 +1634,10 @@ type startTargetsPrep struct {
 }
 
 // prepareCountdownStartTargets triages pending start targets inside a fenced
-// transaction (publish xact lock -> countdowns FOR UPDATE -> countdown_targets
-// FOR UPDATE -> devices FOR SHARE -> post-lock clock -> job fence ->
-// expiry/state check). Preliminary outcomes ('ineligible', 'no_token',
-// 'no_tag') are returned for runCountdownStart to record via
-// markCountdownTargetsOutcomeFenced, which re-checks the job fence and writes
-// only to still-pending targets (sent_at IS NULL and outcome NULL or 'retry').
+// transaction: publish lock, countdowns and countdown_targets FOR UPDATE,
+// devices FOR SHARE, then the clock, the job fence and the expiry. It only
+// returns the preliminary outcomes; markCountdownTargetsOutcomeFenced records
+// them.
 func (s *Service) prepareCountdownStartTargets(ctx context.Context, j countdownJob, key string) (startTargetsPrep, error) {
 	var prep startTargetsPrep
 	err := db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
@@ -1806,8 +1742,8 @@ func (s *Service) prepareCountdownStartTargets(ctx context.Context, j countdownJ
 			case di.tok == "" || (di.env != string(apns.Sandbox) && di.env != string(apns.Production)):
 				prep.noToken = append(prep.noToken, d)
 			case di.tag == "":
-				// A card without attributes.a would be ended by the phone at once
-				// (plan §13.4 row 8a), so sending the alert would be wasted.
+				// The phone would end a card without attributes.a at once, so
+				// the alert would be wasted.
 				prep.noTag = append(prep.noTag, d)
 			default:
 				prep.targets = append(prep.targets, startTarget{
@@ -1824,11 +1760,9 @@ func (s *Service) prepareCountdownStartTargets(ctx context.Context, j countdownJ
 	return prep, err
 }
 
-// markCountdownTargetsOutcomeFenced records outcome on pending targets inside
-// a fenced transaction (publish xact lock -> countdowns FOR UPDATE ->
-// post-lock clock -> job fence). Writes are restricted to targets still
-// pending (sent_at IS NULL and outcome NULL or 'retry') so a stale worker can
-// never overwrite an accepted start.
+// markCountdownTargetsOutcomeFenced records outcome inside a fenced
+// transaction, only on targets still pending (sent_at IS NULL and outcome NULL
+// or 'retry'), so a stale worker can never overwrite an accepted start.
 func (s *Service) markCountdownTargetsOutcomeFenced(ctx context.Context, j countdownJob, key string, devIDs []ids.ID, outcome string) (fenceLost bool, err error) {
 	if len(devIDs) == 0 {
 		return false, nil
@@ -1984,10 +1918,8 @@ func (s *Service) runCountdownStart(ctx context.Context, j countdownJob) error {
 			retry = true
 		}
 		if step.clearToken != "" {
-			// Clear the gone activity token outside the publish lock so the
-			// publish transaction never acquires a devices row lock (S16),
-			// locking affected countdowns rows in ascending key order first
-			// (§13.5 "The start's fence").
+			// Outside the publish lock, so the publish transaction never
+			// acquires a devices row lock.
 			cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 			if e := db.Tx(cctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
 				devs := []ids.ID{t.device}
@@ -2051,12 +1983,10 @@ type startCallStep struct {
 }
 
 // sendCountdownStartOne sends at most one push-to-start for target t under the
-// countdown's publish lock (plan §13.5): take the session publish lock on a
-// dedicated connection, run the fence transaction (lock row FOR UPDATE, re-read
-// row and current published content (e, z, w), check the job fence and target
-// start fence, record the 'sending' intent) and commit, make the one APNs call
-// (10 s timeout) with no database transaction or row lock held, then record
-// the result in a second short transaction before unlocking.
+// countdown's publish lock: a fence transaction (re-read the row and its
+// published content, check the job fence and the target's start fence, record
+// the 'sending' intent), the one APNs call with no transaction or row lock
+// held, then a second short transaction for the result.
 func (s *Service) sendCountdownStartOne(ctx context.Context, j countdownJob, key string, t startTarget) (startCallStep, error) {
 	var step startCallStep
 	err := s.withCountdownPublishLock(ctx, key, func(conn *pgxpool.Conn) (bool, error) {
@@ -2098,10 +2028,9 @@ func (s *Service) sendCountdownStartOne(ctx context.Context, j countdownJob, key
 			if err != nil {
 				return fmt.Errorf("countdown start claim target: %w", err)
 			}
-			// Read the authoritative clock and run the final job/lease, expiry
-			// and minimum-lead checks AFTER acquiring countdowns,
-			// countdown_targets and devices FOR SHARE locks, on every tx attempt
-			// (§13.5).
+			// The clock is read, and the lease, expiry and minimum lead
+			// checked, AFTER the row locks, on every attempt: the wait for them
+			// may have used up the lease.
 			callNow = s.now()
 			fenced, err := checkJobFenceTx(ctx, tx, j, callNow)
 			if err != nil {
@@ -2143,8 +2072,7 @@ func (s *Service) sendCountdownStartOne(ctx context.Context, j countdownJob, key
 			if !ok {
 				return nil // another worker has it, or re-check recorded its outcome
 			}
-			// Re-read (or allocate on first publish) the current published (e, z, w)
-			// under the publish lock, never reusing a stamp taken earlier in the run.
+			// Under the publish lock, never a stamp taken earlier in the run.
 			stamp, err = publishStampInTx(ctx, tx, row, row.EndsAt, false, callNow, true)
 			if err != nil {
 				return fmt.Errorf("countdown start publish stamp: %w", err)
@@ -2158,8 +2086,7 @@ func (s *Service) sendCountdownStartOne(ctx context.Context, j countdownJob, key
 			return false, nil
 		}
 
-		// Outside call under the session publish lock only: no DB transaction
-		// or row lock is held while waiting on APNs.
+		// No DB transaction or row lock is held while waiting on APNs.
 		callCtx, cancel := context.WithTimeout(ctx, s.callTimeout())
 		n := apns.Notification{
 			Token:      claimed.token,
@@ -2200,8 +2127,7 @@ func (s *Service) sendCountdownStartOne(ctx context.Context, j countdownJob, key
 			outcome = "rejected:" + res.Reason
 		}
 
-		// Record the result in a second short transaction on the same
-		// connection while still holding the session publish lock.
+		// On the same connection, still holding the session publish lock.
 		rctx, rcancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer rcancel()
 		recErr := db.Tx(rctx, conn, pgx.TxOptions{}, func(tx pgx.Tx) error {
@@ -2211,7 +2137,7 @@ func (s *Service) sendCountdownStartOne(ctx context.Context, j countdownJob, key
 			}
 			if row == nil {
 				// Cannot happen while holding the publish lock (deletion and
-				// expiry wait on it); guard defensively.
+				// expiry wait on it).
 				step.stop = "gone"
 				return nil
 			}
@@ -2250,9 +2176,9 @@ type lockedCountdownTarget struct {
 }
 
 // lockCountdownTarget locks one pending countdown_targets row FOR UPDATE and,
-// when pending, locks its devices row FOR SHARE and reads its current
-// registration. Callers must hold countdowns FOR UPDATE and read the
-// authoritative clock and check the job fence AFTER this returns (§13.5).
+// when pending, its devices row FOR SHARE, and reads its current registration.
+// Callers must hold countdowns FOR UPDATE, and read the clock and check the job
+// fence AFTER this returns.
 func lockCountdownTarget(ctx context.Context, tx pgx.Tx, key string, device ids.ID) (lockedCountdownTarget, error) {
 	var pending int
 	err := tx.QueryRow(ctx, `SELECT 1 FROM countdown_targets
@@ -2280,14 +2206,12 @@ func lockCountdownTarget(ctx context.Context, tx pgx.Tx, key string, device ids.
 	return out, nil
 }
 
-// claimCountdownTarget atomically claims one already-locked pending start
-// target for sending inside sendCountdownStartOne's fenced transaction (which
-// holds countdowns FOR UPDATE, countdown_targets FOR UPDATE, and devices FOR
-// SHARE, and has verified the post-lock clock and job fence). It re-checks the
-// device's current registration and eligibility against now, sending only if
-// the registration still belongs exclusively to the target device of the target
-// account and matches expected. On failure it records 'ineligible', 'no_token'
-// or 'no_tag' (only on still-pending rows) and returns ok false.
+// claimCountdownTarget claims one already-locked pending start target inside
+// sendCountdownStartOne's fenced transaction. It re-checks the device's
+// registration and eligibility, and claims only if the registration still
+// belongs exclusively to the target device of the target account and matches
+// expected. Otherwise it records 'ineligible', 'no_token' or 'no_tag' (only on
+// still-pending rows) and returns ok false.
 func claimCountdownTarget(ctx context.Context, tx pgx.Tx, row *countdownRow, expected startTarget, locked lockedCountdownTarget, now time.Time) (startTarget, bool, error) {
 	if !locked.pending {
 		return startTarget{}, false, nil
@@ -2371,24 +2295,25 @@ type channelCallStep struct {
 	movedTo   time.Time
 }
 
-// buildChannelPayloadTx applies any row state transition for kind and
-// allocates or reuses the monotonic stamp w while row is locked FOR UPDATE
-// under the publish lock. Once an end is stored (row.PublishedEnd), every
-// non-end publish is suppressed and retries of the end reuse its stored
-// (e, z, w) tuple unchanged (§13.5 "The publisher").
+// buildChannelPayloadTx applies any row state transition for kind and allocates
+// or reuses the stamp w, while row is locked FOR UPDATE under the publish lock.
+// Once an end is stored (row.PublishedEnd), every other publish is suppressed
+// and retries of the end reuse its stored tuple.
 func buildChannelPayloadTx(ctx context.Context, tx pgx.Tx, row *countdownRow, kind string, now time.Time) (payload []byte, stop string, movedTo time.Time, err error) {
 	zeroReached := row.State == "ended" || (row.State == "running" && !now.Before(row.EndsAt))
 	switch kind {
 	case "redraw":
-		// The same content with a new stamp (a card draws an update only when its stamp is
-		// newer): w = max(now, published_w + 1), stored so every later publish stays above it.
+		// The same content with a new stamp, as a card draws an update only
+		// when its stamp is newer: w = max(now, published_w + 1), stored so
+		// every later publish stays above it.
 		if row.PublishedEnd || row.State != "running" || !now.Before(row.EndsAt) {
 			return nil, "superseded", time.Time{}, nil
 		}
-		// Checked again here, under the publish lock and the row lock: a +5 or move waiting to go
-		// (whatever its due time), or any update, zero or end sent since the start, redraws the
-		// card itself (zero and end wait as timers for every countdown, so only sent ones count), and the
-		// redraw only ever repeats the published (e, z), never content a change has not sent.
+		// Checked again under the locks: a +5 or move waiting to go, or any
+		// update, zero or end sent since the start, redraws the card itself.
+		// The redraw only ever repeats the published (e, z), never content a
+		// change has not sent. Zero and end wait as timers for every countdown,
+		// so only sent ones count.
 		var changed bool
 		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM countdown_jobs j WHERE j.key = $1
 			AND j.kind IN ('update', 'zero', 'end')
@@ -2468,21 +2393,17 @@ func buildChannelPayloadTx(ctx context.Context, tx pgx.Tx, row *countdownRow, ki
 	}
 }
 
-// runCountdownChannel runs an update (+5), zero or end job on the
-// countdown's channels (§5.3, §13.5 The publisher, R15): priority 10,
-// apns-expiration at the start + 8 h, no alert. Each channel send runs one
-// outside call at a time under the countdown's publish lock with a 10 s
-// timeout, re-reading the row and re-checking the job fence before each call.
+// runCountdownChannel runs an update (+5), zero or end job on the countdown's
+// channels: apns-expiration at the start + 8 h, no alert. One APNs call at a
+// time under the publish lock, with the row re-read and the job fence checked
+// before each.
 func (s *Service) runCountdownChannel(ctx context.Context, j countdownJob) error {
 	now := s.now()
 	key := *j.Key
-	// The start job makes the channels: a change waits for it, so it is
-	// never sent before the channel it belongs on exists. An update of a
-	// countdown that inherited a channel, its first update job (the move,
-	// through its retries too; a later +5 waits as before), goes at once on the
-	// channels there are: the moved cards must change now, not after the start job's
-	// retries for other phones (TestFlight b84; a card past zero would be
-	// dismissed at settle meanwhile). A channel the start makes later starts
+	// The start job makes the channels, so a change waits for it. The first
+	// update of a countdown that inherited a channel (the move, through its
+	// retries) goes at once on the channels there are: a card past zero would
+	// be dismissed at settle meanwhile. A channel the start makes later starts
 	// with the current content.
 	var starting bool
 	if err := s.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM countdown_jobs WHERE key = $1 AND kind = 'start' AND done_at IS NULL)
@@ -2581,25 +2502,22 @@ func (s *Service) runCountdownChannel(ctx context.Context, j countdownJob) error
 	return s.finishCountdownJob(ctx, j, "sent", retry, s.now().Add(countdownBackoff(j.Attempts)))
 }
 
-// channelPriority is 10 for every channel push, the redraw included: the
-// person is looking at a bare ring until it lands. Measured on the test
-// iPhone (2026-12-15 21:34, dev): a priority-5 redraw sent on time
-// (21:34:15.8) was still not drawn at 21:35:00 (Apple delivers priority 5
-// "based on power considerations" [PUSH]). One more budgeted push per
-// countdown or move.
+// channelPriority is 10 for every channel push, the redraw included: the person
+// is looking at a bare ring until it lands, and Apple delivers priority 5
+// "based on power considerations" [PUSH], which can take most of a minute.
 func channelPriority(string) int { return 10 }
 
-// redrawGate decides a redraw job (countdown-card-closed): once only (a
-// claim taken before, lost to a restart, sends nothing more), not before
-// RedrawAfterStart after the start job finished, and not at all when an
-// update, zero or end push was sent since (it already redrew the card). It
-// answers a stop outcome, or a time to wait until, or neither (send).
+// redrawGate decides a redraw job: once only (a claim lost to a restart sends
+// nothing more), not before RedrawAfterStart after the start job finished, and
+// not at all when an update, zero or end push was sent since. It answers a stop
+// outcome, or a time to wait until, or neither (send).
 func (s *Service) redrawGate(ctx context.Context, j countdownJob, key string, now time.Time) (stop string, due time.Time, err error) {
 	if j.Attempts > 0 {
 		return "once", time.Time{}, nil
 	}
-	// The moment the cards first showed this countdown: its start, or the update that moved a
-	// replaced countdown's cards to it in place (whichever went first).
+	// The moment the cards first showed this countdown: its start, or the
+	// update that moved a replaced countdown's cards to it, whichever went
+	// first.
 	var shown *time.Time
 	if err := s.Pool.QueryRow(ctx, `SELECT min(done_at) FROM countdown_jobs WHERE key = $1 AND kind IN ('start', 'update')
 		AND done_at IS NOT NULL AND outcome = 'sent'`, key).Scan(&shown); err != nil {
@@ -2688,12 +2606,9 @@ func (s *Service) prepareCountdownChannelState(ctx context.Context, j countdownJ
 }
 
 // sendCountdownChannelOne sends one broadcast on chanID under the countdown's
-// publish lock (plan §13.5): take the session publish lock on a dedicated
-// connection, run the fence transaction (lock row and channel FOR UPDATE,
-// re-read row and published content, check the job fence, apply any state
-// transition and allocate/reuse the monotonic stamp) and commit, make the one
-// APNs call (10 s timeout) with no database transaction or row lock held, then
-// record the result in a second short transaction before unlocking.
+// publish lock, in sendCountdownStartOne's three steps: a fence transaction
+// (state transition and stamp included), the one APNs call with no transaction
+// or row lock held, then a second short transaction for the result.
 func (s *Service) sendCountdownChannelOne(ctx context.Context, bc apns.Broadcaster, j countdownJob, key string, chanID int64) (channelCallStep, error) {
 	var step channelCallStep
 	err := s.withCountdownPublishLock(ctx, key, func(conn *pgxpool.Conn) (bool, error) {
@@ -2795,8 +2710,7 @@ func (s *Service) sendCountdownChannelOne(ctx context.Context, bc apns.Broadcast
 			return false, nil
 		}
 
-		// Outside call under the session publish lock only: no DB transaction
-		// or row lock is held while waiting on APNs.
+		// No DB transaction or row lock is held while waiting on APNs.
 		callCtx, cancel := context.WithTimeout(ctx, s.callTimeout())
 		res, sendErr := bc.Broadcast(callCtx, apns.Environment(env), s.PushTopic,
 			apns.Broadcast{Channel: channel, Priority: channelPriority(j.Kind), Expiration: expiresAt, Payload: payload})
@@ -2820,8 +2734,7 @@ func (s *Service) sendCountdownChannelOne(ctx context.Context, bc apns.Broadcast
 			markEnded = j.Kind == "end"
 		}
 
-		// Record the result in a second short transaction on the same
-		// connection while still holding the session publish lock.
+		// On the same connection, still holding the session publish lock.
 		rctx, rcancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer rcancel()
 		recErr := db.Tx(rctx, conn, pgx.TxOptions{}, func(tx pgx.Tx) error {
@@ -2831,7 +2744,7 @@ func (s *Service) sendCountdownChannelOne(ctx context.Context, bc apns.Broadcast
 			}
 			if row == nil {
 				// Cannot happen while holding the publish lock (deletion and
-				// expiry wait on it); guard defensively.
+				// expiry wait on it).
 				step.stop = "gone"
 				return nil
 			}
@@ -2855,8 +2768,8 @@ func (s *Service) sendCountdownChannelOne(ctx context.Context, bc apns.Broadcast
 }
 
 // countdownChannelLockKey returns the publish-lock key for a countdown_channels
-// row: its anonymous countdown key (kept in publish_key across teardown), or a
-// deterministic per-row fallback for legacy rows that lack one.
+// row: its anonymous countdown key (publish_key, kept across teardown), or a
+// per-row fallback for legacy rows that lack one.
 func countdownChannelLockKey(chanID int64, key *string) (lockKey string, hasCountdownKey bool) {
 	if key != nil && *key != "" {
 		return *key, true
@@ -2864,11 +2777,10 @@ func countdownChannelLockKey(chanID int64, key *string) (lockKey string, hasCoun
 	return fmt.Sprintf("channel:%d", chanID), false
 }
 
-// runCountdownPurge ends one channel whose countdown is gone and deletes it
-// at APNs, then forgets it (its job goes with the row). Both the final end
-// broadcast and the DeleteChannel call run one outside call at a time through
-// withCountdownPublishLock, re-checking the job fence and channel row inside
-// the fence transaction using the post-lock clock.
+// runCountdownPurge ends one channel whose countdown is gone and deletes it at
+// APNs, then forgets it (its job goes with the row). Both APNs calls run
+// through withCountdownPublishLock, with the job fence and the channel row
+// re-checked by the post-lock clock.
 func (s *Service) runCountdownPurge(ctx context.Context, j countdownJob) error {
 	var key *string
 	var channel *string
@@ -2933,10 +2845,8 @@ type purgeBroadcastStep struct {
 	stop      string
 }
 
-// sendCountdownPurgeBroadcast sends the final end broadcast for a purge job
-// under the countdown's session publish lock without holding any DB transaction
-// or row lock across APNs (tx1 lock + post-lock fence + stamp -> commit ->
-// Broadcast -> tx2 mark ended -> commit).
+// sendCountdownPurgeBroadcast sends the final end broadcast for a purge job, in
+// the same three steps as sendCountdownChannelOne.
 func (s *Service) sendCountdownPurgeBroadcast(ctx context.Context, bc apns.Broadcaster, j countdownJob, lockKey string, hasCountdownKey bool, chanID int64) (purgeBroadcastStep, error) {
 	var step purgeBroadcastStep
 	err := s.withCountdownPublishLock(ctx, lockKey, func(conn *pgxpool.Conn) (bool, error) {
@@ -2998,7 +2908,7 @@ func (s *Service) sendCountdownPurgeBroadcast(ctx context.Context, bc apns.Broad
 				return nil
 			}
 			// Never extend a channel's original delivery deadline: an expired
-			// channel skips broadcasting and proceeds directly to cleanup.
+			// channel goes directly to cleanup.
 			if !callNow.Before(expires) || (row != nil && !callNow.Before(row.ExpiresAt)) {
 				return nil
 			}
@@ -3100,11 +3010,10 @@ func (s *Service) sendCountdownPurgeBroadcast(ctx context.Context, bc apns.Broad
 	return step, err
 }
 
-// deleteChannel deletes a channel at APNs and its row once APNs no longer
-// has it, serialized under the countdown's session publish lock (and publish
-// concurrency cap) without holding any DB transaction or row lock across APNs.
-// When job is non-nil (runCountdownPurge), the fence transaction re-checks the
-// job lease and expiry using the post-lock clock before calling DeleteChannel.
+// deleteChannel deletes a channel at APNs and its row once APNs no longer has
+// it, under the publish lock and without a transaction or row lock across the
+// call. With a job (runCountdownPurge), the fence re-checks its lease and
+// expiry by the post-lock clock.
 func (s *Service) deleteChannel(ctx context.Context, bc apns.Broadcaster, c channelRow, job *countdownJob) (deleted, fenceLost, gone, expired bool, err error) {
 	lockKey, hasCountdownKey := countdownChannelLockKey(c.id, c.publishKey)
 	called := false
@@ -3207,19 +3116,16 @@ func (s *Service) deleteChannel(ctx context.Context, bc apns.Broadcaster, c chan
 	return deleted, fenceLost, gone, expired, err
 }
 
-// SweepCountdowns is the countdown_sweep job (§5.3 retention, §13.5 row 10,
-// V6). The database first, in one pass that never waits on APNs: expiring rows
-// are detached and deleted under the per-environment channel locks (ascending
-// env) and countdown publish locks (ascending key), then the quota logs,
-// bundles' countdown markers, old jobs and counters are cleaned up. Then,
-// within a time budget and 8 at a time, expired channels are deleted at APNs
-// (their rows hold no key by then).
+// SweepCountdowns is the countdown_sweep job. The database first, in one pass
+// that never waits on APNs: expiring rows are detached and deleted, then the
+// quota logs, bundles' countdown markers, old jobs and counters are cleaned up.
+// Then, within a time budget and 8 at a time, expired channels are deleted at
+// APNs.
 func (s *Service) SweepCountdowns(ctx context.Context) error {
 	now := s.now()
-	// Expiry (plan §13.5 row 10): take per-environment channel locks, then
-	// publish locks in ascending key order, then re-read and lock the expiring
-	// countdown rows (ascending key) and their channels (ascending id) before
-	// detaching with monotonic final_w and deleting the countdown rows.
+	// Expiry, in the lock order: channel locks, publish locks in ascending key
+	// order, then the expiring countdown rows (re-read) and their channels.
+	// final_w is stored before the countdown rows go.
 	if err := db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `SELECT key FROM countdowns WHERE expires_at <= $1 ORDER BY key`, now)
 		if err != nil {
@@ -3268,8 +3174,7 @@ func (s *Service) SweepCountdowns(ctx context.Context) error {
 	}); err != nil {
 		return err
 	}
-	// Release stale channel reservations (channel_id IS NULL) in §13.5 lock
-	// order: channel lock -> publish lock -> countdown row -> channel row.
+	// Stale channel reservations (channel_id IS NULL), in the lock order.
 	if err := db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
 		cutoff := now.Add(-countdownLease)
 		type staleIntent struct {
@@ -3385,11 +3290,9 @@ func (s *Service) SweepCountdowns(ctx context.Context) error {
 }
 
 // ReconcileChannels is the countdown_reconcile job: a channel APNs holds for
-// this app that the database does not know (a crash between APNs creating
-// it and the row storing it) is deleted at APNs, so none outlives its 8
-// hours or eats into Apple's 10,000. It assumes this server's bundle id
-// (PLAIN_APNS_TOPIC) is used by no other server, which is how Plain's dev
-// and production servers are set up. It does nothing while a creation is in
+// this app that the database does not know is deleted at APNs, so none outlives
+// its 8 hours or eats into Apple's 10,000. It assumes no other server uses this
+// server's bundle id (PLAIN_APNS_TOPIC). It does nothing while a creation is in
 // flight.
 func (s *Service) ReconcileChannels(ctx context.Context) error {
 	if s.Push == nil {
@@ -3417,9 +3320,9 @@ func (s *Service) ReconcileChannels(ctx context.Context) error {
 		if err := s.countPushes(ctx, nil, "channel_calls", 1); err != nil {
 			return err
 		}
-		// A listed channel was created after its intent row: check in-flight
-		// intents and known channels atomically under the environment's
-		// channel lock (§13.5).
+		// A listed channel was created after its intent row: in-flight intents
+		// and known channels are checked atomically under the environment's
+		// channel lock.
 		var known map[string]bool
 		var envInFlight bool
 		if err := db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {

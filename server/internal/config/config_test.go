@@ -56,8 +56,8 @@ func withProd(m map[string]string) map[string]string {
 	return out
 }
 
-// M32: in prod every needed setting is required at start, and PLAIN_ENV
-// is required everywhere.
+// In prod every needed setting is required at start, and PLAIN_ENV is required
+// everywhere.
 func TestProdRequires(t *testing.T) {
 	base := withProd(map[string]string{"DATABASE_URL": "postgres://x", "PLAIN_RATE_KEY": key, "PLAIN_TOMBSTONE_KEY": key})
 	if _, err := Load(env(base)); err != nil {
@@ -143,9 +143,8 @@ func TestBudgets(t *testing.T) {
 	}
 }
 
-// N1: the .p8 keys are parsed by Load, before any database work. A key
-// Railway mangled is refused at once and by name; the forms a variable
-// commonly takes are accepted; the value never shows in the error.
+// The .p8 keys are parsed by Load, before any database work: a mangled key is
+// refused at once and by name, and the value never shows in the error.
 func TestP8Keys(t *testing.T) {
 	good := p8(t, elliptic.P256())
 	lines := strings.Split(strings.TrimSpace(good), "\n")
@@ -371,9 +370,9 @@ func TestMailModes(t *testing.T) {
 	}
 }
 
-// App Review's sign-ins (decisions, "App Review: the review accounts"):
-// both pairs go together, each address is at the service's own domain,
-// each code is 6 digits that are not a pattern, and no error echoes a value.
+// App Review's sign-ins: both pairs go together, each address is at the
+// service's own domain, each code is 6 digits that are not a pattern, and no
+// error echoes a value.
 func TestReviewSignIns(t *testing.T) {
 	base := func() map[string]string {
 		return withProd(map[string]string{"DATABASE_URL": "postgres://x", "PLAIN_RATE_KEY": key, "PLAIN_TOMBSTONE_KEY": key,
@@ -441,11 +440,9 @@ func encodeList(t *testing.T, text string) string {
 	return base64.StdEncoding.EncodeToString(b.Bytes())
 }
 
-// PLAIN_BLOCKED_WORDS (docs/research/private-tuning-design.md §2): unset is
-// the built-in list in dev and a refusal in prod that names builtin;
-// builtin is the built-in list everywhere; a list replaces it; a malformed
-// value is refused in every environment, before any database work, and no
-// error names an entry.
+// PLAIN_BLOCKED_WORDS: unset is the built-in list in dev and a refusal in prod
+// that names builtin; a list replaces the built-in one; a malformed value is
+// refused in every environment, and no error names an entry.
 func TestBlockedWords(t *testing.T) {
 	dev := map[string]string{"PLAIN_ENV": "dev", "DATABASE_URL": "postgres://x", "PLAIN_RATE_KEY": key, "PLAIN_TOMBSTONE_KEY": key}
 	prod := withProd(map[string]string{"DATABASE_URL": "postgres://x", "PLAIN_RATE_KEY": key, "PLAIN_TOMBSTONE_KEY": key})
@@ -530,8 +527,8 @@ func TestReportAlertSettings(t *testing.T) {
 	}
 }
 
-// Plain Team's variables: the secret needs the account (no sign-up switch:
-// every new account is Plain Team's friend); the secret is 32 bytes of base64url; errors never echo values.
+// The secret needs the account and is 32 bytes of base64url; errors never echo
+// values.
 func TestTeamSettings(t *testing.T) {
 	const id = "0b6c3f9e-5c1e-4b8e-9a5e-6f1d2c3b4a59"
 	secret := base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{7}, 32))

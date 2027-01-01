@@ -5,8 +5,8 @@ import Testing
 import UIKit
 import WebKit
 
-/// Reader's check is read off the main thread after the first frame. A page that finished before it
-/// was ready still says whether it has an article: the pane never waits for the next page.
+/// Reader's check is read off the main thread after the first frame. The pane never waits for the
+/// next page.
 @MainActor
 @Suite(.serialized, .ownMessages) struct ReaderCheckLateTests {
     typealias World = SwitcherNoPaneTests.World
@@ -45,7 +45,7 @@ import WebKit
         }
     }
 
-    /// An article in the tab's page, with no network, loaded to its end.
+    /// With no network, loaded to its end.
     private static func load(_ page: WKWebView) async throws {
         let text = String(repeating: "Plain words that make a paragraph long enough to be read as an article, one after another. ", count: 4)
         let body = (0..<12).map { "<p>\(text) \($0).</p>" }.joined()
@@ -68,7 +68,6 @@ import WebKit
         return (try? await page.evaluateJavaScript("document.title + ' ' + (document.body ? document.body.innerText : '')") as? String) ?? ""
     }
 
-    /// A bounded poll.
     private static func until(_ seconds: Double = 10, _ condition: () async -> Bool) async {
         let limit = ContinuousClock.now + .seconds(seconds)
         while !(await condition()), ContinuousClock.now < limit {

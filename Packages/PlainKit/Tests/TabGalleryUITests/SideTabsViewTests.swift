@@ -7,8 +7,7 @@ import PlainTestSupport
 import XCTest
 @testable import TabGalleryUI
 
-/// The sidebar's and the strip's rows: site icons, the rail widening to titles, and the scroll
-/// cost with 50 tabs. iOS simulator only:
+/// iOS simulator only:
 /// `xcodebuild test -scheme PlainKit-Package -destination id=<udid> -only-testing:TabGalleryUITests`.
 @MainActor
 final class SideTabsViewTests: XCTestCase {
@@ -51,8 +50,7 @@ final class SideTabsViewTests: XCTestCase {
         return nil
     }
 
-    /// In the dark app going private changes neither light nor dark: the ring round the tab on
-    /// screen still turns from Lagoon to mint, and back.
+    /// Going private there changes neither light nor dark.
     func testTheRingFollowsThePrivateLookInTheDarkApp() throws {
         let mint = Palette.privateAccent.cgColor
         let strip = TabStripCell(frame: CGRect(x: 0, y: 0, width: 200, height: TabStripViewController.touchHeight))
@@ -105,7 +103,6 @@ final class SideTabsViewTests: XCTestCase {
         for _ in 0..<50 where image.image == nil { try await Task.sleep(for: .milliseconds(20)) }
         XCTAssertNotNil(image.image)
         XCTAssertEqual(data.loads, 2, "one read a row")
-        // The same rows again (a title changed): nothing is read twice.
         sidebar.reloadTabs()
         sidebar.collectionView.layoutIfNeeded()
         XCTAssertEqual(data.loads, 2)
@@ -137,20 +134,19 @@ final class SideTabsViewTests: XCTestCase {
         XCTAssertEqual(inRail, CGRect(x: 4, y: 2, width: rail - 8, height: 40))
         XCTAssertTrue(inRail.contains(SideTabMetrics.tileFrame(rowHeight: 44)), "the mark wraps the tile")
         XCTAssertEqual(SideTabMetrics.markFrame(rowHeight: 44, visibleWidth: expanded).maxX, expanded - 4)
-        // Never past the rows, never narrower than the rail (a rubber-banded or closing sidebar).
+        // As in a rubber-banded or closing sidebar.
         XCTAssertEqual(SideTabMetrics.markFrame(rowHeight: 44, visibleWidth: expanded + 40).maxX, expanded - 4)
         XCTAssertEqual(SideTabMetrics.markFrame(rowHeight: 44, visibleWidth: 10), inRail)
         XCTAssertEqual(SideTabMetrics.titleAlpha(visibleWidth: rail), 0)
         XCTAssertEqual(SideTabMetrics.titleAlpha(visibleWidth: expanded), 1)
     }
 
-    /// Scrolls the rail (and then the strip) of 50 tabs at 4000 pt/s in 120 Hz steps and measures
-    /// what each step costs the main thread: every row entering configures its title, its mark and
-    /// its icon. The icons are in memory, as after the first pass on the device; a decode on the
-    /// main thread would show as tens of milliseconds.
+    /// 4000 pt/s in 120 Hz steps: every row entering configures its title, its mark and its icon.
+    /// The icons are in memory, as after the first pass on the device; a decode on the main thread
+    /// would show as tens of milliseconds.
     func testScrollingFiftyTabsFitsTheFrameBudget() async throws {
-        // Wall-clock and CPU budgets in a Debug build on a shared simulator, with no perf gate
-        // behind them (perf/budgets.json has none): PLAIN_SLOW_TESTS=1 (TEST_RUNNER_ for xcodebuild).
+        // Wall-clock and CPU budgets in a Debug build on a shared simulator: PLAIN_SLOW_TESTS=1
+        // (TEST_RUNNER_ for xcodebuild).
         try XCTSkipUnless(SlowTests.enabled, SlowTests.reason)
         let data = FakeSideTabs(count: 50, cached: true)
         let sidebar = showSidebar(data, width: SidebarState.rail.width)
@@ -169,14 +165,13 @@ final class SideTabsViewTests: XCTestCase {
         print("[plain-measure] sidebar.scroll50 rail frames=\(rail.count) work cpu p95=\(ms(rail.p95))ms max=\(ms(rail.max))ms wall p95=\(ms(rail.wallP95))ms; strip frames=\(above.count) work cpu p95=\(ms(above.p95))ms max=\(ms(above.max))ms wall p95=\(ms(above.wallP95))ms; icon reads on the main thread=\(data.loads)")
         XCTAssertLessThan(rail.p95, .milliseconds(4), "a frame of the rail's scroll leaves room in 8.3 ms")
         XCTAssertLessThan(above.p95, .milliseconds(4), "a frame of the strip's scroll leaves room in 8.3 ms")
-        // Wall time, waits included, inside one 120 Hz frame: host load stretches it a few
-        // milliseconds at most; a wait or a decode on the main thread takes tens.
+        // Inside one 120 Hz frame: host load stretches it a few milliseconds at most; a wait or a
+        // decode on the main thread takes tens.
         XCTAssertLessThan(rail.wallP95, .nanoseconds(8_333_333), "a rail step, waits included, fits a frame")
         XCTAssertLessThan(above.wallP95, .nanoseconds(8_333_333), "a strip step, waits included, fits a frame")
         XCTAssertEqual(data.loads, 0, "icons in memory are assigned, never read, during a scroll")
     }
 
-    /// New Tab and Show Titles are plain controls: a touch that ends inside is their action.
     func testTheSidebarsOwnRowsAnswerATouch() throws {
         let data = FakeSideTabs(count: 3, cached: true)
         let sidebar = showSidebar(data, width: SidebarState.rail.width)
@@ -194,7 +189,6 @@ final class SideTabsViewTests: XCTestCase {
         let newTab = try XCTUnwrap(control("sideTabs.newTab", in: sidebar.view))
         newTab.sendActions(for: .touchUpInside)
         XCTAssertEqual(data.newTabs, 1, "New Tab answers a tap")
-        // VoiceOver and UI tests touch a row on its tile, which shows in the rail too.
         let point = sidebar.view.convert(titles.accessibilityActivationPoint, from: nil)
         XCTAssertLessThan(point.x, SidebarState.rail.width)
     }
@@ -204,10 +198,9 @@ final class SideTabsViewTests: XCTestCase {
         return strip.collectionView.visibleCells.map(\.frame.width)
     }
 
-    /// The tabs share the row's whole width equally, one tab spanning it, with no widest; past
-    /// the narrowest the row scrolls (docs/research/tab-model-2026-11-30.md, 1.3.3).
+    /// No widest tab; past the narrowest the row scrolls.
     func testTheTabsShareTheWholeRow() {
-        // The row's springs end at once here: the test reads the frames they end at.
+        // The test reads the frames the springs end at.
         UIView.setAnimationsEnabled(false)
         defer { UIView.setAnimationsEnabled(true) }
         let data = FakeSideTabs(count: 1, cached: true)
@@ -221,7 +214,6 @@ final class SideTabsViewTests: XCTestCase {
         strip.reloadTabs()
         strip.view.layoutIfNeeded()
         for width in tabWidths(strip) { XCTAssertEqual(width, floor((923 - 12) / 3), accuracy: 0.5) }
-        // A narrower row: the tabs share what there is, down to the narrowest, then scroll.
         strip.view.frame.size.width = 400
         strip.view.layoutIfNeeded()
         for width in tabWidths(strip) { XCTAssertEqual(width, CGFloat(FixedChoices.tabStripItemWidth), accuracy: 0.5) }
@@ -229,8 +221,8 @@ final class SideTabsViewTests: XCTestCase {
         XCTAssertEqual(TabStripViewController.itemWidth(lane: 5000, tabs: 2), floor((5000 - 6) / 2), "no widest")
     }
 
-    /// A close by × keeps the tabs' width, so the next tab slides under the finger; a close from
-    /// the menu, or of the trailing tab, shares the row at once (1.3.4).
+    /// The next tab slides under the finger. A close from the menu, or of the trailing tab, shares
+    /// the row at once.
     func testACloseByTheButtonHoldsTheWidths() throws {
         UIView.setAnimationsEnabled(false)
         defer { UIView.setAnimationsEnabled(true) }
@@ -258,8 +250,7 @@ final class SideTabsViewTests: XCTestCase {
         XCTAssertNil(strip.heldItemWidth, "the trailing tab's × keeps nothing under the finger")
     }
 
-    /// A cut tab's icon is gone under the "+N" chip's clear room and whole a fade's length past
-    /// it, at a faded edge only.
+    /// Whole again a fade's length past the chip, at a faded edge only.
     func testACutTabsIconFadesUnderTheCountChip() {
         func fade(_ x: CGFloat, left: Bool = true, right: Bool = false) -> CGFloat {
             TabStripViewController.edgeFade(icon: CGRect(x: x, y: 0, width: 22, height: 22), width: 900, left: left, right: right)
@@ -271,7 +262,6 @@ final class SideTabsViewTests: XCTestCase {
         XCTAssertEqual(fade(900 - 32 - 22, left: false, right: true), 0, "the trailing edge alike")
     }
 
-    /// A hairline between two flat tabs, none beside the tab on screen.
     func testDividersSitBetweenFlatTabsOnly() {
         let data = FakeSideTabs(count: 4, cached: true)
         data.focusedTabID = data.regularTabs[1].id
@@ -281,9 +271,8 @@ final class SideTabsViewTests: XCTestCase {
         XCTAssertEqual(cells.map(\.showsLeadingDivider), [false, false, false, true], "none at the start or beside the plate")
     }
 
-    /// At the largest text size a tab's title, a split's, the × and "+N" stay as large as at the
-    /// largest ordinary size: the strip's height is fixed (duo-ax-layout). The titles take the
-    /// app's own text size, which a unit test cannot set, so their fonts are asked for one;
+    /// The strip's height is fixed. The titles take the app's own text size, which a unit test
+    /// cannot set, so their fonts are asked for one;
     /// `StripEdgeTests/testCaptureTheStripAtTheLargestText` shows them drawn.
     func testTheStripsTextStopsAtTheLargestOrdinarySize() throws {
         let largest = UITraitCollection(preferredContentSizeCategory: .accessibilityExtraExtraExtraLarge)
@@ -292,7 +281,6 @@ final class SideTabsViewTests: XCTestCase {
         XCTAssertLessThanOrEqual(title.lineHeight, TabStripViewController.tabHeight, "a title fits its tab")
         XCTAssertEqual(TabStripCell.titleFont(focused: true, compatibleWith: largest).pointSize, title.pointSize, "a tab's title")
         XCTAssertEqual(SplitStripCell.titleFont(onScreen: true, compatibleWith: largest).pointSize, title.pointSize, "a split's title")
-        // Enough tabs to run past the row's end, where "+N" counts the rest.
         window.traitOverrides.preferredContentSizeCategory = largest.preferredContentSizeCategory
         let strip = showStrip(FakeSideTabs(count: 40, cached: true))
         let count = try XCTUnwrap(strip.view.subviews.compactMap { $0 as? UILabel }.first { $0.text?.hasPrefix("+") == true })
@@ -302,7 +290,6 @@ final class SideTabsViewTests: XCTestCase {
         XCTAssertEqual(close.traitCollection.preferredContentSizeCategory, ordinary.preferredContentSizeCategory, "the ×")
     }
 
-    /// Up to that size the strip's titles still follow the text size.
     func testTheStripsTitlesGrowAtTheOrdinaryTextSizes() {
         let sizes = [UIContentSizeCategory.small, .large, .extraExtraExtraLarge].map {
             TabStripCell.titleFont(focused: true, compatibleWith: UITraitCollection(preferredContentSizeCategory: $0)).pointSize
@@ -325,20 +312,17 @@ final class SideTabsViewTests: XCTestCase {
         return strip
     }
 
-    /// One action reaches the strip twice (its own handler, then the shell's tabs-changed pass):
-    /// the second, with nothing new, applies nothing.
+    /// One action reaches the strip twice: its own handler, then the shell's tabs-changed pass.
     func testTheStripSkipsAReloadThatChangesNothing() {
         let data = FakeSideTabs(count: 3, cached: true)
         let strip = showStrip(data)
         let applied = strip.reloadApplies
         strip.reloadTabs()
         XCTAssertEqual(strip.reloadApplies, applied, "the same tabs, focus and mode: skipped")
-        // A tap on another tab: the strip's handler, then the shell's pass.
         data.selectTab(data.regularTabs[1].id)
         strip.reloadTabs()
         strip.reloadTabs()
         XCTAssertEqual(strip.reloadApplies, applied + 1, "one apply per action")
-        // The tab left gets a new thumbnail: the strip draws none.
         data.regularTabs[0].thumbnailRevision += 1
         strip.reloadTabs()
         XCTAssertEqual(strip.reloadApplies, applied + 1, "a thumbnail is no change for the strip")
@@ -354,8 +338,6 @@ final class SideTabsViewTests: XCTestCase {
         XCTAssertEqual(strip.reloadApplies, applied + 4, "a mode change still shows")
     }
 
-    /// With more tabs than fit, the edges the tabs continue past say how many: "+N" at the trailing
-    /// edge at the start, at both edges in the middle.
     func testTheStripCountsTheTabsPastItsEdges() {
         let data = FakeSideTabs(count: 12, cached: true)
         let strip = showStrip(data, width: 500)
@@ -374,8 +356,8 @@ final class SideTabsViewTests: XCTestCase {
         XCTAssertEqual(strip.hiddenCounts.trailing, 0)
     }
 
-    /// Each step's cost as main-thread CPU time (the work done; a loaded host stretches wall time,
-    /// not work) and as wall time (which also counts a step that waits on something).
+    /// Main-thread CPU time is the work done, which a loaded host doesn't stretch; wall time also
+    /// counts a step that waits on something.
     private func scrollCost(of scroll: UIScrollView, vertical: Bool) async throws -> (count: Int, p95: Duration, max: Duration, wallP95: Duration) {
         scroll.layoutIfNeeded()
         let end = vertical
@@ -387,7 +369,7 @@ final class SideTabsViewTests: XCTestCase {
         let clock = ContinuousClock()
         var work: [Duration] = []
         var wall: [Duration] = []
-        // There and back, twice: rows are made on the first pass and reused after.
+        // Rows are made on the first pass and reused after.
         for pass in 0..<4 {
             var offset: CGFloat = pass % 2 == 0 ? 0 : end
             while pass % 2 == 0 ? offset < end : offset > 0 {
@@ -404,7 +386,6 @@ final class SideTabsViewTests: XCTestCase {
         return (sorted.count, sorted[Int(Double(sorted.count) * 0.95)], sorted.last!, walls[Int(Double(walls.count) * 0.95)])
     }
 
-    /// CPU time the calling (main) thread has used.
     private static func mainThreadCPU() -> Duration {
         .nanoseconds(Int64(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)))
     }
@@ -417,9 +398,7 @@ extension SideTabsViewTests {
         return nil
     }
 
-    /// Private is a mode on wide screens: the sidebar lists one mode's tabs, never both. Its
-    /// footer's Private switch is the mode control there (owner, 2026-12-01: "private mode can be
-    /// toggled from the side menu"), on while private; no Tabs row.
+    /// On wide screens the footer's Private switch is the mode control.
     func testTheSidebarShowsOneModeWithItsPrivateSwitch() throws {
         let data = FakeSideTabs(count: 3, cached: true)
         data.privateTabs = (0..<2).map { TabGalleryItem(id: UUID(), title: "Private \($0)", url: URL(string: "https://p\($0).example"), isPrivate: true) }
@@ -439,8 +418,7 @@ extension SideTabsViewTests {
         XCTAssertEqual(cells(sidebar).count, 3)
     }
 
-    /// The footer rows at the largest accessibility size: 44 pt each, the glyph inside its 32 pt
-    /// tile and the title on one line, as a tab's row (sidebar lane, Codex design round 2).
+    /// 44 pt each, the glyph inside its 32 pt tile and the title on one line.
     func testTheFooterRowsKeepTheirLineAtAccessibilitySizes() throws {
         let data = FakeSideTabs(count: 3, cached: true)
         let sidebar = showSidebar(data, width: SidebarState.expanded.width)
@@ -461,8 +439,7 @@ extension SideTabsViewTests {
         }
     }
 
-    /// A tab row's × at the largest accessibility size: no taller than at the largest standard
-    /// size, as the title and the footer's glyphs (polish backlog: it grew as tall as the row).
+    /// No taller than at the largest standard size.
     func testATabRowsCloseStopsGrowingWithTheTitle() throws {
         let data = FakeSideTabs(count: 2, cached: true)
         let sidebar = showSidebar(data, width: SidebarState.expanded.width)
@@ -483,9 +460,8 @@ extension SideTabsViewTests {
         XCTAssertLessThan(largest.height, SideTabMetrics.tileSize, "well inside the 44 pt row")
     }
 
-    /// Right-to-left: the sidebar stands on the right and its rail shows the rows' right end, so
-    /// every row mirrors: the tile (or a split's icons) and the own rows' glyphs in the rail,
-    /// the title to their left, the × at the far (left) end. No empty paper in the rail.
+    /// The sidebar stands on the right and its rail shows the rows' right end, so every row
+    /// mirrors. No empty paper in the rail.
     func testTheRowsMirrorInRightToLeft() throws {
         let data = FakeSideTabs(count: 2, cached: true)
         let rail = SidebarState.rail.width
@@ -515,7 +491,6 @@ extension SideTabsViewTests {
             XCTAssertEqual(frame.midX, rail / 2, accuracy: 0.5, "\(id): its glyph in the rail")
         }
 
-        // Expanded: the tile at the right end, the title to its left, the × at the left end.
         sidebar.view.frame = CGRect(x: 951 - expanded, y: 0, width: expanded, height: 669)
         sidebar.visibleWidth = expanded
         sidebar.view.layoutIfNeeded()
@@ -529,8 +504,7 @@ extension SideTabsViewTests {
         XCTAssertEqual(title.effectiveUserInterfaceLayoutDirection, .rightToLeft, "its text set from the tile's side")
     }
 
-    /// A split's row in the rail: the joined icons stand inside the rail's plate with room around
-    /// them, so the plate shows as the row's (design review, 2026-12-01: they filled the rail).
+    /// So the plate shows as the row's.
     func testASplitRowsIconsLeaveTheRailsPlateShowing() throws {
         let data = FakeSideTabs(count: 2, cached: true)
         let cell = SplitSideCell(frame: CGRect(x: 0, y: 0, width: SidebarState.expanded.width, height: SideTabMetrics.rowHeight))
@@ -549,7 +523,6 @@ extension SideTabsViewTests {
         cell.removeFromSuperview()
     }
 
-    /// The strip: one mode's tabs, no switch at its end.
     func testTheStripShowsOneModeWithoutASwitch() throws {
         let data = FakeSideTabs(count: 3, cached: true)
         data.privateTabs = [TabGalleryItem(id: UUID(), title: "Private", url: URL(string: "https://p.example"), isPrivate: true)]
@@ -575,11 +548,8 @@ extension SideTabsViewTests {
         XCTAssertEqual(strip.collectionView.numberOfItems(inSection: 0), 3)
     }
 
-    /// The strip's tabs show the short title the gallery and the sidebar show, from the same
-    /// `ShortTitles`, at every width a tab takes (the row's share, down to
-    /// `FixedChoices.tabStripItemWidth`), on screen (semibold, with ×) or not, and in a split's
-    /// entry: the full title while it fits, else the longest short form that fits, never cut while
-    /// a short form fits.
+    /// From the same `ShortTitles` as the gallery and the sidebar, on screen (semibold, with ×) or
+    /// not, and in a split's entry. Never cut while a short form fits.
     func testStripTitlesAreShortAtEveryWidth() async throws {
         let data = FakeSideTabs(count: 0, cached: true)
         let titles = [
@@ -591,9 +561,8 @@ extension SideTabsViewTests {
         let items = titles.map { TabGalleryItem(id: UUID(), title: $0.0, url: URL(string: $0.1)) }
         let shortTitles = ShortTitles(writer: nil, conditions: { false })
         let keys = items.map { ShortTitleKey(url: $0.url, title: $0.title) }
-        // The rules run at utility priority: on a loaded Mac they take seconds, not milliseconds.
-        // Each result posts didChange; wait for the one that leaves every key ready, not for a
-        // guessed time (a 5 s poll failed under load, 2026-12-11).
+        // The rules run at utility priority: on a loaded Mac they take seconds. Wait for the
+        // didChange that leaves every key ready, not for a guessed time.
         let ready = expectation(forNotification: ShortTitles.didChange, object: shortTitles) { _ in
             !keys.contains { shortTitles.cached($0) == nil }
         }
@@ -633,7 +602,6 @@ extension SideTabsViewTests {
         }
         XCTAssertGreaterThan(shortened, 0, "narrow tabs show the short form")
 
-        // A split's entry: the focused half's title, the same way.
         let split = TabListSplit(id: UUID(), left: items[0].id, right: items[1].id, focused: 0, isOnScreen: true)
         for width in widths {
             let cell = SplitStripCell(frame: CGRect(x: 0, y: 0, width: width, height: TabStripViewController.touchHeight))
@@ -644,7 +612,6 @@ extension SideTabsViewTests {
             let room = SplitStripCell.titleRoom(in: CGRect(x: 0, y: 0, width: width, height: cell.bounds.height), closeWidth: Metrics.tapTarget)
             let expected = ShortTitleBinding.text(full: items[0].compactTitle, short: shortTitles.cached(keys[0]), width: room) { measure($0, font) }
             XCTAssertEqual(shown.text, expected.shown, "split at \(width) pt")
-            // The combine's landing measures the same text the entry shows.
             let landing = SplitStripCell.rightIconFrame(
                 in: cell.contentView.bounds, focused: items[0], shortTitles: shortTitles, onScreen: true, rightToLeft: false
             )
@@ -655,9 +622,7 @@ extension SideTabsViewTests {
         }
     }
 
-    /// A closed row in the sidebar shrinks to `Motion.closeScale` and fades behind its neighbours
-    /// at its position while the rows below rise into its place; non-deleted rows keep their
-    /// attributes unchanged, and Reduce Motion fades without scaling.
+    /// Non-deleted rows keep their attributes; Reduce Motion fades without scaling.
     func testSideTabsFlowLayoutShrinksAClosedRowInPlace() throws {
         let data = FakeSideTabs(count: 3, cached: true)
         let sidebar = showSidebar(data, width: SidebarState.expanded.width)
@@ -670,7 +635,6 @@ extension SideTabsViewTests {
         let deletedCenterBefore = CGPoint(x: deletedFrameBefore.midX, y: deletedFrameBefore.midY)
         let keptCenterBefore = CGPoint(x: keptFrameBefore.midX, y: keptFrameBefore.midY)
 
-        // Direct check of the layout's disappearing rule for deleted, Reduce Motion and kept rows.
         let deletedBase = UICollectionViewLayoutAttributes(forCellWith: deletedPath)
         deletedBase.frame = deletedFrameBefore
         let deletedEnd = try XCTUnwrap(layout.disappearingAttributes(base: deletedBase, isDeleted: true, reducedMotion: false))
@@ -697,10 +661,7 @@ extension SideTabsViewTests {
         XCTAssertEqual(keptEnd.alpha, 1)
         XCTAssertEqual(keptEnd.zIndex, 0)
 
-        // End-to-end delete update through UICollectionView: `prepare(forCollectionViewUpdates:)`
-        // marks the deleted index path, `finalLayoutAttributesForDisappearingItem(at:)` returns
-        // the shrunk, faded attributes behind its neighbours, and `finalizeCollectionViewUpdates()`
-        // clears the deleted set.
+        // End to end through UICollectionView.
         var observed: [IndexPath: UICollectionViewLayoutAttributes] = [:]
         layout.onDisappearingAttributesForTests = { indexPath, attributes in
             if let attributes { observed[indexPath] = attributes }
@@ -731,7 +692,6 @@ extension SideTabsViewTests {
     }
 }
 
-/// Tabs for the sidebar and the strip, with an icon each.
 @MainActor
 final class FakeSideTabs: SideTabsDataSource {
     var regularTabs: [TabGalleryItem]
@@ -741,7 +701,7 @@ final class FakeSideTabs: SideTabsDataSource {
     var focusedTabID: UUID?
     var otherPaneTabID: UUID?
     var canOpenInOtherPane = false
-    /// Icons are decoded in memory already (`cachedIcon` answers).
+    /// `cachedIcon` answers.
     let cached: Bool
     private(set) var loads = 0
     private(set) var askedPixelSizes: Set<Int> = []
@@ -773,7 +733,7 @@ final class FakeSideTabs: SideTabsDataSource {
     }
 
     func selectTab(_ id: UUID) { focusedTabID = id }
-    /// As the store: closing the tab on screen shows its neighbour, the tab now in its place.
+    /// As the store: its neighbour shows.
     func closeTab(_ id: UUID) {
         let index = regularTabs.firstIndex { $0.id == id }
         regularTabs.removeAll { $0.id == id }

@@ -5,8 +5,7 @@ import Foundation
 import Testing
 import UIKit
 
-/// A leave while the remembered picture still stands for an unpainted page keeps that picture
-/// (fix-relaunch-white): the hint and its file stay, only the time away moves on.
+/// The hint and its file stay, only the time away moves on.
 @MainActor @Suite struct LaunchMemoryKeepTests {
     @Test func keepingMovesOnlyTheTimeAway() async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: "launch-keep-\(UUID().uuidString)")
@@ -37,9 +36,7 @@ import UIKit
     }
 
     #if DEBUG
-    /// M1 (bug audit): the launch hint is decoded once on the main thread, at the first frame;
-    /// later reads (each leave's `keep`) and what this memory wrote itself never decode again.
-    /// Bytes another window writes are still read.
+    /// Decoding is main-thread work. Bytes another window writes are still read.
     @Test func theHintIsDecodedOncePerValue() throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: "launch-decode-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }

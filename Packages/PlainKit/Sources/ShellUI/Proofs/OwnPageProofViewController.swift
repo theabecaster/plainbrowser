@@ -6,53 +6,40 @@ import UIKit
 import WebEngine
 import WebKit
 
-/// One link's result in the own-page proof (docs/research/messages-proofs.md). Every time is in
-/// ms from the moment the tab was asked to load the post's own page.
+/// Times are in ms from the moment the tab was asked to load the post's own page.
 nonisolated struct OwnPageProofResult: Codable, Sendable {
     var url: String
     var platform: String
     var expectedKind: String
     var index: Int
-    /// Whether the plan opens this platform's own page (YouTube), or this is a look at a
-    /// platform that still has the post frame (TikTok): a candidate, never part of §14's pass.
+    /// A platform that has the post frame (TikTok): never part of the pass.
     var candidate: Bool
-    /// played (inline, with sound, no wall seen in the tab's addresses), played-fullscreen, wall,
-    /// fallback (the page never loaded), unclassified. `played` is what the screen can tell: the
-    /// sound may be an advertisement's and a prompt may be drawn over the page, so the summary
-    /// passes a link only once its screenshot has been read (`read-ownpages.txt`).
+    /// played (inline, with sound, no wall seen in the tab's addresses), played-fullscreen, wall, fallback (the page never loaded), unclassified.
+    /// `played` is only what the screen can tell: the sound may be an advertisement's, so the summary passes a link once its screenshot has been
+    /// read (`read-ownpages.txt`).
     var verdict: String?
     var verdictSource: String?
     var autoVerdict = "none"
-    /// The page's address once it settled (YouTube's mobile site is `m.youtube.com`).
+    /// Once it settled (YouTube's mobile site is `m.youtube.com`).
     var finalURL: String?
-    /// The page finished loading.
     var loadedMs: Double?
     var firstTapMs: Double?
     var taps = 0
-    /// The first tap until WebKit reported media playing with sound; nil when it never did, or
-    /// when it played before any tap.
+    /// Nil when no media played with sound, or it played before any tap.
     var tapToPlayMs: Double?
     var playing = false
-    /// Playing with sound before any tap: the page's own choice in a normal tab (a tab holds
-    /// only sound for a touch), recorded, not a failure.
+    /// The page's own choice: recorded, not a failure.
     var playedBeforeTap = false
     var enteredFullscreen = false
     var playbackState: String?
-    /// Every address the tab's page went through (a wall or a consent page shows here).
+    /// A wall or a consent page shows here.
     var addresses: [String] = []
-    /// The address that reads as a wall, a consent page or a way to the platform's app.
     var wall: String?
     var context: ProofContext
 }
 
-/// The own-page proof (docs/research/messages.md §4, owner decision of 2026-12-05): a platform
-/// with a good mobile web player opens its own page in the child tab, with no post frame. Each
-/// YouTube link of the corpus opens in a normal tab through the normal tab path (the user's own
-/// protections, the tab's own web view), then the TikTok links as candidates (TikTok keeps the
-/// post frame until a device run shows its page plays signed out with no wall or app prompt).
-/// A small panel over the bottom of the browser shows what the screen saw and takes the verdict;
-/// the page above it is the real tab. Nothing is run in the page: WebKit's playback state, the
-/// tab's address and its full-screen state are all it reads.
+/// The own-page proof: each YouTube link of the corpus opens in a normal tab through the normal path, then the TikTok links as candidates.
+/// Nothing is run in the page: WebKit's playback state, the tab's address and its full-screen state are all it reads.
 final class OwnPageProofViewController: UIViewController, UIGestureRecognizerDelegate {
     private weak var browser: BrowserViewController?
     private let proofs: ProofsController
@@ -60,7 +47,7 @@ final class OwnPageProofViewController: UIViewController, UIGestureRecognizerDel
         ProofCorpus.ownPages.map { ($0, false) } + ProofCorpus.ownPageCandidates.map { ($0, true) }
     private var index = 0
     private var tabID: TabID?
-    /// The last link's address, while the tab has not yet left it for the next link.
+    /// While the tab has not yet left it for the next link.
     private var stale: String?
     private var result: OwnPageProofResult?
     private var results: [Int: OwnPageProofResult] = [:]
@@ -71,7 +58,6 @@ final class OwnPageProofViewController: UIViewController, UIGestureRecognizerDel
     private let metrics = UILabel()
     private let buttons = UIStackView()
 
-    /// The panel's height: the page shows above it.
     static let panelHeight: CGFloat = 132
 
     init(browser: BrowserViewController, proofs: ProofsController) {
@@ -124,11 +110,10 @@ final class OwnPageProofViewController: UIViewController, UIGestureRecognizerDel
         ])
     }
 
-    /// Starts the walk: called once the panel is over the browser.
+    /// Call once the panel is over the browser.
     func start() {
         guard let browser, tap == nil else { return }
-        // The user's own taps on the page, seen from the browser's view without taking them (the
-        // tab's web view is the pool's: nothing is added to it).
+        // Seen from the browser's view: the tab's web view is the pool's, so nothing is added to it.
         let tap = PassiveTap(target: self, action: #selector(tapped(_:)))
         browser.view.addGestureRecognizer(tap)
         self.tap = tap
@@ -152,10 +137,7 @@ final class OwnPageProofViewController: UIViewController, UIGestureRecognizerDel
             url: link.url.absoluteString, platform: link.platform.rawValue, expectedKind: link.kind.rawValue, index: next,
             candidate: candidate, verdict: results[next]?.verdict, verdictSource: results[next]?.verdictSource, context: proofs.context()
         )
-        // A normal tab through the browser's own way in for a link (`openInThisWindow`); the
-        // walk's next pages load in that same tab, as a link followed in it would.
         if let id = tabID, let tab = browser.session.tabs.existingTab(id) {
-            // Until the tab leaves the last link's page, what it reads is that page's.
             stale = browser.session.pool.webView(for: tab)?.url?.absoluteString
             tab.load(link.url)
         } else {
@@ -167,8 +149,7 @@ final class OwnPageProofViewController: UIViewController, UIGestureRecognizerDel
         Signposts.signposter.emitEvent(Signposts.proofOpen, "ownpage \(link.platform.rawValue)")
         browser.view.bringSubviewToFront(view)
         updateMetrics()
-        // The tab's page, read four times a second: its address, its load, WebKit's playback
-        // state and sound, full screen. Up to two minutes a link.
+        // Up to two minutes a link.
         watch = Task { [weak self] in
             for _ in 0..<480 {
                 try? await Task.sleep(for: .milliseconds(250))
@@ -196,7 +177,7 @@ final class OwnPageProofViewController: UIViewController, UIGestureRecognizerDel
         result.playbackState = playback.state
         if webView.fullscreenState == .inFullscreen || webView.fullscreenState == .enteringFullscreen {
             result.enteredFullscreen = true
-            // Unattended, a full-screen player would cover the panel: recorded, then closed.
+            // Unattended, a full-screen player would cover the panel.
             if ProofLog.runID != nil, webView.fullscreenState == .inFullscreen { webView.closeAllMediaPresentations() }
         }
         if playback.isPlaying, !result.playing {
@@ -207,8 +188,7 @@ final class OwnPageProofViewController: UIViewController, UIGestureRecognizerDel
         updateMetrics()
     }
 
-    /// An address that is not the post's own page: a sign-in or consent page, the App Store, or
-    /// another site altogether.
+    /// A sign-in or consent page, the App Store, or another site altogether.
     static func isWall(_ address: String, platform: String) -> Bool {
         guard let url = URL(string: address), let host = url.host()?.lowercased() else { return false }
         if ["about", "blob", "data"].contains(url.scheme?.lowercased() ?? "") { return false }
@@ -223,7 +203,7 @@ final class OwnPageProofViewController: UIViewController, UIGestureRecognizerDel
     }
 
     @objc private func tapped(_ tap: UITapGestureRecognizer) {
-        // Only taps on the page: not on the panel, and not on Plain's bars.
+        // Not on the panel, nor on Plain's bars.
         let point = tap.location(in: browser?.view)
         guard let browser, result != nil, let stage = stageFrame(), browser.view.convert(stage, from: nil).contains(point),
               browser.view.hitTest(point, with: nil)?.isDescendant(of: view) != true,
@@ -236,8 +216,7 @@ final class OwnPageProofViewController: UIViewController, UIGestureRecognizerDel
         updateMetrics()
     }
 
-    /// The part of the page that shows, in the window: the tab's web view under Plain's top bar
-    /// and above this panel.
+    /// In the window: under Plain's top bar and above this panel.
     private func stageFrame() -> CGRect? {
         guard let browser, let id = tabID, let tab = browser.session.tabs.existingTab(id) else { return nil }
         var frame = browser.webContainer.convert(browser.webContainer.bounds, to: nil)
@@ -312,7 +291,6 @@ final class OwnPageProofViewController: UIViewController, UIGestureRecognizerDel
         browser.closeTab(tab, offer: .undoOnly)
     }
 
-    /// Ends the walk: the proof's tab closes and the panel goes.
     func close() {
         watch?.cancel()
         watch = nil

@@ -50,20 +50,15 @@ import (
 //     so times can run out of order). plain-server status shows such an
 //     object and the owner settles it.
 //
-// The tombstones themselves: a banned account's rows hold every tag of its
-// sign-in methods (what its ban wrote). A missing row is written again, its
-// other rows kept; nothing is ever removed. This brings back the rows the
-// tag-only key lost before migration 0044: a second ban of a shared tag had
-// no row of its own, so an unban of the first could lift its block
-// (docs/feedback.md). A deleted account's rows are left as they are: its
-// object may be a stale one of an earlier ban (a stalled PUT), whose tags are
-// not this ban's.
+// The tombstones: a banned account's rows hold every tag of its sign-in
+// methods. A missing row is written again; nothing is ever removed. A deleted
+// account's rows are left as they are: its object may be a stale one of an
+// earlier ban, whose tags are not this ban's.
 //
-// The run reads the database's side for every account at once and fetches
-// only the objects that exist; an account whose object looks wrong then takes
-// the ban's own locks (lockForSanction), decides again from what it reads
-// under them, and changes the bucket before its commit, so it never races a
-// ban or an unban under way.
+// The run reads the database for every account at once and fetches only the
+// objects that exist. For an object that looks wrong it takes the ban's own
+// locks (lockForSanction), decides again under them, and changes the bucket
+// before its commit, so it never races a ban or an unban.
 
 // banReconcileBudget bounds one run: the job runner is one goroutine.
 const banReconcileBudget = 10 * time.Minute
@@ -217,8 +212,6 @@ func (s *Service) ReconcileBans(ctx context.Context) error {
 		if err != nil {
 			errs = append(errs, err)
 			if errors.Is(err, errUnavailable) || errors.Is(err, errBucket) {
-				// A bucket that keeps failing ends the run: the next one
-				// starts over.
 				if bucketFailures++; bucketFailures >= 3 {
 					break
 				}
@@ -303,9 +296,9 @@ func (s *Service) readBanObject(ctx context.Context, id ids.ID, present bool) (b
 	return o, nil
 }
 
-// repairBan decides again under the ban's locks, writes the tombstones the
-// ban lacks, and changes the object before the commit; it says what it did
-// to the object and how many tombstones it wrote.
+// repairBan decides again under the ban's locks, writes the tombstones the ban
+// lacks, and changes the object before the commit. It returns what it did to
+// the object and how many tombstones it wrote.
 func (s *Service) repairBan(ctx context.Context, id ids.ID) (banAction, int, error) {
 	act, added := banLeave, 0
 	err := db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
@@ -358,9 +351,8 @@ func (s *Service) repairBan(ctx context.Context, id ids.ID) (banAction, int, err
 	return act, added, err
 }
 
-// missingStones are the tags a banned account's ban wrote that its
-// tombstones lack (the rule above): its sign-in methods' tags. Any other
-// account has none.
+// missingStones are the tags of a banned account's sign-in methods that its
+// tombstones lack. Any other account has none.
 func (s *Service) missingStones(ctx context.Context, q db.Querier, id ids.ID, st banState) ([][]byte, error) {
 	if !st.exists || st.bannedAt == nil {
 		return nil, nil
@@ -383,8 +375,8 @@ func (s *Service) missingStones(ctx context.Context, q db.Querier, id ids.ID, st
 	return out, nil
 }
 
-// buildBanObject is the object the database says a banned account has (o:
-// the object read under the locks).
+// buildBanObject is the object a banned account should have (o: the object read
+// under the locks).
 func (s *Service) buildBanObject(ctx context.Context, tx pgx.Tx, id ids.ID, st banState, o banObjectState) (*BannedObject, error) {
 	if st.exists {
 		obj := &BannedObject{V: 1, AccountID: id, At: st.bannedAt.UnixMilli(), Rule: st.rule}
@@ -403,8 +395,8 @@ func (s *Service) buildBanObject(ctx context.Context, tx pgx.Tx, id ids.ID, st b
 		return obj, nil
 	}
 	if o.obj != nil {
-		// A deleted account's object missing a tombstone tag: the tags are
-		// added, everything else it holds is kept.
+		// Only the missing tags are added; everything else the object holds is
+		// kept.
 		obj := *o.obj
 		have := make([][]byte, 0, len(obj.Tags))
 		for _, t := range obj.Tags {

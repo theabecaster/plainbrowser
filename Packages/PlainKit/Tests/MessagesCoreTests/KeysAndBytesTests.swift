@@ -2,8 +2,8 @@ import Foundation
 @testable import MessagesCore
 import Testing
 
-/// Milestone 1: key types and their storage classes (protocol §4), canonical bytes, signatures and
-/// hashes (§3, §5, §7, §10, §12, §13), against docs/messages-fixtures/protocol-vectors.json.
+/// Key types and their storage classes (protocol §4), canonical bytes, signatures and hashes (§3,
+/// §5, §7, §10, §12, §13), against docs/messages-fixtures/protocol-vectors.json.
 @Suite struct KeysAndBytesTests {
     let v = Fixtures.vectors
 
@@ -80,7 +80,6 @@ import Testing
         #expect(v1.listHash == d["v1", "list_hash"].b32)
         #expect(v1.list.version == 1 && v1.list.prevHash.isZero && v1.list.devices.count == 1)
         #expect(v1.list.devices[0].deviceID == d["device_a1", "device_id"].id)
-        // Producing identical canonical bytes from the fields.
         let rebuilt = try DeviceList(
             accountID: d["account_id"].id, accountKey: key.publicKey, version: 1, prevHash: .zero,
             issuedAt: v1.list.issuedAt,
@@ -96,11 +95,11 @@ import Testing
         #expect(v2.list.devices.map(\.addedIn) == [1, 2])
         #expect(v2.list.encoded() == v2.dl)
 
-        // Our own signature over the same bytes verifies; it is not compared with the vector's.
+        // Our own signature verifies; it is not compared with the vector's, as signatures are
+        // randomized.
         let signed = try SignedDeviceList(signing: v2.list, with: key)
         #expect(signed.isSignedByOwnKey && signed.dl == v2.dl)
         #expect(throws: CanonicalError.badValue) { _ = try SignedDeviceList(signing: v2.list, with: AccountKey()) }
-        // One flipped signature bit, one flipped byte.
         var sig = v1.sig
         sig[10] ^= 1
         #expect(!(try SignedDeviceList(dl: v1.dl, sig: sig)).isSignedByOwnKey)
@@ -240,7 +239,6 @@ import Testing
                 actorAccount: c.actorAccount, actorDevice: c.actorDevice, issuedAt: 0, targets: [id(1), id(1)], members: []
             )
         }
-        // A create names no predecessor.
         #expect(throws: CanonicalError.badValue) {
             _ = try Commit(
                 conversationID: c.conversationID, kind: .group, predVersion: 0, predHash: c.predHash, op: .create,
@@ -318,8 +316,7 @@ import Testing
         #expect(Crypto.verify(signature: f["manifest_sig"].b64, over: manifest.encoded(), key: reporter.publicKey))
     }
 
-    /// report-gaps: a profile report's manifest (`plain.report.v2`) is the same bytes on the
-    /// server (Go `TestReportProfileVector`, same constants).
+    /// The same bytes on the server (Go `TestReportProfileVector`, same constants).
     @Test func reportManifestWithAProfile() throws {
         func uuid(_ s: String) throws -> ID16 { try #require(ID16(uuidString: s)) }
         let profile = ReportManifest.Profile(handle: "ana", name: "Ana Ñ")
@@ -332,7 +329,6 @@ import Testing
         )
         #expect(Crypto.sha256(manifest.encoded()).raw.map { String(format: "%02x", $0) }.joined()
             == "5d9112da93cbffd08696790b70b77b788ece6ae55215339d618eb7c6385edaab")
-        // The handle rules' shape, as the server's: no leading "_" or ".", no "..".
         for bad in ["_ana", ".ana", "an..a", "ana.", "Ana", "an"] {
             #expect(throws: CanonicalError.badValue) {
                 _ = try ReportManifest(
@@ -414,14 +410,12 @@ import Testing
         #expect(try store.deviceKey() == nil && store.prekeyIDs().isEmpty && store.read(.session) == nil)
         #expect(try store.read(.pushSecret) == nil && store.read(.snapshotKey) == nil)
         #expect(try store.accountKeys(account) == [accountKey])
-        // Delete Account deletes it too.
         try store.deleteEverything(account: account)
         #expect(try store.accountKeys(account).isEmpty)
     }
 
-    /// Each account key has its own synced item, which nothing writes over: a second key stands
-    /// beside the first, the older builds' single item moves only off a key named as retired,
-    /// and a retired key leaves.
+    /// A second key stands beside the first. The older builds' single item moves only off a key
+    /// named as retired, and a retired key leaves.
     @Test func everyAccountKeyHasItsOwnSyncedItem() throws {
         let store = InMemorySecretStore()
         let account = id(2)
@@ -445,7 +439,6 @@ import Testing
         #expect(try store.accountKey(account, signing: first.publicKey) == nil)
         #expect(Set(try store.accountKeys(account).map(\.publicKey)) == [second.publicKey, third.publicKey])
 
-        // An item whose name disagrees with its key is not that key.
         try store.write(.syncedAccountKey(account, first.publicKey), second.signing.seed)
         #expect(try store.accountKey(account, signing: first.publicKey) == nil)
         #expect(!(try store.accountKeys(account).contains { $0.publicKey == first.publicKey }))
@@ -482,8 +475,8 @@ import Testing
             return false
         }
 
-        // Reading legacy `.accountKey(account)` fails once: must write the synced key
-        // without overwriting the existing legacy `.accountKey(account)`.
+        // Reading the legacy `.accountKey(account)` fails once: the synced key is written, and the
+        // legacy item is not overwritten.
         try store.store(older, account: account)
         store.refusesRead = nil
 

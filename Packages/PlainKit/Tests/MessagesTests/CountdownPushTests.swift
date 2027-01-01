@@ -3,8 +3,8 @@ import Foundation
 import MessagesCore
 import Testing
 
-// Frozen copy of PlainShared/CountdownActivity.swift's CountdownActivityAttributes and
-// ContentState as of this commit; never edit.
+// A frozen copy of `CountdownActivityAttributes` and its ContentState as shipped builds have them;
+// never edit.
 private struct OldCountdownAttributes: Codable, Equatable {
     var c: String
 }
@@ -28,8 +28,7 @@ private struct OldPushEnvelope: Codable {
     var aps: APS
 }
 
-/// Test-only `SecretStore` wrapper that returns wrong-length data for `.countdownTagKey` so we
-/// can prove `CountdownTagKey` and push registration fail closed on corrupt secret lengths.
+/// Returns data of the wrong length for `.countdownTagKey`.
 private final class CorruptTagKeyStore: SecretStore, @unchecked Sendable {
     let base: InMemorySecretStore
     private let lock = NSLock()
@@ -114,20 +113,17 @@ private func isValidServerTag(_ tag: String) -> Bool {
         let key2 = try CountdownTagKey.ensure(in: install2)
         #expect(key1.count == 32 && key2.count == 32 && key1 != key2)
 
-        // One install gives the same tag every time.
         let tagA1 = CountdownAccountTag.make(account: a, key: key1)
         let tagA2 = try #require(CountdownAccountTag.make(account: a, ensuringIn: install1))
         #expect(tagA1 == tagA2)
 
-        // Two installs of one account give different tags.
         let tagAInstall2 = CountdownAccountTag.make(account: a, key: key2)
         #expect(tagA1 != tagAInstall2)
 
-        // Two accounts on one install give different tags.
         let tagB1 = CountdownAccountTag.make(account: b, key: key1)
         #expect(tagA1 != tagB1)
 
-        // Domain prefix is prepended to the account bytes under HMAC-SHA256(key: key1).
+        // The domain prefix comes before the account's bytes.
         var expectedMsg = Data(CountdownChoices.accountTagDomain.utf8)
         expectedMsg.append(a.bytes)
         let expected = Base64URL.encode(Crypto.hmacSHA256(key: key1, expectedMsg).raw.prefix(CountdownChoices.accountTagBytes))
@@ -144,12 +140,10 @@ private func isValidServerTag(_ tag: String) -> Bool {
         let appStore = InMemorySecretStore(process: .app)
         let extStore = appStore.view(as: .appExtension)
 
-        // Extension path on an empty store returns nil and does not create the secret.
         #expect(CountdownTagKey.read(from: extStore) == nil)
         #expect(CountdownAccountTag.make(account: account, readingFrom: extStore) == nil)
         #expect(try appStore.read(.countdownTagKey) == nil)
 
-        // App path creates once; subsequent ensure returns the same 32 bytes.
         let firstKey = try CountdownTagKey.ensure(in: appStore)
         let secondKey = try CountdownTagKey.ensure(in: appStore)
         #expect(firstKey.count == 32 && firstKey == secondKey)
@@ -164,7 +158,6 @@ private func isValidServerTag(_ tag: String) -> Bool {
     @Test func unreadableOrWrongLengthSecretFailsClosed() async throws {
         let account = ID16(uuidString: "11111111-2222-4333-8444-555555555555")!
 
-        // Direct helpers: throwing read, throwing write, and wrong-length data all return nil.
         let throwingStore = InMemorySecretStore(process: .app)
         throwingStore.refusesRead = { $0 == .countdownTagKey }
         #expect(CountdownTagKey.read(from: throwingStore) == nil)
@@ -180,8 +173,7 @@ private func isValidServerTag(_ tag: String) -> Bool {
         #expect(CountdownAccountTag.make(account: account, readingFrom: shortStore) == nil)
         #expect(CountdownAccountTag.make(account: account, ensuringIn: shortStore) == nil)
 
-        // 1. Engine push registration when SecretStore.read throws for .countdownTagKey:
-        //    sends neither activity_token nor activity_tag (not .clear), does not crash.
+        // 1. The Keychain read throws: neither field is sent, not even as `.clear`.
         let server1 = FakeServer()
         let device1 = await TestDevice.make(transport: server1, baseURL: Pair.base, secret: "x")
         try await device1.signUp(name: "ana", handle: "ana")
@@ -209,7 +201,6 @@ private func isValidServerTag(_ tag: String) -> Bool {
             #expect(json["activity_tag"] == nil)
         }
 
-        // Once the Keychain is readable again, registration sends both activity_token and activity_tag.
         device1.secrets.refusesRead = nil
         await device1.engine.registerPushToken(pushToken, sandbox: true)
         try await eventually("recovered push registration arrives") {
@@ -237,8 +228,7 @@ private func isValidServerTag(_ tag: String) -> Bool {
         await device1.engine.setActive(false)
         await device1.probe.stop()
 
-        // 2. Engine push registration when SecretStore.read returns wrong-length data (16 bytes):
-        //    sends neither activity_token nor activity_tag (not .clear), does not crash.
+        // 2. A key of 16 bytes: the same.
         let server2 = FakeServer()
         let corruptSecrets = CorruptTagKeyStore(overrideData: Data(repeating: 0x99, count: 16))
         var config2 = MessagesEngineConfiguration(
@@ -279,9 +269,8 @@ private func isValidServerTag(_ tag: String) -> Bool {
 
     // MARK: Item 9 — Old-client decode pin
 
-    /// Pins wire compatibility with shipping clients whose attributes only declare `c` and whose
-    /// content-state only declares `e` and `z?`. The JSON literals below match Go's golden test
-    /// `TestPayloads` in `server/internal/countdowns/countdowns_test.go` byte for byte.
+    /// Shipped builds know only `c`, `e` and `z?`. The JSON matches Go's golden test `TestPayloads`
+    /// in `server/internal/countdowns/countdowns_test.go` byte for byte.
     @Test func oldClientDecodesNewServerPayloads() throws {
         let decoder = JSONDecoder()
 
@@ -317,11 +306,8 @@ private func isValidServerTag(_ tag: String) -> Bool {
         let server = FakeServer()
         let device = await TestDevice.make(transport: server, baseURL: Pair.base, secret: "x")
         try await device.signUp(name: "ana", handle: "ana")
-        // The handle makes the engine active, so it connects, and the connect registers the push
-        // token too when it differs from the last one sent. One registration runs at a time and a
-        // call made meanwhile returns at once, its values sent next. A first connect landing
-        // between the steps below took a step's turn (regs4.count 3 under load): its work is
-        // waited for first (`connectWorks` covers `didConnect`).
+        // The connect registers the push token too, and a registration made while one runs sends
+        // its values next. Wait for the connect's work first, or it takes the turn of a step below.
         try await eventually("connected, the connect's work done") {
             let connection = await device.probe.connection, works = await device.engine.connectWorks
             return connection == .connected && works == 0
@@ -334,7 +320,7 @@ private func isValidServerTag(_ tag: String) -> Bool {
         let activityToken = Data(repeating: 0x0A, count: 32)
         let activityHex = Hex.encode(activityToken)
 
-        // 1. Plain push token registration before activityToken is read: both keys omitted.
+        // 1. Before an activity token is known, both keys are left out.
         await device.engine.registerPushToken(pushToken, sandbox: true)
         let regs1 = await server.pushRegistrations
         #expect(regs1.count == 1)
@@ -342,7 +328,6 @@ private func isValidServerTag(_ tag: String) -> Bool {
         #expect(body1.activityToken == nil)
         #expect(body1.activityTag == nil)
 
-        // 2. Setting activityToken ensures .countdownTagKey and sends both activity_token and ana's tag.
         await device.engine.registerActivityToken(activityToken)
         let anaKey = try #require(try device.secrets.read(.countdownTagKey))
         #expect(anaKey.count == 32)
@@ -353,7 +338,7 @@ private func isValidServerTag(_ tag: String) -> Bool {
         #expect(body2.activityToken == .set(activityHex))
         #expect(body2.activityTag == .set(anaTag))
 
-        // 3. Clearing activityToken sends JSON null (.clear) for both activity_token and activity_tag.
+        // 3. Clearing the activity token sends JSON null for both.
         await device.engine.registerActivityToken(nil)
         let regs3 = await server.pushRegistrations
         #expect(regs3.count == 3)
@@ -361,8 +346,7 @@ private func isValidServerTag(_ tag: String) -> Bool {
         #expect(body3.activityToken == .clear)
         #expect(body3.activityTag == .clear)
 
-        // 4. Re-setting activityToken, signing out (which erases .countdownTagKey), and signing
-        //    into another account re-registers with a fresh secret and the new account's tag.
+        // 4. Another account gets a new secret and its own tag.
         await device.engine.registerActivityToken(activityToken)
         let regs4 = await server.pushRegistrations
         #expect(regs4.count == 4)
@@ -417,7 +401,7 @@ private func isValidServerTag(_ tag: String) -> Bool {
         #expect(beforeBody.activityToken == .set(activityHex))
         #expect(beforeBody.activityTag == .set(firstTag))
 
-        // Sign Out erases .countdownTagKey (while keeping the account key).
+        // The account key stays.
         try await device.engine.signOut()
         let leaving = await device.engine.leavingTask
         await leaving?.value
@@ -428,7 +412,6 @@ private func isValidServerTag(_ tag: String) -> Bool {
         #expect(try device.secrets.read(.countdownTagKey) == nil)
         #expect(try device.secrets.accountKey(anaID) != nil)
 
-        // Signing back into the SAME account creates a new .countdownTagKey and a different tag.
         let countBeforeSignIn = regsBefore.count
         try await device.engine.signInForDevelopment(name: "ana")
         try await eventually("re-enrolled") {
@@ -458,8 +441,7 @@ private func isValidServerTag(_ tag: String) -> Bool {
         await device.probe.stop()
     }
 
-    /// F5 red pin 4: `.countdownTagKey` is ensured from sign-in / enrollment / adoption on,
-    /// regardless of Live Activities settings (never calling `registerActivityToken`).
+    /// Whatever the Live Activities settings: `registerActivityToken` is never called here.
     @Test func f5_countdownTagKeyCreatedAtSignInWithoutLiveActivities() async throws {
         let server = FakeServer()
         let device = await TestDevice.make(transport: server, baseURL: Pair.base, secret: "x")
@@ -472,8 +454,6 @@ private func isValidServerTag(_ tag: String) -> Bool {
         let nonEmptyAtSignUp = tagAtSignUp?.isEmpty == false
         #expect(nonEmptyAtSignUp == true)
 
-        // Sign out erases the key; signing back in (adopting/re-enrolling) without ever touching
-        // Live Activities immediately ensures a fresh 32-byte key and non-nil tag.
         try await device.engine.signOut()
         let leaving = await device.engine.leavingTask
         await leaving?.value

@@ -3,8 +3,7 @@ import Foundation
 import Testing
 @testable import FeatureUI
 
-/// The Messages interface's own logic (lane `msg-ui`): how a history becomes rows, how dates are
-/// said, and the made-up model the interface is built and captured on.
+/// And the made-up model the interface is built and captured on.
 @MainActor
 @Suite struct MessagesUITests {
     private static let ana = ChatPerson(id: MessagesFixtureModel.id(1), name: "Ana", handle: "ana")
@@ -70,9 +69,8 @@ import Testing
         #expect(bubbles.map(\.status) == [.failed, nil, .delivery(.delivered), nil])
     }
 
-    /// A chat that refuses every message for good (the chat with Plain Team): a failed message
-    /// says "Not sent" with no Retry, even one whose Retry was tapped, and its menu offers Delete
-    /// alone; every other chat keeps Retry (r38, design lead 2026-12-15).
+    /// The chat with Plain Team: "Not sent" with no Retry, even once Retry was tapped, and its menu
+    /// offers Delete alone.
     @Test func aChatThatNeverTakesItOffersDeleteAlone() {
         let messages = [Self.message(1, own: true, at: 0, delivery: .failed), Self.message(2, own: true, at: 10, delivery: .failed)]
         let refused = Self.bubbles(ChatTimeline(
@@ -93,9 +91,8 @@ import Testing
         #endif
     }
 
-    /// Retry answers at once: "Sending…" on a failed message whose Retry was tapped, wherever it
-    /// is, while it is not sent; "Couldn't send · Try Again" after it failed again (owner
-    /// 2026-12-07: Retry "feels stuck").
+    /// Wherever the message is, while it is not sent; "Couldn't send · Try Again" after it failed
+    /// again.
     @Test func retryShowsSendingAtOnceThenFailedAgain() {
         let messages = [
             Self.message(1, own: true, at: 0, delivery: .failed), Self.message(2, own: true, at: 10, delivery: .sending),
@@ -117,8 +114,7 @@ import Testing
         #endif
     }
 
-    /// A request the other person has not accepted: what waits says so calmly, never "Not
-    /// sent". The clock on every held message, the words once, under the last (owner 2026-12-07).
+    /// Never "Not sent": the clock on every held message, the words once, under the last.
     @Test func heldForAnAcceptShowsTheClockAndTheWordsOnce() {
         let messages = [
             Self.message(1, own: true, at: 0, delivery: .delivered), Self.message(2, own: true, at: 10, delivery: .waitingForAccept),
@@ -153,12 +149,11 @@ import Testing
         #endif
     }
 
-    /// The made-up request: sends wait while it is not accepted, and go when it is.
     @MainActor @Test func aPendingRequestHoldsSendsUntilTheAccept() async throws {
         let model = MessagesFixtureModel(.pending, sendDelay: .milliseconds(5))
         let conversation = MessagesFixtureModel.Conversation.gabriela
         #expect(model.summary(conversation)?.isWaitingForAccept == true)
-        // The request's message is a link's card, with its picture (owner, 2026-12-07).
+        // The request's message is a link's card, with its picture.
         let first = try #require(model.messages(in: conversation).first)
         #expect(first.card?.imageAspect != nil && first.delivery == .delivered)
         let id = model.send(text: "one more", card: nil, replyingTo: nil, in: conversation)
@@ -179,8 +174,7 @@ import Testing
         #expect(Self.bubbles(timeline).map(\.endsRun) == [true, true])
     }
 
-    /// A key change is a row of its own (Accept while it waits), breaks a run, and is never the
-    /// line under the user's last message.
+    /// It is never the line under the user's last message.
     @Test func aKeyChangeIsARowOfItsOwn() {
         var change = Self.message(2, own: false, at: 20, kind: .keyChange)
         change.keyChange = ChatKeyChange(isPending: true)
@@ -204,8 +198,8 @@ import Testing
         var devices = change
         devices.keyChange = ChatKeyChange(isPending: true, isDevicesOnly: true)
         #expect(ChatKeyChangeLayout(message: devices, width: 402, isFirst: false, fonts: fonts).check == nil)
-        // The quiet notice (an unverified friend's key, taken by itself): no card and no Accept,
-        // two lines and Check Code with a full touch target, inside the row.
+        // An unverified friend's key, taken by itself: no card and no Accept, two lines and Check
+        // Code with a full touch target, inside the row.
         var quiet = change
         quiet.keyChange = ChatKeyChange(isPending: false, isQuiet: true)
         let notice = ChatKeyChangeLayout(message: quiet, width: 402, isFirst: false, fonts: fonts)
@@ -223,8 +217,8 @@ import Testing
         #endif
     }
 
-    /// The key change world: Leo's change waits in his DM and in Run club; Accept settles both
-    /// rows, shows what he sent meanwhile and sends what waited.
+    /// Leo's change waits in his DM and in Run club; Accept settles both rows, shows what he sent
+    /// meanwhile and sends what waited.
     @Test func acceptSettlesEveryRowOfThePerson() {
         let model = MessagesFixtureModel(.keychange)
         let leo = MessagesFixtureModel.id(2)
@@ -268,8 +262,7 @@ import Testing
         reference.dateStyle = .none
         reference.timeStyle = .short
 
-        // Check every minute of a winter day, a summer day (across DST), sub-second truncation,
-        // and pre-2001 negative timestamps.
+        // Across DST, sub-second truncation, and negative timestamps before 2001.
         let bases = [
             Date(timeIntervalSince1970: 1_768_435_200), // 2026-01-15 00:00:00 UTC (winter)
             Date(timeIntervalSince1970: 1_784_073_600), // 2026-07-15 00:00:00 UTC (summer)
@@ -285,7 +278,7 @@ import Testing
         for (date, expected) in samples {
             #expect(MessagesDates.time(date) == expected)
         }
-        // Second pass hits the warm cache concurrently from multiple tasks.
+        // From a warm cache, by several tasks at once.
         let immutableSamples = samples
         let allMatched = await withTaskGroup(of: Bool.self) { group in
             for _ in 0..<8 {
@@ -301,8 +294,8 @@ import Testing
     }
 
     @Test func minuteCacheHandlesExplicitDSTTransitionsAndConcurrentResets() async throws {
-        // Explicit America/New_York spring-forward (2026-03-08 07:00 UTC: 01:59 EST -> 03:00 EDT)
-        // and fall-back (2026-11-01 06:00 UTC: 01:59 EDT -> 01:00 EST) in both 12h and 24h locales.
+        // New York spring-forward (2026-03-08 07:00 UTC: 01:59 EST -> 03:00 EDT) and fall-back
+        // (2026-11-01 06:00 UTC: 01:59 EDT -> 01:00 EST).
         let ny = try #require(TimeZone(identifier: "America/New_York"))
         var utc = Calendar(identifier: .gregorian)
         utc.timeZone = try #require(TimeZone(identifier: "UTC"))
@@ -314,7 +307,7 @@ import Testing
             instants.append(springStart.addingTimeInterval(Double(minute) * 60 + 0.5))
             instants.append(fallStart.addingTimeInterval(Double(minute) * 60 + 59.9))
         }
-        // Traverse forward, backward, and interleaved across both transitions to exercise interval expansion.
+        // Forward, backward and interleaved, to exercise interval expansion.
         let ordered = instants + instants.reversed()
         for localeID in ["en_US", "de_DE"] {
             let locale = Locale(identifier: localeID)
@@ -329,7 +322,7 @@ import Testing
             }
         }
 
-        // Concurrent cold-cache reads racing with explicit resets and locale/time-zone notifications.
+        // Cold-cache reads racing with resets and locale or time-zone notifications.
         let reference = DateFormatter()
         reference.dateStyle = .none
         reference.timeStyle = .short
@@ -395,7 +388,7 @@ import Testing
         let model = MessagesFixtureModel(.standard, sendDelay: .milliseconds(20))
         let conversation = MessagesFixtureModel.Conversation.leo
         let id = model.send(text: "fail", card: nil, replyingTo: nil, in: conversation)
-        // Waits for the state, not a fixed time: a loaded test Mac can take longer than 120 ms.
+        // Waits for the state: a loaded test Mac can take longer than 120 ms.
         for _ in 0..<150 where model.messages(in: conversation).last?.delivery != .failed {
             try await Task.sleep(for: .milliseconds(20))
         }
@@ -446,7 +439,7 @@ import Testing
         let edited = try #require(model.messages(in: conversation).last)
         #expect(edited.text == "Hello" && edited.isEdited)
         model.unsend(id, in: conversation)
-        // As the service shows it: the place keeps one quiet line, "You unsent a message."
+        // As the service shows it: the place keeps one quiet line.
         let unsent = try #require(model.messages(in: conversation).last)
         #expect(unsent.id == id && unsent.kind == .notice && unsent.text == "You unsent a message.")
 

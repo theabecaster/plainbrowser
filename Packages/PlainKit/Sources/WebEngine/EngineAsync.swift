@@ -3,10 +3,10 @@ import Foundation
 import UIKit
 
 /// Starts a WebKit call now and delivers its reply, or `fallback` after
-/// `EngineChoices.webKitReplyTimeout`, to `completion` exactly once. A frozen, suspended or killed
-/// WebContent process can answer late or never (`takeSnapshot`, `fetchData`, `restoreData`);
-/// nothing in the engine waits on one forever. `start` runs synchronously, so a snapshot is taken
-/// before the caller removes the view from the window.
+/// `EngineChoices.webKitReplyTimeout`, to `completion` exactly once: a frozen, suspended or killed
+/// WebContent process can answer late or never (`takeSnapshot`, `fetchData`, `restoreData`).
+/// `start` runs synchronously, so a snapshot is taken before the caller removes the view from the
+/// window.
 func callWithWebKitTimeout<Value>(
     fallback: Value, timeout: Duration = EngineChoices.webKitReplyTimeout, _ start: (@escaping (Value) -> Void) -> Void,
     completion: @escaping (Value) -> Void
@@ -24,7 +24,6 @@ func callWithWebKitTimeout<Value>(
     }
 }
 
-/// `callWithWebKitTimeout` for async callers.
 func withWebKitTimeout<Value: Sendable>(
     fallback: Value, timeout: Duration = EngineChoices.webKitReplyTimeout, _ start: (@escaping (Value) -> Void) -> Void
 ) async -> Value {
@@ -33,9 +32,9 @@ func withWebKitTimeout<Value: Sendable>(
     }
 }
 
-/// `beginBackgroundTask` around work that must finish after the app leaves the screen (saving
-/// tabs, running downloads). Ends exactly once: on `end()` or when the system's time runs out.
-/// Only inside the app: test bundles have no `UIApplication`.
+/// `beginBackgroundTask` around work that must finish after the app leaves the screen. Ends exactly
+/// once: on `end()` or when the system's time runs out. Only inside the app: test bundles have no
+/// `UIApplication`.
 public final class BackgroundWork {
     static let isInApp = Bundle.main.bundleURL.pathExtension == "app"
     private var identifier = UIBackgroundTaskIdentifier.invalid

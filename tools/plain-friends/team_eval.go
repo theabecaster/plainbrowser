@@ -1,11 +1,10 @@
 package main
 
-// The eval path in team mode (docs/research/team-friend-design.md §12.4):
-// one allowlisted account on the dev server sends team_q bodies with an eval
-// object and team_eval_grade bodies; the bot answers through the production
-// code and sends a team_eval trace after each answer, and a
-// team_eval_grade_r after each grade. Who may do this is the assistant's one
-// decision (assist.Service.EvalAllowed): on production, or for anyone else,
+// The eval path in team mode: one allowlisted account on the dev server sends
+// team_q bodies with an eval object and team_eval_grade bodies; the bot answers
+// through the production code and sends a team_eval trace after each answer,
+// and a team_eval_grade_r after each grade. Who may do this is the assistant's
+// one decision (assist.Service.EvalAllowed): on production, or for anyone else,
 // the eval object and grade requests are dropped before anything is stored.
 
 import (
@@ -93,9 +92,10 @@ func (t *Team) writeTrace(x execer, qid, account, device string, tr map[string]a
 	}
 	body["t"], body["v"], body["in_reply_to"] = "team_eval", 1, qid
 	data := mustJSON(body)
-	// A body the protocol cannot read (a fraction, say: §9 takes whole numbers only) would
-	// reach the eval client as "malformed" and the row would wait for nothing (dev,
-	// 2026-12-16): such a trace goes as its stage and reason alone, with the line why.
+	// A body the protocol cannot read (a fraction, say: §9 takes whole numbers
+	// only) would reach the eval client as "malformed" and the row would wait
+	// for nothing: such a trace goes as its stage and reason alone, with the
+	// line why.
 	if _, perr := proto.ParseBody(data); perr != nil {
 		t.log.Printf("eval-%s: the trace is not a valid body; sent as its stage alone", qid)
 		data = mustJSON(map[string]any{"t": "team_eval", "v": 1, "in_reply_to": qid, "run": tr["run"], "stage": tr["stage"],

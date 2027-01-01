@@ -25,9 +25,9 @@ const (
 	codeRestoreFail = "restore_failed"
 )
 
-// checkDatabase runs at every start, before the API listener opens. It
-// returns "" for an ordinary start (after a restore step, if one was
-// due), or the readiness code that keeps the listener closed.
+// checkDatabase runs at every start, before the API listener opens. It returns
+// "" for an ordinary start (after a restore step, if one was due), or the
+// readiness code that keeps the listener closed.
 func (a *App) checkDatabase(ctx context.Context) (code string, err error) {
 	host := a.Pool.Config().ConnConfig.Host
 	now := a.deps.Clock.Now()
@@ -45,7 +45,6 @@ func (a *App) checkDatabase(ctx context.Context) (code string, err error) {
 	err = a.Pool.QueryRow(ctx, `SELECT db_host, restore_id, tick FROM server_state`).Scan(&dbHost, &restoreID, &tick)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
-		// A new database.
 		_, err = a.Pool.Exec(ctx, `INSERT INTO server_state (db_host, restore_id, tick) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`, host, want, now)
 		return "", err
 	case err != nil:
@@ -65,9 +64,9 @@ func (a *App) checkDatabase(ctx context.Context) (code string, err error) {
 	return codeDBChanged, nil
 }
 
-// restore is the restore step: one transaction, run before the API
-// listener, the stream registry and the push workers start. If any part
-// fails it rolls back and the code names it.
+// restore is the restore step: one transaction, before the API listener, the
+// stream registry and the push workers start. If any part fails it rolls back
+// and the code names it.
 func (a *App) restore(ctx context.Context, id ids.ID, host string, tick time.Time) (string, error) {
 	now := a.deps.Clock.Now()
 	// 1. Age: the tick is the restored database's own last minute of life.

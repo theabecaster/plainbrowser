@@ -4,17 +4,13 @@ import DesignSystem
 import Messages
 import UIKit
 
-/// A message that arrives while Plain is in front (docs/research/in-app-notices.md): a sticker put
-/// on the page at the top of the window. The card keeps its place, its words, its gestures and its
-/// accessibility; `NoticeStickerFace` draws it, and nothing is drawn while it lies still. Where
-/// there is no Metal the same sticker shows as a still view.
 public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
     public enum Leaving: Sendable { case time, hurried, thrown(velocity: CGFloat), opened, atOnce }
 
-    /// What it says. `chat` gives the picture; nil: Plain's Messages glyph and no one's name.
+    /// `chat` nil: Plain's Messages glyph and no one's name.
     public struct Content: Equatable {
         public var title: String
-        /// With no chat's picture: what the notice is about.
+        /// Shown without a chat's picture.
         public var symbol: String
         public var body: String
         public var chat: ChatSummary?
@@ -37,7 +33,7 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
     public var onCapture: (() -> Void)?
 
     public private(set) var content: Content?
-    /// The words and the picture. Seen only when the sticker cannot be drawn.
+    /// Seen only when the sticker cannot be drawn (no Metal).
     private let plate = UIView()
     private let avatar = ChatAvatarView(frame: CGRect(x: 0, y: 0, width: 32, height: 32))
     private let glyph = UIImageView()
@@ -48,25 +44,22 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
     private let pan = UIPanGestureRecognizer()
     private let tap = UITapGestureRecognizer()
     private var isArmed = false
-    /// When it lies still. A finger on its way to a link as the card lands must not open a chat, so a
-    /// tap that began before this does nothing; a swipe, a flick and a hold are meant for it at any
-    /// time (owner and lead, 2026-12-22).
+    /// When it lies still: a tap that began before this does nothing, as a finger on its way to a link
+    /// as the card lands must not open a chat.
     public private(set) var stillAt = CFTimeInterval.infinity
     private var isTapMeant = false
     /// Where the finger came down. A pan counts only from where it was recognized, some 10 pt later.
     private var downAt: CGPoint?
     private var isGone = false
     private var sticker: NoticeStickerFace?
-    /// Which way a finger is peeling it, once it has chosen.
     private var peeling: SIMD2<Float>?
     private var whenReady: Once?
-    /// It starts to arrive: its press and when that began (`CACurrentMediaTime()`'s clock), or nil
-    /// when it only fades in.
+    /// Its press and when that began (`CACurrentMediaTime()`'s clock), or nil when it only fades in.
     public var onArrive: ((_ press: HapticFigure?, _ began: CFTimeInterval) -> Void)?
 
     nonisolated static let radius: CGFloat = 22
-    /// The chat's header (`ChatHeaderView`, `ConversationTitleButton`): the picture, the name and
-    /// their edges are where they will be when a hold opens the chat.
+    /// As the chat's header has them (`ChatHeaderView`, `ConversationTitleButton`), so nothing moves
+    /// when a hold opens the chat.
     private static let avatarSide: CGFloat = 32
     /// How far a pull or a push goes before it means something.
     private static let threshold: CGFloat = 24
@@ -82,7 +75,6 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
         isAccessibilityElement = true
         accessibilityTraits = .button
 
-        // Its paper is light by day and by night, a little dimmer in the dark, and its words with it.
         plate.overrideUserInterfaceStyle = .light
         plate.backgroundColor = BrandArt.paperField
         plate.layer.cornerRadius = Self.radius
@@ -129,7 +121,6 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    /// Its place changed size around it (a turn, a fold, a pane): drawn again for where it is.
     public func moved() {
         guard !isGone else { return }
         freshen()
@@ -148,8 +139,8 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
     public func show(_ new: Content) {
         let old = content
         content = new
-        // A newer message in place: the sticker crosses the words over. The still view changes them
-        // at once: a fade of it left the old second line hanging under the shorter sheet.
+        // The still view changes at once: a fade would leave the old second line hanging under the shorter
+        // sheet.
         title.text = new.title
         title.isHidden = new.title.isEmpty
         body.text = new.body
@@ -194,7 +185,7 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
         }
     }
 
-    /// Draws its picture out of sight. The notice waits for it: nobody is waiting for the notice.
+    /// Draws the sticker's picture out of sight; the notice waits for it.
     public func prepareToArrive(within limit: TimeInterval = FixedChoices.inAppNoticePictureWait) async {
         guard sticker != nil else { return }
         layoutIfNeeded()
@@ -225,7 +216,7 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
             if mirrored { frame.origin.x = width - frame.maxX }
             view.frame = frame
         }
-        // Beside the name and the first line, however many follow: where the chat's header has it.
+        // Where the chat's header has it, however many lines follow.
         let beside = min(text, titleHeight + (hasTitle ? 2 : 0) + ceil(body.font.lineHeight))
         let picture = CGRect(x: Spacing.l, y: max(Spacing.m, (height - text) / 2 + (beside - side) / 2), width: side, height: side)
         put(avatar, picture)
@@ -242,8 +233,8 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
 
     // MARK: Coming and going
 
-    /// What it shows that must be decoded, made off the main thread before the card exists, so its
-    /// picture is there from the first frame.
+    /// Decodes the picture off the main thread before the card exists, so it is there from the first
+    /// frame.
     public static func prepare(_ chat: ChatSummary?) async {
         // The paper of the chat a hold opens, if nothing has shown it yet.
         _ = Paper.resolved(for: .current)
@@ -262,7 +253,7 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
     }
 
     public override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-        // Its own from the first moment it is seen (owner, 2026-12-22); until then the page's.
+        // Until it is first seen, touches are the page's.
         isPressedOn ? super.hitTest(point, with: event) : nil
     }
 
@@ -274,7 +265,7 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
     /// It has begun to leave, and its last corner is still on the page (or was, a moment ago).
     public private(set) var holdsOn = false
 
-    /// Begins to age. False: it does not, and goes when its time is over (Reduce Motion, no Metal).
+    /// False: it goes when its time is over (Reduce Motion, no Metal).
     public func age() -> Bool {
         guard !isGone, isPressedOn, !Motion.prefersCrossfade, let sticker else { return false }
         guard sticker.age(in: self, scale: max(traitCollection.displayScale, 1)) else { return false }
@@ -283,7 +274,7 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
     }
 
     private var ageing = 0.0
-    /// It should have said so long ago (its frames stopped): whoever waits for it stops waiting.
+    /// Its frames stopped: whoever waits for it stops waiting.
     public var isAgingTooLong: Bool { isAging && CACurrentMediaTime() - ageing > Self.dries + 4 }
 
     /// Fresh again: something is still wanted of it.
@@ -318,7 +309,6 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
         if newWindow == nil { sticker?.stop() }
     }
 
-    /// Leaves; `done` runs once, when it is out of sight.
     public func leave(_ how: Leaving, done: @escaping () -> Void) {
         guard !isGone else { return }
         isGone = true
@@ -328,7 +318,7 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
             isHidden = true
             return done()
         }
-        // Told when it is off the screen; the clock is for a sticker whose frames stopped.
+        // The clock is for a sticker whose frames stopped.
         let ages = if case .time = how { isAging } else { false }
         let done = Motion.ensured(within: ages ? 4 : 0.6, done)
         if let sticker, isPressedOn, !Motion.prefersCrossfade {
@@ -357,7 +347,6 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
         gesture === press || other === press
     }
 
-    /// The sticker gives under the finger.
     private func give(at point: CGPoint?) {
         guard !isGone else { return }
         if point != nil { sticker?.smooth() }
@@ -413,7 +402,6 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
         case .ended:
             let velocity = gesture.velocity(in: superview).y
             if y < 0, isArmed || velocity < -200 {
-                // A quick flick leaves before the threshold: it is felt as it goes.
                 if !isArmed { Haptic.threshold.play(in: self) }
                 onThrow?(velocity)
             } else if y > 0, isArmed || velocity > 300 {
@@ -427,8 +415,7 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
         }
     }
 
-    /// A sticker comes off up or to a side, its edge under the finger. Down is the pull that opens
-    /// the chat, as on the card.
+    /// Up or to a side. Down is the pull that opens the chat.
     private func peeled(_ gesture: UIPanGestureRecognizer) -> Bool {
         let at = gesture.location(in: superview), from = downAt ?? at
         let moved = CGPoint(x: at.x - from.x, y: at.y - from.y), speed = gesture.velocity(in: superview)
@@ -451,7 +438,7 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
                 (armed ? Haptic.threshold : Haptic.selection).play(in: self)
             }
         case .ended where (isArmed && pace > -100) || pace > (isUp ? 200 : 400):
-            // A quick flick is felt once, as it peels off. Past the tick it was announced already.
+            // Past the tick it was announced already.
             if !isArmed { Haptic.close.play(in: self) }
             onThrow?(-pace)
         case .ended, .cancelled, .failed:

@@ -2,7 +2,7 @@ import BrowserCore
 import Foundation
 import Testing
 
-/// The taught swipe up's budget: a few times in all, once a launch, never after a swipe.
+/// A few times in all, once a launch, never after a swipe.
 struct SwitcherHintRecordTests {
     @Test func showsAFewTimesThenRetires() {
         var record = SwitcherHintRecord()
@@ -42,7 +42,7 @@ struct SwitcherHintRecordTests {
     }
 }
 
-/// The taught swipe up's moment: it starts only on a quiet screen, and anything else skips it.
+/// It starts only on a quiet screen, and anything else skips it.
 struct SwitcherHintMomentTests {
     @Test func startsOnAQuietScreen() {
         #expect(SwitcherHintMoment().skip == nil)

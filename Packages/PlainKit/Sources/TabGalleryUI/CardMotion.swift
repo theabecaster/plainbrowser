@@ -6,11 +6,9 @@ import UIKit
 /// The gallery's frame-by-frame motion: cards sliding into a gap or out of the way, new cards
 /// growing in, and the scroll position easing back after the content shrank.
 ///
-/// Every value is a displacement that springs to zero (`Motion.cardReflow`). A new change adds to
-/// what is still moving and keeps its velocity, so a second close during the first one never
-/// jumps, and a scroll during the motion simply adds to it: the gallery recomputes each card from
-/// its index, its displacement and the scroll offset on every frame. Only transforms and
-/// positions change, never a layout pass.
+/// Every value is a displacement that springs to zero. A new change adds to what is still moving
+/// and keeps its velocity, so a second close or a scroll during the motion never jumps. Only
+/// transforms and positions change, never a layout pass.
 @MainActor
 final class CardMotion {
     private struct Value {
@@ -18,7 +16,6 @@ final class CardMotion {
         var velocity: CGFloat = 0
     }
 
-    /// Called on every frame the motion runs, after the values moved.
     var onFrame: (() -> Void)?
 
     private var slots: [UUID: Value] = [:]
@@ -47,7 +44,6 @@ final class CardMotion {
 
     var hasMovingCards: Bool { !slots.isEmpty || !appear.isEmpty }
 
-    /// Each moving card's id with its current displacement.
     func forEachMovingCard(_ body: (UUID, CGFloat) -> Void) {
         for (id, value) in slots { body(id, value.value) }
         for (id, _) in appear where slots[id] == nil { body(id, 0) }
@@ -64,19 +60,17 @@ final class CardMotion {
         appear[id] = Value(value: -1)
     }
 
-    /// The scroll offset jumped by `delta` points (the content got shorter); the cards stay put
-    /// on screen and then ease to the new offset.
+    /// The scroll offset jumped by `delta` points (the content got shorter): the cards stay put,
+    /// then ease to the new offset.
     func shiftScroll(by delta: CGFloat) {
         shift.value += delta
     }
 
-    /// Drops a card's motion (it left the list).
     func forget(_ id: UUID) {
         slots[id] = nil
         appear[id] = nil
     }
 
-    /// Stops everything where it should end.
     func reset() {
         slots.removeAll()
         appear.removeAll()
@@ -91,8 +85,7 @@ final class CardMotion {
         for completion in pending { completion() }
     }
 
-    /// Starts the frame loop if anything is displaced. Under Reduce Motion everything lands at
-    /// once; the caller crossfades.
+    /// Under Reduce Motion everything lands at once; the caller crossfades.
     func run(in view: UIView, completion: (() -> Void)? = nil) {
         if let completion { settled.append(completion) }
         guard !slots.isEmpty || !appear.isEmpty || shift.value != 0 else {
@@ -127,7 +120,6 @@ final class CardMotion {
         advance(by: delta)
     }
 
-    /// Runs the motion to its end in 120 Hz steps, without a display (tests).
     func settleForTesting() {
         var frames = 0
         while !slots.isEmpty || !appear.isEmpty || shift.value != 0, frames < 600 {

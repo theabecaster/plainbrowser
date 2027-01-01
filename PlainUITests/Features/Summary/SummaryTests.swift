@@ -1,8 +1,7 @@
 import XCTest
 
-/// Browse for Me and Summarize Page through the UI, with the app's scripted model and pages
-/// (`-PlainTestSummaries`: no network, no Apple Intelligence), and without a model
-/// (`-PlainAIUnavailable`: the entries are left out). The pipeline itself is tested in
+/// With the app's scripted model and pages (`-PlainTestSummaries`: no network, no Apple
+/// Intelligence), and without a model (`-PlainAIUnavailable`). The pipeline itself is tested in
 /// IntelligenceTests; Apple's model is checked on the device.
 @MainActor
 final class SummaryTests: XCTestCase {
@@ -27,9 +26,8 @@ final class SummaryTests: XCTestCase {
         XCTAssertTrue(app.buttons["menu.settings"].waitFor(timeout: 3))
     }
 
-    /// The row shows while the text would search, fades out for an address, and opens the summary:
-    /// honest progress, then the streamed answer with citations and its sources. A source opens in
-    /// a new tab; Back on it brings the summary back; Done closes it.
+    /// The row shows while the text would search and fades out for an address. A source opens in a
+    /// new tab; Back on it brings the summary back.
     func testBrowseForMe() throws {
         let app = try launch()
         let field = app.textFields["searchField"]
@@ -83,7 +81,7 @@ final class SummaryTests: XCTestCase {
         XCTAssertFalse(app.staticTexts["The short answer"].waitFor(timeout: 1))
     }
 
-    /// Closing while the pages are read stops the run: the screen goes and nothing comes back.
+    /// Closing while the pages are read stops the run: nothing comes back.
     func testBrowseForMeCancels() throws {
         let app = try launch()
         app.textFields["searchField"].typeText("tide tables")
@@ -92,7 +90,7 @@ final class SummaryTests: XCTestCase {
         row.tap()
         XCTAssertTrue(app.staticTexts["field-notes.example"].waitFor(timeout: 3))
         // A swipe down on the sheet itself: in a regular window it is a card in the middle, and a
-        // swipe from the app's own frame (portrait axes on the Duo's inner screen) missed it.
+        // swipe from the app's own frame (portrait axes on the Duo's inner screen) misses it.
         let sheet = app.otherElements["summarySheet"]
         (sheet.exists ? sheet : app.windows.firstMatch).swipeDown(velocity: .fast)
         XCTAssertFalse(app.staticTexts["field-notes.example"].waitFor(timeout: 2), "the sheet closed")
@@ -101,7 +99,7 @@ final class SummaryTests: XCTestCase {
         XCTAssertFalse(app.staticTexts["The short answer"].exists, "a cancelled run shows nothing later")
     }
 
-    /// Summarize Page joins Find and Reader on an article, and writes from the page alone.
+    /// On an article; it writes from the page alone.
     func testSummarizePage() throws {
         let app = try launch()
         app.go(to: server.address("/a"), heading: "Page A")
@@ -126,10 +124,10 @@ final class SummaryTests: XCTestCase {
         app.buttons["Done"].tap()
     }
 
-    /// The Report row: only on a finished summary; its sheet shows exactly what is sent, Send waits
-    /// for a reason, a failed send says so and stays for one more try, and a sent report turns the
-    /// row into Reported. No network: the shell answers for the server (`-PlainAIReportFails`
-    /// fails the first Send).
+    /// Only on a finished summary; its sheet shows exactly what is sent, Send waits for a reason, a
+    /// failed send says so and stays for one more try, and a sent report turns the row into
+    /// Reported. No network: the shell answers for the server (`-PlainAIReportFails` fails the
+    /// first Send).
     func testReportSummary() throws {
         let app = try launch(["-PlainTestSummaries", "-PlainAIReportFails"])
         let field = app.textFields["searchField"]
@@ -182,8 +180,7 @@ final class SummaryTests: XCTestCase {
         attachEveryScreen("r4-reported")
     }
 
-    /// The pinch tip in the sheet of a summary chosen from the menu (forced here: its time is
-    /// after a few menu summaries).
+    /// Forced here: its time is after a few summaries chosen from the menu.
     func testPinchTipInTheSummarySheet() throws {
         let app = try launch(["-PlainTestSummaries", "-PlainShowTip", "pinch"])
         app.go(to: server.address("/article"), heading: "The Quiet Page")
@@ -198,7 +195,7 @@ final class SummaryTests: XCTestCase {
         attachMainScreen("t1-pinch-tip")
     }
 
-    /// Without the on-device model, neither entry is there, and nothing says why.
+    /// Neither entry is there, and nothing says why.
     func testEntriesLeftOutWithoutTheModel() throws {
         let app = try launch(["-PlainAIUnavailable"])
         app.textFields["searchField"].typeText("trail running shoes")
@@ -216,9 +213,9 @@ final class SummaryTests: XCTestCase {
         attachMainScreen("u2-menu")
     }
 
-    /// Browse for Me end to end: the user's engine (Google), the live web and Apple's model (on a
-    /// simulator, the Mac's). Captures only, on request (`TEST_RUNNER_PLAIN_CAPTURE=1`): it needs
-    /// the network and Apple Intelligence.
+    /// End to end: the user's engine (Google), the live web and Apple's model (on a simulator, the
+    /// Mac's). Captures only, on request (`TEST_RUNNER_PLAIN_CAPTURE=1`): it needs the network and
+    /// Apple Intelligence.
     func testCaptureBrowseForMeLive() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         let app = try launch([])
@@ -239,8 +236,7 @@ final class SummaryTests: XCTestCase {
         attachMainScreen("live4-sources")
     }
 
-    /// A readerable page in another language offers Translate Page, not Summarize Page: the
-    /// summary would be written in that language.
+    /// The summary would be written in the page's language.
     func testForeignArticleOffersTranslateNotSummarize() throws {
         let app = try launch(["-PlainTestSummaries", "-PlainTestTranslator", "-PlainTranslateHintShown", "YES"])
         app.go(to: server.address("/french-article"), heading: "La page tranquille")

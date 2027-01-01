@@ -1,17 +1,13 @@
 import Foundation
 import Observation
 
-/// The single owner of tabs (AGENTS.md, "One owner per piece of state"): which tabs are open, in
-/// which window and order, what each pane shows, the recently closed stack and moves to and from
-/// the archive. The engine's `Tab` objects and web views are keyed by the same ids, and the shell
-/// keeps them in step with this store.
+/// The single owner of tabs: which tabs are open, in which window and order, what each pane shows,
+/// the recently closed stack and moves to and from the archive. The engine's `Tab` objects and web
+/// views are keyed by the same ids, and the shell keeps them in step with this store.
 ///
 /// Every change is synchronous and in memory; persistence gets an ordered change through
-/// `TabPersistence.enqueue` and writes off the main thread. Private tabs live in their own list
-/// per window and are never handed to persistence.
-///
-/// Signposts (`tab.open`, `tab.close`, `tab.select`, `tab.archive`, ...) are emitted by the shell
-/// around these calls: BrowserCore is Foundation-only.
+/// `TabPersistence.enqueue` and writes off the main thread. Private tabs are never handed to
+/// persistence. The shell emits the signposts around these calls: BrowserCore is Foundation-only.
 @MainActor
 @Observable
 public final class TabStore {
@@ -25,54 +21,43 @@ public final class TabStore {
     public private(set) var profiles: [Profile]
     /// Fallback tabs: the empty tab Plain made where a list's last tab closed, or at launch with
     /// none (docs/state-rules.md, principle 1: a window always shows a tab). Reopen and content
-    /// arriving from outside fill it instead of adding a tab; an empty tab the user opened is
-    /// never filled. A tab stops being one once something loads in it. When another tab of its
-    /// list shows in its place, it goes with no trace (it held nothing, and the user never opened
-    /// it: left in the list it was a New Tab nobody asked for, lane fix-phantom-new-tabs). Memory
-    /// only: a relaunch brings it back as an ordinary empty tab.
+    /// arriving from outside fill it instead of adding a tab; an empty tab the user opened is never
+    /// filled. It stops being one once something loads in it, and goes with no trace when another
+    /// tab of its list shows in its place. Memory only.
     public private(set) var fallbackTabIDs: Set<TabID> = []
-    /// Empty halves: the empty tab Plain made for a split's empty pane (a split's pane is never
-    /// nil, docs/research/tab-model-2026-11-30.md, section 4). A tab chosen into that pane takes
-    /// its place, as a chosen tab filled the empty pane before, and the empty half goes with no
-    /// trace. It stops being one once something loads in it. Memory only: at launch an empty tab
-    /// in a split on screen is one again, since it stands where the empty pane stood.
+    /// Empty halves: the empty tab Plain made for a split's empty pane (never nil). A tab chosen
+    /// into that pane takes its place, and the empty half goes with no trace. It stops being one
+    /// once something loads in it. Memory only: at launch an empty tab in a split on screen is one
+    /// again.
     public private(set) var emptyHalfTabIDs: Set<TabID> = []
-    /// Profiles this store named (made, renamed, or named by iCloud sync) and deleted: a store
-    /// that takes over from it (`AppTabs`, a session read late) keeps those changes over its own.
-    /// Memory only.
+    /// Profiles this store named (made, renamed, or named by iCloud sync) and deleted: a store that
+    /// takes over from it (`AppTabs`, a session read late) keeps those changes over its own.
     @ObservationIgnored public private(set) var namedProfileIDs: Set<ProfileID> = []
     @ObservationIgnored public private(set) var deletedProfileIDs: Set<ProfileID> = []
 
     /// The engine's answer to "must this tab stay open?": playing media, in picture in picture or
-    /// fullscreen, capturing camera or microphone, or downloading. Such tabs are never archived.
+    /// fullscreen, capturing, or downloading. Such tabs are never archived.
     @ObservationIgnored public var isTabInUse: ((TabID) -> Bool)?
-    /// Whether a load asked for in the tab still waits to start (the saved cookies, a restore),
-    /// from the engine (`Tab.askedURL`). Such a tab is no untouched empty half: another tab
-    /// chosen does not take its pane. Its fallback and empty-half marks stay, so a Stop before the
-    /// load went out leaves it as it was.
+    /// Whether a load asked for in the tab still waits to start, from the engine (`Tab.askedURL`).
+    /// Such a tab is no untouched empty half, but keeps its marks, so a Stop before the load went
+    /// out leaves it as it was.
     @ObservationIgnored public var isLoadWaiting: (TabID) -> Bool = { _ in false }
-    /// Whether the engine's tab shows or loads something (a page, a load under way, an error
-    /// page): its address reaches the store a turn later (`TabWatch`), so an entry with no address
-    /// is no proof the tab is empty. Plain never lets such a tab go as an empty one.
+    /// Whether the engine's tab shows or loads something: its address reaches the store a turn
+    /// later (`TabWatch`), so an entry with no address is no proof the tab is empty.
     @ObservationIgnored public var holdsContent: (TabID) -> Bool = { _ in false }
 
-    /// Tabs the archive passes moved since the switcher last said so, by profile (D5 of
-    /// docs/research/tab-model-2026-11-30.md): the switcher says "3 tabs archived" once, then the
-    /// count clears (`takeArchiveNotice(for:)`). In memory only: a relaunch never repeats it.
     /// True while a window's archive pass runs: the archive's room is counted once per pass, so a
     /// second window's pass waits for the next (it covers every window's tabs anyway).
     @ObservationIgnored public var isArchivePassRunning = false
-    /// Goes up each time this store changes what the archive holds (a pass moved tabs, a tab came
-    /// back, tabs were deleted): every window compares it, so one emptied in one window is never
-    /// offered in another (W14e of the bug audit).
+    /// Goes up each time this store changes what the archive holds: every window compares it, so
+    /// one emptied in one window is never offered in another.
     @ObservationIgnored public private(set) var archiveRevision = 0
-    /// Archived tabs that left the archive in this run (restored or deleted) and were not archived
-    /// again since: a second restore of one (another window's list, read before it left) brings
-    /// back nothing new (W14d of the bug audit). In memory only: a relaunch reads the archive anew.
+    /// Archived tabs that left the archive in this run and were not archived again since: a second
+    /// restore of one (from another window's older list) brings back nothing new.
     @ObservationIgnored private var leftArchive: Set<TabID> = []
-    /// The latest prune's cutoff: rows archived before it are gone (`pruneArchive`).
+    /// Rows archived before it are gone (`pruneArchive`).
     @ObservationIgnored private var prunedBefore: Date?
-    /// When the whole archive was last deleted: rows archived until then are gone (`clearArchive`).
+    /// Rows archived until then are gone (`clearArchive`).
     @ObservationIgnored private var clearedAt: Date?
     @ObservationIgnored public private(set) var unannouncedArchived: [ProfileID: Int] = [:]
 
@@ -92,8 +77,8 @@ public final class TabStore {
         let known = Set(profiles.map(\.id))
         var entries: [TabID: TabEntry] = [:]
         entries.reserveCapacity(session.tabs.count)
-        // A tab of a profile that is gone never comes back, not even in another profile: its
-        // pages belonged to that profile's logins.
+        // A tab of a profile that is gone never comes back, not even in another profile: its pages
+        // belonged to that profile's logins.
         for entry in session.tabs where !entry.isPrivate && known.contains(entry.profileID) {
             entries[entry.id] = entry
         }
@@ -117,9 +102,8 @@ public final class TabStore {
             ))
         }
         if windows.isEmpty { windows.append(TabWindow()) }
-        // Sessions saved before splits were list entries (docs/research/tab-model-2026-11-30.md,
-        // section 4, lane 7): a split's empty pane was nil. It is an empty tab now, beside its
-        // partner in the list, so the split the user had open comes back whole, as an entry.
+        // Older sessions have nil for a split's empty pane. It is an empty tab now, beside its
+        // partner in the list.
         for index in windows.indices where windows[index].panes.count == 2 {
             let panes = windows[index].panes
             guard let page = panes.compactMap({ $0 }).first, panes.contains(nil), let partner = entries[page],
@@ -152,12 +136,11 @@ public final class TabStore {
         windowOfTab = placed
         self.profiles = profiles
         recentlyClosed = Array(Self.batches(session.recentlyClosed, keeping: known).suffix(FixedChoices.recentlyClosedLimit))
-        // Saved splits are checked like everything else read back (`settleSplits`, rule 1).
+        // Saved splits are checked like everything else read back.
         for index in self.windows.indices { settleSplits(index) }
-        // The regular tab on screen is always of the window's profile (F14 of the tab model): a
-        // window whose page is another profile's (a tab opened by a link before the saved tabs were
-        // read, in the profile known then) takes that page's profile, so New Tab never opens in a
-        // profile other than the page's.
+        // The regular tab on screen is always of the window's profile: a window whose page is
+        // another profile's (a link opened before the saved tabs were read) takes that page's
+        // profile, so New Tab never opens in another profile than the page's.
         for index in self.windows.indices {
             if let id = self.windows[index].selectedTabID, let entry = entries[id], !entry.isPrivate {
                 self.windows[index].profileID = entry.profileID
@@ -174,13 +157,12 @@ public final class TabStore {
         windows.first { $0.id == id }
     }
 
-    /// The window a tab is in.
     public func windowID(of tab: TabID) -> WindowID? {
         windowOfTab[tab]
     }
 
-    /// A window's tabs in order: the regular tabs of one profile (the window's own unless
-    /// `profile` names another), or its private tabs, which are one list for every profile.
+    /// The regular tabs of one profile (the window's own unless `profile` names another) in order,
+    /// or the window's private tabs, which are one list for every profile.
     public func tabs(in window: WindowID, private isPrivate: Bool = false, profile: ProfileID? = nil) -> [TabEntry] {
         guard let window = self.window(window) else { return [] }
         if isPrivate { return window.privateTabIDs.compactMap { tabs[$0] } }
@@ -188,10 +170,9 @@ public final class TabStore {
         return window.tabIDs.compactMap { id in tabs[id].flatMap { $0.profileID == profile ? $0 : nil } }
     }
 
-    /// A window's list as entries (docs/research/tab-model-2026-11-30.md, section 4): the tabs of
-    /// `tabs(in:private:profile:)` in order, a split's two tabs folded into one entry at the place
-    /// of its left half. Every split's halves are one mode and one profile and sit together in
-    /// the list (`settleSplits`), so a list shows a split whole or not at all.
+    /// A window's list as entries: the tabs of `tabs(in:private:profile:)` in order, a split's two
+    /// tabs folded into one entry at the place of its left half. `settleSplits` keeps the halves
+    /// together, so a list shows a split whole or not at all.
     public func entries(in window: WindowID, private isPrivate: Bool = false, profile: ProfileID? = nil) -> [WindowEntry] {
         let listed = tabs(in: window, private: isPrivate, profile: profile).map(\.id)
         guard let splits = self.window(window)?.splits, !splits.isEmpty else { return listed.map(WindowEntry.tab) }
@@ -219,7 +200,6 @@ public final class TabStore {
         return window.split(of: tab).map(WindowEntry.split) ?? .tab(tab)
     }
 
-    /// The window's profile: new tabs open in it and the gallery opens on its tabs.
     public func profileID(of window: WindowID) -> ProfileID {
         self.window(window)?.profileID ?? Profile.defaultID
     }
@@ -228,7 +208,6 @@ public final class TabStore {
         profiles.first { $0.id == id }
     }
 
-    /// The tab in the window's focused pane.
     public func selectedTabID(in window: WindowID) -> TabID? {
         self.window(window)?.selectedTabID
     }
@@ -240,8 +219,7 @@ public final class TabStore {
 
     // MARK: Windows
 
-    /// Adds an empty window (a new scene) and returns its id. A window with `id` already in the
-    /// store is left as it is.
+    /// A window with `id` already in the store is left as it is.
     @discardableResult
     public func addWindow(id: WindowID = WindowID()) -> WindowID {
         guard windowIndex(id) == nil else { return id }
@@ -252,11 +230,8 @@ public final class TabStore {
 
     /// Moves every tab of `source` to the end of `target`'s lists and removes `source`: a window
     /// whose scene is gone for good joins one that has a scene, so no tab is left where no window
-    /// shows it. `target`'s panes stay as they are. Its fallbacks (the empty tab Plain made, as for
-    /// a New Window opened empty, untouched) are not the user's and not the target window's: they
-    /// go with no trace instead of joining as New Tabs nobody opened there (lane
-    /// fix-phantom-new-tabs). Every other tab comes along, an empty one the user opened too (an
-    /// idle one leaves with the archive pass, `closeIdleEmptyTabs`).
+    /// shows it. `target`'s panes stay as they are. `source`'s fallbacks are not the user's: they
+    /// go with no trace.
     public func mergeWindow(_ source: WindowID, into target: WindowID) {
         guard source != target, let from = windowIndex(source), windowIndex(target) != nil else { return }
         for id in windows[from].tabIDs + windows[from].privateTabIDs
@@ -300,10 +275,9 @@ public final class TabStore {
     /// Opens a tab and returns its id.
     ///
     /// - A tab with an opener goes right after the opener and the tabs it already opened, and is
-    ///   private when the opener is.
-    /// - Other tabs go at the end of the window's list.
+    ///   private when the opener is. Other tabs go at the end of the window's list.
     /// - In the foreground it shows in `pane` (default: the focused pane).
-    /// - `id` is for a tab the engine already made (a popup); new tabs get a fresh one.
+    /// - `id` is for a tab the engine already made (a popup).
     /// - It belongs to its opener's profile, else `profile`, else the window's.
     @discardableResult
     public func open(
@@ -321,9 +295,8 @@ public final class TabStore {
         let profileID = openerEntry?.profileID
             ?? profile.flatMap { self.profile($0)?.id }
             ?? windows[index].profileID
-        // Only a profile named by the caller (New Tab in the switcher's list of that profile) may
-        // move the window to it. A child of another profile's tab (a late popup of a page left
-        // behind) opens in the background instead (F14 of the tab model).
+        // Only a profile named by the caller may move the window to it. A child of another
+        // profile's tab (a late popup) opens in the background instead.
         let inBackground = inBackground
             || (!isPrivate && profileID != windows[index].profileID && profile != profileID)
         let entry = TabEntry(
@@ -333,8 +306,7 @@ public final class TabStore {
         tabs[entry.id] = entry
         windowOfTab[entry.id] = windowID
 
-        // A split's two halves sit together in the list (one entry, one switcher card): a tab is
-        // never put between them.
+        // A split's two halves sit together in the list: a tab is never put between them.
         let splits = windows[index].splits
         func isSplitPair(_ a: TabID, _ b: TabID) -> Bool {
             splits.contains { $0.tabs.contains(a) && $0.tabs.contains(b) }
@@ -368,8 +340,8 @@ public final class TabStore {
         return entry.id
     }
 
-    /// Opens a list's fallback tab (`fallbackTabIDs`): an empty tab of that mode (and, for a
-    /// regular one, that profile) at the end of the list, shown in the focused pane.
+    /// Opens a list's fallback tab (`fallbackTabIDs`) at the end of the list, shown in the focused
+    /// pane.
     @discardableResult
     public func openFallback(in window: WindowID, private isPrivate: Bool, profile: ProfileID? = nil) -> TabID {
         let id = open(in: window, isPrivate: isPrivate, profile: profile)
@@ -377,34 +349,31 @@ public final class TabStore {
         return id
     }
 
-    /// The tab left its first page: closing it picks its neighbour, not its opener (docs/state-
-    /// rules.md, "Closing a tab": the opener is Next only for a child still on its first page).
+    /// The tab left its first page: closing it picks its neighbour, not its opener
+    /// (docs/state-rules.md, "Closing a tab").
     public func forgetOpener(of id: TabID) {
         guard tabs[id]?.openerID != nil else { return }
         tabs[id]?.openerID = nil
     }
 
-    /// Marks an empty tab as its list's fallback (a lone empty tab restored at launch stands where
-    /// "no tab" stood, as the one Plain makes).
+    /// Marks an empty tab as its list's fallback: a lone empty tab restored at launch stands where
+    /// "no tab" stood.
     public func markFallback(_ id: TabID) {
         guard let entry = tabs[id], entry.url == nil else { return }
         fallbackTabIDs.insert(id)
     }
 
-    /// The user took the fallback as their own (New Tab on it): an ordinary empty tab from now on.
+    /// The user took the fallback as their own (New Tab on it).
     public func endFallback(_ id: TabID) {
         fallbackTabIDs.remove(id)
     }
 
-    /// The tab is its list's fallback: an empty tab Plain made, still untouched.
     public func isFallback(_ id: TabID) -> Bool {
         fallbackTabIDs.contains(id)
     }
 
-    /// The list's fallback when it is all the list holds: the list has no tab of the user's
-    /// (docs/state-rules.md, principle 1, "no tabs"). Closing a list's last tab, regular or
-    /// private, ends here; the switcher, the sidebar and the bar count no tab for it, and a New
-    /// Tab of that list takes it instead of adding one beside it. Nil when the list holds
+    /// The list's fallback when it is all the list holds: the list then counts as having no tabs,
+    /// and a New Tab takes the fallback instead of adding one beside it. Nil when the list holds
     /// anything else.
     public func loneFallback(in window: WindowID, private isPrivate: Bool, profile: ProfileID? = nil) -> TabID? {
         let list = tabs(in: window, private: isPrivate, profile: profile)
@@ -412,7 +381,7 @@ public final class TabStore {
         return list[0].id
     }
 
-    /// The tabs the user has in a list: none while it holds only its fallback (`loneFallback`).
+    /// None while the list holds only its fallback (`loneFallback`).
     public func userTabCount(in window: WindowID, private isPrivate: Bool, profile: ProfileID? = nil) -> Int {
         loneFallback(in: window, private: isPrivate, profile: profile) == nil
             ? tabs(in: window, private: isPrivate, profile: profile).count : 0
@@ -420,13 +389,11 @@ public final class TabStore {
 
     /// Shows a tab in a pane of its window and focuses that pane. Without `pane`, a tab already on
     /// screen just gets focus; a tab of a split that is not on screen brings its split; any other
-    /// tab shows alone when a split is on screen (the split stays a pair, off screen), else in the
-    /// focused pane. With `pane`, a tab already in the other pane trades places with what `pane`
-    /// showed.
-    /// `pickingProfile`: the user picked the tab in a list of its profile (the switcher), so the
-    /// window may move to that profile. Otherwise a regular tab of another profile than the
-    /// window's is not shown: the window's profile changes only by an explicit pick (F14 of the
-    /// tab model).
+    /// tab shows alone when a split is on screen, else in the focused pane. With `pane`, a tab
+    /// already in the other pane trades places with what `pane` showed.
+    ///
+    /// `pickingProfile`: the user picked the tab in a list of its profile, so the window may move
+    /// to that profile. Otherwise a regular tab of another profile than the window's is not shown.
     public func select(_ id: TabID, pane: Int? = nil, pickingProfile: Bool = false) {
         guard let windowID = windowOfTab[id], let index = windowIndex(windowID), let entry = tabs[id] else { return }
         guard pickingProfile || entry.isPrivate || entry.profileID == windows[index].profileID else { return }
@@ -436,7 +403,7 @@ public final class TabStore {
 
     /// Closes a tab. A pane that showed it shows the tab's opener when that is still open and not
     /// in the other pane, else the next tab, else the previous one, else the start page. A half of
-    /// the split on screen takes its pane with it: the other half fills the window.
+    /// the split on screen takes its pane with it.
     public func close(_ id: TabID) {
         close([id])
     }
@@ -447,10 +414,9 @@ public final class TabStore {
         saveSession()
     }
 
-    /// Removes a tab without a trace: no recently closed batch, nothing to reopen. For an empty tab
-    /// whose New Tab was cancelled (its field closed untouched) or that Leave Private replaced
-    /// (docs/state-rules.md, principle 7). A pane that showed it is filled as for `close`, or left
-    /// on the start page with `refillingPane: false`.
+    /// Removes a tab without a trace: nothing to reopen. For an empty tab whose New Tab was
+    /// cancelled or that Leave Private replaced (docs/state-rules.md, principle 7). A pane that
+    /// showed it is filled as for `close`, or left on the start page with `refillingPane: false`.
     public func discard(_ id: TabID, refillingPane: Bool = true) {
         guard let windowID = windowOfTab[id], let index = windowIndex(windowID), let entry = tabs[id] else { return }
         let before = Set(windows[index].panes.compactMap { $0 })
@@ -461,8 +427,8 @@ public final class TabStore {
     }
 
     /// Close All Tabs: every regular tab of one profile (the window's unless `profile` names
-    /// another) except pinned ones, or every private tab, as one batch that Reopen Closed Tab
-    /// brings back. Panes that showed them show the start page.
+    /// another) except pinned ones, or every private tab, as one batch. Panes that showed them show
+    /// the start page.
     public func closeAllTabs(in window: WindowID, private isPrivate: Bool = false, profile: ProfileID? = nil) {
         guard let index = windowIndex(window) else { return }
         let ids = isPrivate
@@ -477,16 +443,14 @@ public final class TabStore {
     }
 
     /// The tabs Close Other Tabs on `id` keeps: the tabs of its entry (`entry(of:)`), so a split
-    /// stays whole, its empty half too (the split is one entry the user sees as one thing, tab
-    /// model principle 6).
+    /// stays whole, its empty half too.
     public func tabsKept(byCloseOthersOn id: TabID) -> [TabID] {
         guard FixedChoices.closeOthersKeepsSplitPartner else { return [id] }
         return entry(of: id)?.tabIDs ?? [id]
     }
 
-    /// The tabs Close Other Tabs on `id` would close: the rest of its own list in its window (its
-    /// mode, and a regular tab's profile), besides the tabs it keeps (`tabsKept(byCloseOthersOn:)`).
-    /// Pinned tabs stay, as for Close All. Never the other mode, another profile or another window.
+    /// The tabs Close Other Tabs on `id` would close: the rest of its own list in its window but
+    /// the pinned tabs. Never the other mode, another profile or another window.
     public func otherTabs(closedByCloseOthersOn id: TabID) -> [TabID] {
         guard let entry = tabs[id], let windowID = windowOfTab[id] else { return [] }
         let kept = Set(tabsKept(byCloseOthersOn: id))
@@ -495,11 +459,10 @@ public final class TabStore {
         }
     }
 
-    /// Close Other Tabs: closes `otherTabs(closedByCloseOthersOn: id)` as one batch that Reopen
-    /// Closed Tab brings back whole (private tabs never come back). With `confirmed`, only those of
-    /// them: what the menu counted and the question named, never a tab opened since. When the
-    /// window showed only tabs that closed, the kept tab takes it (with its split); a tab on
-    /// screen that stays (the other mode's, a pinned one) stays. Returns the closed ids.
+    /// Closes `otherTabs(closedByCloseOthersOn: id)` as one batch. With `confirmed`, only those of
+    /// them: what the question named, never a tab opened since. When the window showed only tabs
+    /// that closed, the kept tab takes it; a tab on screen that stays keeps its pane. Returns the
+    /// closed ids.
     @discardableResult
     public func closeOtherTabs(keeping id: TabID, confirmed: [TabID]? = nil) -> [TabID] {
         guard let windowID = windowOfTab[id], let index = windowIndex(windowID) else { return [] }
@@ -519,8 +482,8 @@ public final class TabStore {
         return ids
     }
 
-    /// Moves a tab within its list (its profile's tabs, or the private ones), so it sits at
-    /// `destination` in that list. Pinned tabs stay before unpinned ones.
+    /// Moves a tab within its list, so it sits at `destination` in that list. Pinned tabs stay
+    /// before unpinned ones.
     public func move(_ id: TabID, to destination: Int) {
         guard let windowID = windowOfTab[id], let index = windowIndex(windowID), let entry = tabs[id] else { return }
         if !entry.isPrivate {
@@ -539,9 +502,9 @@ public final class TabStore {
         reorder(&windows[index].privateTabIDs, id: id, entry: entry, destination: destination, pinnedBound: false)
     }
 
-    /// Moves a tab to `index` of `shown`: its list as a screen shows it, which may leave tabs out
-    /// (empty tabs are never a card or a row). The tab lands just before the shown tab that holds
-    /// that place after the move, or just after the last shown one. Pinned tabs stay first.
+    /// Moves a tab to `index` of `shown`: its list as a screen shows it, which may leave empty tabs
+    /// out. The tab lands just before the shown tab that holds that place after the move, or just
+    /// after the last shown one. Pinned tabs stay first.
     public func move(_ id: TabID, to index: Int, among shown: [TabID]) {
         guard let windowID = windowOfTab[id], let entry = tabs[id] else { return }
         let without = tabs(in: windowID, private: entry.isPrivate, profile: entry.profileID).map(\.id).filter { $0 != id }
@@ -576,11 +539,10 @@ public final class TabStore {
         return profiles.contains { $0.id != id && $0.name.compare(clean, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame }
     }
 
-    /// Whether another profile fits (`FixedChoices.maxProfiles`).
     public var canAddProfile: Bool { profiles.count < FixedChoices.maxProfiles }
 
-    /// Adds a profile at the end of the list and returns its id; nil when the name is empty or
-    /// taken, or no more fit. It starts with no tabs; nothing switches to it.
+    /// Returns the new profile's id; nil when the name is empty or taken, or no more fit. Nothing
+    /// switches to it.
     @discardableResult
     public func addProfile(named name: String) -> ProfileID? {
         guard canAddProfile, let clean = Profile.cleanName(name), !isProfileNameTaken(clean) else { return nil }
@@ -591,7 +553,7 @@ public final class TabStore {
         return profile.id
     }
 
-    /// Renames a profile. Returns false when the name is empty or another profile's.
+    /// Returns false when the name is empty or another profile's.
     @discardableResult
     public func renameProfile(_ id: ProfileID, to name: String) -> Bool {
         guard let index = profiles.firstIndex(where: { $0.id == id }), let clean = Profile.cleanName(name),
@@ -603,11 +565,10 @@ public final class TabStore {
         return true
     }
 
-    /// Profiles made or renamed on another device (iCloud sync, docs/decisions.md): new ones join
-    /// the end of the list (the limit is for making one here, not for the user's own profiles from
-    /// elsewhere), known ones take the name. Two profiles with one name (made on two devices
-    /// before they synced) stay two: the one with the larger id gets " 2", the same on every
-    /// device. Returns whether anything changed.
+    /// Profiles made or renamed on another device (iCloud sync): new ones join the end of the list
+    /// (the limit is only for making one here), known ones take the name. Two profiles with one
+    /// name stay two: the one with the larger id gets " 2", the same on every device. Returns
+    /// whether anything changed.
     @discardableResult
     public func applyRemoteProfiles(_ remote: [Profile]) -> Bool {
         var changed = false
@@ -631,7 +592,7 @@ public final class TabStore {
     }
 
     /// Gives every profile but the first of a name (by id; Personal always keeps its own) a
-    /// numbered name: "Work", "Work 2".
+    /// numbered name: "Work 2".
     static func separateClashingNames(_ profiles: inout [Profile]) -> Bool {
         var changed = false
         let order = profiles.indices.sorted { a, b in
@@ -657,11 +618,10 @@ public final class TabStore {
         return changed
     }
 
-    /// Deletes a profile and every tab of it: open ones (no recently closed batch: their data is
-    /// gone), recently closed ones and archived ones. Personal can't be deleted. Windows on the
-    /// profile move to Personal, and a pane that showed one of its tabs shows Personal's most
-    /// recent tab, else the start page. Private tabs stay. Returns the open tabs removed, so
-    /// the engine can drop them.
+    /// Deletes a profile and every tab of it: open, recently closed and archived. Personal can't be
+    /// deleted. Windows on the profile move to Personal, and a pane that showed one of its tabs
+    /// shows Personal's most recent tab, else the start page. Returns the open tabs removed, so the
+    /// engine can drop them.
     @discardableResult
     public func deleteProfile(_ id: ProfileID) -> [TabID] {
         guard id != Profile.defaultID, profiles.contains(where: { $0.id == id }) else { return [] }
@@ -674,9 +634,8 @@ public final class TabStore {
             for tab in doomed { remove(tab, windowIndex: index) }
             removed += doomed
             if windows[index].profileID == id { windows[index].profileID = Profile.defaultID }
-            // Panes the deletion emptied show Personal's latest tab, else the start page.
-            // By what the panes show now, not by the indices from before: a pane may have gone
-            // with its tab.
+            // By what the panes show now, not by the indices from before: a pane may have gone with
+            // its tab.
             for pane in windows[index].panes.indices where !emptied.isEmpty && windows[index].panes[pane] == nil {
                 let shown = Set(windows[index].panes.compactMap { $0 })
                 let latest = tabs(in: windows[index].id, profile: Profile.defaultID)
@@ -692,14 +651,14 @@ public final class TabStore {
         namedProfileIDs.remove(id)
         deletedProfileIDs.insert(id)
         persistence?.enqueue(.deleteProfile(id))
-        // Its archive goes too: open archive lists follow.
+        // Its archive goes too.
         archiveRevision += 1
         saveSession()
         return removed
     }
 
-    /// The newest recently closed batch of `profile`: what Reopen Closed Tab brings back there. A
-    /// closed window's batch may hold several profiles' tabs: it counts for each of them.
+    /// What Reopen Closed Tab brings back in `profile`. A closed window's batch may hold several
+    /// profiles' tabs: it counts for each of them.
     public func lastClosedBatch(in profile: ProfileID) -> ClosedTabBatch? {
         recentlyClosed.last { $0.tabs.contains { $0.entry.profileID == profile } }
     }
@@ -720,8 +679,7 @@ public final class TabStore {
         }
     }
 
-    /// Pins or unpins a regular tab. Pinning moves it to the end of the pinned tabs; unpinning to
-    /// the start of the others.
+    /// Pinning moves the tab to the end of the pinned tabs; unpinning to the start of the others.
     public func setPinned(_ pinned: Bool, for id: TabID) {
         guard var entry = tabs[id], !entry.isPrivate, entry.isPinned != pinned,
               let windowID = windowOfTab[id], let index = windowIndex(windowID) else { return }
@@ -733,11 +691,10 @@ public final class TabStore {
         saveSession()
     }
 
-    /// The page's address and title, from the engine's `Tab`, so they survive a relaunch and the
-    /// archive can find them.
+    /// From the engine's `Tab`, so they survive a relaunch and the archive can find them.
     public func updatePage(_ id: TabID, url: URL?, title: String?) {
         guard var entry = tabs[id], entry.url != url || entry.title != title else { return }
-        // Something loads in it: a tab of the user's now, never filled by Plain.
+        // Something loads in it: a tab of the user's now.
         if url != nil {
             fallbackTabIDs.remove(id)
             emptyHalfTabIDs.remove(id)
@@ -748,7 +705,6 @@ public final class TabStore {
         if !entry.isPrivate { saveSession() }
     }
 
-    /// The tab's latest thumbnail file, from the engine.
     public func setThumbnail(_ thumbnail: TabThumbnail?, for id: TabID) {
         guard var entry = tabs[id], entry.thumbnail != thumbnail else { return }
         entry.thumbnail = thumbnail
@@ -758,19 +714,19 @@ public final class TabStore {
 
     // MARK: Panes
 
-    /// Splits the window into two panes with `id` in the new one, focused. A tab that was in the
-    /// first pane moves, and the first pane shows its neighbour. Does nothing when already split.
+    /// Splits the window into two panes with `id` in the new one, focused. When `id` was in the
+    /// first pane, that pane shows its neighbour. Does nothing when already split.
     public func split(_ window: WindowID, showing id: TabID?) {
         guard let index = windowIndex(window), windows[index].panes.count < FixedChoices.maxPanesPerWindow else { return }
         if let id, windowOfTab[id] != window { return }
-        // A split pairs one profile's tabs (D9): a regular tab of another profile than the window's
-        // never opens a split, so it never moves the window to its profile (F14).
+        // A split pairs one profile's tabs: a tab of another profile than the window's never opens
+        // one, so it never moves the window to its profile.
         if let id, let entry = tabs[id], !entry.isPrivate, entry.profileID != windows[index].profileID { return }
         windows[index].panes.append(nil)
         if let id {
             show(id, inPane: windows[index].panes.count - 1, windowIndex: index, refillVacated: true)
         } else if let partner = windows[index].panes[0] {
-            // A split's empty pane is an empty tab of its partner's mode and profile (section 4).
+            // A split's empty pane is an empty tab of its partner's mode and profile.
             let empty = emptyHalf(beside: partner, windowIndex: index)
             windows[index].panes[1] = empty
             windows[index].focusedPane = 1
@@ -781,9 +737,9 @@ public final class TabStore {
         saveSession()
     }
 
-    /// Closes a pane; its tab stays open. The remaining pane is focused. `touching`: the closed
-    /// pane's tab counts as seen now (Close Pane); not when the window leaves its mode, so the tab
-    /// seen last in that mode stays the one the user was on.
+    /// Closes a pane; its tab stays open. `touching`: the closed pane's tab counts as seen now
+    /// (Close Pane); not when the window leaves its mode, so the tab seen last in that mode stays
+    /// the one the user was on.
     public func closePane(_ pane: Int, in window: WindowID, touching: Bool = true) {
         guard let index = windowIndex(window), windows[index].panes.count > 1,
               windows[index].panes.indices.contains(pane) else { return }
@@ -800,7 +756,7 @@ public final class TabStore {
         saveSession()
     }
 
-    /// The pane touched last; shared bar buttons act on it, and its tab's profile is the window's.
+    /// The pane touched last; its tab's profile is the window's.
     public func focusPane(_ pane: Int, in window: WindowID) {
         guard let index = windowIndex(window), windows[index].panes.indices.contains(pane),
               windows[index].focusedPane != pane else { return }
@@ -821,10 +777,10 @@ public final class TabStore {
         saveSession()
     }
 
-    // MARK: Splits (docs/research/split-tab-entry.md)
+    // MARK: Splits
 
-    /// Separate Tabs: the two tabs of a split are tabs of their own again. When the split is on
-    /// screen the window shows its focused tab alone.
+    /// The two tabs of a split are tabs of their own again. When it is on screen the window shows
+    /// its focused tab alone.
     public func separate(_ split: UUID, in window: WindowID) {
         guard let index = windowIndex(window), let position = windows[index].splits.firstIndex(where: { $0.id == split })
         else { return }
@@ -840,15 +796,11 @@ public final class TabStore {
         saveSession()
     }
 
-    /// Makes `left` and `right` one split, `right` placed right after `left` in their list, so
-    /// the pair stands where `left` was (owner, 2026-12-02: a tab dragged onto another's row in the
-    /// sidebar joins it; also the undo of Separate Tabs). `show`: the split takes the screen now
-    /// with the `focused` half (0 left, 1 right) focused; otherwise it is an entry off screen
-    /// (rule 3 of `settleSplits` still brings it when one of them is on screen). Refused (false)
-    /// when the two can't be a split (one tab, another window, another mode or profile: D9), one
-    /// of them is in a split already, or they are another profile's than the window's (F14).
-    /// `id`: the split's identity, kept when a split moves to another store (`adoptPrivateTabs`),
-    /// so a menu opened on it still acts on it.
+    /// Makes `left` and `right` one split, standing where `left` was. `show`: the split takes the
+    /// screen now with the `focused` half (0 left, 1 right) focused. Refused (false) when the two
+    /// can't be a split (`canPair`), one of them is in a split already, or they are another
+    /// profile's than the window's. `id`: the split's identity, kept when a split moves to another
+    /// store (`adoptPrivateTabs`), so a menu opened on it still acts on it.
     @discardableResult
     public func pair(
         _ left: TabID, _ right: TabID, focused: Int, in window: WindowID, show: Bool, id: UUID = UUID()
@@ -888,13 +840,11 @@ public final class TabStore {
         return true
     }
 
-    /// Private tabs a window had before the saved session was read, put back in `window`: the
-    /// store read from disk never holds them (`early` is the store of that first moment, `source`
-    /// its window). They come back whole (opener, dates) in their order with their splits whole,
-    /// and the private tab that was on screen shows again (its split with it, that half focused).
-    /// Pairing waits until every tab is in, as a split needs both of its halves. `homes`: a tab
-    /// named there goes to that window instead, when it is in this store and the tab was neither
-    /// on screen nor in a split.
+    /// Private tabs a window had before the saved session was read, put back in `window`: the store
+    /// read from disk never holds them (`early` is the store of that first moment, `source` its
+    /// window). They come back in order, their splits whole, and the private tab that was on screen
+    /// shows again. Pairing waits until every tab is in. `homes`: a tab named there goes to that
+    /// window instead, when the tab was neither on screen nor in a split.
     public func adoptPrivateTabs(
         of source: WindowID, from early: TabStore, into window: WindowID, homes: [TabID: WindowID] = [:]
     ) {
@@ -910,9 +860,8 @@ public final class TabStore {
         if let id = early.selectedTabID(in: source), early.tabs[id]?.isPrivate == true, tabs[id] != nil { select(id) }
     }
 
-    /// Takes `early`'s empty halves for its tabs this store holds (a store that took over from it):
-    /// `init` counts every empty tab of a split on screen as one, which an empty tab the user
-    /// paired is not, and none off screen, which a split's empty half off screen still is.
+    /// Takes `early`'s empty halves for its tabs this store holds: `init` counts every empty tab of
+    /// a split on screen as one, even one the user paired, and none off screen.
     public func keepEmptyHalves(of early: TabStore) {
         for id in early.tabs.keys where tabs[id] != nil {
             if early.emptyHalfTabIDs.contains(id), tabs[id]?.url == nil {
@@ -924,8 +873,8 @@ public final class TabStore {
     }
 
     /// Private tabs a relaunch brings back (docs/decisions.md, "Private tabs come back, locked"),
-    /// at the end of `window`'s private list (the first window when it is gone), in their order,
-    /// off screen: a launch is never private. A tab already in the store stays as it is.
+    /// at the end of `window`'s private list (the first window when it is gone), off screen: a
+    /// launch is never private. A tab already in the store stays as it is.
     public func restorePrivateTabs(_ entries: [TabEntry], in window: WindowID) {
         guard let index = windowIndex(window) ?? windows.indices.first else { return }
         for entry in entries where entry.isPrivate && tabs[entry.id] == nil {
@@ -935,7 +884,7 @@ public final class TabStore {
         }
     }
 
-    /// Swap Sides for a split, on screen (as `swapPanes`) or not.
+    /// On screen (as `swapPanes`) or not.
     public func swapSplit(_ split: UUID, in window: WindowID) {
         guard let index = windowIndex(window), let position = windows[index].splits.firstIndex(where: { $0.id == split })
         else { return }
@@ -947,9 +896,9 @@ public final class TabStore {
         saveSession()
     }
 
-    /// Moves a split's two tabs together so they sit at `index` of `shown` (their list as a screen
-    /// shows it, as `move(_:to:among:)`), left then right. A pinned half and an unpinned one each
-    /// stay in their own part of the list.
+    /// Moves a split's two tabs together so they sit at `index` of `shown` (as
+    /// `move(_:to:among:)`). A pinned half and an unpinned one each stay in their own part of the
+    /// list.
     public func moveSplit(_ split: UUID, in window: WindowID, to index: Int, among shown: [TabID]) {
         guard let position = self.window(window)?.splits.firstIndex(where: { $0.id == split }),
               let pair = self.window(window)?.splits[position].tabs, pair.count == 2 else { return }
@@ -961,16 +910,14 @@ public final class TabStore {
         move(pair[1], to: min(max(0, index), others.count) + 1, among: withLeft)
     }
 
-    /// Keeps `splits` and `panes` in step after any change of either (one place for the rules).
-    /// Running it again changes nothing.
-    /// 1. A split is two different tabs of this window, of one mode (both private or both
-    ///    regular) and, when regular, one profile (D9), each in one split only; any other is gone
-    ///    (a split of two profiles saved before D9 separates on load).
+    /// Keeps `splits` and `panes` in step after any change of either. Running it again changes
+    /// nothing.
+    /// 1. A split is two different tabs that can pair (`canPair`), each in one split only; any
+    ///    other is gone.
     /// 2. Two tabs on screen are a split, in pane order, and sit together in the list; a split
-    ///    either was in before is gone. Tabs that can't be a split (rule 1) never share the
-    ///    screen: the focused one stays.
-    /// 3. A tab on screen whose split is not on screen brings it: the panes become that split
-    ///    (the tab a closed tab hands its pane to, a reopened tab).
+    ///    either was in before is gone. Tabs that can't be a split never share the screen: the
+    ///    focused one stays.
+    /// 3. A tab on screen whose split is not on screen brings it: the panes become that split.
     private func settleSplits(_ index: Int) {
         var window = windows[index]
         let windowID = window.id
@@ -1023,23 +970,22 @@ public final class TabStore {
     }
 
     /// Whether two tabs may be a split: different tabs of `window`, both private or both regular,
-    /// and two regular ones of one profile (owner, D9 A, 2026-11-30: a split pairs tabs of one
-    /// profile only, so one window is signed in as one person).
+    /// and two regular ones of one profile, so one window is signed in as one person.
     private func canPair(_ left: TabID, _ right: TabID, in window: WindowID) -> Bool {
         guard left != right, let a = tabs[left], let b = tabs[right] else { return false }
         return windowOfTab[left] == window && windowOfTab[right] == window && a.isPrivate == b.isPrivate
             && (a.isPrivate || a.profileID == b.profileID)
     }
 
-    /// Whether `tab` may share the screen with the tab on screen in `window`'s focused pane as one
-    /// split: Open in Other Pane offers only these (one mode, one profile: D9).
+    /// Whether `tab` may share the screen with the tab in `window`'s focused pane: Open in Other
+    /// Pane offers only these.
     public func canPairWithShown(_ tab: TabID, in window: WindowID) -> Bool {
         guard let shown = self.window(window)?.selectedTabID else { return tabs[tab] != nil }
         return shown == tab || canPair(shown, tab, in: window)
     }
 
     /// A new empty tab for a split's empty half: `partner`'s mode and profile, right after it in
-    /// the list (`before`: right before it), not shown yet. The caller puts it in its pane.
+    /// the list (`before`: right before it). The caller puts it in its pane.
     private func emptyHalf(beside partner: TabID, windowIndex index: Int, before: Bool = false) -> TabID {
         let date = now()
         let partnerEntry = tabs[partner]
@@ -1062,8 +1008,7 @@ public final class TabStore {
     }
 
     /// Puts a split's tabs next to each other in their list, left then right, at the place of the
-    /// first of them: Separate Tabs then parts the entry in place, and the switcher shows them as
-    /// neighbours. Not a pinned tab with an unpinned one, or tabs of two profiles: each stays in
+    /// first of them. Not a pinned tab with an unpinned one, or tabs of two profiles: each stays in
     /// its own part of the list.
     private func seat(_ split: TabSplit, in window: inout TabWindow) {
         guard split.tabs.count == 2, let left = tabs[split.tabs[0]], let right = tabs[split.tabs[1]],
@@ -1082,8 +1027,7 @@ public final class TabStore {
     }
 
     /// After tabs closed with "panes that showed them show the start page": a pane now showing a
-    /// tab that was not on screen before (the tab a closed one handed its pane to) is emptied. A
-    /// tab that was on screen and stays open keeps its pane.
+    /// tab that was not on screen before is emptied.
     private func clearRefilledPanes(_ index: Int, shownBefore: Set<TabID>) {
         for pane in windows[index].panes.indices {
             if let id = windows[index].panes[pane], !shownBefore.contains(id) { windows[index].panes[pane] = nil }
@@ -1104,7 +1048,6 @@ public final class TabStore {
     /// batch closed in the window comes first; tabs whose window is gone come back in `window`.
     @discardableResult
     public func reopenLastClosed(in profile: ProfileID? = nil, window: WindowID? = nil) -> [TabID] {
-        // A closed window's batch may hold several profiles' tabs: it is a batch of each of them.
         let candidates = profile.map { id in recentlyClosed.filter { $0.tabs.contains { $0.entry.profileID == id } } }
             ?? recentlyClosed
         let mine = window.flatMap { id in candidates.last { $0.tabs.contains { $0.windowID == id } } }
@@ -1112,20 +1055,16 @@ public final class TabStore {
         return reopenClosed(batch.id, fallbackWindow: window, profile: profile)
     }
 
-    /// Whether a closed batch holds a tab of `profile` (a closed window's batch may hold several
-    /// profiles' tabs; any other close holds one profile's).
+    /// A closed window's batch may hold several profiles' tabs.
     public func closedBatch(_ batchID: UUID, holds profile: ProfileID) -> Bool {
         recentlyClosed.last { $0.id == batchID }?.tabs.contains { $0.entry.profileID == profile } == true
     }
 
     /// Reopens one closed batch, as `reopenLastClosed` does, wherever it is in the stack: a Reopen
-    /// offer brings back exactly the close it was made for. Nothing when that batch is gone.
-    /// `fallbackWindow` takes tabs whose window is gone (default: the first window).
-    /// `profile`: only a batch of that profile comes back; another profile's stays on the stack, so
-    /// an undo never moves the window to a profile the user did not pick (F14 of the tab model).
-    /// Its tabs show only in a window of their profile; anywhere else, or with `inBackground` (the
-    /// switcher's Reopen in another profile's list), they come back to their list without showing:
-    /// opening the card there is the pick (owner, 2026-12-01).
+    /// offer brings back exactly the close it was made for. `fallbackWindow` takes tabs whose
+    /// window is gone (default: the first window). `profile`: only a batch of that profile comes
+    /// back. Its tabs show only in a window of their profile; anywhere else, or with
+    /// `inBackground`, they come back to their list without showing.
     @discardableResult
     public func reopenClosed(
         _ batchID: UUID, fallbackWindow: WindowID? = nil, profile: ProfileID? = nil, inBackground: Bool = false
@@ -1154,9 +1093,8 @@ public final class TabStore {
             reopened.append(entry.id)
             if closed.pane != nil { toShow.append(closed) }
         }
-        // Splits closed whole are splits again, before anything shows (a tab shown brings its split).
-        // Each comes back with the half that was its own focus, parked or on screen; a batch saved
-        // before that was recorded falls back to the window's focus, then the left half.
+        // Splits closed whole are splits again, before anything shows (a tab shown brings its
+        // split). A batch without a recorded focus falls back to the window's, then the left half.
         var focusedHalf: [TabID: TabID] = [:]
         for (splitID, halves) in Dictionary(grouping: batch.tabs.filter { $0.splitID != nil }, by: { $0.splitID! }) {
             let sides = halves.sorted { ($0.splitSide ?? 0) < ($1.splitSide ?? 0) }.map(\.entry.id)
@@ -1172,16 +1110,15 @@ public final class TabStore {
         for id in reopened {
             if let opener = tabs[id]?.openerID, tabs[opener] == nil { tabs[id]?.openerID = nil }
         }
-        // A tab shows only in a window of its profile: a reopen never moves a window to another
-        // profile (F14).
+        // A reopen never moves a window to another profile.
         func showable(_ closed: ClosedTab) -> Bool {
             guard !inBackground, let windowID = windowOfTab[closed.entry.id], let index = windowIndex(windowID)
             else { return false }
             return closed.entry.isPrivate || windows[index].profileID == closed.entry.profileID
         }
         toShow = toShow.filter(showable)
-        // The profile asked for comes first: a closed window's batch reopened from a list of one
-        // of its profiles shows a tab of that profile.
+        // A closed window's batch reopened from a list of one of its profiles shows a tab of that
+        // profile.
         if let profile, !toShow.contains(where: { $0.entry.profileID == profile }),
            let pick = batch.tabs.first(where: { reopened.contains($0.entry.id) && $0.entry.profileID == profile && showable($0) }) {
             toShow = [pick]
@@ -1189,9 +1126,8 @@ public final class TabStore {
         if toShow.isEmpty, let first = batch.tabs.first(where: { reopened.contains($0.entry.id) && showable($0) }) {
             toShow = [first]
         }
-        // The focused one last. A half of a split closed whole brings its split (`show`); any
-        // other tab shows as a tab chosen by hand, never into a pane beside a page it was not
-        // paired with.
+        // The focused one last. A half of a split closed whole brings its split (`show`); any other
+        // tab never goes into a pane beside a page it was not paired with.
         for closed in toShow.sorted(by: { !$0.wasFocused && $1.wasFocused }) {
             // A half shows its split with the split's own focused half focused.
             let id = focusedHalf[closed.entry.id] ?? closed.entry.id
@@ -1210,14 +1146,13 @@ public final class TabStore {
 
     // MARK: Archive
 
-    /// Moves tabs not opened for `setting`'s interval to the archive (Arc-style): never pinned
-    /// tabs, tabs on screen, private tabs or tabs the engine reports in use (`isTabInUse`).
-    /// Returns the archived ids; the shell drops their engine tabs but keeps their state files,
-    /// so a restored tab comes back where it was. Run it at launch and on each return to the
-    /// foreground. The due check runs off the main thread; the store changes on it.
-    /// - Parameter room: how many tabs the archive can still take (`archivedTabLimit` minus what
-    ///   it holds). Past it the archive would drop its oldest tabs, so only the longest idle
-    ///   `room` tabs move now and the rest wait for a pass with room.
+    /// Moves tabs not opened for `setting`'s interval to the archive: never pinned tabs, tabs on
+    /// screen, private tabs or tabs in use (`isTabInUse`). Returns the archived ids; the shell
+    /// drops their engine tabs but keeps their state files, so a restored tab comes back where it
+    /// was. Run it at launch and on each return to the foreground. The due check runs off the main
+    /// thread.
+    /// - Parameter room: how many tabs the archive can still take. Past it the archive would drop
+    ///   its oldest tabs, so only the longest idle `room` tabs move now.
     @discardableResult
     public func archiveIdleTabs(after setting: ArchiveAfter, room: Int = .max) async -> [TabID] {
         guard setting.interval != nil else { return [] }
@@ -1256,14 +1191,10 @@ public final class TabStore {
         return archived.map(\.id)
     }
 
-    /// Closes empty tabs not opened for `setting`'s interval, with no trace (no batch, no archive
-    /// row: archived, an empty tab would bring nothing back). Runs with each archive pass, so an
-    /// empty tab left behind (by an older build, a gone window, a New Tab never used) leaves the
-    /// list as the pages around it leave for the archive, instead of staying for good (lane
-    /// fix-phantom-new-tabs). The same rules as the archive: never pinned or private tabs, tabs
-    /// on screen, tabs the engine reports in use, or one with a load waiting; nor a split's empty
-    /// half, which stays with its split (state rules, principle 7). Returns the closed
-    /// ids, for the shell to drop their engine tabs.
+    /// Closes empty tabs not opened for `setting`'s interval, with no trace (archived, they would
+    /// bring nothing back). Runs with each archive pass, by the archive's rules, and leaves a tab
+    /// with a load waiting and a split's empty half (docs/state-rules.md, principle 7). Returns the
+    /// closed ids, for the shell to drop their engine tabs.
     @discardableResult
     public func closeIdleEmptyTabs(after setting: ArchiveAfter) -> [TabID] {
         guard setting.interval != nil else { return [] }
@@ -1279,7 +1210,7 @@ public final class TabStore {
                 return true
             }
             guard !idle.isEmpty else { continue }
-            // In one pass, not one list scan per tab: a list may have piled up hundreds of them.
+            // In one pass, not one list scan per tab: a list may hold hundreds of them.
             let gone = Set(idle)
             windows[index].tabIDs.removeAll { gone.contains($0) }
             for id in idle {
@@ -1297,19 +1228,18 @@ public final class TabStore {
     }
 
     /// How many of `profile`'s tabs the archive passes moved since the switcher last said so, and
-    /// clears it: the switcher's notice shows once per pass, however often it opens after.
+    /// clears it.
     public func takeArchiveNotice(for profile: ProfileID) -> Int {
         unannouncedArchived.removeValue(forKey: profile) ?? 0
     }
 
-    /// Brings an archived tab (from `AppDatabase.archivedTabs` or its search) back as an open tab
-    /// at the end of the window's list, shown unless `inBackground`.
+    /// Brings an archived tab back as an open tab at the end of the window's list, shown unless
+    /// `inBackground`.
     ///
-    /// A tab leaves the archive once (W14d of the bug audit). Restored again (two windows' lists
-    /// read before it left), it stays where it is: shown here when it is in `window` (any window
-    /// when nil), else untouched, for its own window to show (`windowID(of:)`). One deleted, or
-    /// restored and closed since, comes back as nothing: returns nil. So does one whose row a
-    /// prune or a clear took (by `archivedAt`, the row's), or whose profile was deleted.
+    /// A tab leaves the archive once. Restored again (from another window's older list), it stays
+    /// where it is: shown here when it is in `window` (any window when nil), else untouched, for
+    /// its own window to show. Nil when it was deleted, pruned, cleared, or restored and closed
+    /// since, or its profile was deleted.
     @discardableResult
     public func restoreArchived(
         _ archived: TabEntry, archivedAt: Date? = nil, in window: WindowID? = nil, inBackground: Bool = false
@@ -1323,7 +1253,7 @@ public final class TabStore {
             if let prunedBefore, archivedAt < prunedBefore { return nil }
             if let clearedAt, archivedAt <= clearedAt { return nil }
         }
-        // Its own profile's tab again; a deleted profile's archive went with it.
+        // A deleted profile's archive went with it.
         guard let profileID = profile(archived.profileID)?.id else { return nil }
         let windowID = window.flatMap { windowIndex($0) != nil ? $0 : nil } ?? windows[0].id
         let index = windowIndex(windowID)!
@@ -1342,7 +1272,6 @@ public final class TabStore {
         return entry.id
     }
 
-    /// Deletes archived tabs for good.
     public func deleteArchived(_ ids: [TabID]) {
         guard !ids.isEmpty else { return }
         leftArchive.formUnion(ids)
@@ -1350,10 +1279,9 @@ public final class TabStore {
         archiveRevision += 1
     }
 
-    /// Archived tabs clear themselves `FixedChoices.archivedTabLifetime` after they moved there,
-    /// in every profile; their pages stay in History. The shell runs it with each archive pass
-    /// (launch, each return) and when the app moves to the background; the delete is written off
-    /// the main thread, after every change before it.
+    /// Archived tabs clear themselves `FixedChoices.archivedTabLifetime` after they moved there, in
+    /// every profile; their pages stay in History. The shell runs it with each archive pass and
+    /// when the app moves to the background.
     public func pruneArchive() {
         let cutoff = now().addingTimeInterval(-FixedChoices.archivedTabLifetime)
         prunedBefore = max(prunedBefore ?? cutoff, cutoff)
@@ -1361,7 +1289,7 @@ public final class TabStore {
         archiveRevision += 1
     }
 
-    /// Deletes the whole archive (Clear History and Data).
+    /// Clear History and Data.
     public func clearArchive() {
         clearedAt = now()
         persistence?.enqueue(.deleteArchived(nil))
@@ -1370,13 +1298,13 @@ public final class TabStore {
 
     // MARK: Persistence
 
-    /// Writes the session as it is now, with no change behind it: after a load that took in tabs
-    /// opened before it (`AppTabs.load`), so they never wait for a later change to be written.
+    /// Writes the session as it is now: after a load that took in tabs opened before it
+    /// (`AppTabs.load`), so they never wait for a later change to be written.
     public func save() {
         saveSession()
     }
 
-    /// Writes every change so far. Call it when the app moves to the background.
+    /// Call it when the app moves to the background.
     public func flush() async {
         await persistence?.flush()
     }
@@ -1430,7 +1358,7 @@ public final class TabStore {
         list = pinned + list.filter { entries[$0]?.isPinned != true }
     }
 
-    /// Stamps a tab as seen now (it is leaving the screen or arriving on it).
+    /// It is leaving the screen or arriving on it.
     private func touch(_ id: TabID) {
         guard var entry = tabs[id] else { return }
         entry.lastActiveAt = now()
@@ -1439,9 +1367,8 @@ public final class TabStore {
 
     /// Puts `id` in a pane of window `index` and focuses it. When the tab is already in the other
     /// pane, the two panes trade tabs, unless `refillVacated`, which fills the vacated pane with a
-    /// neighbour instead (a split moving the tab over).
-    /// `alone`: a tab without a split takes the whole window even beside a start-page pane (a
-    /// reopened tab never pairs with a page it was not closed with).
+    /// neighbour instead. `alone`: a tab without a split takes the whole window even beside a
+    /// start-page pane.
     private func show(
         _ id: TabID, inPane pane: Int?, windowIndex index: Int, refillVacated: Bool = false, alone: Bool = false
     ) {
@@ -1451,11 +1378,9 @@ public final class TabStore {
             settleSplits(index)
         }
         var window = windows[index]
-        // A tab of no split chosen while the focused pane shows the split's empty half (the empty
-        // tab Plain made, untouched): it takes that half's place, and the empty half goes with no
-        // trace, as a chosen tab filled the empty pane before. Not a tab that can't share the
-        // screen with the other half (another mode or profile): that one shows alone and the
-        // split stays an entry, its other half untouched (F17).
+        // A tab of no split chosen while the focused pane shows the split's empty half takes that
+        // half's place. Not a tab that can't pair with the other half: that one shows alone and the
+        // split stays an entry.
         if pane == nil, !alone, !window.panes.contains(id), window.split(of: id) == nil, window.panes.count == 2,
            let half = window.panes[window.focusedPane], emptyHalfTabIDs.contains(half), tabs[half]?.url == nil,
            !isLoadWaiting(half),
@@ -1468,8 +1393,8 @@ public final class TabStore {
             touch(id)
             return
         }
-        // An ordinary choice of a tab that is not on screen: a tab with a split brings its split;
-        // any other tab shows alone while a split is on screen (the split stays a pair).
+        // A tab with a split brings its split; any other tab shows alone while a split is on
+        // screen.
         if pane == nil, !window.panes.contains(id) {
             let split = window.split(of: id)
             if split != nil || (window.panes.count == 2 && (alone || window.panes.allSatisfy { $0 != nil })) {
@@ -1493,9 +1418,8 @@ public final class TabStore {
                     windows[index] = window
                     let isPrivate = tabs[id]?.isPrivate == true
                     let list = isPrivate ? window.privateTabIDs : window.tabIDs
-                    // Never a tab of another split: taking it would undo that split unasked.
-                    // With no other tab to take it, the vacated pane is an empty tab: a split's
-                    // empty pane is a tab, never nil (section 4).
+                    // Never a tab of another split: taking it would undo that split unasked. With
+                    // no other tab to take it, the vacated pane is an empty tab, never nil.
                     let refill = replacement(
                         nearIndex: list.firstIndex(of: id), in: window, opener: nil, isPrivate: isPrivate,
                         profile: tabs[id]?.profileID ?? window.profileID, skippingSplits: true
@@ -1522,9 +1446,8 @@ public final class TabStore {
         touch(id)
     }
 
-    /// Takes an empty half (or any untouched empty tab Plain lets go: a fallback another tab
-    /// replaced, a gone window's empty tab, an idle empty tab) out of its list and its split
-    /// without a trace (no batch: nothing to reopen). Its pane is left for the caller to fill.
+    /// Takes an untouched empty tab Plain lets go (an empty half, a replaced fallback, an idle one)
+    /// out of its list and its split without a trace. Its pane is left for the caller to fill.
     private func removeEmptyHalf(_ id: TabID, windowIndex index: Int) {
         guard let entry = tabs[id] else { return }
         emptyHalfTabIDs.remove(id)
@@ -1540,8 +1463,8 @@ public final class TabStore {
         clearOpeners(of: [id])
     }
 
-    /// Another tab of a fallback's list shows: the fallback stops being one (`fallbackTabIDs`).
-    /// Returns those that stopped, for `dropFallbacksLeftBehind`.
+    /// Another tab of a fallback's list shows: the fallback stops being one. Returns those that
+    /// stopped, for `dropFallbacksLeftBehind`.
     private func endFallbacks(besides id: TabID, windowIndex index: Int) -> [TabID] {
         guard !fallbackTabIDs.isEmpty, let entry = tabs[id] else { return [] }
         let list = entry.isPrivate ? windows[index].privateTabIDs : windows[index].tabIDs
@@ -1555,12 +1478,8 @@ public final class TabStore {
         return ended
     }
 
-    /// The fallbacks `endFallbacks` ended that are off screen now, still empty: another tab took
-    /// their place, so they go with no trace (no batch: nothing to reopen), as New Tab and
-    /// arriving content take a fallback instead of adding beside it. Left in the list, each was a
-    /// New Tab the user never opened, written down and kept for good (the archive leaves empty
-    /// tabs open): a link from Messages, an archived tab, a link from another app or a summary's
-    /// source opened over the start screen each left one (lane fix-phantom-new-tabs). One still on
+    /// The fallbacks `endFallbacks` ended that are off screen now, still empty, go with no trace:
+    /// left in the list, each would be a New Tab the user never opened, kept for good. One still on
     /// screen (the other pane) or with a load waiting stays, as an ordinary empty tab.
     private func dropFallbacksLeftBehind(_ ended: [TabID], windowIndex index: Int) {
         for id in ended where isUntouchedEmpty(id) && !windows[index].panes.contains(id) {
@@ -1568,8 +1487,8 @@ public final class TabStore {
         }
     }
 
-    /// A tab with nothing in it and nothing on its way: no address, no load waiting, and nothing
-    /// in its engine tab the store has not heard of yet (`holdsContent`).
+    /// No address, no load waiting, and nothing in its engine tab the store has not heard of yet
+    /// (`holdsContent`).
     private func isUntouchedEmpty(_ id: TabID) -> Bool {
         guard let entry = tabs[id] else { return false }
         return entry.url == nil && !isLoadWaiting(id) && !holdsContent(id)
@@ -1590,8 +1509,7 @@ public final class TabStore {
         }
         if let pane = window.panes.firstIndex(of: id) {
             if window.panes.count == 2, let other = window.panes[1 - pane] {
-                // A tab beside another: its pane goes with it and the other fills the window. A
-                // close never leaves an empty pane (owner, 2026-11-29).
+                // A tab beside another: its pane goes with it and the other fills the window.
                 window.panes = [other]
                 window.focusedPane = 0
                 if let entry = tabs[other], !entry.isPrivate { window.profileID = entry.profileID }
@@ -1610,8 +1528,8 @@ public final class TabStore {
     }
 
     /// The tab a pane shows after its tab goes away: the closing tab's opener, else the tab now at
-    /// its index, else earlier ones; never one already in another pane, and for a regular tab
-    /// only one of the same profile (another profile's page would sign in as someone else).
+    /// its index, else earlier ones; never one already in another pane, and for a regular tab only
+    /// one of the same profile (another profile's page would sign in as someone else).
     private func replacement(
         nearIndex position: Int?, in window: TabWindow, opener: TabID?, isPrivate: Bool, profile: ProfileID,
         skippingSplits: Bool = false
@@ -1631,19 +1549,18 @@ public final class TabStore {
         return list[..<start].last(where: fits)
     }
 
-    /// Tabs opened by a closed tab no longer have an opener to return to.
     private func clearOpeners(of closed: Set<TabID>) {
         for (id, entry) in tabs where entry.openerID.map(closed.contains) == true {
             tabs[id]?.openerID = nil
         }
     }
 
-    /// Removes tabs and records the regular ones as one batch, each with its place in the window
-    /// as it was before any of them closed, so reopening rebuilds the same order.
+    /// Removes tabs and records the regular ones as one batch, each with its place in the window as
+    /// it was before any of them closed, so reopening rebuilds the same order.
     @discardableResult
     private func closeTabs(_ ids: [TabID]) -> Set<TabID> {
         guard !ids.isEmpty else { return [] }
-        // Single-tab fast path: avoid batch lookup and linked-list allocations on ordinary close.
+        // Avoids the batch path's lookups and linked lists on an ordinary close.
         if ids.count == 1 {
             let id = ids[0]
             guard let windowID = windowOfTab[id], let index = windowIndex(windowID), let entry = tabs[id] else {
@@ -1682,8 +1599,8 @@ public final class TabStore {
                 continue
             }
             targets.append((id, wi))
-            // An empty tab closes like any tab, but has nothing to reopen: it joins no batch, so
-            // a close of empty tabs alone offers no Reopen (docs/state-rules.md, principle 7).
+            // An empty tab has nothing to reopen: it joins no batch, so a close of empty tabs alone
+            // offers no Reopen (docs/state-rules.md, principle 7).
             if !entry.isPrivate, entry.url != nil {
                 let window = windows[wi]
                 let positions: [TabID: Int]
@@ -1713,9 +1630,9 @@ public final class TabStore {
                         splitByTabByWindow[wi] = built
                         splitMap = built
                     }
-                    // A split closed whole comes back a split. A half closed without its partner comes
-                    // back a tab of its own: back in its pane it would pair with whatever shows then.
-                    // An empty half has nothing to reopen, so its page comes back alone.
+                    // A split closed whole comes back a split. A half closed without its partner
+                    // comes back a tab of its own: back in its pane it would pair with whatever
+                    // shows then. An empty half has nothing to reopen.
                     let split = splitMap[id]
                     let whole = split.map { $0.tabs.allSatisfy { requested.contains($0) && tabs[$0]?.url != nil } } ?? false
                     batch.append(ClosedTab(
@@ -1747,10 +1664,10 @@ public final class TabStore {
         return closed
     }
 
-    /// Per-window O(1)-unlink working state used by `removeBatch(_:touchedWindows:regularPositionsByWindow:)`.
+    /// Per-window working state of `removeBatch(_:touchedWindows:regularPositionsByWindow:)`.
     /// Regular tabs are linked within each profile bucket and private tabs in their own list, so
-    /// finding a closing pane's next/previous same-profile replacement is O(1) worst-case.
-    /// Reference type to avoid Copy-on-Write array copies when mutating through the per-window map.
+    /// finding a closing pane's replacement is O(1). A reference type, to avoid array copies when
+    /// mutating through the per-window map.
     private final class BatchRemoveState {
         var window: TabWindow
         var nodeIDs: [TabID]
@@ -1758,11 +1675,10 @@ public final class TabStore {
         var nextNode: [Int]
         var nodeOfTab: [TabID: Int]
         var liveSplitByTab: [TabID: TabSplit]
-        /// Tabs belonging to a valid split that is not currently adjacent in its list (e.g. after
-        /// opening a background child tab inside a split or moving a tab). As long as none of these
-        /// tabs is shown or promoted onto screen during the batch, `seat` never runs and the O(N)
-        /// pass stays bit-for-bit identical; if one does enter `panes`, this window flushes its
-        /// removals so far and delegates remaining targets in this window to sequential `remove`.
+        /// Tabs of a split whose halves are not next to each other in the list. While none of them
+        /// comes on screen during the batch, `seat` never runs and the O(N) pass gives the same
+        /// result; if one does, this window flushes its removals so far and leaves the rest to
+        /// sequential `remove`.
         var unseatedSplitTabs: Set<TabID>
         var closed: Set<TabID> = []
         var fellBackToSequential = false
@@ -1782,10 +1698,9 @@ public final class TabStore {
         }
     }
 
-    /// Removes `targets` in order in O(N + K) time while preserving exact per-step pane refill,
-    /// opener fallback, two-pane collapse, and split-promotion semantics. Per-window fallback to
-    /// sequential `remove` handles malformed duplicate list entries or an unseated split that
-    /// actually needs `seat` on screen mid-batch, without penalizing other windows or parked splits.
+    /// Removes `targets` in order in O(N + K) time, with the same result as `remove` for each in
+    /// turn. A window with duplicate list entries, or with an unseated split that comes on screen
+    /// mid-batch, falls back to sequential `remove`.
     private func removeBatch(
         _ targets: [(id: TabID, windowIndex: Int)],
         touchedWindows: [Int],
@@ -1842,7 +1757,7 @@ public final class TabStore {
             }
 
             if hasDuplicateInList {
-                // Malformed duplicate list membership: delegate only this window to sequential `remove`.
+                // Duplicate list membership: only this window goes to sequential `remove`.
                 continue
             }
 
@@ -1905,8 +1820,8 @@ public final class TabStore {
                 }
             }
 
-            // If an unseated split is already shown on screen at batch entry, the very first
-            // `settleSplits` would reseat it; delegate only this window to sequential `remove`.
+            // An unseated split already on screen would be reseated by the very first
+            // `settleSplits`: only this window goes to sequential `remove`.
             if !unseatedSplitTabs.isEmpty,
                window.panes.compactMap({ $0 }).contains(where: { unseatedSplitTabs.contains($0) }) {
                 continue
@@ -1941,9 +1856,9 @@ public final class TabStore {
             }
             guard let entry = tabs[id] else { continue }
 
-            // If closing this on-screen tab would promote an unseated split onto screen (which
-            // invokes `seat` and reorders the physical list), flush prior removals for this window
-            // and let sequential `remove` handle this target and any remaining targets in this window.
+            // Closing this on-screen tab would bring an unseated split on screen, and `seat`
+            // reorders the list: flush this window's removals and leave the rest to sequential
+            // `remove`.
             if !state.unseatedSplitTabs.isEmpty,
                let pane = state.window.panes.firstIndex(of: id) {
                 let willRefill = !(state.window.panes.count == 2 && state.window.panes[1 - pane] != nil)
@@ -2003,8 +1918,8 @@ public final class TabStore {
                     )
                 }
 
-                // Apply `settleSplits`'s pane rules in O(1) so subsequent targets in the same
-                // batch see the exact same on-screen panes and splits as sequential `remove`.
+                // `settleSplits`'s pane rules in O(1), so later targets in the batch see the same
+                // panes and splits as with sequential `remove`.
                 if state.window.panes.count == 2, let left = state.window.panes[0], let right = state.window.panes[1] {
                     if !canPair(left, right, in: state.window.id) {
                         state.window.panes = [state.window.panes[state.window.focusedPane]]

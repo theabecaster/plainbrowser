@@ -6,11 +6,8 @@ import PerfSignposts
 import UIKit
 import os
 
-// Countdowns in the conversation (docs/research/chat-timer-plan.md §4.1; docs/state-rules.md,
-// "Messages: countdowns"): the answers, the sender's changes, Nudge, the ticker that moves the
-// visible times once a second, and the menus.
 
-/// An answer tapped on a countdown that the bubble has not shown yet (countdown-answer-pending).
+/// An answer tapped on a countdown that the bubble has not shown yet.
 struct CountdownAnswerWait {
     let answer: CountdownAnswer
     let interval: OSSignpostIntervalState
@@ -18,17 +15,15 @@ struct CountdownAnswerWait {
 }
 
 extension ConversationViewController {
-    /// Answers from the bubble's capsule, a menu or VoiceOver. The capsules fold into the face as
-    /// the row is measured again (`Motion.content`, a crossfade under Reduce Motion).
+    /// Answers from the bubble's capsule, a menu or VoiceOver.
     func answerCountdown(_ answer: CountdownAnswer?, on message: ChatMessage) {
         guard let c = message.countdown, !c.isMine, c.isRunning(at: Date()) else { return }
-        // An answer still being taken: taps meanwhile do nothing, so they cannot pile up
-        // (countdown-answer-pending, owner 2026-12-19).
+        // Taps while an answer is being taken do nothing, so they cannot pile up.
         if countdownAnswersWaiting[message.id] != nil {
-            // A row not drawn since is never told: the chat's own copy says whether it was shown.
+            // A row not drawn since is never told, so the chat's own copy decides.
             let shown = model.messages(in: conversationID).last(where: { $0.id == message.id })?.countdown?.myAnswer != nil
-            // A tap on buttons still drawn waiting does nothing, even once the answer is in; one
-            // on the answer itself (taking it back, from a menu or VoiceOver) goes on.
+            // A tap on buttons still drawn waiting does nothing, even once the answer is in; one that takes
+            // the answer back goes on.
             let drawnWaiting = countdownCell(for: message.id)?.isShowingCountdownWait ?? false
             if shown { endCountdownAnswerWait(on: message.id, shown: true) }
             if !shown || drawnWaiting {
@@ -36,19 +31,17 @@ extension ConversationViewController {
                 return
             }
         }
-        // The buttons show until the bubble has the answer: the tapped one waits, the others
-        // step back, from this frame on.
+        // The tapped button waits and the others step back until the bubble has the answer.
         if let answer, c.myAnswer == nil {
             beginCountdownAnswerWait(answer, on: message.id)
         }
         animateNextLayout = true
-        // The first answer ends the one-time line; it fades with the buttons in the answer's own
-        // layout (the store's change measures the row again).
+        // The one-time line fades with the buttons in the answer's own layout.
         if answer != nil { endCountdownIntro(remeasure: false) }
         model.answerCountdown(answer, on: message.id, in: conversationID)
     }
 
-    // MARK: An answer being taken (countdown-answer-pending, owner 2026-12-19)
+    // MARK: An answer being taken
 
     private func beginCountdownAnswerWait(_ answer: CountdownAnswer, on id: UUID) {
         let interval = Signposts.signposter.beginInterval(Signposts.messagesCountdownAnswerPending, id: Signposts.signposter.makeSignpostID())
@@ -61,8 +54,7 @@ extension ConversationViewController {
         countdownCell(for: id)?.showCountdownWaiting(answer)
     }
 
-    /// What a row draws for `id` now: the waiting answer, or nil once the bubble has an answer
-    /// (the wait ends there, and the bubble's own change plays).
+    /// Nil once the bubble has an answer: the wait ends there and the bubble's own change plays.
     func countdownAnswerWaiting(on message: ChatMessage) -> CountdownAnswer? {
         guard let wait = countdownAnswersWaiting[message.id] else { return nil }
         if let c = message.countdown, c.myAnswer != nil || !c.isRunning(at: Date()) {
@@ -72,8 +64,8 @@ extension ConversationViewController {
         return wait.answer
     }
 
-    /// The wait ends: shown (the bubble has the answer, or the countdown ended), or at the limit
-    /// without it, when the answers come back with the failed cue.
+    /// `shown`: the bubble has the answer, or the countdown ended. False at the limit without it: the
+    /// answers come back with the failed cue.
     func endCountdownAnswerWait(on id: UUID, shown: Bool) {
         guard let wait = countdownAnswersWaiting.removeValue(forKey: id) else { return }
         wait.limit.cancel()
@@ -88,12 +80,10 @@ extension ConversationViewController {
         if let cell = countdownCell(for: id) {
             cell.showCountdownRefused(wait.answer)
         } else {
-            // Off screen: the Coral edge shows when the row is next drawn.
             countdownAnswersRefused[id] = wait.answer
         }
     }
 
-    /// A refusal the row has not shown yet (it was off screen): shown once, at its next draw.
     func takeCountdownRefusal(on id: UUID) -> CountdownAnswer? {
         countdownAnswersRefused.removeValue(forKey: id)
     }
@@ -102,10 +92,10 @@ extension ConversationViewController {
         collectionView.visibleCells.lazy.compactMap { $0 as? ChatMessageCell }.first { $0.message?.id == id }
     }
 
-    // MARK: The one-time moment (owner, 2026-12-16, countdown-answers-clear)
+    // MARK: The one-time moment
 
-    /// Asks once as the chat loads whether this account has had the moment; when it is due, the
-    /// rows are measured again with it. An answer or a close meanwhile wins over the read.
+    /// Asks once as the chat loads whether this account has had the moment. An answer or a close
+    /// meanwhile wins over the read.
     func loadCountdownIntro() {
         countdownIntroCheckedAt = Date()
         Task { [weak self] in
@@ -117,9 +107,8 @@ extension ConversationViewController {
         }
     }
 
-    /// While the line may show, "due" is read again now and then (at most every
-    /// `messagesCountdownIntroRecheck`): another phone of the account may have had it meanwhile;
-    /// then it goes from here too, without counting as seen here.
+    /// Another phone of the account may have had the moment meanwhile (read at most every
+    /// `messagesCountdownIntroRecheck`): the line then goes here too, without counting as seen here.
     func recheckCountdownIntro() {
         guard countdownIntroDue, !countdownIntroEnded else { return }
         let now = Date()
@@ -141,9 +130,8 @@ extension ConversationViewController {
         measure(measuredMessages, patches: measuredPatches, width: measuredWidth)
     }
 
-    /// Which message carries the line in this visit: the first one this account can answer (a
-    /// chat runs one countdown at a time; among the newest window, the newest). Kept while it can
-    /// still be answered, dropped when it cannot (ended, cancelled), never moved to a later one.
+    /// The newest countdown in the measured window this account can answer carries the line. Never
+    /// moved to a later one.
     func pickCountdownIntro(in messages: [ChatMessage], patches: [UUID: HiddenPatch] = [:]) {
         guard countdownIntroDue, !countdownIntroEnded else {
             countdownIntroMessage = nil
@@ -151,7 +139,7 @@ extension ConversationViewController {
         }
         recheckCountdownIntro()
         let now = Date()
-        // As shown: a covered countdown never takes the line (the bounded window only).
+        // As shown: a covered countdown never takes the line.
         let window = HiddenPatch.apply(patches, to: messages.suffix(FixedChoices.messagesMeasureWindow))
         if let id = countdownIntroMessage {
             if let shown = window.last(where: { $0.id == id }), Self.introEligible(shown, now: now) { return }
@@ -168,7 +156,6 @@ extension ConversationViewController {
         return !c.isMine && c.myAnswer == nil && c.isRunning(at: now)
     }
 
-    /// The messages as measured, with the line on `id`'s countdown.
     nonisolated static func withCountdownIntro(_ messages: [ChatMessage], on id: UUID?) -> [ChatMessage] {
         guard let id, let i = messages.lastIndex(where: { $0.id == id }), messages[i].countdown != nil else { return messages }
         var out = messages
@@ -176,9 +163,9 @@ extension ConversationViewController {
         return out
     }
 
-    /// A row with the line comes on screen: the moment counts as seen, and its sweep plays once.
+    /// The moment counts as seen, and its sweep plays once.
     func countdownIntroWillDisplay(_ cell: ChatMessageCell) {
-        // Seen only while the conversation itself is on screen (not under a post or a page).
+        // Not under a post or a page.
         guard cell.showsCountdownIntro, isSurfaceShown, viewIfLoaded?.window != nil else { return }
         countdownIntroShown = true
         guard !countdownIntroSwept else { return }
@@ -186,17 +173,15 @@ extension ConversationViewController {
         cell.playIntroSweep()
     }
 
-    /// The conversation is on screen again (it appeared, or Messages came back): rows that got the
-    /// line while it was not are seen now; and another phone may have had it meanwhile.
+    /// Rows that got the line while the conversation was off screen are seen now.
     func countdownIntroOnScreen() {
         guard countdownIntroDue, isViewLoaded else { return }
         recheckCountdownIntro()
         for case let cell as ChatMessageCell in collectionView.visibleCells { countdownIntroWillDisplay(cell) }
     }
 
-    /// The first answer, or the chat closing after the line showed: the account has had it.
     func endCountdownIntro(remeasure: Bool = true) {
-        // An answer ends it even while "due" is still being read (the read then changes nothing).
+        // Also while "due" is still being read: the read then changes nothing.
         if !remeasure { countdownIntroEnded = true }
         guard countdownIntroDue, countdownIntroShown || !remeasure else { return }
         countdownIntroEnded = true
@@ -211,8 +196,7 @@ extension ConversationViewController {
         model.changeCountdown(change, on: message.id, in: conversationID)
     }
 
-    /// Nudge (§4.1, L5): the mentions of who said Late or nothing go into the composer, for the
-    /// sender to finish and send. Nothing is sent by itself.
+    /// Puts the mentions of who said Late or nothing into the composer. Nothing is sent by itself.
     func nudge(for message: ChatMessage) {
         let handles = nudgeHandles(for: message)
         guard !handles.isEmpty else { return }
@@ -224,9 +208,8 @@ extension ConversationViewController {
         composer.textView.becomeFirstResponder()
     }
 
-    /// Who a Nudge names (§14 L5): the sender's countdown from zero until settle, the current
-    /// members who said Late or nothing. Read from the chat's members now, so it is there the moment
-    /// zero passes on screen (code review 19), with the engine's list as it read it.
+    /// Current members who said Late or nothing, for the sender, from zero until settle. Read from the
+    /// chat's members now, so it is there the moment zero passes.
     func nudgeHandles(for message: ChatMessage) -> [String] {
         guard let c = message.countdown, c.isMine, c.isNow(at: Date()) else { return [] }
         let answered = Dictionary(c.answers.map { ($0.person.id, $0.answer) }, uniquingKeysWith: { a, _ in a })
@@ -238,8 +221,7 @@ extension ConversationViewController {
         return Array(Set(fromMembers.isEmpty ? c.nudgeHandles : fromMembers)).sorted()
     }
 
-    /// The menu's countdown items (§4.1): the sender's +5 Min, Cancel Countdown and Nudge; a
-    /// recipient's answers while it runs (checked on theirs).
+    /// The sender's +5 Min, Cancel Countdown and Nudge; a recipient's answers while it runs.
     func countdownMenuItems(for message: ChatMessage, at now: Date = Date()) -> [UIMenuElement] {
         guard let c = message.countdown, !message.isCovered else { return [] }
         var items: [UIMenuElement] = []
@@ -278,23 +260,19 @@ extension ConversationViewController {
         return items.isEmpty ? [] : [UIMenu(title: "", identifier: Self.countdownMenuIdentifier, options: .displayInline, children: items)]
     }
 
-    /// The menu's countdown section, found again when the countdown reaches zero.
     static let countdownMenuIdentifier = UIMenu.Identifier("plain.chat.menu.countdown")
 
-    /// A menu opened while the countdown ran: at zero its countdown section is built again, so
-    /// I'm In, Late and Can't (and the sender's +5 Min and Cancel) leave the open menu instead of
-    /// staying as taps that do nothing (bug audit M11). The sender's +5 Min moves zero: the
-    /// watch reads the chat again at each zero it reaches.
+    /// At zero an open menu's countdown section is built again, so items that no longer apply leave it.
+    /// +5 Min moves zero: the chat is read again at each zero reached.
     func watchCountdownMenu(for message: ChatMessage) {
         countdownMenuWatch?.cancel()
         countdownMenuWatch = nil
-        // Only a countdown that ran as the menu was made can have offered what zero takes away.
         guard let c = message.countdown, !message.isCovered, c.phase == .running else { return }
         let id = message.id
         countdownMenuWatch = Task { @MainActor [weak self] in
             var end = c.end
             while true {
-                // Zero may have come between the menu's making and its showing: built again now.
+                // Zero may have come between the menu's making and its showing.
                 if end.timeIntervalSinceNow > 0 { try? await Task.sleep(for: .seconds(end.timeIntervalSinceNow)) }
                 guard !Task.isCancelled, let self else { return }
                 let latest = self.model.messages(in: self.conversationID).last { $0.id == id }
@@ -312,8 +290,7 @@ extension ConversationViewController {
         }
     }
 
-    /// `menu` with its countdown section built again for `message` at `now`: in its place, or gone
-    /// when the countdown offers nothing then.
+    /// The countdown section is gone when the countdown offers nothing at `now`.
     func countdownMenuRefreshed(_ menu: UIMenu, for message: ChatMessage, at now: Date) -> UIMenu {
         guard let index = menu.children.firstIndex(where: { ($0 as? UIMenu)?.identifier == Self.countdownMenuIdentifier }) else { return menu }
         var children = menu.children
@@ -321,7 +298,6 @@ extension ConversationViewController {
         return menu.replacingChildren(children)
     }
 
-    /// VoiceOver's countdown actions (§14 A2).
     func countdownAccessibilityActions(for message: ChatMessage) -> [UIAccessibilityCustomAction] {
         guard let c = message.countdown, !message.isCovered else { return [] }
         let now = Date()
@@ -332,9 +308,7 @@ extension ConversationViewController {
                 return true
             })
         }
-        // Unanswered, the three buttons are VoiceOver's own elements; once answered (the buttons
-        // gone), the actions change the answer, and the chosen one takes it back, as its reaction
-        // does in the menu.
+        // Unanswered, the three buttons are VoiceOver's own elements.
         if !c.isMine, c.isRunning(at: now), c.myAnswer != nil {
             for answer in CountdownAnswer.allCases {
                 let chosen = c.myAnswer == answer
@@ -346,27 +320,22 @@ extension ConversationViewController {
         if c.canExtend, c.isRunning(at: now) { add(CountdownWording.addFive) { [weak self] in self?.changeCountdown(.extend, of: message) } }
         if c.canCancel, c.isRunning(at: now) { add(CountdownWording.cancel) { [weak self] in self?.changeCountdown(.cancel, of: message) } }
         if !nudgeHandles(for: message).isEmpty { add(CountdownWording.nudge) { [weak self] in self?.nudge(for: message) } }
-        // Who answered what: the Reactions action opens the reactions' card (reaction-who).
         return out
     }
 
     // MARK: The ticker
 
-    /// Once a second while the conversation is on screen and shows a countdown that counts or
-    /// says "Now": the visible times move on (only their text; the ring is Core Animation's). A
-    /// row whose moment needs a new layout (settle) is measured again. Stops with nothing to count
-    /// (ui-motion §5.6: loops only on screen).
+    /// Once a second while a countdown on screen counts or says "Now": only the text moves (the ring is
+    /// Core Animation's). A row whose moment needs a new layout (settle) is measured again.
     func updateCountdownTicker(_ messages: [ChatMessage]? = nil) {
         if let messages {
             latestCountdowns = messages.compactMap(\.countdown)
         }
-        // Not shown, or the view has not loaded or is not in a window: stop without touching
-        // `view` (which would load it) or reading messages (Neon review B #15).
+        // Without touching `view`, which would load it.
         guard isSurfaceShown, viewIfLoaded?.window != nil else {
             stopCountdownTicker()
             return
         }
-        // Rows on screen whose countdown moved on while the chat was away are measured again.
         for case let cell as ChatMessageCell in collectionView.visibleCells { remeasureIfCountdownMovedOn(cell) }
         let now = Date()
         let countdowns = latestCountdowns ?? shownMessages().compactMap(\.countdown)
@@ -378,9 +347,8 @@ extension ConversationViewController {
         startCountdownTicker(now: now)
     }
 
-    /// A row shown again whose countdown moved on since it was measured (it settled off screen,
-    /// or while the chat was away): measured again, so its answers never outlive the phase that
-    /// shows them.
+    /// It settled off screen or while the chat was away: measured again, so its answers never outlive
+    /// the phase that shows them.
     func remeasureIfCountdownMovedOn(_ cell: ChatMessageCell) {
         guard let layout = cell.layout, layout.countdownPhase != .none,
               ChatMeasureCache.CountdownPhase.of(layout.row, at: Date()) != layout.countdownPhase else { return }
@@ -391,7 +359,7 @@ extension ConversationViewController {
         }
     }
 
-    /// Starts the ticker when a counting row scrolls onto screen, without re-reading the history.
+    /// Does not read the history again.
     func startCountdownTickerIfNeeded(for countdown: ChatCountdown) {
         guard countdownTicker == nil, isSurfaceShown, viewIfLoaded?.window != nil else { return }
         let now = Date()
@@ -406,7 +374,7 @@ extension ConversationViewController {
 
     private func startCountdownTicker(now: Date) {
         guard countdownTicker == nil else { return }
-        // On the next whole second, so every bubble ticks together and never drifts a frame.
+        // On the whole second, so every bubble ticks together.
         let timer = Timer(fire: Date(timeIntervalSince1970: ceil(now.timeIntervalSince1970)), interval: 1, repeats: true) { [weak self] timer in
             let alive = MainActor.assumeIsolated { () -> Bool in
                 guard let self else { return false }
@@ -425,7 +393,6 @@ extension ConversationViewController {
             stopCountdownTicker()
             return
         }
-        // A chat left open with nothing new: the line still goes when another phone has had it.
         recheckCountdownIntro()
         let now = Date()
         var remeasure = false
@@ -452,9 +419,7 @@ extension ConversationViewController {
             measure(shownMessages(), width: columnWidth)
         }
         refreshComposerCountdowns()
-        // Nothing on screen counts: the ticker stops; a scroll or a change starts it again
-        // (`startCountdownTickerIfNeeded` / `updateCountdownTicker`), never the whole history read
-        // every second (code review 22).
+        // A scroll or a change starts it again; the history is never read every second.
         if !counting {
             stopCountdownTicker()
         }
@@ -463,9 +428,8 @@ extension ConversationViewController {
     #if DEBUG
     private static let holdProbeOn = TestIsolation.isActive && ProcessInfo.processInfo.arguments.contains("-PlainHoldProbe")
 
-    /// The held message's countdown as drawn, for a UI test (`-PlainHoldProbe`): one element in
-    /// the conversation's window and one in the window the menu lifted the message into, both
-    /// `plainHoldProbe`, read while the menu is up and after it closes.
+    /// For a UI test (`-PlainHoldProbe`): the held message's countdown as drawn, as a `plainHoldProbe`
+    /// element in the conversation's window and one in the menu's.
     func publishHoldProbe() {
         guard Self.holdProbeOn, let id = holdProbeMessage else { return }
         let visible = collectionView.visibleCells.lazy.compactMap { $0 as? ChatMessageCell }.first { $0.message?.id == id }

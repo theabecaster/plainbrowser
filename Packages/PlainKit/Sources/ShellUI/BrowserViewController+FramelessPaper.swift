@@ -5,12 +5,10 @@ import FeatureUI
 import UIKit
 import WebEngine
 
-/// The paper of the way in and back is there before the push: made at a quiet moment, kept for as long as Plain
-/// is on screen (docs/decisions.md, "Frameless: the frame opens"). One tile of 256 KB for the look in use, on
-/// top of the 5 to 6 MB of pipelines the first one makes, which stay; the
-/// window's size and the bar's side change nothing of it.
+/// The paper of the way in and back, made at a quiet moment before the push and kept while Plain is on screen
+/// (docs/decisions.md, "Frameless: the frame opens"). One tile of 256 KB for the look in use, on top of the 5
+/// to 6 MB of pipelines the first one makes, which stay.
 struct FramelessPaperState {
-    /// The quiet moment is being waited for.
     fileprivate(set) var watch: Task<Void, Never>?
     /// Not before then: memory was short.
     fileprivate var from: ContinuousClock.Instant?
@@ -35,14 +33,12 @@ extension BrowserViewController {
         center.addObserver(self, selector: #selector(framelessSceneWentBehind(_:)), name: UIScene.didEnterBackgroundNotification, object: nil)
     }
 
-    /// Asks for the paper of the tab on screen where there is none, at the next quiet moment. Called whenever the
-    /// bar comes to rest, the page or the look changes and the window is back; two comparisons once it is there.
+    /// Asks for the paper at the next quiet moment. Cheap once it is there.
     func keepFramelessPaper() {
         framelessUI.fold.dropOtherLook(private: isFramelessPaperPrivate)
         guard framelessUI.paper.watch == nil, wantsFramelessPaper else { return }
         framelessUI.paper.watch = Task { [weak self] in
             for _ in 0..<FixedChoices.framelessPaperLooks {
-                // Whoever cancelled it has let go of it too.
                 guard !Task.isCancelled else { return }
                 guard self?.makesFramelessPaperNow() == false else { break }
                 try? await Task.sleep(for: .seconds(FixedChoices.framelessPaperLook))
@@ -51,7 +47,6 @@ extension BrowserViewController {
         }
     }
 
-    /// Nothing is left to wait for: it is being made, or not wanted any more.
     private func makesFramelessPaperNow() -> Bool {
         guard wantsFramelessPaper else { return true }
         guard framelessPaperMoment.isQuiet else { return false }
@@ -66,8 +61,8 @@ extension BrowserViewController {
 
     private var isFramelessPaperPrivate: Bool { currentTab?.isPrivate == true }
 
-    /// Nothing folds under Reduce Motion, in Low Power Mode and on a hot phone. The private shield's leaving holds
-    /// paper back for half a second only: that is waited for, as nothing says when it is over.
+    /// Nothing folds under Reduce Motion, in Low Power Mode and on a hot phone. The private shield's leaving is
+    /// waited for: nothing says when it is over.
     private var lacksFramelessPaper: Bool {
         framelessUI.fold.lacksPaper(private: isFramelessPaperPrivate) && (Motion.playsPaper || Motion.crossfadesAtOnce)
     }
@@ -93,14 +88,12 @@ extension BrowserViewController {
         return moment
     }
 
-    /// The next push makes its own, or finds the one made once the shortage is over.
     @objc private func framelessMemoryIsShort() {
         dropFramelessPaper()
         framelessUI.paper.from = .now + .seconds(FixedChoices.framelessPaperAfterWarning)
         keepFramelessPaper()
     }
 
-    /// Made again once the window is back (`framelessSceneIsBack`).
     @objc private func framelessSceneWentBehind(_ note: Notification) {
         guard note.object as? UIScene === view.window?.windowScene else { return }
         dropFramelessPaper()

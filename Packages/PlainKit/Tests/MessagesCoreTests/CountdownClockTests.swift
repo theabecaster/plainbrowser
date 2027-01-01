@@ -4,7 +4,7 @@ import Testing
 
 /// Server time on a phone (docs/research/chat-timer-plan.md §14 G2, T2, T3).
 @Suite struct CountdownClockTests {
-    /// T2: a phone whose wall clock is 5 minutes fast still reads server time.
+    /// T2: the phone's wall clock is 5 minutes fast.
     @Test func serverNowFromSample() {
         var clock = ServerClock()
         clock.observe(.init(serverMs: 1_000_000, continuousNs: 50_000_000_000, boot: 7))
@@ -14,7 +14,6 @@ import Testing
         #expect(clock.wallTime(ofServer: 1_600_000, continuousNs: 50_000_000_000, boot: 7, wallMs: wallFast) == 1_900_000)
     }
 
-    /// T3: the wall clock jumping changes nothing; only the continuous clock moves server now.
     @Test func wallClockJumpIgnored() {
         var clock = ServerClock()
         clock.observe(.init(serverMs: 1_000_000, continuousNs: 10_000_000_000, boot: 1))
@@ -54,7 +53,6 @@ import Testing
             #expect(parsed == entry.expectedMs, "header=\(entry.header)")
         }
 
-        // Bridged NSString also parses cleanly.
         let bridged = NSString(string: "Wed, 09 Dec 2026 21:43:37 GMT") as String
         let bridgedParsed = ServerClock.parseDateHeader(bridged)
         #expect(bridgedParsed == 1_796_852_617_000)
@@ -78,8 +76,7 @@ import Testing
         }
     }
 
-    /// Documents Foundation `Date.HTTPFormatStyle`'s current normalization of Feb 30 to Mar 2
-    /// (in a non-leap year), so a Foundation behavior change would be noticed.
+    /// `Date.HTTPFormatStyle` turns Feb 30 into Mar 2; this notices when Foundation changes that.
     @Test func feb30NormalizesToMar2() {
         let feb30 = ServerClock.parseDateHeader("Mon, 30 Feb 2026 12:00:00 GMT")
         let mar2 = ServerClock.parseDateHeader("Mon, 02 Mar 2026 12:00:00 GMT")
@@ -110,9 +107,8 @@ import Testing
         }
     }
 
-    /// Cost pin: `ServerClock.parseDateHeader` runs on every HTTP response (`Transport.swift`,
-    /// `API.swift`, `MessagesEngine+Receive.swift`). Budget: 200,000 valid parses in under 1.0 s
-    /// wall time (one `DateFormatter` per call took 26 s and a shared one 7 s on a test Mac).
+    /// The parser runs on every HTTP response. The budget is 200,000 parses in 1 s; a
+    /// `DateFormatter`, even a shared one, takes far longer.
     @Test func parseDateHeaderCostPin() throws {
         let headers = [
             "Tue, 29 Feb 2000 00:00:00 GMT",

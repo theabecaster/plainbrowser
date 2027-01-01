@@ -3,13 +3,12 @@ import Testing
 import UIKit
 @testable import WebEngine
 
-/// perf pass 2026-12-18: a tab switch puts off passing a page's keys to the next turn, and the
-/// pool keeps the page that left hidden in the window until then. Who holds the keys can't be
-/// read in a package test (`KeyFocusProbe` routes through the app's key scene, which the test host
-/// lacks), so the hand-off itself is proven in the app: GestureTests' keys right after a bar swipe.
+/// A tab switch puts off passing a page's keys to the next turn, and the pool keeps the page that
+/// left hidden in the window until then. Who holds the keys can't be read in a package test
+/// (`KeyFocusProbe` routes through the app's key scene, which the test host lacks): GestureTests'
+/// keys right after a bar swipe prove the hand-off.
 @MainActor @Suite(.serialized, .timeLimit(.minutes(1)))
 struct PageKeysTabSwitchTests {
-    /// The pool alone: a key holder detached keeping its keys only hides; released, it leaves.
     @Test func thePoolHidesAKeyHolderUntilReleased() throws {
         let pool = WebViewPool(dataStore: .nonPersistent(), sessionCookies: { _ in nil })
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))

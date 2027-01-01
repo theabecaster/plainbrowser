@@ -1,8 +1,7 @@
 import Foundation
 import Messages
 
-/// Every word Notices show (docs/ui-reference.md, "Notices"): the fewest that say it, in Plain's
-/// voice. Spanish comes later through the string catalog.
+/// Every word Notices show (docs/ui-reference.md, "Notices").
 nonisolated enum NoticeWording {
     static var title: String { String(localized: "Notices") }
 
@@ -35,7 +34,7 @@ nonisolated enum NoticeWording {
     static func rule(_ number: Int?) -> String? { number.flatMap(MessagesRule.title) }
     static var rules: String { String(localized: "Rules") }
 
-    /// Who decided (design §4). The automatic hold says reports led to it: three people or more.
+    /// Who decided. The automatic hold says reports led to it: three people or more.
     static func decided(_ notice: ModerationNotice) -> String? {
         guard notice.isUnderstood, notice.state == .active, notice.current else { return nil }
         switch (notice.kind, notice.phase) {
@@ -50,9 +49,8 @@ nonisolated enum NoticeWording {
 
     static var banStops: String { String(localized: "You can't use Messages or post comments. Your comments are hidden.") }
 
-    /// A ban's rule and where it was broken, in plain words: "Harassment in messages you sent".
-    /// The list's rule line and the banned Passport's reason say the same thing (lead's design
-    /// note: a line of its own, "For messages you sent.", did not say what it was about).
+    /// A ban's rule and where it was broken, in plain words: "Harassment in messages you sent". The list's
+    /// rule line and the banned Passport's reason say the same.
     static func banRule(_ rule: String, basis: ModerationNotice.Basis?) -> String {
         switch basis {
         case .comments?: String(localized: "\(rule) in comments you posted")
@@ -73,7 +71,7 @@ nonisolated enum NoticeWording {
     static func appealSent(_ date: Date) -> String { String(localized: "Appeal sent \(Self.date(date))") }
     static var kept: String { String(localized: "Plain kept its decision.") }
 
-    /// The answer's fixed line beyond "kept" (design §5).
+    /// The answer's fixed line beyond "kept".
     static func answer(_ answer: ModerationNotice.Appeal.Answer?) -> String? {
         switch answer {
         case .rule?: String(localized: "This broke the rule named above.")
@@ -94,7 +92,6 @@ nonisolated enum NoticeWording {
         }
     }
 
-    /// "Questions: plainbrowser.com/support", the build's own web host.
     static func support(_ url: URL) -> String {
         let place = (url.host() ?? "plainbrowser.com") + url.path()
         return String(localized: "Questions: \(place)")
@@ -111,7 +108,6 @@ nonisolated enum NoticeWording {
     static var couldNotSend: String { String(localized: "Couldn't send. Try again.") }
     static var offline: String { String(localized: "You're offline.") }
 
-    /// The rate limit, with the time it lifts: today's time alone, a later day with its date.
     static func limited(until: Date, now: Date = Date()) -> String {
         let time = until.formatted(.dateTime.hour().minute())
         if Calendar.current.isDate(until, inSameDayAs: now) { return String(localized: "You can appeal again at \(time).") }

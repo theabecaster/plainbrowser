@@ -5,22 +5,20 @@ import Foundation
 import PerfSignposts
 import Synchronization
 
-/// Apple's word on the texts whose codes need it (docs/research/tracking-codes.md §2.3): a
-/// digits-only code counts only where Apple's `DataDetector` found a tracking number on the same
-/// run. The detector is asynchronous and the measurer is not, so the answer is kept here by text:
-/// the measurer reads what is known (`cached`), and a text it had to leave plain is asked about
-/// after the measure (`check`), which measures again once. Plain never opens Apple's
-/// `trackingURL`: only its carrier name and range are used.
+/// Apple's word on the texts whose codes need it: a digits-only code counts only where Apple's
+/// `DataDetector` found a tracking number on the same run. The detector is asynchronous and the
+/// measurer is not, so the answers are kept here by text: the measurer reads what is known
+/// (`cached`), and a text it had to leave plain is asked about afterwards (`check`) and measured
+/// again once. Only the detector's carrier name and range are used, never its `trackingURL`.
 nonisolated final class PackageAgreements: Sendable {
     static let shared = PackageAgreements()
 
-    /// The answers, by text. Bounded: cleared whole past `limit` (a cheap ask again, never a leak).
+    /// The answers, by text. Bounded: cleared whole past `limit`.
     private let answers = Mutex<[String: [PackageAppleMatch]]>([:])
     private static let limit = FixedChoices.packageAgreementsKept
 
-    /// Texts the measurer left plain for want of an answer, asked about after the measure. Kept
-    /// here as they are measured, so the conversation never walks its rows to find them (a message
-    /// coming in costs the main thread what changed, not the history).
+    /// Texts the measurer left plain for want of an answer. Kept as they are measured, so the
+    /// conversation never walks its rows to find them.
     private let waiting = Mutex<Set<String>>([])
 
     func cached(_ text: String) -> [PackageAppleMatch]? {
@@ -31,7 +29,6 @@ nonisolated final class PackageAgreements: Sendable {
         waiting.withLock { _ = $0.insert(text) }
     }
 
-    /// The texts waiting since the last call, emptied.
     func takeWaiting() -> Set<String> {
         waiting.withLock { set in
             defer { set.removeAll() }
@@ -69,7 +66,6 @@ nonisolated final class PackageAgreements: Sendable {
     }
 
     #if DEBUG
-    /// Tests: an answer as if Apple gave it.
     func setForTests(_ text: String, _ matches: [PackageAppleMatch]) {
         answers.withLock { $0[text] = matches }
     }

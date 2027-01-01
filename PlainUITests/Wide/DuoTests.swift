@@ -1,12 +1,9 @@
 import UIKit
 import XCTest
 
-/// The Duo's inner-screen layouts: split tabs (open from the page menu, focus by touch, close a
-/// pane) and Tab Layout (Above by default under the inner screen's top bar, Left, Right; the
-/// setting survives a relaunch).
-///
-/// They need the iPhone Duo simulator unfolded: the fold is set only in Device Hub
-/// (`scripts/duo-fold.sh <sim> Open`). Elsewhere, an iPhone or the Duo's outer screen, they skip.
+/// The Duo's inner-screen layouts: split tabs and Tab Layout. They need the iPhone Duo simulator
+/// unfolded: the fold is set only in Device Hub (`scripts/duo-fold.sh <sim> Open`). Elsewhere they
+/// skip.
 @MainActor
 final class DuoTests: XCTestCase {
     private var server: TestServer!
@@ -33,13 +30,13 @@ final class DuoTests: XCTestCase {
         return app
     }
 
-    /// Skips unless the window is the Duo's inner screen in landscape (wide enough for a split).
+    /// In landscape (wide enough for a split).
     private func requireInnerLandscape(_ app: XCUIApplication) throws {
         let width = app.windows.firstMatch.frame.width
         try XCTSkipUnless(width >= 900, "needs the Duo's inner screen in landscape (window is \(Int(width)) pt wide)")
     }
 
-    /// The page menu from a long press on the pill (it acts on the focused pane), then `item`.
+    /// From a long press on the pill (it acts on the focused pane).
     private func pageMenu(_ app: XCUIApplication, pick item: String, file: StaticString = #filePath, line: UInt = #line) {
         let pill = app.buttons["addressPill"]
         XCTAssertTrue(pill.waitFor(timeout: 2), file: file, line: line)
@@ -64,7 +61,7 @@ final class DuoTests: XCTestCase {
                        "the pill shows \(String(describing: pill.value)), not \(path)", file: file, line: line)
     }
 
-    /// Pages A and B both on screen, side by side, A first.
+    /// Side by side, A first.
     private func waitForSplit(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
         let a = app.webViews.staticTexts["Page A"]
         let b = app.webViews.staticTexts["Page B"]
@@ -92,34 +89,31 @@ final class DuoTests: XCTestCase {
         // One top bar spans both panes (docs/decisions.md, "Duo inner screen: Safari's top bar"):
         // the address is the focused pane's, and the bar stays where it is when focus moves.
         XCTAssertLessThan(pill.frame.minX, headingB.frame.minX, "the bar spans the panes, not only the focused one")
-        // The focus cue as drawn (the other pane dims a little), kept for review.
+        // The other pane dims a little: kept for review.
         pause(0.4)
         attachEveryScreen("split-focus-second")
 
-        // A touch on the first pane focuses it: the address shows its page; the bar still spans
-        // both panes (its back and forward buttons may change its width, not its place).
+        // The bar still spans both panes: its back and forward buttons may change its width, not
+        // its place.
         headingA.tap()
         waitForPill(app, showing: "/a")
         XCTAssertLessThan(pill.frame.minX, headingB.frame.minX, "the bar still spans both panes")
         XCTAssertGreaterThan(pill.frame.maxX, headingA.frame.maxX, "the bar still spans both panes")
-        // The dim moved to the other pane; a touch on the dim pane reached its page (it focused).
         pause(0.4)
         attachEveryScreen("split-focus-first")
 
-        // Close Pane closes the focused one; its tab stays open, the other page fills the window.
         pageMenu(app, pick: "menu.closePane")
         XCTAssertTrue(headingA.waitForNonExistence(timeout: 5), "the closed pane's page left the screen")
         waitForPill(app, showing: "/b")
         let filled = NSPredicate { _, _ in headingB.frame.minX < 100 }
         XCTAssertEqual(fastWait(for: [XCTNSPredicateExpectation(predicate: filled, object: nil)], timeout: 3), .completed,
                        "the remaining page fills the window")
-        // The tab is still open: the tabs menu goes back to it.
         tabsMenu(app, pick: "Previous Tab")
         XCTAssertTrue(headingA.waitFor(timeout: 5))
     }
 
-    /// What the app's pane probe says (`-PlainPaneProbe`): one entry per shown pane, the focused
-    /// one's name ending in "*", each a list of `key=value`.
+    /// `-PlainPaneProbe`: one entry per shown pane, the focused one's name ending in "*", each a
+    /// list of `key=value`.
     private func paneProbe(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) -> [String: [String: String]] {
         let probe = app.descendants(matching: .any)["duo.paneProbe"]
         XCTAssertTrue(probe.waitFor(timeout: 3), "the pane probe is not on screen", file: file, line: line)
@@ -137,10 +131,9 @@ final class DuoTests: XCTestCase {
         return panes
     }
 
-    /// A split's two pages under the one top bar: both hide the scroll edge effects (the bar's
-    /// glass is the only band), and the other pane has the focused pane's insets, so a focus
-    /// switch relayouts neither. The unit tests cover the inset values; this reads them off the
-    /// web views on screen.
+    /// Both hide the scroll edge effects (the bar's glass is the only band), and the other pane has
+    /// the focused pane's insets, so a focus switch relayouts neither. The unit tests cover the
+    /// inset values; this reads them off the web views on screen.
     func testSplitPanesShareInsetsAndHideEdgeEffects() throws {
         try skipUnlessAWideWindowIsPossible()
         let app = try launch(["-PlainInMemoryStore", "-PlainPaneProbe"])
@@ -171,15 +164,14 @@ final class DuoTests: XCTestCase {
         }
         check(focused: "1*", other: "0")
         attachEveryScreen("duo-split")
-        // Focus moves to the first pane: the same insets on both, still.
         app.webViews.staticTexts["Page A"].tap()
         waitForPill(app, showing: "/a")
         check(focused: "0*", other: "1")
     }
 
-    /// A phone on its side: the page runs to the screen's edges (no paper bars beside the camera's
-    /// safe area), and WebKit keeps the page's content inside the safe area. Not on a wide screen
-    /// (the top bar's layout has no side safe area) nor beside the system's vertical bar.
+    /// No paper bars beside the camera's safe area, and WebKit keeps the page's content inside it.
+    /// Not on a wide screen (the top bar's layout has no side safe area) nor beside the system's
+    /// vertical bar.
     func testPhoneLandscapePageRunsEdgeToEdge() throws {
         continueAfterFailure = false
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone, "phones only")
@@ -238,8 +230,8 @@ final class DuoTests: XCTestCase {
         app.go(to: server.address("/a"), heading: "Page A")
         let strip = app.otherElements["tabStrip"]
         let window = app.windows.firstMatch.frame
-        // Above is the default, as Safari on the inner screen: the top bar holds the buttons, and
-        // the tab row is part of the bar, one tab too (D7 A, `FixedChoices.tabRowShowsWithOneTab`).
+        // Above is the default, as Safari on the inner screen: the tab row is part of the top bar,
+        // with one tab too (`FixedChoices.tabRowShowsWithOneTab`).
         XCTAssertLessThan(app.buttons["back"].frame.midY, window.midY, "the buttons are in the top bar")
         XCTAssertLessThan(app.buttons["addressPill"].frame.midY, window.midY, "the address is in the top bar")
         XCTAssertTrue(strip.waitFor(timeout: 3), "one tab: the tab row shows")
@@ -255,12 +247,11 @@ final class DuoTests: XCTestCase {
         XCTAssertTrue(sidebar.waitFor(timeout: 3), "Left: the sidebar shows")
         XCTAssertLessThan(sidebar.frame.minX, window.midX)
         XCTAssertFalse(strip.exists)
-        // One New Tab button: beside the sidebar the bar is skinny (2026-12-01), so it is the
-        // sidebar's, and the bar has no "+".
+        // Beside the sidebar the bar is skinny, so New Tab is the sidebar's, and the bar has no
+        // "+".
         XCTAssertTrue(app.buttons["sideTabs.newTab"].exists)
         XCTAssertFalse(app.buttons["newTab"].exists)
 
-        // The Tabs button hides the sidebar and brings it back.
         app.openSwitcher()
         let hidden = NSPredicate { _, _ in !sidebar.exists }
         XCTAssertEqual(fastWait(for: [XCTNSPredicateExpectation(predicate: hidden, object: nil)], timeout: 3), .completed)
@@ -287,8 +278,8 @@ final class DuoTests: XCTestCase {
         XCTAssertEqual(fastWait(for: [expectation], timeout: timeout), .completed, what, file: file, line: line)
     }
 
-    /// The sidebar is a rail of site icons that widens to titles (Show Titles at its foot), and
-    /// it stays through a rotation to portrait, where the titles open as a drawer over the page.
+    /// A rail of site icons that widens to titles (Show Titles at its foot); in portrait the titles
+    /// open as a drawer over the page.
     func testSidebarWidensToTitlesAndStaysInPortrait() throws {
         try skipUnlessAWideWindowIsPossible()
         try skipIfDuoRotation()
@@ -338,10 +329,8 @@ final class DuoTests: XCTestCase {
         wait("the drawer closed") { sidebar.frame.width < 60 }
     }
 
-    /// The sidebar holds New Tab and the tab controls the skinny bar gave up (owner, 2026-12-01),
-    /// so with Left it shows from the first tab, and the second moves nothing
-    /// (`FixedChoices.sidebarShowsWithOneTab`). Its toggle on the bar hides it: the page then has
-    /// the whole width.
+    /// It holds New Tab and the tab controls the skinny bar gave up, so with Left it shows from the
+    /// first tab, and the second moves nothing (`FixedChoices.sidebarShowsWithOneTab`).
     func testSidebarShowsFromTheFirstTab() throws {
         try skipUnlessAWideWindowIsPossible()
         let app = try launch(["-PlainInMemoryStore", "-PlainTabLayout", "left"])

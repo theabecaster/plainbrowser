@@ -1,6 +1,5 @@
-// The SQLite backend, private to Backend/. One SQLite connection over the C API: setup
-// (design section 2), statements and caches (section 5), transactions and cancellation checks
-// (section 3), change tracking and post-commit delivery (section 4).
+// One SQLite connection over the C API: setup, statements and caches, transactions and cancellation
+// checks, change tracking and post-commit delivery. Private to Backend/.
 
 import Foundation
 import PlainSQLiteShim
@@ -15,8 +14,8 @@ enum ConnectionRole {
     case writer, reader, memory
 }
 
-/// What the authorizer learns while Plain's own `sqlite3_prepare_v3` compiles a statement. All of
-/// it depends on the statement text only, so a schema change cannot alter it.
+/// What the authorizer learns while `sqlite3_prepare_v3` compiles a statement. It depends on the
+/// statement text only, so a schema change cannot alter it.
 struct StatementMetadata {
     enum TransactionEffect { case begin, commit, rollback }
     var invalidatesSchemaCache = false
@@ -24,18 +23,16 @@ struct StatementMetadata {
     var isQueryOnlyPragma = false
 }
 
-/// The kinds of operation a connection runs (design section 3, `perform`).
 enum OperationKind {
     /// `BEGIN IMMEDIATE TRANSACTION`, body, `COMMIT TRANSACTION`; rollback and rethrow on error.
     case write
-    /// The body alone.
     case writeWithoutTransaction
-    /// GRDB's async pool read: `BEGIN DEFERRED`, schema check, body, then commit (or rollback),
-    /// whose error is swallowed.
+    /// An async pool read: `BEGIN DEFERRED`, schema check, body, then commit (or rollback), whose
+    /// error is swallowed.
     case read
-    /// GRDB's synchronous pool read: a deferred transaction around schema check and body.
+    /// A synchronous pool read: a deferred transaction around schema check and body.
     case readSync
-    /// GRDB's `DatabaseQueue` read: `query_only` around a deferred transaction.
+    /// A read on an in-memory database: `query_only` around a deferred transaction.
     case readInMemory
 }
 
@@ -45,22 +42,12 @@ extension DatabaseError {
     }
 }
 
-/// How long a reader waits for a lock: GRDB's pool default.
 let readerBusyTimeoutMilliseconds: Int32 = 10_000
 
-/// How long the writer waits for SQLite's WAL write lock before its write fails with
-/// `SQLITE_BUSY`. The writer is the only connection that writes, but a READONLY reader takes the
-/// write lock for a moment when it reads the WAL index header while the writer rewrites it
-/// (SQLite's `walIndexReadHdr`: a torn read retries under the write lock). Without a wait, a
-/// write that starts in that moment failed ("database is locked"): twice in about 155,000 fuzz
-/// pool runs under load, and on demand when the reader is held there (2026-12-08). That moment is
-/// microseconds, stretched by preemption to milliseconds; SQLite retries after 1, 2, 5, 10 ms and
-/// so on. 5 s is hundreds of times any preemption, so a real write is never lost to it, and short
-/// enough that a lock that never frees (a bug, or some other process writing) still surfaces as
-/// an error rather than a stalled writer queue. Writes run on the writer's own queue, never the
-/// main thread, so a wait cannot freeze the UI. Checkpoints do not wait (`checkpoint`). SQLite
-/// waits only when a write starts its transaction (`BEGIN IMMEDIATE`, an autocommit write), never
-/// for a deferred transaction that turns into a write; Plain's writes never do that.
+/// How long the writer waits for SQLite's WAL write lock before `SQLITE_BUSY`. Plain has one
+/// writer, but a READONLY reader takes that lock for a moment when it reads the WAL index header
+/// while the writer rewrites it (SQLite's `walIndexReadHdr`). The wait blocks the writer's queue,
+/// never the main thread, and applies only when a write starts its transaction.
 let writerBusyTimeoutMilliseconds: Int32 = 5_000
 
 /// One connection. Not thread-safe: `SerialConnection` owns it and touches it only on its queue.
@@ -68,11 +55,10 @@ final class NativeConnection {
     let handle: OpaquePointer
     let role: ConnectionRole
     let path: String
-    /// The busy timeout set at open (0: none): `checkpoint` lifts it and puts it back.
+    /// The busy timeout set at open (0: none); `checkpoint` lifts it and puts it back.
     private let busyTimeout: Int32
-    /// The contract object closures receive; one per connection, live only inside an operation.
+    /// The object closures receive; one per connection, live only inside an operation.
     private(set) var database: Database!
-    /// Change tracking: writer and in-memory connections only.
     let registry: ObservationRegistry?
 
     var cancellation: OperationCancellation?
@@ -81,9 +67,7 @@ final class NativeConnection {
     private var publicCache: [String: Statement] = [:]
     private var internalCache: [String: Statement] = [:]
     private var schemaVersion: Int32?
-    /// Lowercased names of the tables in main and temp; nil until `tableExists` needs them.
-    /// GRDB's schema cache, for `tableExists`: the schema list and each schema's tables, filled
-    /// lazily.
+    /// Lowercased names of the tables in each schema, filled lazily for `tableExists`.
     private struct SchemaCache {
         var schemaTableNames: [String]?
         var tables: [String: Set<String>] = [:]
@@ -107,8 +91,8 @@ final class NativeConnection {
         database = Database(native: self)
     }
 
-    /// Opens and sets up a connection, in the order of design section 2's table. `busyTimeout`
-    /// (milliseconds) replaces the role's own, for tests.
+    /// Opens and sets up a connection; the order of the steps matters. `busyTimeout` (milliseconds)
+    /// replaces the role's own, for tests.
     static func open(
         path: String, role: ConnectionRole, busyTimeout: Int32? = nil, prepare: (Database) throws -> Void
     ) throws -> NativeConnection {
@@ -141,15 +125,13 @@ final class NativeConnection {
         installAuthorizer()
         registry?.installHooks(on: handle)
         try prepare(database)
-        // Fail early on a file that is not a database.
         let validation = try makeStatement("SELECT * FROM sqlite_master LIMIT 1", persistent: false)
         _ = try validation.nativeStep(self)
         validation.reset()
         if role == .writer { try setUpWAL() }
     }
 
-    /// GRDB's `setUpWALMode`, including the `grdb_issue_102` dance when `-wal` is missing or
-    /// empty, so READONLY readers can open.
+    /// Turns WAL on, and makes sure a non-empty `-wal` file exists so READONLY readers can open.
     private func setUpWAL() throws {
         let journal = try makeStatement("PRAGMA journal_mode = WAL", persistent: false)
         let mode: String? = try journal.nativeStep(self) ? sqlite3_column_text(journal.handle, 0).map { String(cString: $0) } : nil
@@ -208,8 +190,8 @@ final class NativeConnection {
         case .read:
             try executeUncached("BEGIN DEFERRED TRANSACTION")
             defer {
-                // Commit or rollback, but always leave the transaction (GRDB: the commit may fail
-                // with a CancellationError).
+                // Commit or rollback, but always leave the transaction: the commit may fail with a
+                // CancellationError.
                 do { try executeUncached("COMMIT TRANSACTION") } catch { try? rollback() }
             }
             try clearSchemaCacheIfNeeded()
@@ -229,8 +211,7 @@ final class NativeConnection {
     private func endOperation() {
         // A reset can end an autocommit statement's transaction (an `INSERT … RETURNING` read
         // only to its first row commits there). Deliver it now, not with some later statement.
-        // The callbacks that delivery runs can end one the same way (their own reset, or a
-        // statement they leave active), so repeat until nothing is left to deliver.
+        // The callbacks can end one the same way, so repeat until nothing is left to deliver.
         repeat {
             resetActiveStatements()
             if registry != nil { deliverIfNeeded(wasInTransaction: false, outcome: .succeeded) }
@@ -262,7 +243,6 @@ final class NativeConnection {
         active.removeAll(keepingCapacity: true)
     }
 
-    /// GRDB's `inTransaction`, with its exact SQL.
     func inTransaction<T>(immediate: Bool, _ body: () throws -> T) throws -> T {
         try executeUncached(immediate ? "BEGIN IMMEDIATE TRANSACTION" : "BEGIN DEFERRED TRANSACTION")
         let wasInsideBlock = isInsideTransactionBlock
@@ -290,7 +270,6 @@ final class NativeConnection {
         }
     }
 
-    /// GRDB's `readOnly` for a read-write connection: `PRAGMA query_only` around `body`.
     private func readOnly<T>(_ body: () throws -> T) throws -> T {
         if queryOnlyDepth == 0 {
             // SQLite applies a flag pragma when it compiles it. An interrupt in its step would
@@ -315,8 +294,8 @@ final class NativeConnection {
         return try result.get()
     }
 
-    /// GRDB's rule: on `CancellationError`, `SQLITE_INTERRUPT` or `SQLITE_ABORT`, reset the
-    /// prepared statements, then retry once, with interrupts suppressed.
+    /// On `CancellationError`, `SQLITE_INTERRUPT` or `SQLITE_ABORT`, resets the prepared
+    /// statements, then retries once with interrupts suppressed.
     func ignoringInterruption<T>(_ body: () throws -> T) throws -> T {
         do {
             return try body()
@@ -412,7 +391,6 @@ final class NativeConnection {
         return statement
     }
 
-    /// Every statement in `sql`, in order, walked with the tail pointer (design section 5).
     func execute(sql: String, arguments: StatementArguments, tapping: Bool) throws {
         var arguments = arguments
         let initialCount = arguments.values.count
@@ -434,10 +412,9 @@ final class NativeConnection {
         }
     }
 
-    /// Backend SQL (transactions, pragmas, schema queries): never reported to the binding tap.
-    /// Backend-internal SQL that is not kept prepared: setup PRAGMAs and transaction control.
-    /// GRDB prepares these per use too; keeping them cached on every connection cost more memory
-    /// than GRDB for a sub-microsecond gain.
+    /// Backend SQL (setup pragmas, transaction control): never reported to the binding tap, and
+    /// prepared per use, because keeping it cached on every connection costs memory for no real
+    /// gain.
     func executeUncached(_ sql: String) throws {
         let statement = try makeStatement(sql, persistent: false)
         defer { statement.reset() }
@@ -485,7 +462,7 @@ final class NativeConnection {
         }
     }
 
-    /// The error for a failed step, read before the statement is reset.
+    /// Read it before the statement is reset.
     func stepError(_ code: Int32, _ statement: Statement) -> any Error {
         let message = String(cString: sqlite3_errmsg(handle))
         if code & 0xFF == SQLITE_INTERRUPT || code & 0xFF == SQLITE_ABORT, cancellation?.interruptsNow == true {
@@ -521,8 +498,8 @@ final class NativeConnection {
         registry.dirty = 0
         registry.completion = .none
         if completion == .rollback { schemaCache = SchemaCache() }
-        // A callback's own statement ended a transaction: it is reported once the callbacks
-        // being delivered have run, in order (deviation K14: never from inside a callback).
+        // A callback's own statement ended a transaction: it is reported in order once the
+        // callbacks being delivered have run, never from inside a callback.
         if registry.delivering {
             registry.deferredEnds.append(end)
             return
@@ -532,28 +509,26 @@ final class NativeConnection {
     }
 
     private func deliver(_ end: ObservationRegistry.TransactionEnd, _ registry: ObservationRegistry) {
-        // As GRDB: a statement that fails and takes its transaction with it (a constraint error
-        // outside a transaction, `INSERT OR ROLLBACK`) is not reported; callbacks wait for the
-        // next transaction. GRDB ignores a failure after a commit hook too; its changes stay
-        // pending for the next delivery. One exception (deviation K13): a cancelled operation
-        // whose statement SQLite interrupted reports its rollback, so a cancelled write never
-        // has its callbacks run by a later write's commit.
+        // A statement that fails and takes its transaction with it (a constraint error outside a
+        // transaction, `INSERT OR ROLLBACK`), or a failure after a commit hook, is not reported:
+        // its changes and callbacks wait for the next transaction. The exception is a cancelled
+        // operation whose statement SQLite interrupted: it reports its rollback, so a cancelled
+        // write never has its callbacks run by a later write's commit.
         if end.outcome == .failed || (end.outcome == .cancelled && end.completion != .rollback) {
             if end.completion == .commit { registry.dirty |= end.dirty }
             return
         }
         // A successful statement that ended a transaction without a hook is an empty deferred
-        // transaction's COMMIT, which GRDB reports as a commit.
+        // transaction's COMMIT, reported as a commit.
         let committed = end.completion != .rollback
-        // Read-only transactions are not notified (GRDB enters query_only before its read
-        // transaction for that reason); their callbacks wait for the next transaction. A read
-        // changes nothing, so its `dirty` is what a failed statement left pending: keep it.
+        // Read-only transactions are not notified; their callbacks wait for the next transaction.
+        // A read changes nothing, so its `dirty` is what a failed statement left pending: keep it.
         if queryOnlyDepth > 0 {
             registry.dirty |= end.dirty
             return
         }
         // Only the callbacks registered before the transaction ended: one registered later, from
-        // another callback, waits for the next transaction, as on GRDB.
+        // another callback, waits for the next transaction.
         let count = registry.pending.firstIndex { $0.registration >= end.registrationLimit } ?? registry.pending.count
         let callbacks: [ObservationRegistry.Callback]
         if count == registry.pending.count {
@@ -605,7 +580,7 @@ final class NativeConnection {
     }
 
     /// A statement compiled before a table became observed may use the truncate optimization,
-    /// which the update hook never sees (risk R3); cached statements are recompiled instead.
+    /// which the update hook never sees, so cached statements are recompiled.
     private func clearStatementCaches() {
         publicCache.removeAll()
         internalCache.removeAll()
@@ -613,10 +588,8 @@ final class NativeConnection {
 
     // MARK: - Schema cache
 
-    /// GRDB 7.12's `tableExists` exactly (`Database+Schema.swift`): the schema list from
-    /// `PRAGMA database_list` with temp moved first (it shadows the others), then each schema's
-    /// objects read lazily with `SELECT type, name, tbl_name, sql FROM <schema table>`, stopping at
-    /// the first schema that has the table. Both levels are cached until the schema cache clears.
+    /// The schemas with temp first (it shadows the others), then each schema's objects, read lazily
+    /// up to the first schema that has the table.
     func tableExists(_ name: String) throws -> Bool {
         let lowercased = name.lowercased()
         for schemaTable in try schemaTableNames() where try tables(in: schemaTable).contains(lowercased) {
@@ -625,8 +598,7 @@ final class NativeConnection {
         return false
     }
 
-    /// GRDB's `fetchSchemaIdentifiers` and `schemaTableName`: an attached schema's name is used
-    /// unquoted, as GRDB does.
+    /// An attached schema's name is used unquoted.
     private func schemaTableNames() throws -> [String] {
         if let names = schemaCache.schemaTableNames { return names }
         var names: [String] = []
@@ -645,7 +617,6 @@ final class NativeConnection {
         return names
     }
 
-    /// The lowercased names of the tables in one schema (GRDB's `SchemaInfo`, tables only).
     private func tables(in schemaTable: String) throws -> Set<String> {
         if let tables = schemaCache.tables[schemaTable] { return tables }
         var tables = Set<String>()
@@ -675,17 +646,17 @@ final class NativeConnection {
         }
     }
 
-    /// GRDB's `clearSchemaCache`: the schema cache and both statement caches, so no cached
-    /// statement outlives a schema change (GRDB: SQLite re-prepares a limited number of times).
+    /// Clears the schema cache and both statement caches, so no cached statement outlives a schema
+    /// change: SQLite re-prepares a statement only a limited number of times.
     private func clearSchemaCache() {
         schemaCache = SchemaCache()
         publicCache.removeAll()
         internalCache.removeAll()
     }
 
-    /// GRDB's rule: a statement whose step failed is not reused from a cache, as `sqlite3_reset`
-    /// may not restore it (and SQLite may have changed the connection since it was compiled: a
-    /// flag pragma takes effect when it is prepared). Callers that hold it may still run it.
+    /// A statement whose step failed is not reused from a cache: `sqlite3_reset` may not restore
+    /// it, and a flag pragma may have changed the connection since it was compiled. Callers that
+    /// hold it may still run it.
     private func evictFromCaches(_ statement: Statement) {
         // Keys are the caller's SQL; `Statement.sql` is trimmed, so a miss falls back to a scan.
         func evict(_ cache: inout [String: Statement]) -> Bool {
@@ -702,9 +673,8 @@ final class NativeConnection {
 
     // MARK: - Memory
 
-    /// `sqlite3_db_release_memory`, both statement caches and the schema cache.
-    /// A no-op once closed: `close()` freed `handle`. Runs on the connection's queue, as `close()`
-    /// does, so a racing close is either fully before or fully after.
+    /// A no-op once closed. Runs on the connection's queue, as `close()` does, so the two never
+    /// overlap.
     func releaseMemory() {
         guard !isClosed else { return }
         clearStatementCaches()
@@ -749,9 +719,8 @@ final class NativeConnection {
         }
         var walFrames: Int32 = -1
         var checkpointed: Int32 = -1
-        // A checkpoint answers SQLITE_BUSY at once when a reader holds an old snapshot, as before
-        // the writer had a busy timeout: its callers retry later (Maintenance, messages-storage
-        // S10.4) and must not hold the writer queue while a long read finishes.
+        // A checkpoint answers SQLITE_BUSY at once when a reader holds an old snapshot. Its callers
+        // retry later and must not hold the writer queue while a long read finishes.
         if busyTimeout > 0 { sqlite3_busy_timeout(handle, 0) }
         defer { if busyTimeout > 0 { sqlite3_busy_timeout(handle, busyTimeout) } }
         let code = sqlite3_wal_checkpoint_v2(handle, "main", kind, &walFrames, &checkpointed)
@@ -807,7 +776,8 @@ final class NativeConnection {
             preparing?.invalidatesSchemaCache = true
         case SQLITE_DELETE:
             // Disable the truncate optimization for observed tables only, so the update hook sees
-            // each deleted row. Deletions from sqlite_* tables and a DROP's own delete stay allowed.
+            // each deleted row. Deletions from sqlite_* tables and a DROP's own delete stay
+            // allowed.
             guard !authorizingDrop, let first, let registry, !registry.tables.isEmpty,
                   strncmp(first, "sqlite_", 7) != 0, registry.index(of: first) != nil
             else { return SQLITE_OK }
@@ -831,8 +801,6 @@ final class NativeConnection {
 }
 
 extension String {
-    /// GRDB's `trimmedSQLStatement`: without leading or trailing whitespace, newlines and `;`.
-    /// The common case (nothing to trim) skips Foundation.
     var trimmedSQLStatement: String {
         func isPlain(_ byte: UInt8?) -> Bool {
             guard let byte else { return true }
@@ -844,7 +812,6 @@ extension String {
 }
 
 extension DatabaseValue {
-    /// A function argument, copied out of SQLite.
     init(sqliteValue value: OpaquePointer?) {
         switch sqlite3_value_type(value) {
         case SQLITE_INTEGER: self = .integer(sqlite3_value_int64(value))

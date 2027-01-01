@@ -1,12 +1,9 @@
 import Foundation
 
-// An answer tapped on a countdown card, from the tap to the card showing it (countdown-answer-pending,
-// owner 2026-12-19: "I press the button and it doesn't feel like I did anything ... a regular user
-// will keep tapping the same button"). The card is drawn from its content state, so the waiting
-// answer travels there (`ContentState.p`, `t`, `f`), set by Plain the moment the tap reaches it.
+// An answer tapped on a countdown card, from the tap to the card showing it. The card is drawn from
+// its content state, so the waiting answer travels there (`ContentState.p`, `t`, `f`).
 // docs/decisions.md, "A countdown answer waits visibly".
 
-/// How one answer on the card looks.
 public enum CountdownCardChipLook: Equatable, Sendable {
     /// Nothing chosen yet: every answer a plain button.
     case open
@@ -41,8 +38,6 @@ public enum CountdownCardPending {
         return answer == chosen ? .chosen : .quiet
     }
 
-    /// The card's state with `answer` waiting since `since` (Unix seconds): any earlier failed
-    /// mark goes.
     public static func pending(
         _ state: CountdownActivityAttributes.ContentState, answer: String, since: Double
     ) -> CountdownActivityAttributes.ContentState {
@@ -73,7 +68,6 @@ public enum CountdownCardPending {
         return next
     }
 
-    /// The span the waiting bar fills over, from the tap.
     public static func barInterval(since: Double?, now: Date = Date()) -> ClosedRange<Date> {
         let start = since.map { Date(timeIntervalSince1970: $0) } ?? now
         return start...start.addingTimeInterval(CountdownCardStyle.pendingSeconds)

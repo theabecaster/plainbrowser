@@ -1,8 +1,8 @@
 package main
 
-// The Feedback queue (§9): reports and plain text to Abe, their limits,
-// suggested and confirmed groups, Abe's replies and "fixed" lines,
-// retention and deletion.
+// The Feedback queue: reports and plain text to Abe, their limits, suggested
+// and confirmed groups, Abe's replies and "fixed" lines, retention and
+// deletion.
 
 import (
 	"context"
@@ -50,9 +50,9 @@ type Report struct {
 	Group       int64    `json:"group,omitempty"`
 }
 
-// file takes a report or legacy text into the queue (§9.6): a repeat id is
-// dropped; past 5 today from this person, 100 today in all, or 1,000 open,
-// it is refused with a fixed line and never mailed.
+// file takes a report or legacy text into the queue: a repeat id is dropped;
+// past 5 today from this person, 100 today in all, or 1,000 open, it is refused
+// with a fixed line and never mailed.
 func (t *Team) file(ctx context.Context, f *Friend, r Report) error {
 	day := t.day()
 	tx, err := t.db.Begin()
@@ -170,7 +170,7 @@ func (t *Team) report(num int64) (Report, error) {
 	return r, err
 }
 
-// ---- Suggested groups (§9.3) ----
+// ---- Suggested groups ----
 
 var stopWords = map[string]bool{}
 
@@ -183,7 +183,6 @@ func init() {
 	}
 }
 
-// fold lowercases and strips accents.
 func fold(s string) string {
 	t := transform.Chain(norm.NFD, runes.Remove(runes.In(unicode.Mn)), norm.NFC)
 	out, _, err := transform.String(t, strings.ToLower(s))
@@ -380,7 +379,7 @@ func (t *Team) groups() ([]reportGroup, error) {
 	return out, rows.Err()
 }
 
-// ---- Abe's replies and "fixed" lines (§9.4) ----
+// ---- Abe's replies and "fixed" lines ----
 
 // reply queues Abe's words to the person who filed report num, as
 // `by: owner`, kind reply, with an optional place.
@@ -532,7 +531,7 @@ func (t *Team) closeReport(num, fixedIn int64, version string) (closed []int64, 
 	return closed, fixed, tx.Commit()
 }
 
-// ---- Deletion and retention (§9.5) ----
+// ---- Deletion and retention ----
 
 // errForget: the assistant could not forget the account; nothing was
 // deleted, and the purge runs again.
@@ -687,9 +686,9 @@ func (t *Team) heldAccounts(f *Friend) ([]proto.ID, error) {
 	return out, nil
 }
 
-// retention applies §9.5: open reports close themselves after 180 days;
-// closed ones go 90 days after closing, with their replies; sent rows and
-// refused ids are dropped once they no longer guard against a repeat.
+// retention closes open reports after 180 days, and deletes closed ones 90 days
+// after closing, with their replies; sent rows and refused ids are dropped once
+// they no longer guard against a repeat.
 func (t *Team) retention() error {
 	now := t.ms()
 	day := (24 * time.Hour).Milliseconds()

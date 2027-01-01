@@ -3,10 +3,9 @@ import Foundation
 import MessagesCore
 import Testing
 
-/// Bug audit D10: a new phone builds a chat whose first commit was signed by a device the
-/// creator's account has since removed, when that account's lists are past one page of the
-/// server's history (100). Every page is read; one page alone could not link the old device to
-/// the pin, and the valid commit was dropped.
+/// A new phone builds a chat whose first commit was signed by a device since removed, when that
+/// account's lists are past one page of the server's history (100). One page alone cannot link the
+/// old device to the pin, and the valid commit would be dropped.
 @Suite(.serialized) struct ListHistoryPagingTests {
     static let base = Pair.base
 
@@ -20,7 +19,6 @@ import Testing
         await ben.engine.setActive(true)
         let anaAccount = try #require(ID16(uuidString: await ana.accountID))
         let benAccount = try #require(ID16(uuidString: await ben.accountID))
-        // Ana starts the chat: its create commit is signed by her first phone.
         let conversation = try await ana.engine.openConversation(withAccount: await ben.accountID)
         _ = await ana.send("hi", in: conversation)
         try await eventually("Ben has it") { await ben.texts(in: conversation) == ["hi"] }
@@ -30,8 +28,8 @@ import Testing
         await ana.engine.setActive(false)
         await ana.probe.stop()
 
-        // Her account goes past 110 lists (a phone added and removed, over and over), and the
-        // last one leaves her first phone out.
+        // Past 110 lists (a phone added and removed, over and over); the last one leaves her first
+        // phone out.
         var lists = [SignedDeviceList]()
         var removed: Set<ID16> = []
         var added = ID16.random()
@@ -59,7 +57,6 @@ import Testing
         await server.publishLists("ana", lists)
         #expect(head.list.version > 101)
 
-        // Ben's new phone: the chat's first row is that commit.
         let secrets = InMemorySecretStore()
         try secrets.store(try #require(try ben.secrets.accountKey(benAccount)), account: benAccount)
         let ben2 = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x", secrets: secrets)

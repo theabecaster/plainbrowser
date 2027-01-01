@@ -1,11 +1,9 @@
 import Foundation
 import MessagesCore
 
-// The value types Messages' UI reads (docs/research/messages.md §8, "The app"). Plain values:
-// Sendable, Hashable, built off the main thread and handed over whole. Ids are lowercase UUID
-// strings, as on the wire (docs/messages-api.md §3).
+// The value types Messages' UI reads, built off the main thread and handed over whole. Ids are
+// lowercase UUID strings, as on the wire (docs/messages-api.md §3).
 
-/// The signed-in account.
 public struct MessagesAccount: Hashable, Sendable {
     public let id: String
     /// Lowercase, without `@`. Nil until the handle step is done.
@@ -47,17 +45,16 @@ public enum MessagesAccountState: Hashable, Sendable {
     public var isReady: Bool { if case .ready = self { true } else { false } }
 }
 
-/// Where setting up this device stands while the account is `.settingUp` (review B3,
-/// docs/messages-protocol.md §6 "Asking first").
+/// Where setting up this device stands while the account is `.settingUp` (docs/messages-protocol.md
+/// §6 "Asking first").
 public enum MessagesSetupStep: Hashable, Sendable {
-    /// Publishing this device's keys.
     case publishing
-    /// The account key lives on the person's other iPhone and has not reached this one through
-    /// iCloud Keychain yet: a short, bounded wait.
+    /// The account key has not reached this iPhone through iCloud Keychain yet: a short, bounded
+    /// wait.
     case waitingForKey
-    /// The wait ended without the key. The phone keeps looking for it and enrolls by itself if it
-    /// comes; meanwhile the person may Start Fresh on this iPhone with a new key (the other
-    /// devices are signed out of Messages, friends see a key change). Kept across launches.
+    /// The wait ended without the key. The phone keeps looking and enrolls by itself if it comes;
+    /// meanwhile the person may Start Fresh with a new key (the other devices are signed out of
+    /// Messages, friends see a key change). Kept across launches.
     case keyMissing
     /// The account is on as many devices as it can be, and every one is in use.
     case tooManyDevices
@@ -78,7 +75,6 @@ public enum MessagesConnection: Hashable, Sendable {
     case offline, connecting, connected
 }
 
-/// What a signed-in person is to this account.
 public struct Friend: Identifiable, Hashable, Sendable {
     /// The account id.
     public let id: String
@@ -101,8 +97,8 @@ public struct Friend: Identifiable, Hashable, Sendable {
     public var shownName: String { ShownName.of(name: name, handle: handle) }
 }
 
-/// A first message or group add from someone this account has not accepted (plan §5, "Message
-/// requests"): Accept, Block, Delete. Outgoing ones wait for the other side.
+/// A first message or group add from someone this account has not accepted. Outgoing ones wait for
+/// the other side.
 public struct FriendRequest: Identifiable, Hashable, Sendable {
     public enum Direction: Hashable, Sendable { case incoming, outgoing }
 
@@ -112,10 +108,8 @@ public struct FriendRequest: Identifiable, Hashable, Sendable {
     public var from: Friend
     /// The one message a request may carry, as one line, when it has arrived and opened.
     public var preview: String?
-    /// That message's link card, with its picture once fetched (owner, 2026-12-07): the request
-    /// shows it as a card. Nil for a text.
+    /// That message's link card, with its picture once fetched. Nil for a text.
     public var card: MessageCard?
-    /// The words sent with the card, if any.
     public var text: String?
     public var receivedAt: Date
     /// A group invite: `from` is the person who added this account.
@@ -136,10 +130,8 @@ public struct FriendRequest: Identifiable, Hashable, Sendable {
     }
 }
 
-/// One row of the conversation list.
-/// A chat's running countdown as its list row shows it: the countdown message's client id, and
-/// its start and end on this phone's clock; and its sender's account id (the composer: one's own
-/// is replaced by a new one, someone else's blocks one, owner 2026-12-15).
+/// A chat's running countdown as its list row shows it: the countdown message's client id, its
+/// start and end on this phone's clock, and its sender's account id.
 public struct RunningCountdown: Hashable, Sendable {
     public var messageID: String
     public var start: Date
@@ -159,9 +151,7 @@ public struct ConversationSummary: Identifiable, Hashable, Sendable {
 
     public let id: String
     public var kind: Kind
-    /// A DM: the other person's name or handle. A group: its name, or its members' handles.
     public var title: String
-    /// A DM's other member.
     public var peer: Friend?
     public var memberCount: Int
     /// The last message as one line, already reduced ("Photo", a card's title, "Message unsent").
@@ -171,11 +161,10 @@ public struct ConversationSummary: Identifiable, Hashable, Sendable {
     public var previewDelivery: MessageItem.Delivery?
     public var lastActivity: Date
     public var unreadCount: Int
-    /// Of `unreadCount`, the messages that mention this account or reply to it, in a group (0 in
-    /// a DM): they still raise the badge in a muted group (notifications §5), and the list marks
-    /// the row with `@` (group mentions).
+    /// Of `unreadCount`, the messages that mention this account or reply to it, in a group (0 in a
+    /// DM). They raise the badge even in a muted group.
     public var unreadMentions = 0
-    /// The draft's mentions (group mentions), in `draft`'s UTF-16 units.
+    /// In `draft`'s UTF-16 units.
     public var draftMentions: [OutgoingMention] = []
     /// Text typed and not sent, kept on this device.
     public var draft: String?
@@ -183,39 +172,32 @@ public struct ConversationSummary: Identifiable, Hashable, Sendable {
     public var mutedUntil: Date?
     /// This account sent a request the other side has not accepted: "Waiting for Ana to accept."
     public var isWaitingForAccept: Bool
-    /// Nothing can be sent here: this account was removed from the group, or the conversation
-    /// cannot be verified ("Can't verify this group."). The history stays readable.
+    /// Nothing can be sent here (`readOnlyReason`). The history stays readable.
     public var isReadOnly = false
-    /// This account is an admin of the group.
     public var isAdmin = false
     /// Pinned on the account (its settings record): the same on every device.
     public var isPinned = false
-    /// Its place among the pinned, first 0 (the account's order, `pins` in the settings record);
-    /// nil when not pinned.
+    /// Its place among the pinned, first 0; nil when not pinned.
     public var pinOrder: Int?
-    /// Marked unread on the account until it is read.
     public var isMarkedUnread = false
     /// Hide Media: every photo, video, file and link here is covered until shown.
     public var hidesMedia = false
-    /// The message `preview` stands for (its client id), and whether the line hides it: how a
-    /// Hide made here knows the list has it (`MessagesService.settle`).
+    /// The message `preview` stands for (its client id), so a Hide made here knows the list has it
+    /// (`MessagesService.settle`).
     public var previewMessageID: String?
     public var previewIsHidden = false
-    /// The kind of Plain Team's mark on the message `preview` stands for (`welcome`: the app may
-    /// show its own words for it in the app's language), nil for any other message.
+    /// Plain Team's mark on the message `preview` stands for (`welcome`: the app shows its own
+    /// words, in its language), nil for any other message.
     public var previewTeamKind: TeamMark.Kind?
     /// Deleted here (or on another phone of the account) before: what it held then is gone.
     public var wasCleared = false
-    /// The chat's marked messages (client ids): a delivered notification of one goes
-    /// (`NotificationRows.revealing`), and a Hide made here knows the list has it.
+    /// The chat's marked messages (client ids): a delivered notification of one goes.
     public var hiddenMessageIDs: Set<String> = []
-    /// Why nothing can be sent here, when `isReadOnly`.
     public var readOnlyReason: ReadOnlyReason?
-    /// Members whose key change waits for this account's Accept. In a DM, what is sent waits for
-    /// it too; in a group it goes to everyone else.
+    /// Members whose key change waits for this account's Accept. In a DM, what is sent waits for it
+    /// too; in a group it goes to everyone else.
     public var keyChanged: [Friend] = []
-    /// The countdown running here now, for the list row's ring and time (owner, 2026-12-14). Nil
-    /// when none runs. The row hides it by itself once `end` passes, so no read is needed then.
+    /// Nil when none runs. The row hides it by itself once `end` passes.
     public var runningCountdown: RunningCountdown?
 
     public enum ReadOnlyReason: Hashable, Sendable {
@@ -223,7 +205,6 @@ public struct ConversationSummary: Identifiable, Hashable, Sendable {
         case left
         /// An admin removed this account.
         case removed
-        /// The group's membership could not be verified ("Can't verify this group.").
         case unverifiable
     }
 
@@ -250,8 +231,8 @@ public struct ConversationSummary: Identifiable, Hashable, Sendable {
     public var isMuted: Bool { mutedUntil.map { $0 > Date() } ?? false }
 }
 
-/// A shared post's card as a message carries it (plan §4 "The card", protocol §9 `card`). The
-/// platform mark is never in here: the UI reads it from `url` with Plain's own recognizer.
+/// A shared post's card as a message carries it (protocol §9 `card`). The platform is never in
+/// here: the UI reads it from `url`.
 public struct MessageCard: Hashable, Sendable {
     public var url: URL
     public var title: String?
@@ -264,7 +245,7 @@ public struct MessageCard: Hashable, Sendable {
     public var imageAspect: Double?
     /// A tiny blurred stand-in that travels inside the message (at most a few KB).
     public var imageThumb: Data?
-    /// The picture on disk (JPEG), once it has been fetched and opened. Decode it off the main thread.
+    /// The picture on disk (JPEG), once fetched. Decode it off the main thread.
     public var imageFile: URL?
     /// The picture expired on the server or failed for good: the card stands without it.
     public var imageUnavailable: Bool
@@ -287,20 +268,15 @@ public struct MessageCard: Hashable, Sendable {
         self.imageUnavailable = imageUnavailable
     }
 
-    /// A mention card (comment mentions, docs/research/comment-mentions-design.md §2.1): set only
-    /// when the card passes the recipient rules in its conversation (a DM, accepted, not a
-    /// request, the sender not blocked). Nil for an ordinary card, a comment card in a group or a
-    /// request included, whose `page` is never used.
+    /// Set only when the card passes the recipient rules in its conversation (a DM, accepted, not a
+    /// request, the sender not blocked). Nil for an ordinary card, whose `page` is never used.
     public var commentMention: CommentMentionCard?
 }
 
-/// What a mention card adds to a comment card.
 public struct CommentMentionCard: Hashable, Sendable {
-    /// The exact page the card opens, when its `page` passed the rules; nil opens the host's
-    /// root.
+    /// The page the card opens, when it passed the rules; nil opens the host's root.
     public var page: URL?
-    /// This account removed its name from the comment (design §1.4): Remove My Name leaves the
-    /// card's menu.
+    /// This account removed its name from the comment.
     public var nameRemoved: Bool
 
     public init(page: URL?, nameRemoved: Bool = false) {
@@ -314,12 +290,10 @@ public struct MessageAttachment: Hashable, Sendable {
     public enum Kind: Int, Hashable, Sendable { case photo = 0, video = 1, file = 4 }
 
     public enum State: Hashable, Sendable {
-        /// On this device (`file`).
         case ready
         /// On the server; it loads by itself (photos, small videos) or on a tap.
         case remote
         case loading
-        /// The user's own, going up.
         case uploading
         /// Gone from the server or failed for good: "No longer available".
         case unavailable
@@ -334,10 +308,9 @@ public struct MessageAttachment: Hashable, Sendable {
     public var thumb: Data?
     public var file: URL?
     public var state: State
-    /// A file's name, as its sender gave it.
     public var name: String?
     public var mimeType: String
-    /// The file's own size (decrypted), in bytes.
+    /// Decrypted, in bytes.
     public var byteSize: Int64
 
     public init(
@@ -358,15 +331,14 @@ public struct MessageAttachment: Hashable, Sendable {
     }
 }
 
-/// A photo, video or file the composer hands over. `file` is the picked copy: the engine copies
-/// it into its own folder before `send` returns, then prepares it off the main thread (a photo
-/// downscaled and re-encoded as JPEG without its location, a video compressed to MP4).
+/// A photo, video or file the composer hands over. The engine copies `file` into its own folder
+/// before `send` returns, then prepares it off the main thread (a photo downscaled and re-encoded
+/// without its location, a video compressed to MP4).
 public struct OutgoingAttachment: Hashable, Sendable {
     public enum Kind: Hashable, Sendable { case photo, video, file }
 
     public var kind: Kind
     public var file: URL
-    /// A file's name as the other side sees it.
     public var name: String?
     public var mimeType: String?
     /// The composer's small picture, shown in the bubble until the upload's own is made.
@@ -374,8 +346,8 @@ public struct OutgoingAttachment: Hashable, Sendable {
     public var width: Int?
     public var height: Int?
     public var durationMs: UInt64?
-    /// Already in its final form (tests, a re-send): no preparing. `width`, `height` and, for a
-    /// video, `durationMs` must be set.
+    /// Already in its final form: no preparing. `width`, `height` and, for a video, `durationMs`
+    /// must be set.
     public var isPrepared: Bool
 
     public init(
@@ -398,11 +370,9 @@ public struct OutgoingAttachment: Hashable, Sendable {
 public struct MessageItem: Identifiable, Hashable, Sendable {
     public enum Content: Hashable, Sendable {
         case text(String)
-        /// A card, with the text sent along with it, if any.
         case card(MessageCard, text: String?)
         /// Photos and videos (1 to 10), with a caption.
         case media([MessageAttachment], text: String?)
-        /// A document, with a caption.
         case file(MessageAttachment, text: String?)
         /// "Message unsent".
         case unsent
@@ -410,39 +380,32 @@ public struct MessageItem: Identifiable, Hashable, Sendable {
         case unreadable
         /// A kind this build does not know: "Update Plain to see this message."
         case unsupported
-        /// A line of the conversation itself: who joined, left or renamed the group. `sender` is
-        /// the person who did it.
+        /// Who joined, left or renamed the group. `sender` is the person who did it.
         case notice(Notice)
     }
 
-    /// What a notice row says happened.
     public enum Notice: Hashable, Sendable {
         case created
         case added([Sender])
         case removed([Sender])
         case left
-        /// Nil: the name was cleared (the group shows its members).
+        /// Nil: the name was cleared.
         case renamed(String?)
-        /// The group's photo was changed, or removed.
         case photoChanged(removed: Bool)
-        /// The sender's key changed (a new phone without the account key, a reset, a
-        /// reinstall): "Ana's identity changed." with Accept while it waits, "You accepted Ana's
-        /// new key." once accepted on any of the account's devices. This device's own line.
+        /// The sender's key changed. This device's own line.
         case keyChanged(KeyChange)
     }
 
-    /// Where a key change stands, for its row.
     public struct KeyChange: Hashable, Sendable {
         /// Waiting for Accept: the row offers it, and the sender's messages are held.
         public var isPending: Bool
-        /// The same key with another device list (protocol §5 "Forks"): "Ana's devices changed."
-        /// A code can't settle it; only Accept does.
+        /// The same key with another device list (protocol §5 "Forks"). A code can't settle it;
+        /// only Accept does.
         public var isDevicesOnly: Bool
-        /// Taken by itself, a friend nobody on the account verified ("hold only verified
-        /// friends"): the quiet notice, "Leo's key changed." with Check Code, never Accept.
+        /// Accepted by itself, because nobody on the account verified this friend: a quiet notice,
+        /// never Accept.
         public var isQuiet: Bool
-        /// Which change waits (its list's hash): Accept takes this one and never a later one. Nil
-        /// when none does.
+        /// Which change waits (its list's hash): Accept takes this one and never a later one.
         public var changeID: String?
 
         public init(isPending: Bool, isDevicesOnly: Bool = false, isQuiet: Bool = false, changeID: String? = nil) {
@@ -453,7 +416,7 @@ public struct MessageItem: Identifiable, Hashable, Sendable {
         }
     }
 
-    /// The states under the last own message (plan §5, row 1). Ordered: a later one never moves back.
+    /// Ordered: a later state never moves back.
     public enum Delivery: Int, Hashable, Sendable, Comparable {
         /// In the outbox, not accepted by the server yet.
         case sending
@@ -491,8 +454,7 @@ public struct MessageItem: Identifiable, Hashable, Sendable {
         /// This account is one of them.
         public var includesMe: Bool
         public var senders: [String]
-        /// Who they are, as `senders` (filled only where the people are asked for: the reactions'
-        /// card, `MessagesService.reactors`; a conversation's rows leave it empty).
+        /// Who they are, as `senders`. Filled only by `MessagesService.reactors`.
         public var people: [Sender]
 
         public init(emoji: String, count: Int, includesMe: Bool, senders: [String], people: [Sender] = []) {
@@ -504,16 +466,14 @@ public struct MessageItem: Identifiable, Hashable, Sendable {
         }
     }
 
-    /// A mention in the message's text (group mentions): who, and where its sent words sit
-    /// (UTF-16 units of `text`). `currentName`: the person's name as this phone shows them now,
-    /// when the words named them and they are still a member; nil keeps the sent words.
+    /// Where a mention's sent words sit (UTF-16 units of `text`). `currentName`: the person's name
+    /// now, when the words named them and they are still a member; nil keeps the sent words.
     public struct Mention: Hashable, Sendable {
         public let accountID: String
         public var handle: String?
         public let start: Int
         public let length: Int
         public var currentName: String?
-        /// The mention names this account.
         public var isMe = false
 
         public init(accountID: String, handle: String?, start: Int, length: Int, currentName: String?, isMe: Bool = false) {
@@ -531,8 +491,7 @@ public struct MessageItem: Identifiable, Hashable, Sendable {
         public let messageID: String
         public var sender: Sender?
         public var text: String?
-        /// The quoted message is hidden (marked, or media in a Hide Media chat): its words show
-        /// only while it is shown.
+        /// The quoted message is hidden: its words show only while it is shown.
         public var isHidden = false
 
         public init(messageID: String, sender: Sender?, text: String?, isHidden: Bool = false) {
@@ -553,32 +512,28 @@ public struct MessageItem: Identifiable, Hashable, Sendable {
     public var reactions: [Reaction]
     /// Own messages only.
     public var delivery: Delivery?
-    /// Own messages only: the people it has not reached because their identity change waits for
-    /// Accept ("Not delivered to Ana"), by shown name. Empty once it reaches them.
+    /// Own messages only: the people it has not reached because their key change waits for Accept,
+    /// by shown name.
     public var notDeliveredTo: [String] = []
     public var editCount: Int
     /// Earlier texts, oldest first, for "Edited" on tap.
     public var editHistory: [String]
-    /// The rules of plan §5 already applied (own, text or a caption, inside 15 minutes, under 5 edits).
+    /// Own, text or a caption, inside 15 minutes, under 5 edits.
     public var canEdit: Bool
     /// Own, inside 2 minutes (`MessagesRules.unsendWindowMs`).
     public var canUnsend: Bool
     /// Marked hidden on this account (Hide): covered until shown.
     public var isHidden = false
-    /// The mentions in `text` (a group's), in order.
     public var mentions: [Mention] = []
-    /// A group: the members whose read position is this message, the last they read (a face
-    /// each under it, group-seen). Never this account, never the message's own author, never
-    /// with Read Receipts off. In the order of their names.
+    /// In a group: the members whose read position is this message. Never this account or the
+    /// author, and empty with Read Receipts off.
     public var seenBy: [Sender] = []
-    /// Plain Team's mark on a message it sent (design §6.2): who wrote it and the place it opens.
-    /// Stored only for Plain Team's account; honoured only while its key is the shipped one
-    /// (`MessagesService.plainTeamTrusted`).
+    /// Plain Team's mark on a message it sent. Stored only for Plain Team's account; honoured only
+    /// while its key is the shipped one (`MessagesService.plainTeamTrusted`).
     public var team: TeamMark?
-    /// The countdown this message carries (docs/research/chat-timer-plan.md §13), nil for none
-    /// (or a void one: the message is text).
+    /// Nil for none, or a void one (the message is then text).
     public var countdown: MessageCountdown?
-    /// This message is a countdown's +5 or cancel (chat-timer-plan §5.1): drawn as a centered line.
+    /// This message is a countdown's +5 or cancel, drawn as a centered line.
     public var countdownChange: CountdownChange?
 
     public init(
@@ -603,7 +558,6 @@ public struct MessageItem: Identifiable, Hashable, Sendable {
 
     public var isEdited: Bool { editCount > 0 }
 
-    /// The message's text, whatever carries it.
     public var text: String? {
         switch content {
         case .text(let t): t
@@ -615,8 +569,8 @@ public struct MessageItem: Identifiable, Hashable, Sendable {
     }
 }
 
-/// A countdown on a message, as the conversation shows it (docs/research/chat-timer-plan.md §13):
-/// the shared state from the fold, read against server time when the screen asked.
+/// A countdown as the conversation shows it: the shared state, read against server time when the
+/// screen asked.
 public struct MessageCountdown: Hashable, Sendable {
     public enum Phase: Hashable, Sendable { case running, ended, cancelled, replaced }
 
@@ -633,20 +587,19 @@ public struct MessageCountdown: Hashable, Sendable {
     /// The countdown's key (`CountdownBody.key`): its reminder's and its Live Activity's name.
     public var key: String
     public var phase: Phase
-    /// The end, on this phone's clock (server time converted, chat-timer-plan §14 G2).
+    /// On this phone's clock, converted from server time.
     public var end: Date
     public var durationS: Int
     public var extensions: Int
-    /// Who answered what, In first, then Late, then Can't; by name within each.
+    /// In first, then Late, then Can't; by name within each.
     public var answers: [Answer]
-    /// This account's answer, the one it tapped included while it is on its way.
+    /// Includes the one it tapped while it is on its way.
     public var myAnswer: CountdownAnswer?
-    /// The sender is this account.
     public var isMine: Bool
     /// Own and not accepted by the server yet: the end is the tap's plus the duration.
     public var isProvisional: Bool
-    /// The members a Nudge would mention: current members who answered Late or nothing, by
-    /// handle (the sender's own view, from zero until settle; empty otherwise).
+    /// Handles of the members a Nudge would mention: those who answered Late or nothing. Filled
+    /// only in the sender's own view, from zero until settle.
     public var nudgeHandles: [String]
 
     public init(
@@ -669,10 +622,9 @@ public struct MessageCountdown: Hashable, Sendable {
     public var canCancel: Bool { isMine && phase == .running }
 }
 
-/// A countdown to attach to an outgoing message (chat-timer-plan §4.1).
 public struct OutgoingCountdown: Hashable, Sendable {
     public var durationS: Int
-    /// The duration in the sender's words ("10 min"): the line old builds read ("⏱ 10 min").
+    /// The duration in the sender's words ("10 min"), for builds that don't know countdowns.
     public var words: String
     /// The text sent when nothing was typed ("On in 10 min").
     public var emptyText: String
@@ -684,7 +636,6 @@ public struct OutgoingCountdown: Hashable, Sendable {
     }
 }
 
-/// What the composer hands over.
 public struct OutgoingMessage: Hashable, Sendable {
     public var text: String
     public var card: MessageCard?
@@ -692,12 +643,11 @@ public struct OutgoingMessage: Hashable, Sendable {
     public var cardImage: Data?
     /// The id of the message this one answers.
     public var replyTo: String?
-    /// Photos and videos (one `media` message, `text` its caption), or one file (a `file`
-    /// message). Never with a card.
+    /// Photos and videos, or one file. Never with a card.
     public var attachments: [OutgoingAttachment]
-    /// A countdown on a text or card message; never with attachments (chat-timer-plan §4.1).
+    /// On a text or card message; never with attachments.
     public var countdown: OutgoingCountdown?
-    /// The names picked in the composer (group mentions), in `text`'s UTF-16 units as typed.
+    /// In `text`'s UTF-16 units as typed.
     public var mentions: [OutgoingMention]
 
     public init(
@@ -724,8 +674,8 @@ public enum HandleAvailability: Hashable, Sendable {
 /// Why an action did not happen. The UI picks the words; `message` is for logs only.
 public enum MessagesError: Error, Hashable, Sendable {
     case notSignedIn
-    /// No network, or the server did not answer. The outbox retries by itself; this is for
-    /// actions with no outbox (sign-in, the handle step, a lookup).
+    /// No network, or the server did not answer. For actions with no outbox (sign-in, the handle
+    /// step, a lookup).
     case offline
     case handleUnavailable(HandleAvailability.Reason)
     /// Sign-up needs an invite code: show the field, then call again with the code.
@@ -745,13 +695,11 @@ public enum MessagesError: Error, Hashable, Sendable {
     case reauthRequired
     /// "Sign in again" reached another account than the one whose messages are on this device;
     /// nothing was erased. `confirmAccountSwitch()` erases and continues, `cancelAccountSwitch()`
-    /// keeps the device as it was (review M10).
+    /// keeps the device as it was.
     case differentAccount
     /// "Sign in again" found no account for that sign-in: the person used another method before.
     case noAccount
-    /// Setup stopped without the account key (`setupStep == .keyMissing`).
     case accountKeyMissing
-    /// The account is on as many devices as it can be, all in use.
     case tooManyDevices
     case server(code: String)
 }
@@ -766,15 +714,12 @@ public enum HiddenLines {
     public static let link = String(localized: "Link")
 }
 
-/// A person as People Nearby showed them, reported with no message (report-gaps, 2026-12-20).
+/// A person as People Nearby showed them, reported with no message.
 public typealias ReportedProfile = ReportManifest.Profile
 
-/// Someone's reaction as a report's item (App Review 1.2, ugc-report-block): the id the report
-/// sheet chooses it by, among message ids, and the engine reads back to send the reaction's own
-/// signed envelope (docs/messages-moderation.md §5.1). A reaction is one per person per message:
-/// the message (its client id and author, client ids being unique per sender) and the reactor
-/// name it, and the emoji the sheet showed pins it, so a reaction changed since is never sent in
-/// its place.
+/// The id a report names someone's reaction by, among message ids (docs/messages-moderation.md
+/// §5.1): the message (its client id and author, client ids being unique per sender), the reactor,
+/// and the emoji the sheet showed, so a reaction changed since is never sent in its place.
 public enum ReportedReactionID {
     private static let prefix = "reaction:"
 

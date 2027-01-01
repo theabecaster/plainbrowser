@@ -5,15 +5,11 @@ import Testing
 import UIKit
 @testable import FeatureUI
 
-/// What a long conversation costs as it changes (chat-send-scroll lane, owner 2026-12-10: "bad
-/// message scrolling shows bad quality right off the bat"). A long group's history (text short and
-/// long, photos, cards, quotes, reactions, mentions) at 60, 180, 600 and 3,000 messages: the rows
-/// built and measured, and the main thread's share of what a person meets while reading: one
-/// message coming in (the store's window slides) and an earlier page coming in above (it grows by
-/// 60). Each number is the median of five, in milliseconds, printed as `COST` lines for the lane's
-/// before-and-after table. Debug builds: the numbers compare runs, they are not a device's. The
-/// checks are what must hold however fast the machine: nothing is measured twice on the main
-/// thread for a change, and the rows are all there.
+/// What a long conversation costs as it changes, at 60, 180, 600 and 3,000 messages: the rows built
+/// and measured, and the main thread's share as one message comes in (the store's window slides)
+/// and as an earlier page comes in above. Each number is the median of five, in milliseconds,
+/// printed as `COST` lines. Debug builds: the numbers compare runs, they are not a device's. The
+/// checks hold however fast the machine is.
 @MainActor
 @Suite(.serialized) struct ConversationCostTests {
     private let conversation = MessagesFixtureModel.Conversation.runClub
@@ -75,8 +71,7 @@ import UIKit
 
     // MARK: Rows
 
-    /// The rows built and measured, as `measure` does off the main thread (and on it, the first
-    /// time and for a short history).
+    /// As `measure` does off the main thread (and on it, the first time and for a short history).
     @Test func buildingAndMeasuringTheRows() {
         let fonts = ChatFonts(category: .large)
         for count in Self.sizes {
@@ -93,7 +88,7 @@ import UIKit
             }
             Self.report("timeline", count, built)
             Self.report("measure", count, measured)
-            // A message comes in (the window slides): measured again with the last measure's rows.
+            // The window slides: measured again with the last measure's rows.
             let longer = Self.history(count + 5)
             var again: [Double] = []
             for step in 0..<5 {
@@ -138,8 +133,7 @@ import UIKit
         func done() -> Bool {
             screen.controller.indexByMessage[first] != nil && screen.controller.rows.last?.id.message == last
         }
-        // A poll inside a bounded wait: it returns as soon as the rows are there; the deadline
-        // only guards against a hang (docs/testing.md, 30 s for Plain's own pipelines).
+        // The deadline only guards against a hang (docs/testing.md).
         let deadline = ContinuousClock.now + .seconds(30)
         while !done(), ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(5))
@@ -150,26 +144,22 @@ import UIKit
         await Task.yield()
     }
 
-    /// The main thread's time for the last change: the model's change, the look at uploads and
-    /// downloads, and, when the rows were measured off the main thread, the measure's whole return
-    /// (its cache put in place, the old one let go, the rows shown).
+    /// The model's change, the look at uploads and downloads, and, when the rows were measured off
+    /// the main thread, the measure's whole return.
     private func mainTime(_ screen: Screen, count: Int) -> Double {
         let change = Self.milliseconds(screen.controller.lastModelChange)
         let apply = Self.milliseconds(screen.controller.lastContinuation)
         let transfers = Self.milliseconds(screen.controller.lastTransfers)
-        // Histories within the on-main limit measure inside the change; everything above shows later.
+        // Histories within the on-main limit measure inside the change; everything above shows
+        // later.
         return (count > FixedChoices.messagesMeasureOnMainLimit ? change + apply : change) + transfers
     }
 
-    /// The shape the owner asked for (lead, 2026-12-10): a message that comes in costs the main
-    /// thread what it changed, not the history loaded. At 3,000 messages read, within twice the
-    /// cost at 60 (or 2 ms over it, for a fast machine's noise), times how much slower the host
-    /// was while the 3,000 were timed: `references` are a fixed piece of main-thread work timed
-    /// beside each sample, so a loaded host (2-3x slower for a while) moves the bound with it
-    /// (lead, 2026-12-11: the bound is relative to a same-run reference, not wall time). Only a
-    /// slower host widens it; a faster one never narrows it.
-    /// `factor` and `slack` widen the shape for a change that is not flat yet and is held to what
-    /// it reached (a regression guard, logged in docs/perf-log.md).
+    /// A message that comes in costs the main thread what it changed, not the history loaded: at
+    /// 3,000 messages within twice the cost at 60 (or 2 ms over it, for a fast machine's noise),
+    /// times how much slower the host was meanwhile (`references`). Only a slower host widens the
+    /// bound. `factor` and `slack` widen it for a change that is not flat yet (a regression guard,
+    /// docs/perf-log.md).
     private static func expectFlat(
         _ name: String, _ medians: [Int: Double], references: [Int: Double], factor: Double = 2, slack: Double = 2
     ) {
@@ -182,10 +172,8 @@ import UIKit
         )
     }
 
-    /// The same-run reference: a fixed piece of main-thread work (thirty rows of the long group,
-    /// built and measured with nothing cached), timed beside each sample. It never changes with
-    /// the code under test's history size, so how long it takes says only how fast the host is
-    /// at that moment.
+    /// A fixed piece of main-thread work (thirty rows built and measured with nothing cached),
+    /// timed beside each sample: it says only how fast the host is at that moment.
     private static let referenceRows = ChatTimeline(
         messages: history(30), isGroup: true, now: MessagesFixtureModel.referenceNow
     ).rows
@@ -197,7 +185,7 @@ import UIKit
         return milliseconds(ContinuousClock.now - start)
     }
 
-    /// One message comes in while the person reads: the store's window slides (its oldest leaves).
+    /// The store's window slides (its oldest leaves).
     @Test func aMessageComingIn() async throws {
         var medians: [Int: Double] = [:], references: [Int: Double] = [:]
         for count in Self.sizes {
@@ -227,10 +215,8 @@ import UIKit
         Self.expectFlat("a message coming in", medians, references: references)
     }
 
-    /// The same in a chat with something hidden (lead, 2026-12-11): every tenth message hidden,
-    /// Hide Media on (the photos cover too), a few of them shown on this visit. The visit judges
-    /// what covers on the main thread, so covers and revocations are immediate: its cost per
-    /// message that comes in, at 60 and at 3,000, against the same flat shape.
+    /// Every tenth message hidden, Hide Media on, a few shown on this visit. The visit judges what
+    /// covers on the main thread, so covers and revocations are immediate.
     @Test func aMessageComingInWithHiddenContent() async throws {
         var medians: [Int: Double] = [:], references: [Int: Double] = [:]
         for count in [60, 3000] {
@@ -259,20 +245,15 @@ import UIKit
             medians[count] = Self.median(main)
             references[count] = Self.median(reference)
         }
-        // The visit's covers follow the change, not the history (`HiddenIndex`). Not flat yet: the
-        // index still compares each loaded row on what hiding reads (Debug: 13.2-13.8 ms of the
-        // change at 3,000 against 0.4-0.7 ms at 60 on test Mac 2, main 15.7-17.9 against
-        // 2.3-5.0; dev before it 35.5 against 0.6, main 37.8 against 3.1). A regression guard at
-        // what it reached, with room for a loaded Mac: dev's whole passes fail it. The rest is
-        // logged in docs/perf-log.md for the end-of-work perf pass (flat is the goal).
+        // Not flat yet: `HiddenIndex` still compares each loaded row on what hiding reads. A
+        // regression guard, with room for a loaded Mac (docs/perf-log.md).
         Self.expectFlat("a message coming in, with hidden content", medians, references: references, factor: 6, slack: 20)
     }
 
-    /// Every arrival measures off the main thread (`FixedChoices.messagesMeasureOnMainLimit`, 0;
-    /// lead ruling, 2026-12-13: on-main only where it keeps the main thread <= 4 ms per arrival on
-    /// test Mac 1). Compares a mid-size history (180 messages, two pages read up and a third)
-    /// forced onto the main thread against the off-main default: the main thread's time, and how
-    /// long until the row shows (from the model's change, the observation's hop included).
+    /// On-main measuring is allowed only where it keeps the main thread at 4 ms or less per arrival
+    /// (`FixedChoices.messagesMeasureOnMainLimit`). A mid-size history (180 messages, two pages
+    /// read up and a third) forced onto the main thread, against the default: the main thread's
+    /// time, and how long until the row shows.
     @Test func aMessageComingInMidHistoryOnOrOffTheMainThread() async throws {
         let count = 180
         for (mode, limit) in [("on", count), ("off", nil)] as [(String, Int?)] {
@@ -297,15 +278,15 @@ import UIKit
         }
     }
 
-    /// Where the on-main measure crosses 4 ms per arrival (lead ruling, 2026-12-13): one message
-    /// coming in across history sizes from 10 to 180 (`PLAIN_SWEEP_COUNTS`, comma-separated;
-    /// repeated `PLAIN_SWEEP_REPEATS` times, default 1), measured on the main thread
-    /// (`measureWindowForTests = 10_000`) and off it (`measureWindowForTests = 0`), interleaved
-    /// per arrival so host noise hits both alike. Printed for the record in `FixedChoices` and
-    /// `docs/decisions.md`.
-    /// - `lastModelChange`: `modelChanged()` — header, composer, typing, hidden covers, mentions, and `measure` (inline work in on mode; task launch in off mode).
-    /// - `lastContinuation`: off-main measure return — swaps `measureCache`, runs `apply(plan)`, and settles watched sends/retries.
-    /// - `lastTransfers`: `updateTransfers()` — reads `transfer(of:)` for watched on-screen moving messages and updates visible cells' rings.
+    /// Where the on-main measure crosses 4 ms per arrival, across history sizes
+    /// (`PLAIN_SWEEP_COUNTS`, comma-separated; repeated `PLAIN_SWEEP_REPEATS` times, default 1). On
+    /// (`measureWindowForTests = 10_000`) and off (`0`) are interleaved per arrival, so host noise
+    /// hits both alike.
+    ///
+    /// - `lastModelChange`: `modelChanged()`, with `measure` inline in on mode and only its task's
+    ///   launch in off mode.
+    /// - `lastContinuation`: the off-main measure's return.
+    /// - `lastTransfers`: `updateTransfers()`, for watched on-screen moving messages.
     @Test func theMainThreadsCostOfMeasuringOnItByHistorySize() async throws {
         let defaultCounts = [10, 20, 30, 40, 50, 60, 80, 100, 120, 150, 180]
         let env = ProcessInfo.processInfo.environment
@@ -375,7 +356,7 @@ import UIKit
         }
     }
 
-    /// Near the top, an earlier page comes in: the window grows by 60 above what is on screen.
+    /// The window grows by 60 above what is on screen.
     @Test func anEarlierPageComingIn() async throws {
         for count in Self.sizes {
             let page = MessagesFixtureModel.windowPage
@@ -396,19 +377,17 @@ import UIKit
         }
     }
 
-    /// `MessagesFixtureModel.holdsHidden(in:)` mirrors `MessagesServiceModel.holdsHidden(in:)`:
-    /// worked out when the history changes so `hiddenModelChanged()` does not walk a plain
-    /// history on every arrival, `true` when any message is hidden or quotes a hidden one, and
-    /// `nil` whenever the adapter would treat it as unknown (Hide Media on, or no history).
+    /// Mirrors `MessagesServiceModel.holdsHidden(in:)`: worked out when the history changes, so
+    /// `hiddenModelChanged()` does not walk a plain history on every arrival. `true` when any
+    /// message is hidden or quotes a hidden one, `nil` when unknown (Hide Media on, or no history).
     @Test func theFixtureAnswersWhetherItsHistoryHoldsHiddenLikeTheAdapter() {
         let model = MessagesFixtureModel(.standard, sendDelay: .seconds(600))
-        // Plain history from init and after replacing with a plain history: false.
         #expect(model.holdsHidden(in: conversation) == false)
         let plain = Self.history(60)
         model.replaceHistory(plain, in: conversation)
         #expect(model.holdsHidden(in: conversation) == false)
 
-        // Arrival into a plain history (incremental append via send, and sliding replacement): still false.
+        // By an append (a send) and by a sliding replacement.
         _ = model.send(text: "On my way", card: nil, replyingTo: nil, in: conversation)
         #expect(model.holdsHidden(in: conversation) == false)
         let incoming = ChatMessage(
@@ -418,7 +397,7 @@ import UIKit
         model.replaceHistory(Array(plain.dropFirst()) + [incoming], in: conversation)
         #expect(model.holdsHidden(in: conversation) == false)
 
-        // With a hidden message (replaced or marked via `setHidden`): true.
+        // Replaced, or marked via `setHidden`.
         var withHidden = plain
         withHidden[10].isHidden = true
         model.replaceHistory(withHidden, in: conversation)
@@ -437,8 +416,7 @@ import UIKit
         model.replaceHistory(withHiddenQuote, in: conversation)
         #expect(model.holdsHidden(in: conversation) == true)
 
-        // Hide Media on (matching the adapter's `quotesAhead`, where `messages(in:)` hides quotes
-        // on the fly): nil, so the screen looks itself; turning it off restores the answer.
+        // Hide Media on: `messages(in:)` hides quotes on the fly, so the screen looks itself.
         model.replaceHistory(plain, in: conversation)
         model.setHidesMedia(true, for: conversation)
         #expect(model.holdsHidden(in: conversation) == nil)

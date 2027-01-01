@@ -309,9 +309,8 @@ func TestRetriesExhaustedIsUnavailable(t *testing.T) {
 	}
 }
 
-// modNoticesAt is the index of the moderation notices migration (named
-// mod_notices, whatever its number): the tests of that migration run
-// everything before it, then it. Renumbering it needs no change here.
+// modNoticesAt is the index of the mod_notices migration, whatever its number:
+// its tests run everything before it, then it.
 func modNoticesAt(t *testing.T, ms []db.Migration) int {
 	t.Helper()
 	for i, m := range ms {
@@ -323,15 +322,16 @@ func modNoticesAt(t *testing.T, ms []db.Migration) int {
 	return 0
 }
 
-// prodVersion is the migration production stands at (docs/messages-prod-deploy.md §9):
-// server-prod = 396340608 (2026-12-28; 0051 site claims and 0052 site claim tools promoted). Move it, and productionSums, after each promotion.
-const prodVersion = 52
+// prodVersion is the migration production stands at
+// (docs/messages-prod-deploy.md §9). Move it, and productionSums, after each
+// promotion.
+const prodVersion = 53
 
-// The promotion's dry run (docs/messages-prod-deploy.md §9): from production's schema state
-// (migrations 1 to prodVersion, the same files, checksums enforced), every later migration applies; the
-// old build then refuses to start rather than serve a schema it does not know; and while it
-// still serves during the deploy overlap, its Delete Account (which knows nothing of 0017's
-// tables) still deletes an account that has history and settings.
+// The promotion's dry run (docs/messages-prod-deploy.md §9): from production's
+// schema state every later migration applies; the old build then refuses to
+// start rather than serve a schema it does not know; and while it still serves
+// during the deploy overlap, its Delete Account still deletes an account that
+// has history and settings.
 func TestUpgradeFromProduction(t *testing.T) {
 	ctx := context.Background()
 	ms, err := db.Migrations()
@@ -381,17 +381,16 @@ func TestUpgradeFromProduction(t *testing.T) {
 		return err
 	}
 
-	// 0018's fix is needed: at 0017 alone, a pre-0017 build's delete fails on the new foreign
-	// keys. (Production passed 0018 on 2026-12-06; this keeps the reason checked.)
+	// Why 0018 exists: at 0017 alone, an older build's delete fails on the new
+	// foreign keys.
 	before := openAt(17)
 	withData(before)
 	if err := oldDelete(before); err == nil || !strings.Contains(err.Error(), "23503") {
 		t.Fatalf("at 0017 the old delete: %v", err)
 	}
 
-	// History already stored when 0020 runs is charged its rows, and the running total starts
-	// at the sum (review round 2: caps count per-row overhead; no global lock).
-	// Only while production is before 0020; once it has run there, the upgrade never meets it.
+	// History already stored when 0020 runs is charged its rows, and the
+	// running total starts at the sum. Only while production is before 0020.
 	if len(ms) >= 20 && prodVersion < 20 {
 		charged := open()
 		withData(charged)
@@ -413,11 +412,10 @@ func TestUpgradeFromProduction(t *testing.T) {
 	}
 
 	pool := open()
-	// 0032 (moderation decisions): what stands in production gets its
-	// decision in the migration's backfill. A banned account, a held
-	// comment and a comment removed yesterday, as the old build left them.
-	// Only while production is before 0032; once it has run there, the
-	// upgrade never meets it.
+	// 0032 (moderation decisions): what stands in production gets its decision
+	// in the migration's backfill. A banned account, a held comment and a
+	// comment removed yesterday, as the old build left them. Only while
+	// production is before 0032.
 	banned, author := [16]byte{0xAC, 3}, [16]byte{0xAC, 4}
 	held, removed := [16]byte{0xC0, 1}, [16]byte{0xC0, 2}
 	modNotices := prodVersion < 32
@@ -441,9 +439,9 @@ func TestUpgradeFromProduction(t *testing.T) {
 			t.Fatalf("%s: %v", st.sql, err)
 		}
 	}
-	// 0044 (tombstones keyed by tag and account): the tombstones production
-	// holds, on the tag-only key, as its build wrote them: one banned
-	// account's two tags. Only while production is before 0044.
+	// 0044 (tombstones keyed by tag and account): one banned account's two tags
+	// on the tag-only key, as production's build wrote them. Only while
+	// production is before 0044.
 	stoned, sharer := [16]byte{0xAC, 5}, [16]byte{0xAC, 6}
 	tagA, tagB := []byte("tag-a"), []byte("tag-b")
 	tombstoneKey := prodVersion < 44
@@ -536,11 +534,10 @@ func TestUpgradeFromProduction(t *testing.T) {
 	if _, err := pool.Exec(ctx, `DELETE FROM accounts WHERE id = $1`, third); err != nil {
 		t.Fatalf("the old build's delete with a notice and a join: %v", err)
 	}
-	// 0037 during the overlap (reset-extra): production's build writes ended sessions and retired
-	// keys without the new columns (auth/session.go, devices/devices.go at d555a500a); they take
-	// their defaults, so its sessions never count as bound and its Start Freshes never as the
-	// extra one.
-	// Only while production is before 0037; once it has run there, the upgrade never meets it.
+	// 0037 during the overlap: production's build writes ended sessions and
+	// retired keys without the new columns, which take their defaults, so its
+	// sessions never count as bound and its Start Freshes never as the extra
+	// one. Only while production is before 0037.
 	if prodVersion < 37 {
 		fourth := [16]byte{0xAC, 4}
 		if _, err := pool.Exec(ctx, `INSERT INTO ended_sessions (token_hash, reason, ended_at, account_id) VALUES ($1, 'device_replaced', now(), $2)`,
@@ -561,6 +558,32 @@ func TestUpgradeFromProduction(t *testing.T) {
 		checkTombstoneKey(t, pool, stoned, sharer, tagA, tagB)
 	}
 	checkAttachmentParts(t, pool)
+	checkLongKeep(t, pool)
+}
+
+// checkLongKeep is TestUpgradeFromProduction's check of 0054 during the
+// overlap: a queue and a prekey the old build writes name none of the new
+// columns; they read as a device that did not ask and as a key of unknown age.
+func checkLongKeep(t *testing.T, pool *pgxpool.Pool) {
+	t.Helper()
+	ctx := context.Background()
+	account, device := [16]byte{0xAC, 8}, [16]byte{0xDE, 8}
+	if _, err := pool.Exec(ctx, `INSERT INTO device_queues (device_id, account_id) VALUES ($1, $2)`, device, account); err != nil {
+		t.Fatalf("the old build's queue: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO prekeys (device_id, prekey_id, account_id, pk, sig, not_before, not_after)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)`, device, []byte{1}, account, []byte{2}, []byte{3}, int64(1), int64(2)); err != nil {
+		t.Fatalf("the old build's prekey: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO queue_rows (device_id, q, kind, at, body) VALUES ($1, 1, 'envelope', now(), '{}')`, device); err != nil {
+		t.Fatalf("the old build's row: %v", err)
+	}
+	var plain bool
+	if err := pool.QueryRow(ctx, `SELECT (SELECT NOT keep_long FROM device_queues WHERE device_id = $1)
+		AND (SELECT NOT from_request FROM queue_rows WHERE device_id = $1)
+		AND (SELECT stored_at IS NULL FROM prekeys WHERE device_id = $1)`, device).Scan(&plain); err != nil || !plain {
+		t.Fatalf("the old build's rows read as long keeping: %v", err)
+	}
 }
 
 // checkAttachmentParts is TestUpgradeFromProduction's check of 0053 during
@@ -612,12 +635,10 @@ func checkAttachmentParts(t *testing.T, pool *pgxpool.Pool) {
 	}
 }
 
-// checkTombstoneKey is TestUpgradeFromProduction's check of 0044, for a
-// production before 0044: the rows production held are kept; the previous
-// build's reads and its unban's delete work on the new key, and the two
-// inserts it names ON CONFLICT (tag) on (the ban command and the restore
-// step) are refused before they write anything (§9 step 6; the restore step
-// runs only at a start, which the previous build cannot make on this schema).
+// checkTombstoneKey checks 0044 for a production before it: the rows are kept;
+// the previous build's reads and its unban's delete work on the new key, and
+// its two inserts ON CONFLICT (tag) (the ban command and the restore step) are
+// refused before they write anything.
 func checkTombstoneKey(t *testing.T, pool *pgxpool.Pool, stoned, sharer [16]byte, tagA, tagB []byte) {
 	t.Helper()
 	ctx := context.Background()
@@ -719,10 +740,10 @@ func checkModNoticesBackfill(t *testing.T, pool *pgxpool.Pool, banned, author, h
 	}
 }
 
-// productionSums are the checksums of migrations 1 to 52 as production applied them
-// (server-prod = 396340608). The dry run above builds production's state from this tree's files;
-// this pins those files to what production ran, so an edited applied migration (which
-// production would refuse at start) fails here first.
+// productionSums are the checksums of the migrations as production applied
+// them. The dry run above builds production's state from this tree's files;
+// this pins those files to what production ran, so an edited applied migration,
+// which production would refuse at start, fails here first.
 var productionSums = map[int]string{
 	1:  "227a3ce536d6241491f8f3a5612c5423157d7992f5107b4b936462e3c7f0786c",
 	2:  "3dacd39a2117c777f6f6e87ee4b4c23e2ef40d176c7ea91a34cb0e9fc7feae39",
@@ -776,6 +797,7 @@ var productionSums = map[int]string{
 	50: "a1367ca3627eb2d3c51c1b11b993574068fd02c16ca8be9400610bb2f0dd27d2",
 	51: "707d3eab295dd87cf4b7b2f8c5893c970c29c5e38b1ebf7d2e77162f847fed04",
 	52: "a60517dc274f1183dba39e46720f2785998b8de2b28abdc6671db22051cd7eea",
+	53: "cacc8885c422f77bf8d943477864466196dfca287d9bee02ec7f90a6cc03bfaf",
 }
 
 func TestProductionMigrationsUnchanged(t *testing.T) {
@@ -831,10 +853,9 @@ func TestModNoticesMigrationTakesNoTableLock(t *testing.T) {
 	}
 }
 
-// 0033 (ops_log's columns, ACCESS EXCLUSIVE) and 0034 (the op token's index,
-// SHARE while it builds) cap their lock waits at 3 seconds: while the
-// previous build holds a command's log write open (here 4 seconds), each
-// times out, rolls back and is tried again, and that write commits first.
+// 0033 and 0034 cap their lock waits at 3 seconds: while the previous build
+// holds a command's log write open (here 4 seconds), each times out, rolls back
+// and is tried again, and that write commits first.
 func TestOpsLogMigrationsWaitOutALogWrite(t *testing.T) {
 	ctx := context.Background()
 	ms, err := db.Migrations()
@@ -887,9 +908,9 @@ func TestOpsLogMigrationsWaitOutALogWrite(t *testing.T) {
 	}
 }
 
-// 0018 caps its wait for the accounts lock at 3 seconds; while the old build holds a write on
-// accounts (here 4 seconds), the migration times out, rolls back and is tried again, and the
-// deploy goes on instead of failing half-way.
+// 0018 caps its wait for the accounts lock at 3 seconds; while the old build
+// holds a write on accounts (here 4 seconds), it times out, rolls back and is
+// tried again.
 func TestMigrationWaitsOutAnAccountWrite(t *testing.T) {
 	ctx := context.Background()
 	ms, _ := db.Migrations()
@@ -931,9 +952,8 @@ func TestMigrationWaitsOutAnAccountWrite(t *testing.T) {
 	}
 }
 
-// 0032 beside the previous build's expire_reports: a report that build is
-// deleting (its DELETE not yet committed) when the migration reads the
-// reports gets no hold, so no decision rests on a report that is gone; a
+// A report the previous build is deleting (not yet committed) when 0032 reads
+// the reports gets no hold, so no decision rests on a report that is gone; a
 // report it did not delete keeps its hold.
 func TestModNoticesMigrationHoldsOnlyReportsThatStay(t *testing.T) {
 	ctx := context.Background()
@@ -1021,9 +1041,8 @@ func TestModNoticesMigrationHoldsOnlyReportsThatStay(t *testing.T) {
 	}
 }
 
-// 0032 and a ban the previous build made on a report id that both report
-// tables hold (a client picks report ids): the sanction does not say
-// which, so both reports are held.
+// A client picks report ids, so both report tables can hold one. The ban's
+// sanction does not say which, so both reports are held.
 func TestModNoticesMigrationHoldsBothReportsOfAnAmbiguousBan(t *testing.T) {
 	ctx := context.Background()
 	ms, err := db.Migrations()
@@ -1072,11 +1091,9 @@ func TestModNoticesMigrationHoldsBothReportsOfAnAmbiguousBan(t *testing.T) {
 	}
 }
 
-// Review 91-3: a ban the previous build makes after 0031, while 0032 has
-// not committed (its report_keeps not visible yet to other transactions),
-// keeps its report at once all the same: report_keeps comes with 0031, so
-// 0031's sanctions_kept works from 0031's commit on. 0032 then takes that
-// keep as its own.
+// A ban the previous build makes after 0031, before 0032 commits, keeps its
+// report at once: report_keeps comes with 0031, so sanctions_kept works from
+// 0031's commit on. 0032 then takes that keep as its own.
 func TestABanBetweenTheMigrationsKeepsItsReport(t *testing.T) {
 	ctx := context.Background()
 	ms, err := db.Migrations()
@@ -1119,11 +1136,10 @@ func TestABanBetweenTheMigrationsKeepsItsReport(t *testing.T) {
 	}
 }
 
-// Review 99-2: 0032 locks the reports of the held and removed comments
-// before it makes their decisions, whose trigger touches those reports'
-// keeps: the previous build's release of a report (report row, then its
-// keep, by report_kept) never waits in a cycle with it. While the migration
-// waits for a report row the release holds, it holds no keep row.
+// 0032 locks the reports of the held and removed comments before it makes their
+// decisions, whose trigger touches those reports' keeps: the previous build's
+// release of a report (report row, then its keep) never waits in a cycle with
+// it.
 func TestModNoticesMigrationLocksReportsBeforeKeeps(t *testing.T) {
 	ctx := context.Background()
 	ms, err := db.Migrations()
@@ -1200,9 +1216,8 @@ func TestModNoticesMigrationLocksReportsBeforeKeeps(t *testing.T) {
 	}
 }
 
-// 0032 and bans the previous build made on report ids alone (a client picks
-// report ids): a report about someone else, or one received after the ban,
-// is not held as its evidence; the ban's own report is.
+// For a ban on a report id alone, a report about someone else, or one received
+// after the ban, is not held as its evidence; the ban's own report is.
 func TestModNoticesMigrationHoldsOnlyTheBansOwnReport(t *testing.T) {
 	ctx := context.Background()
 	ms, err := db.Migrations()
@@ -1260,12 +1275,10 @@ func TestModNoticesMigrationHoldsOnlyTheBansOwnReport(t *testing.T) {
 	}
 }
 
-// 0031's trigger on comments waits at most 3 seconds for the table: while
-// the old build holds a write on a comment, the migration's queued lock holds
-// every other comment write behind it; it gives up after 3 seconds instead,
-// rolls back and is tried again, so another comment write goes through, and
-// the deploy goes on once the old write ends. Once in, a change of the
-// comment's state is counted for it.
+// 0031's trigger on comments waits at most 3 seconds for the table. While the
+// old build holds a write on a comment, the migration's queued lock holds every
+// other comment write behind it: it gives up, rolls back and is tried again, so
+// the others go through. Once in, a change of the comment's state is counted.
 func TestReportRevisionsMigrationWaitsOutACommentWrite(t *testing.T) {
 	ctx := context.Background()
 	ms, err := db.Migrations()
@@ -1325,8 +1338,8 @@ func TestReportRevisionsMigrationWaitsOutACommentWrite(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	// Another comment write, while the old write still holds: it goes through once the
-	// migration gives up its wait (3 s), never behind it until the old write ends.
+	// It goes through once the migration gives up its wait (3 s), never only
+	// when the old write ends.
 	wctx, cancel := context.WithTimeout(ctx, 6*time.Second)
 	_, werr := pool.Exec(wctx, `UPDATE comments SET like_count = like_count + 1 WHERE id = $1`, other)
 	cancel()
@@ -1348,10 +1361,9 @@ func TestReportRevisionsMigrationWaitsOutACommentWrite(t *testing.T) {
 	}
 }
 
-// report_revisions' id triggers let every insert through until mod_notices
-// has made its tables, then refuse a new comment whose id a decision names
-// with the unique violation the old handler answers as a reused id; any
-// other id goes in.
+// report_revisions' id triggers let every insert through until mod_notices has
+// made its tables, then refuse a new comment whose id a decision names, with
+// the unique violation the old handler answers as a reused id.
 func TestTheIDTriggersGuardOnceDecisionsExist(t *testing.T) {
 	ctx := context.Background()
 	ms, err := db.Migrations()
@@ -1406,9 +1418,9 @@ func TestTheIDTriggersGuardOnceDecisionsExist(t *testing.T) {
 	}
 }
 
-// 0032's backfill waits behind an open transaction of the previous build
-// that restored a held comment and held it again, then makes that comment's
-// decision with the changes it counted: the decision is the hold in force.
+// 0032's backfill waits behind an open transaction of the previous build that
+// restored a held comment and held it again; the decision is the hold in force,
+// with the changes it counted.
 func TestModNoticesMigrationWaitsForAnOpenRestore(t *testing.T) {
 	ctx := context.Background()
 	ms, err := db.Migrations()
@@ -1473,12 +1485,11 @@ func TestModNoticesMigrationWaitsForAnOpenRestore(t *testing.T) {
 	}
 }
 
-// 0032's decision inserts lock the comments they read, not only its first
-// scan: a comment visible at that scan (here while the scan waits on another
-// held comment's row), held right after, then restored in a transaction
-// still open when the decisions are made, is waited for and read again.
-// One restored and held again gets a decision that notes those changes; one left
-// visible gets none.
+// 0032's decision inserts lock the comments they read, not only its first scan:
+// a comment visible at that scan, held right after, then restored in a
+// transaction still open when the decisions are made, is waited for and read
+// again. One restored and held again gets a decision that notes those changes;
+// one left visible gets none.
 func TestModNoticesMigrationLocksWhatEachDecisionReads(t *testing.T) {
 	ctx := context.Background()
 	ms, err := db.Migrations()
@@ -1578,12 +1589,11 @@ func TestModNoticesMigrationLocksWhatEachDecisionReads(t *testing.T) {
 	}
 }
 
-// 0032's ban decisions lock the banned accounts they read (review 61): a
-// ban the previous build is replacing (ban A lifted, ban B under another
-// rule and time, not yet committed) is waited for, and the decision is ban
-// B's, with B's change count; an account that build is unbanning gets
-// none. Without the lock the decision could pair A's rule and time with
-// B's count, and Lock would take A for the ban in force.
+// 0032's ban decisions lock the banned accounts they read: a ban the previous
+// build is replacing (A lifted, B not yet committed) is waited for, and the
+// decision is B's, with B's change count; an account that build is unbanning
+// gets none. Without the lock the decision could pair A's rule and time with
+// B's count.
 func TestModNoticesMigrationWaitsForABanUnderWay(t *testing.T) {
 	ctx := context.Background()
 	ms, err := db.Migrations()
@@ -1670,12 +1680,10 @@ func TestModNoticesMigrationWaitsForABanUnderWay(t *testing.T) {
 	}
 }
 
-// 0032's ban insert locks the accounts it reads, not only its first scan
-// (review 63-6): an account not banned at that scan (here while the scan
-// waits on another banned account's row), banned right after, then given
-// another ban by the previous build in a transaction still open when the
-// decisions are made, is waited for and read again. Its decision is the ban
-// in force (rule, time) with that ban's change count.
+// 0032's ban insert locks the accounts it reads, not only its first scan: an
+// account not banned at that scan, banned right after, then given another ban
+// in a transaction still open when the decisions are made, is waited for and
+// read again. Its decision is the ban in force with that ban's change count.
 func TestModNoticesMigrationLocksEachBanItReads(t *testing.T) {
 	ctx := context.Background()
 	ms, err := db.Migrations()
@@ -1896,10 +1904,9 @@ func TestWithSessionAdvisoryLockCleanupAndDestroyOnCancel(t *testing.T) {
 		t.Fatalf("cancelled connection (pid %d) was returned to the pool instead of destroyed", firstPID)
 	}
 
-	// Callback reports discard=true on a healthy parent ctx (e.g. a child call
-	// context timed out, then the record transaction succeeded): the returned
-	// nil error is preserved, the advisory lock is released, and the backend is
-	// destroyed rather than returned to the pool.
+	// discard=true on a healthy ctx (a child call timed out, then the record
+	// transaction succeeded): the nil error is preserved, the lock is released,
+	// and the backend is destroyed.
 	var discardPID uint32
 	if err := db.WithSessionAdvisoryLock(ctx, pool, db.AdvisoryClassCountdownPublish, key, func(conn *pgxpool.Conn) (bool, error) {
 		discardPID = conn.Conn().PgConn().PID()
@@ -1915,9 +1922,8 @@ func TestWithSessionAdvisoryLockCleanupAndDestroyOnCancel(t *testing.T) {
 	}
 	waitBackendGone(discardPID, "discarded")
 
-	// If unlock fails (simulated by closing the connection inside fn), the
-	// connection is discarded cleanly, the pool slot is not leaked, and the
-	// next caller acquires the lock immediately.
+	// A failed unlock (the connection is closed inside fn) leaks no pool slot,
+	// and the next caller acquires the lock immediately.
 	if err := db.WithSessionAdvisoryLock(ctx, pool, db.AdvisoryClassCountdownPublish, key, func(conn *pgxpool.Conn) (bool, error) {
 		return false, conn.Conn().Close(ctx)
 	}); err != nil {
@@ -1937,11 +1943,9 @@ func TestWithSessionAdvisoryLockCleanupAndDestroyOnCancel(t *testing.T) {
 		t.Fatalf("locks after unlock failure = %d, want 0", n)
 	}
 
-	// If deferred unlock returns false on a live, healthy connection (simulated
-	// by releasing the lock inside fn while keeping the connection open),
-	// WithSessionAdvisoryLock must still destroy the backend rather than
-	// returning it to the pool. Removing !unlocked from the destroy check leaves
-	// this live connection in pgxpool and fails waitBackendGone.
+	// An unlock that returns false on a live connection (the lock is released
+	// inside fn) must still destroy the backend. Removing !unlocked from the
+	// destroy check fails waitBackendGone.
 	var unlockFalsePID uint32
 	if err := db.WithSessionAdvisoryLock(ctx, pool, db.AdvisoryClassCountdownPublish, key, func(conn *pgxpool.Conn) (bool, error) {
 		unlockFalsePID = conn.Conn().PgConn().PID()

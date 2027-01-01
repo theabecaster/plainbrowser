@@ -1,9 +1,8 @@
 import Foundation
 
-// The help's place catalog (docs/research/team-friend-design.md §6.2): every place in Plain that a
-// Plain Team answer may open, defined by the app. Ids, titles and availability live here (no UIKit);
-// the routes and the arrival mark live in the UI layer (ShellUI, `HelpPlaceRouter`). An id not in
-// this list is never shown as a card, whoever sent it.
+// The help's place catalog: every place in Plain that a Plain Team answer may open. The routes and
+// the arrival mark live in the UI layer (ShellUI, `HelpPlaceRouter`). An id not in this list is
+// never shown as a card, whoever sent it.
 
 /// One place the help can open. The raw value is the wire id (`team.place`) and the help
 /// articles' `place:`; it never changes once shipped.
@@ -98,8 +97,7 @@ public enum HelpPlace: String, CaseIterable, Sendable, Codable, Hashable {
         }
     }
 
-    /// The card's title: the place's name exactly as the app shows it (§5.4 checks articles
-    /// against these and the app's other strings).
+    /// The card's title: the place's name exactly as the app shows it.
     public var title: String {
         switch self {
         case .settingsSearchEngine: String(localized: "Search Engine")
@@ -152,8 +150,8 @@ public enum HelpPlace: String, CaseIterable, Sendable, Codable, Hashable {
         }
     }
 
-    /// The card's second line: where the place is, in the app's words ("Settings", "Site
-    /// Settings"); nil when the title says it all.
+    /// The card's second line: where the place is, in the app's words; nil when the title says it
+    /// all.
     public var whereLine: String? {
         switch area {
         case .settings: String(localized: "Settings")
@@ -171,9 +169,7 @@ public enum HelpPlace: String, CaseIterable, Sendable, Codable, Hashable {
         }
     }
 
-    /// The SF Symbol on the card, the one the place itself shows (checked against the app
-    /// 2026-12-09: the sheet's Summarize, Comments, Site Settings' items, the places' Favorites,
-    /// the switcher's Private side, the bar's Messages).
+    /// The SF Symbol on the card, the one the place itself shows.
     public var glyph: String {
         switch self {
         case .settingsSearchEngine: "magnifyingglass"
@@ -223,8 +219,8 @@ public enum HelpPlace: String, CaseIterable, Sendable, Codable, Hashable {
         }
     }
 
-    /// `places` without a card that reads the same as one before it: two articles may open the same
-    /// place, and two places may look alike (Site Settings and its permissions).
+    /// `places` without a card that reads the same as one before it: two places may look alike
+    /// (Site Settings and its permissions).
     public static func distinctCards(_ places: [HelpPlace]) -> [HelpPlace] {
         var shown: [HelpPlace] = []
         for place in places where !shown.contains(where: { $0.title == place.title && $0.whereLine == place.whereLine }) {
@@ -233,8 +229,8 @@ public enum HelpPlace: String, CaseIterable, Sendable, Codable, Hashable {
         return shown
     }
 
-    /// The first build that has the place (`since`, §6.2). Every place in this list shipped by
-    /// the build that brought the catalog; a later place gets its own build number here.
+    /// The first build that has the place. A place added after the catalog gets its own build
+    /// number here.
     public var since: Int { HelpPlace.catalogSince }
     public static let catalogSince = 2612091530
 }
@@ -243,10 +239,9 @@ public enum HelpPlace: String, CaseIterable, Sendable, Codable, Hashable {
 public struct HelpPlaceContext: Sendable, Equatable {
     /// A page is on screen in the window the place would open in.
     public var pageOpen: Bool
-    /// The page is a regular web page (http or https, loaded or loading), not an error page, a
-    /// PDF or the reader.
+    /// The page is a regular web page (http or https, loaded or loading), not an error page, a PDF
+    /// or the reader.
     public var regularPage: Bool
-    /// Signed in to Messages.
     public var signedIn: Bool
     /// The page sheet items that show in the current state (`docs/state-rules.md` §4), by place.
     public var pageSheetItems: Set<HelpPlace>
@@ -273,7 +268,7 @@ public struct HelpPlaceContext: Sendable, Equatable {
     }
 }
 
-/// Whether a card's Open works now, and if not, the one line said in its place (§2.4).
+/// Whether a card's Open works now, and if not, the one line said in its place.
 public enum HelpPlaceAvailability: Sendable, Equatable {
     case available
     /// Needs a page on screen: "Open a page first."
@@ -298,9 +293,8 @@ public enum HelpPlaceAvailability: Sendable, Equatable {
 }
 
 extension HelpPlace {
-    /// Every way `availability(in:)` can answer for this place, whatever the window: a card is
-    /// measured for the longest of them, so it never changes size or cuts its words when the
-    /// answer changes under it.
+    /// Every way `availability(in:)` can answer for this place: a card is measured for the longest
+    /// of them, so it never changes size when the answer changes under it.
     public var possibleAvailabilities: [HelpPlaceAvailability] {
         switch area {
         case .settings: self == .settingsAppIcon || self == .settingsTabLayout ? [.available, .notHere] : [.available]
@@ -312,7 +306,7 @@ extension HelpPlace {
         }
     }
 
-    /// The rule of §6.2's last column, checked when the card shows and again at the tap.
+    /// Checked when the card shows and again at the tap.
     public func availability(in context: HelpPlaceContext) -> HelpPlaceAvailability {
         switch area {
         case .settings:

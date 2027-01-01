@@ -2,9 +2,9 @@
 import Foundation
 import Security
 
-/// Certificates the user chose to trust on the certificate-error interstitial, per host, until the
-/// app quits (like Safari). Only the exact leaf certificate they saw is trusted, so a different
-/// bad certificate for the same host shows the interstitial again.
+/// Certificates the user chose to trust on the interstitial, per host, until the app quits. Only
+/// the exact leaf certificate they saw is trusted, so a different bad certificate for the same host
+/// shows the interstitial again.
 final class ServerTrustExceptions {
     private var leaves: [String: Data] = [:]
 
@@ -30,8 +30,7 @@ final class ServerTrustExceptions {
     }
 }
 
-/// Permission answers kept in memory. The default until Storage provides a persistent store, and
-/// the store for private tabs.
+/// For private tabs, and the default until Storage provides a persistent store.
 public actor InMemorySitePermissionStore: SitePermissionStore {
     private var answers: [String: Bool] = [:]
 
@@ -46,8 +45,7 @@ public actor InMemorySitePermissionStore: SitePermissionStore {
     }
 }
 
-/// Desktop/mobile choices kept in memory. The default until Storage provides a persistent store,
-/// and the store for private tabs.
+/// For private tabs, and the default until Storage provides a persistent store.
 public final class InMemorySiteContentModeStore: SiteContentModeStore {
     private var modes: [String: ContentMode] = [:]
 
@@ -62,8 +60,7 @@ public final class InMemorySiteContentModeStore: SiteContentModeStore {
     }
 }
 
-/// Page zooms kept in memory. The default until Storage provides a persistent store, and the
-/// store for private tabs.
+/// For private tabs, and the default until Storage provides a persistent store.
 public final class InMemorySitePageZoomStore: SitePageZoomStore {
     private var zooms: [String: Double] = [:]
 
@@ -80,8 +77,8 @@ public final class InMemorySitePageZoomStore: SitePageZoomStore {
 
 // MARK: - Private tabs
 
-/// The per-site stores one kind of tab uses. Regular tabs use the pool's persistent ones; private
-/// tabs get in-memory ones for their private session, so nothing they choose reaches disk.
+/// The per-site stores one kind of tab uses. Private tabs get in-memory ones for their session, so
+/// nothing they choose reaches disk.
 struct SiteChoices {
     let contentModes: any SiteContentModeStore
     let pageZooms: any SitePageZoomStore
@@ -89,8 +86,8 @@ struct SiteChoices {
     let popups: any SitePopupStore
 }
 
-/// A private session's Desktop Site choices over the persistent ones: it reads them, and keeps its
-/// own changes in memory. An explicit "automatic" (nil) choice hides the persistent one.
+/// A private session's Desktop Site choices over the persistent ones. An explicit "automatic" (nil)
+/// choice hides the persistent one.
 final class LayeredContentModeStore: SiteContentModeStore {
     private let base: any SiteContentModeStore
     private var own: [String: ContentMode?] = [:]

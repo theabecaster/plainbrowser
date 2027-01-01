@@ -4,10 +4,8 @@ import MessagesCore
 import PlainSQLite
 import Testing
 
-/// Owner 2026-12-07, TestFlight 2612071607: after Plain was installed again and signed in, a
-/// message to a friend he had talked with before showed "Not sent" and Retry did nothing; no send
-/// reached the server. A new phone of the account (the old one signed out and dropped from the
-/// list) must send into every conversation it finds.
+/// A new phone of the account (the old one signed out and dropped from the list) must send into
+/// every conversation it finds.
 @Suite(.serialized) struct NewPhoneSendTests {
     let server = FakeServer()
     static let base = URL(string: "https://fake.invalid")!
@@ -21,9 +19,8 @@ import Testing
         try await eventually("connected", seconds: 20) { await d.probe.connection == .connected }
     }
 
-    /// Ana and Ben talk; Ana signs out on her only phone and sets Plain up again on a new one with
-    /// her key (iCloud Keychain). `anaStarts`: Ana made the DM, so its commit is signed by the
-    /// phone that is gone.
+    /// Ana sets Plain up again on a new phone with her key (iCloud Keychain). `anaStarts`: Ana made
+    /// the DM, so its commit is signed by the phone that is gone.
     private func talkThenReinstall(
         anaStarts: Bool, directory: URL? = nil
     ) async throws -> (ana: TestDevice, ben: TestDevice, conversation: String, cloud: InMemorySecretStore) {
@@ -50,7 +47,6 @@ import Testing
             let b = await ben.texts(in: conversation).count, a = await old.texts(in: conversation).count
             return a == 2 && b == 2
         }
-        // Give the history log its upload.
         try await Task.sleep(for: .milliseconds(300))
         try await old.engine.signOut()
         await old.engine.leavingTask?.value
@@ -78,8 +74,8 @@ import Testing
         }
     }
 
-    /// The same after Plain starts again on the new phone: the conversation's chain is rebuilt
-    /// from what the phone stored, and the old phone's commit still checks.
+    /// The conversation's chain is rebuilt from what the phone stored, and the old phone's commit
+    /// still checks.
     @Test(arguments: [true, false]) func aNewPhoneSendsAfterARelaunch(anaStarts: Bool) async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: "plain-newphone-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -98,14 +94,12 @@ import Testing
         }
     }
 
-    /// A phone already in that state when it updates (its pin kept none of the old phone's lists,
-    /// and a message failed there): the next send rebuilds the chain, the failed message goes at
-    /// the next connect by itself, and Retry works.
+    /// Its pin kept none of the old phone's lists, and a message failed there: the next send
+    /// rebuilds the chain, and the failed message goes at the next connect.
     @Test func aStuckPhoneRecoversOnUpdate() async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: "plain-newphone-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }
         let (first, ben, conversation, cloud) = try await talkThenReinstall(anaStarts: true, directory: directory)
-        // What the earlier build kept: the pin without the earlier lists.
         let own = try #require(await first.engine.own?.account)
         _ = try await first.engine.store?.write { db in
             try db.execute(sql: "UPDATE contact SET trust_record = NULL WHERE account_id = ?", arguments: [own.uuidString])
@@ -113,7 +107,6 @@ import Testing
         await first.engine.setActive(false)
         await first.probe.stop()
 
-        // The lists don't answer at first: the send fails, as it did, with no POST.
         await server.fail("devices/history", times: 1000)
         let ana = await phone(cloud: cloud, secrets: first.secrets, directory: directory)
         try await eventually("Ana is back") { await ana.probe.account.isReady }

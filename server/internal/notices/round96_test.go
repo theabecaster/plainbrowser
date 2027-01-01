@@ -7,12 +7,12 @@ import (
 	"plainbrowser.com/server/internal/modevents"
 )
 
-// Review 96-2: a hold the previous build makes during the deploy overlap
-// keeps the comment's reports from its own transaction (0031's
-// comments_kept): neither build's purge, nor the daily release of keeps,
-// deletes them before the backfill gives the hold its decision, which then
-// holds them. (The trigger dates the keep by the database's clock, not the
-// tests' fake one: its end lies past every time this test reaches.)
+// A hold the previous build makes during the deploy overlap keeps the comment's
+// reports from its own transaction (0031's comments_kept): neither build's
+// purge, nor the daily release of keeps, deletes them before the backfill gives
+// the hold its decision, which then holds them. (The trigger dates the keep by
+// the database's clock, not the tests' fake one: its end lies past every time
+// this test reaches.)
 func TestAnOldBuildHoldKeepsItsReportsAtOnce(t *testing.T) {
 	e := newEnv(t)
 	ana, ben := e.user("ana"), e.user("ben")

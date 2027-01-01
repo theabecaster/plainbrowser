@@ -1,10 +1,8 @@
 import Foundation
 
-/// The post viewer's rules (docs/research/post-viewing.md; owner, 2026-12-07): a post card's
-/// tap opens its post (`FramedPost`) in a viewer over the chat, not in a new tab; any other link is
-/// an ordinary link and opens a tab (owner, 2026-12-26). The viewer's page becomes a tab only
-/// when the user asks ("Open as Tab"), and then without a reload. Pure, so the rules are tested
-/// without a web view.
+/// The post viewer's rules: a post card's tap opens its post (`FramedPost`) in a viewer over the
+/// chat; any other link opens a tab. The viewer's page becomes a tab only when the user asks ("Open
+/// as Tab"), and then without a reload.
 
 /// Where the viewer sits (docs/state-rules.md, "The post viewer").
 public enum PostViewerPlacement: String, Sendable, Equatable {
@@ -18,7 +16,7 @@ public enum PostViewerPlacement: String, Sendable, Equatable {
     }
 }
 
-/// The viewer's life. One viewer per window.
+/// One viewer per window.
 public enum PostViewerPhase: String, Sendable, Equatable {
     case closed
     /// The zoom from the card runs; the page loads under it.
@@ -28,7 +26,6 @@ public enum PostViewerPhase: String, Sendable, Equatable {
     case closing
 }
 
-/// One card's post, as the viewer knows it: the message it came from and its address.
 public struct PostViewerKey: Hashable, Sendable {
     public var message: UUID
     public var url: URL
@@ -39,11 +36,10 @@ public struct PostViewerKey: Hashable, Sendable {
     }
 }
 
-/// The viewer's state on one window: its phase, the post it shows and the one kept warm after a
-/// close. At most one page shows and one more waits (`FixedChoices.postViewerWarmSeconds`).
+/// The viewer's state on one window. At most one page shows and one more waits
+/// (`FixedChoices.postViewerWarmSeconds`).
 public struct PostViewerState: Sendable, Equatable {
     public private(set) var phase = PostViewerPhase.closed
-    /// The post on screen (opening, shown or closing).
     public private(set) var shown: PostViewerKey?
     /// The post closed last, its page kept alive and paused until `warmUntil`.
     public private(set) var warm: PostViewerKey?
@@ -51,12 +47,11 @@ public struct PostViewerState: Sendable, Equatable {
 
     public init() {}
 
-    /// What an open does with the pages the viewer holds.
     public enum Open: Sendable, Equatable {
         /// The warm page is this post's: it shows again as it was, with no load.
         case reuseWarm
-        /// A new page loads. `dropsWarm`: a warm page (another post's, or this one's past its
-        /// time) goes first.
+        /// A new page loads. `dropsWarm`: a warm page (another post's, or past its time) goes
+        /// first.
         case load(dropsWarm: Bool)
         /// A viewer is already opening or closing, or shows this very post: nothing happens.
         case refused
@@ -64,7 +59,6 @@ public struct PostViewerState: Sendable, Equatable {
         case replace
     }
 
-    /// A card was tapped at `now`.
     public mutating func open(_ key: PostViewerKey, now: Date) -> Open {
         switch phase {
         case .opening, .closing:
@@ -91,23 +85,23 @@ public struct PostViewerState: Sendable, Equatable {
         }
     }
 
-    /// The opening zoom landed (or was turned back to the card: `landed` false closes it, and
-    /// the page that had begun to load is not kept).
+    /// `landed` false: the zoom was turned back to the card, and the page that had begun to load is
+    /// not kept.
     public mutating func openEnded(landed: Bool) {
         guard phase == .opening else { return }
         phase = landed ? .shown : .closed
         if !landed { shown = nil }
     }
 
-    /// Close was asked (the button, a swipe down's start). False when there is nothing to close.
+    /// False when there is nothing to close.
     public mutating func beginClose() -> Bool {
         guard phase == .shown else { return false }
         phase = .closing
         return true
     }
 
-    /// The closing zoom ended: in the card (`closed`), where the page is kept warm until
-    /// `FixedChoices.postViewerWarmSeconds` from `now`; or back on the viewer (a swipe let go short).
+    /// `closed`: the page is kept warm until `FixedChoices.postViewerWarmSeconds` from `now`; else
+    /// the viewer is back (a swipe let go short).
     public mutating func closeEnded(closed: Bool, now: Date) {
         guard phase == .closing else { return }
         guard closed else {
@@ -120,11 +114,10 @@ public struct PostViewerState: Sendable, Equatable {
         shown = nil
     }
 
-    /// Whether "Open as Tab" acts now: only on a viewer at rest.
     public var mayPromote: Bool { phase == .shown }
 
-    /// "Open as Tab": the page is a tab's from here on and the viewer holds nothing of it.
-    /// False when it cannot happen now.
+    /// "Open as Tab": the page is a tab's from here on and the viewer holds nothing of it. False
+    /// when it cannot happen now.
     public mutating func promote() -> Bool {
         guard mayPromote else { return false }
         phase = .closed

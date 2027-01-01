@@ -4,9 +4,9 @@ import SQLite3
 import Synchronization
 import Testing
 
-/// The typed binding tap (design section 8) records every binding losslessly. `BindingTap` owns the
-/// listeners for the whole `swift test` process (StorageTests' harness listens too), so these
-/// tests only add and remove their own, and filter records by a table name only they use.
+/// The typed binding tap records every binding losslessly. `BindingTap` owns the listeners for the
+/// whole `swift test` process (StorageTests' harness listens too), so these tests only add and
+/// remove their own, and filter records by a table name only they use.
 @Suite(.serialized) struct BindingTapTests {
     func recording(_ body: () async throws -> Void) async rethrows -> [BindingRecord] {
         let records = Mutex<[BindingRecord]>([])
@@ -22,13 +22,11 @@ import Testing
         let real = 1.0000000000000002
         let records = try await recording {
             try await database.writer.write { db in
-                // Statement.execute
                 try db.makeStatement(sql: "INSERT INTO tapped VALUES (?, ?)").execute(arguments: [real, "a\u{0}b"])
-                // Multi-statement execute: one record per statement, with its own SQL.
+                // One record per statement, with its own SQL.
                 var arguments: StatementArguments = [7]
                 arguments += ["x": Data([0, 1])]
                 try db.execute(sql: "INSERT INTO tapped VALUES (?, NULL); INSERT INTO tapped (a) VALUES (:x)", arguments: arguments)
-                // Cursor start and fetchOne.
                 _ = try Row.fetchAll(db, sql: "SELECT * FROM tapped WHERE a = ?", arguments: [real])
                 _ = try Int.fetchOne(db, sql: "SELECT count(*) FROM tapped WHERE b = :b", arguments: ["b": "a\u{0}b"])
             }
@@ -41,7 +39,6 @@ import Testing
             BindingRecord(sql: "SELECT count(*) FROM tapped WHERE b = :b", values: [.text("a\u{0}b")]),
         ])
         if case .real(let bits) = records.first?.values.first { #expect(bits.bitPattern == real.bitPattern) }
-        // Each record names the statement about to run.
         #expect(records.allSatisfy { $0.statementID != 0 })
     }
 
@@ -74,14 +71,11 @@ import Testing
         #expect(records.withLock { $0 }.isEmpty)
     }
 
-    // An exit test: macOS only, Swift Testing has none on iOS.
     #if os(macOS)
-    /// With no listener, a statement records nothing: `record` returns before it reads the SQL or
-    /// builds a record. In a child process, where no other suite's listener is active; a listener
-    /// that ran there would end it with a failure.
-    /// Disabled under ThreadSanitizer and AddressSanitizer: the exit-test child process aborts
-    /// (SIGABRT) in the sanitizer runtime before the body runs, so the result says nothing about
-    /// the tap. Plain builds run it.
+    /// `record` returns before it reads the SQL. In a child process, where no other suite's
+    /// listener is active; a listener that ran there would end it with a failure. Disabled under
+    /// ThreadSanitizer and AddressSanitizer: the exit-test child aborts (SIGABRT) in the sanitizer
+    /// runtime before the body runs.
     @Test(.disabled(if: Sanitizers.active, "exit tests abort under sanitizers"))
     func aStatementWithNoListenerRecordsNothing() async {
         await #expect(processExitsWith: .success) {
@@ -97,14 +91,12 @@ import Testing
     }
     #endif
 
-    /// A tap that stays set for a whole run: each record must not wrap the closure again (it
-    /// once did, through `Mutex`'s `inout`, and overflowed the stack after a few thousand).
+    /// A record must not wrap the closure again, or the stack overflows after a few thousand.
     @Test func aLongLivedTapStaysFlat() async throws {
         let count = Mutex(0)
         let token = BindingTap.addListener { record in if record.sql == "tapped-flat" { count.withLock { $0 += 1 } } }
         defer { BindingTap.removeListener(token) }
-        // A real statement, on a connection of its own: other listeners in the process (the
-        // StorageTests harness) may read the handle.
+        // On a connection of its own: other listeners in the process may read the handle.
         var connection: OpaquePointer?
         var statement: OpaquePointer?
         #expect(sqlite3_open(":memory:", &connection) == SQLITE_OK)
@@ -124,8 +116,7 @@ import Testing
 }
 
 extension BindingTapTests {
-    /// The tap records application statements only, as it did on GRDB (C8): nothing for the
-    /// backend's own SQL (transactions, schema queries, setup).
+    /// The backend's own SQL: transactions, schema queries, setup.
     @Test func bindingTapsSkipTheBackendsOwnSQL() async throws {
         let database = try TestDatabase(.pool) { db in
             try db.execute(sql: "PRAGMA synchronous = NORMAL")

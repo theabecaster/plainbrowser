@@ -1,13 +1,10 @@
 import UIKit
 import XCTest
 
-/// Video as Safari plays it (docs/research/media-playback.md): on an iPhone a page never gets
-/// element fullscreen, so a site's own player box (the way YouTube asks) and a video without
-/// `playsinline` both open the native player; muted video autoplays inline; picture in picture
-/// keeps playing while another tab is open and starts by itself when the user leaves the app
-/// from fullscreen. While the native player is up, Plain's bars, swipes and haptics stay out of
-/// it, and leaving it returns to the same page at the same scroll position.
-///
+/// Video as Safari plays it: on an iPhone a page never gets element fullscreen, so a site's own
+/// player box and a video without `playsinline` both open the native player. While it is up,
+/// Plain's bars, swipes and haptics stay out of it, and leaving it returns to the same page at the
+/// same scroll position.
 /// The pages (`TestServer`'s `/video`, `/video-bare`, `/custom-player`, `/autoplay`) report what
 /// happened in their heading; `?exit=<s>` makes them leave fullscreen by themselves, so no test
 /// taps the player's own buttons. Screenshots of every state are attached (`keepAlways`).
@@ -40,7 +37,7 @@ final class MediaTests: XCTestCase {
         XCTAssertTrue(loaded.waitFor(timeout: 10), "\(path) did not load")
     }
 
-    /// Waits for the page's heading to start with `text`, or with one of `alternatives`.
+    /// The page's heading starts with `text`, or with one of `alternatives`.
     private func waitForState(
         _ app: XCUIApplication, _ text: String, or alternatives: [String] = [], timeout: TimeInterval = 10,
         file: StaticString = #filePath, line: UInt = #line
@@ -52,7 +49,7 @@ final class MediaTests: XCTestCase {
         XCTAssertTrue(found, "the page never said \"\(text)\" (it shows \(states))", file: file, line: line)
     }
 
-    /// Taps the page's button `label`, scrolling the page to it first when needed.
+    /// Scrolls the page to it first when needed.
     private func tapPageButton(_ app: XCUIApplication, _ label: String, file: StaticString = #filePath, line: UInt = #line) {
         let button = app.webViews.buttons[label]
         XCTAssertTrue(button.waitFor(timeout: 5), "no \"\(label)\" button", file: file, line: line)
@@ -66,7 +63,7 @@ final class MediaTests: XCTestCase {
         button.tap()
     }
 
-    /// The page as fullscreen media leaves it: same address, bars back.
+    /// As fullscreen media leaves it: same address, bars back.
     private func expectPageBack(_ app: XCUIApplication, at path: String, file: StaticString = #filePath, line: UInt = #line) {
         let pill = app.buttons["addressPill"]
         XCTAssertTrue(pill.waitFor(timeout: 3), "the address bar did not come back", file: file, line: line)
@@ -81,7 +78,7 @@ final class MediaTests: XCTestCase {
         try XCTSkipUnless(on.waitFor(timeout: 2), "no picture in picture here (the simulator has none)")
     }
 
-    /// The small window's place in its video, in seconds, as its page says it.
+    /// In seconds, as its page says it.
     private func pictureInPictureClock(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) -> Int {
         let clock = app.webViews.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Picture in picture at '")).firstMatch
         XCTAssertTrue(clock.waitFor(timeout: 5), "the page has no video in picture in picture", file: file, line: line)
@@ -95,13 +92,11 @@ final class MediaTests: XCTestCase {
     private func isPad(_ app: XCUIApplication) -> Bool { UIDevice.current.userInterfaceIdiom == .pad }
 
     /// A site's own player (YouTube, Vimeo, X) asks for fullscreen on its box only when the page
-    /// says it may (`document.fullscreenEnabled`). Plain says no, as Safari on iPhone does, so
-    /// the site falls back to the video's fullscreen: the native player. Plain's bars, edge and
-    /// bar swipes play nothing while it is up, and leaving it keeps the page and its scroll.
+    /// says it may (`document.fullscreenEnabled`). Plain says no, as Safari on iPhone does, so the
+    /// site falls back to the video's fullscreen: the native player.
     func testCustomPlayerFullscreenOpensTheNativePlayerAndLeavesThePageAsItWas() throws {
         let app = try launch()
-        // On the Duo's inner screen the page comes back 7 pt higher (measured 969 to 962, every
-        // run; cause not found yet, docs/research/media-playback.md, "Measured"): allowed there.
+        // On the Duo's inner screen the page comes back 7 pt higher, cause unknown: allowed there.
         go(app, to: "/custom-player?exit=12" + (isWide(app) ? "&slack=8" : ""))
         XCTAssertTrue(app.webViews.staticTexts["Element fullscreen off"].waitFor(timeout: 3),
                       "the page may take element fullscreen, which Safari on iPhone never allows")
@@ -127,9 +122,8 @@ final class MediaTests: XCTestCase {
         shot("custom-player-after")
     }
 
-    /// A video without `playsinline` plays in the native player on every iPhone screen, the Duo's
-    /// inner one included, as in Safari (WebKit's small-screen default with the mobile site). On
-    /// an iPad it plays inline.
+    /// On every iPhone screen, the Duo's inner one included, as in Safari (WebKit's small-screen
+    /// default with the mobile site). On an iPad it plays inline.
     func testVideoWithoutPlaysInlineOpensTheNativePlayer() throws {
         let app = try launch()
         go(app, to: "/video-bare?exit=5")
@@ -145,11 +139,10 @@ final class MediaTests: XCTestCase {
         expectPageBack(app, at: "/video-bare")
     }
 
-    /// The site version Safari gets, on every screen: the mobile site on an iPhone, the Duo's
-    /// inner screen included (owner, 2026-12-01: "just match safari"), so a site's player is its
-    /// mobile one, whose fullscreen is the native player: never the desktop player's "Your
-    /// browser doesn't support full screen". On an iPad, the desktop site and its player's
-    /// element fullscreen, as in Safari there.
+    /// The site version Safari gets: the mobile site on every iPhone screen, the Duo's inner one
+    /// included, so a site's player is its mobile one, whose fullscreen is the native player: never
+    /// the desktop player's "Your browser doesn't support full screen". On an iPad, the desktop
+    /// site and its player's element fullscreen.
     func testSitePlayerFullscreenIsTheNativePlayerOnAnIPhoneScreen() throws {
         let app = try launch()
         go(app, to: "/site-player?exit=4" + (isWide(app) ? "&slack=8" : ""))
@@ -173,7 +166,7 @@ final class MediaTests: XCTestCase {
         expectPageBack(app, at: "/site-player")
     }
 
-    /// Muted video autoplays inline (sound waits for a tap), as in Safari.
+    /// Sound waits for a tap, as in Safari.
     func testMutedVideoAutoplaysInline() throws {
         let app = try launch()
         go(app, to: "/autoplay")
@@ -181,8 +174,7 @@ final class MediaTests: XCTestCase {
         shot("autoplay-inline")
     }
 
-    /// Turned sideways, the native player fills the landscape screen, and back upright the page
-    /// is where it was.
+    /// Back upright the page is where it was.
     func testNativePlayerRotatesToLandscapeAndBack() throws {
         // The Duo (two screens) turns only with Device Hub (scripts/duo-fold.sh), not XCUIDevice:
         // skipped before the launch.
@@ -206,8 +198,7 @@ final class MediaTests: XCTestCase {
         shot("after-landscape")
     }
 
-    /// Picture in picture keeps playing while the user is in another tab, and the tab is still
-    /// there when they come back.
+    /// The tab is still there when the user comes back.
     func testPictureInPictureKeepsPlayingInAnotherTab() throws {
         // The simulator has no picture in picture: skipped before the launch (a device run checks it).
         #if targetEnvironment(simulator)
@@ -256,8 +247,7 @@ final class MediaTests: XCTestCase {
         #endif
     }
 
-    /// Leaving the app with a video fullscreen moves it to picture in picture by itself (iOS's
-    /// standard player, with Plain's background audio mode), as Safari does.
+    /// By itself, as Safari does: iOS's standard player, with Plain's background audio mode.
     func testLeavingTheAppFromFullscreenStartsPictureInPicture() throws {
         // The simulator has no picture in picture: skipped before the launch (a device run checks it).
         #if targetEnvironment(simulator)
@@ -284,7 +274,7 @@ final class MediaTests: XCTestCase {
         #endif
     }
 
-    /// Every screen (the Duo's inner one is the largest), as CaptureTests does.
+    /// The Duo's inner one is the largest.
     private func shot(_ name: String) {
         // The screen that is on: the Duo's largest (inner) one only while it is open; the other
         // one is black. `XCUIScreen.main` is the outer screen.

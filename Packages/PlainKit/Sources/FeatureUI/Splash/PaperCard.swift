@@ -51,9 +51,7 @@ nonisolated final class PaperCardKit: @unchecked Sendable {
         if !(faceHit && edgeHit && shadowHit), let archiveURL {
             SplashPipelineCache.saveAsync(device: device, descriptors: [faceDesc, edgeDesc, shadowDesc], url: archiveURL, kind: "card")
         }
-        // The face up is nearer than the one under it and the edge between: nearer wins.
         faceDepth = try PaperMetal.depthState(device: device, .less, write: true)
-        // The shadow lies on the page, under everything.
         shadowDepth = try PaperMetal.depthState(device: device, .always, write: false)
         smooth = try PaperMetal.sampler(device: device, .linear, .clampToEdge)
         blur = try PaperMetal.sampler(device: device, .linear, .clampToZero, mip: .linear)
@@ -75,9 +73,8 @@ nonisolated final class PaperCardKit: @unchecked Sendable {
         warmUp()
     }
 
-    /// One tiny frame with every pipeline, drawn here, off the main thread: Metal finishes a
-    /// pipeline's compile on its first use, and that first use must not be the first frame of a
-    /// turn, drawn on the main thread (it held the Duo's first turn of a launch for a second).
+    /// One tiny frame with every pipeline, drawn off the main thread: Metal finishes a pipeline's
+    /// compile on its first use, which could hold a turn's first frame for a second.
     private func warmUp() {
         func target(_ format: MTLPixelFormat, samples: Int) -> MTLTexture? {
             let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: 16, height: 16, mipmapped: false)
@@ -126,7 +123,6 @@ nonisolated final class PaperCardKit: @unchecked Sendable {
 
     private static let shared = Mutex<PaperCardKit?>(nil)
     private static let lastErrorBox = Mutex<String?>(nil)
-    /// Why the kit could not be built, for the probe.
     static var lastError: String? { lastErrorBox.withLock { $0 } }
 
     /// The kit, built once per process on a utility queue; nil where there is no Metal.
@@ -161,8 +157,8 @@ nonisolated struct PaperBitmap: Sendable {
     var byteCount: Int { bytes.count }
 }
 
-/// The card's pictures and what the shader needs to lay them out (`PassportCardPictures` makes
-/// them). Everything in points except the bitmaps.
+/// The card's pictures and what the shader needs to lay them out. Everything in points except
+/// the bitmaps.
 nonisolated struct PaperCardPictures: Sendable {
     var key: Int
     var width: CGFloat
@@ -205,7 +201,6 @@ nonisolated final class PaperCardArt: @unchecked Sendable {
     let shadowBack: MTLTexture
     let outline: MTLBuffer
     let outlineCount: Int
-    /// The textures' memory, mip levels included (bytes).
     let byteCount: Int
 
     var key: Int { pictures.key }
@@ -272,9 +267,7 @@ nonisolated final class PaperCardArt: @unchecked Sendable {
 /// thread under one lock.
 nonisolated struct PaperCardState: Sendable {
     enum Drive: Sendable, Equatable {
-        /// Still at this angle.
         case rest(Double)
-        /// Under the finger.
         case drag(Double)
         case spring(PaperCardSpring)
     }
@@ -288,10 +281,9 @@ nonisolated struct PaperCardState: Sendable {
     /// The angle on screen and how fast it moves (degrees, degrees a second), for a drag that catches
     /// a turn in the middle.
     var shown: (angle: Double, velocity: Double) = (0, 0)
-    /// Something changed that the last frame does not show.
     var dirty = true
-    /// A code is on its way for the back (it is issued as the back comes up): until this time the
-    /// turn waits just short of edge-on rather than show a back without it.
+    /// A code is on its way for the back: until this time the turn waits just short of edge-on
+    /// rather than show a back without it.
     var codeAwaited: Double?
     /// A turn's spring not drawn yet: its first frame starts it where a frame after the touch
     /// would be, however late the renderer is (nothing jumps ahead).
@@ -303,52 +295,44 @@ nonisolated struct PaperCardState: Sendable {
 }
 
 /// Draws the Passport card into a `CAMetalLayer` from its own thread, clocked by a
-/// `CAMetalDisplayLink` that runs only while something moves (the splash's method, its parts:
-/// `PaperMetal`). The main thread sets what to draw (`update`) and presents the first frame with its
-/// transaction when the card goes from the live view to this one (`presentFirstFrame`); every
-/// other frame is the render thread's.
+/// `CAMetalDisplayLink` that runs only while something moves. The main thread sets what to
+/// draw (`update`) and presents the first frame with its transaction when the card goes from
+/// the live view to this one (`presentFirstFrame`); every other frame is the render thread's.
 ///
-/// Ownership, in one place: this renderer owns its `CAMetalLayer`, the layer's drawables, the
-/// multisampled targets and the `CAMetalDisplayLink`. The link and every drawable after the first
-/// frame belong to the render thread; the main thread takes a drawable only in
-/// `presentFirstFrame`, with the link removed first (a layer a link drives gives no other
-/// drawable). What stops them: `setLinked(false)` (the layer hidden, a first frame coming),
+/// Ownership: the link and every drawable after the first frame belong to the render thread;
+/// the main thread takes a drawable only in `presentFirstFrame`, with the link removed first
+/// (a layer a link drives gives no other drawable). What stops them: `setLinked(false)`,
 /// `suspend()` (the app leaving the foreground: no GPU work in the background), `stop()` (the
-/// Passport closing: the thread ends, the link is invalidated, the targets freed). A frame is
-/// worked out, encoded and committed under `drawing`, so none is in flight once these return.
+/// thread ends, the targets are freed). A frame is worked out, encoded and committed under
+/// `drawing`, so none is in flight once these return.
 ///
-/// `@unchecked Sendable`: the Metal targets and the link belong to the render thread once it runs;
-/// `state` sits behind a mutex; `art` is swapped under it.
+/// `@unchecked Sendable`: the Metal targets and the link belong to the render thread once it
+/// runs; `state` sits behind a mutex; `art` is swapped under it.
 nonisolated final class PaperCardRenderer: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sendable {
     let layer = CAMetalLayer()
     let kit: PaperCardKit
     private let state = Mutex(PaperCardState())
     private let artBox = Mutex<PaperCardArt?>(nil)
-    /// The code on the back: its picture (whole pixels to a module), where it lies on the back
-    /// (points), and when it began to fade in (nil: shown whole). Apart from the pictures, so a new
-    /// code never waits for them and an old one is never shown: it is cleared the moment the code
-    /// changes (`setCode(nil)`).
+    /// The code on the back: its picture, where it lies (points), and when it began to fade in
+    /// (nil: shown whole). Apart from the pictures, so a new code never waits for them; cleared
+    /// the moment the code changes (`setCode(nil)`).
     private struct Code: @unchecked Sendable {
         var texture: MTLTexture?
         var rect: CGRect = .zero
         var fadeFrom: Double?
-        /// Counts the changes: a frame encoded with an older one is encoded again.
         var generation = 0
     }
     private let code = Mutex(Code())
-    /// The code fades in as the live back's image does.
     static let codeFade = 0.2
-    /// The quiet state's grey comes in and goes over this (the live card's crossfade).
     static let quietFade = 0.2
     private let loop = Mutex<CFRunLoop?>(nil)
     private let wanted = Atomic(true)
-    /// The app is not in the foreground: nothing is drawn or committed. A renderer made while the
-    /// app is not active starts suspended.
+    /// The app is not in the foreground: nothing is drawn or committed. A renderer made then
+    /// starts suspended.
     private let suspended = Atomic(false)
     /// The link the main thread asked for, and whether one drives the layer now.
     private let linkWanted = Atomic(false)
     private let linkActive = Atomic(false)
-    /// The last command buffer handed to the GPU, so suspension can wait until it is scheduled.
     private var lastCommit: MTLCommandBuffer?
     private var link: CAMetalDisplayLink?
     private var msaa: MTLTexture?
@@ -359,25 +343,24 @@ nonisolated final class PaperCardRenderer: NSObject, CAMetalDisplayLinkDelegate,
     /// follows every quarter pixel; after it, it must move `stillPixels` from there to start again.
     private var anchor: (sheen: SIMD2<Float>, time: Double)?
     private var idleSince: CFTimeInterval?
-    /// Held while a frame is worked out, encoded and committed: the render thread's frames and the
-    /// main thread's first frame never overlap (they share the targets and `lastDrawn`).
+    /// Held while a frame is worked out, encoded and committed: the render thread's frames and
+    /// the main thread's first frame never overlap.
     private let drawing = NSLock()
     /// Debug frame strips run the turn slower (`SpringDriver.debugTimeScale`).
     var timeScale: Double = 1
     /// The turn landed at this angle (main thread).
     var onLanded: (@MainActor (Double) -> Void)?
-    /// A turn's first frame was drawn: its target time (main thread), for the probe.
+    /// A turn's first frame was drawn: its target time (main thread).
     var onFirstFrame: (@MainActor (CFTimeInterval) -> Void)?
     private let firstFramePending = Atomic(false)
-    /// The code's generation the last frame was encoded with (under `drawing`).
     private var encodedCode = 0
-    /// Frames drawn, for tests and the probe: this renderer's, and every renderer's.
+    /// Frames drawn: this renderer's, and every renderer's.
     let frames = Atomic(0)
     static let allFrames = Atomic(0)
 
-    /// Below this many pixels of sheen movement a frame is not drawn while the sheen moves; once
-    /// nothing has been drawn for `settleTime`, it must move `stillPixels` to start again. A phone
-    /// lying on a table reads a few thousandths of a radian of noise: a pixel or three of sheen.
+    /// Below this many pixels of sheen movement a frame is not drawn while the sheen moves. A
+    /// phone lying on a table reads a few thousandths of a radian of noise: a pixel or three of
+    /// sheen, hence `stillPixels`.
     static let movingPixels: Float = 0.25
     static let stillPixels: Float = 4
     static let settleTime: Double = 0.25
@@ -401,7 +384,7 @@ nonisolated final class PaperCardRenderer: NSObject, CAMetalDisplayLinkDelegate,
 
     var art: PaperCardArt? { artBox.withLock { $0 } }
 
-    /// New pictures (or none). Takes effect on the next frame.
+    /// Takes effect on the next frame.
     func setArt(_ art: PaperCardArt?) {
         artBox.withLock { $0 = art }
         update { $0.dirty = true }
@@ -418,9 +401,8 @@ nonisolated final class PaperCardRenderer: NSObject, CAMetalDisplayLinkDelegate,
     /// The back's code: a picture and its place on the back (points), fading in from `fadeFrom`
     /// (nil: at once). Nil clears it. Any thread.
     func setCode(_ texture: MTLTexture?, rect: CGRect = .zero, fadeFrom: Double? = nil) {
-        // Never waits for a frame being drawn (the main thread calls this in a turn): a frame
-        // encoded with the code before this one is encoded again before it is committed, so no
-        // frame committed after this returns has the old code.
+        // Never waits for a frame being drawn: one encoded with the code before this is encoded again
+        // before it is committed, so no frame committed after this returns has the old code.
         code.withLock { $0 = Code(texture: texture, rect: rect, fadeFrom: fadeFrom, generation: $0.generation + 1) }
         update {
             $0.dirty = true
@@ -428,11 +410,10 @@ nonisolated final class PaperCardRenderer: NSObject, CAMetalDisplayLinkDelegate,
         }
     }
 
-    /// Whether the back has a code to show.
     var hasCode: Bool { code.withLock { $0.texture != nil } }
 
     /// The angle a turn waiting for the code holds at: just short of edge-on, on the front's side
-    /// of `angle`, coming from `previous`.
+    /// of `angle`.
     static func held(_ angle: Double, from previous: Double) -> Double {
         let boundary = angle > previous
             ? ((angle - 90) / 180).rounded(.down) * 180 + 90
@@ -440,7 +421,6 @@ nonisolated final class PaperCardRenderer: NSObject, CAMetalDisplayLinkDelegate,
         return angle > previous ? boundary - 2 : boundary + 2
     }
 
-    /// How much of the code shows at `time`, 0 to 1 (0 without one).
     func codeShare(at time: Double) -> Float {
         code.withLock { c in
             guard c.texture != nil else { return 0 }
@@ -449,11 +429,10 @@ nonisolated final class PaperCardRenderer: NSObject, CAMetalDisplayLinkDelegate,
         }
     }
 
-    /// A new tilt sample (motion queue). Wakes the thread only when it moves the sheen.
+    /// A new tilt sample (motion queue).
     func tilt(_ value: SIMD2<Float>, at time: Double) {
         let moved = state.withLock { s -> Bool in
             s.tilt = (s.tilt.latest, (time, value))
-            // Only a hand's movement wakes the link: a phone lying still sends noise.
             guard simd_length(value - s.wokenTilt) > Self.wakeTilt else { return false }
             s.wokenTilt = value
             return true
@@ -480,10 +459,8 @@ nonisolated final class PaperCardRenderer: NSObject, CAMetalDisplayLinkDelegate,
         return Int(a[i + 1]) ?? 0
     }()
     private let lateFrames = Atomic(0)
-    /// Tests that time a turn's first frame drawn on the main thread, and its waits (the way
-    /// before 2026-12-16).
+    /// Tests: a turn's first frame drawn on the main thread, with its waits.
     static let debugWaitingFirstFrame = ProcessInfo.processInfo.arguments.contains("-PlainCardWaitingFirstFrame")
-    /// The waits of the last first frame drawn on the main thread, in ms.
     nonisolated(unsafe) static var debugWaits = ""
     #endif
 
@@ -560,10 +537,9 @@ nonisolated final class PaperCardRenderer: NSObject, CAMetalDisplayLinkDelegate,
     }
 
     /// Attaches or removes the display link, on the render thread. A layer a display link drives
-    /// gives no drawable to anyone else, so the main thread's first frame needs it gone (the
-    /// splash's order: first frame, then the link). `wait`: returns once done (at most 0.1 s).
-    /// Returns whether no display link drives the layer now (true once a removal is confirmed; a
-    /// removal that did not confirm in 0.1 s returns false, and nothing may take a drawable then).
+    /// gives no drawable to anyone else, so the main thread's first frame needs it gone. `wait`:
+    /// returns once done (at most 0.1 s). Returns whether no display link drives the layer now; a
+    /// removal that did not confirm in time returns false, and nothing may take a drawable then.
     @discardableResult
     func setLinked(_ on: Bool, wait: Bool = false) -> Bool {
         // Kept until the render thread is there to act on it.
@@ -578,14 +554,13 @@ nonisolated final class PaperCardRenderer: NSObject, CAMetalDisplayLinkDelegate,
             CFRunLoopWakeUp(loop)
             return true
         }
-        // Gone only once the render thread has acted on it (or there is no thread yet, and so no
-        // link): a timeout is no answer.
+        // Gone only once the render thread has acted on it, or there is no thread yet: a timeout is
+        // no answer.
         var acknowledged = !queued
         if queued, wait { acknowledged = done.wait(timeout: .now() + 0.1) == .success }
         return acknowledged && !linkActive.load(ordering: .relaxed)
     }
 
-    /// The render thread makes the link what `linkWanted` says.
     private func applyLink() {
         let on = linkWanted.load(ordering: .relaxed)
         if on, link == nil, wanted.load(ordering: .relaxed), !suspended.load(ordering: .relaxed) {
@@ -594,8 +569,7 @@ nonisolated final class PaperCardRenderer: NSObject, CAMetalDisplayLinkDelegate,
             // A finger's turn shows on the next refresh, not the one after.
             link.preferredFrameLatency = 1
             link.delegate = self
-            // Running from the start (a turn may be under way); with nothing to draw it pauses
-            // itself after `idleStop`.
+            // With nothing to draw it pauses itself after `idleStop`.
             link.isPaused = false
             link.add(to: .current, forMode: .default)
             self.link = link
@@ -620,15 +594,13 @@ nonisolated final class PaperCardRenderer: NSObject, CAMetalDisplayLinkDelegate,
         #endif
         let now = update.targetPresentationTimestamp
         guard let frame = frame(at: now) else {
-            // Nothing new to show: stop once that has lasted.
             if idleSince == nil { idleSince = now }
             if let idle = idleSince, now - idle > Self.idleStop { link.isPaused = true; idleSince = nil }
             return
         }
         idleSince = nil
-        // Committed only with the code it was encoded with still the current one, checked and
-        // committed under the code's lock (`setCode` never waits for a frame, only for a commit):
-        // a code changed meanwhile is encoded again.
+        // Committed under the code's lock, and only if the code it was encoded with is still the
+        // current one (`setCode` never waits for a frame, only for a commit).
         var committed: MTLCommandBuffer?
         for _ in 0..<3 {
             guard let cb = encode(frame, into: update.drawable.texture) else { return }
@@ -659,7 +631,6 @@ nonisolated final class PaperCardRenderer: NSObject, CAMetalDisplayLinkDelegate,
         var angle: Double
         var tilt: SIMD2<Float>
         var quiet: Bool
-        /// How grey, 0 to 1 (the quiet state's crossfade).
         var grey: Float = 0
         var landed: Double?
         var codeShare: Float = 0
@@ -705,21 +676,18 @@ nonisolated final class PaperCardRenderer: NSObject, CAMetalDisplayLinkDelegate,
             if case .rest = s.drive { resting = true }
             if waiting, !resting, !PaperCardMotion.frontIsUp(angle) {
                 angle = Self.held(angle, from: previous)
-                // What is on screen: a drag that catches it starts here.
                 s.shown.angle = angle
             }
             if case .drag = s.drive { s.shown.angle = angle }
             s.lastTime = time
-            // One sample behind the newest, on the clock the samples carry: between two of them.
             let tilt = Self.interpolated(s.tilt, at: CACurrentMediaTime() - Self.sampleLag)
             let sheenPx = SIMD2(Float(p.width) * 0.55 * tilt.x, Float(p.height) * 0.25 * tilt.y) * Float(p.scale)
             let frontShows = PaperCardMotion.frontIsUp(angle)
-            // The code fading in on the back: every frame until it is whole.
             let fading = !frontShows && codeShare(at: time) < 1 && code.withLock { $0.texture != nil }
             let quietFading = time - s.quietSince < Self.quietFade
             defer { s.dirty = fading || quietFading }
-            // Still or moving, judged from the anchor, not from the last frame (a frame drawn for
-            // noise would keep a still phone "moving").
+            // Judged from the anchor, not from the last frame: a frame drawn for noise would keep a still
+            // phone "moving".
             if anchor == nil || simd_length(anchor!.sheen - sheenPx) >= Self.stillPixels { anchor = (sheenPx, time) }
             let moving = time - (anchor?.time ?? 0) <= Self.settleTime
             if !s.dirty, landed == nil, let last = lastDrawn, last.angle == angle, last.quiet == s.quiet {
@@ -740,7 +708,6 @@ nonisolated final class PaperCardRenderer: NSObject, CAMetalDisplayLinkDelegate,
         return v0 + (v1 - v0) * k
     }
 
-    /// The uniforms for a frame of `art` at `angle` degrees.
     static func uniforms(_ p: PaperCardPictures, layerSize: CGSize, angle: Double, tilt: SIMD2<Float>, quiet: Bool,
                          grey: Float? = nil, codeRect: CGRect = .zero, codeShare: Float = 0) -> PaperCardUniforms {
         let w = Float(p.width), h = Float(p.height)
@@ -757,8 +724,8 @@ nonisolated final class PaperCardRenderer: NSObject, CAMetalDisplayLinkDelegate,
         return PaperCardUniforms(
             view: SIMD4(Float(layerSize.width), Float(layerSize.height), eye, Float(PaperCardLook.lightShare)),
             card: SIMD4(w, h, thickness, bow),
-            // Pushed back as it turns, so its near edge never rises far past where the card lay (the
-            // sheet's header above it would cut it), and the face up at rest lies on the screen.
+            // Pushed back as it turns, so its near edge never rises far past where the card lay, and the
+            // face up at rest lies on the screen.
             turn: SIMD4(c, s, 0.5 * thickness * abs(c) + Float(PaperCardLook.recede) * w / 2 * abs(s), 0),
             sheen0: SIMD4(band.x, band.y, cos(inverse), sin(inverse)),
             sheen1: SIMD4(Float(PaperCardLook.bandWidth) * w, 2 * h, p.showsSheen ? 1 : 0, p.sheenMode),
@@ -811,7 +778,6 @@ nonisolated final class PaperCardRenderer: NSObject, CAMetalDisplayLinkDelegate,
 
         enc.setDepthStencilState(kit.faceDepth)
         if abs(sin(frame.angle * .pi / 180)) > 0.0001 {
-            // The edge shows only while the card is turned.
             enc.setRenderPipelineState(kit.edge)
             enc.setVertexBuffer(art.outline, offset: 0, index: 1)
             enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: art.outlineCount * 2)
@@ -831,9 +797,8 @@ nonisolated final class PaperCardRenderer: NSObject, CAMetalDisplayLinkDelegate,
 
     /// Draws the current state now and schedules it, for the main thread to present with its
     /// transaction (the swap from the live view). Main thread, while the render thread's link is
-    /// paused or before it starts. False when there was nothing to draw with.
-    /// `ahead`: the frame shows on the next refresh, so it is drawn for then (a turn's first frame
-    /// is never its resting angle again).
+    /// gone. False when there was nothing to draw with. `ahead`: the frame shows on the next
+    /// refresh, so it is drawn for then.
     @MainActor
     func presentFirstFrame(ahead: Double = 0) -> Bool {
         guard art != nil, !suspended.load(ordering: .relaxed) else { return false }
@@ -893,9 +858,9 @@ nonisolated final class PaperCardRenderer: NSObject, CAMetalDisplayLinkDelegate,
         return true
     }
 
-    /// A turn's first frame. The main thread never waits for the renderer in a turn: the display
-    /// link, running since the finger came down, draws it on the next refresh, and the card on
-    /// screen stays as it is until then (no moment with no card, nor two). False: nothing drawn here.
+    /// The main thread never waits for the renderer in a turn: the display link draws the first
+    /// frame on the next refresh, and the card on screen stays as it is until then. False:
+    /// nothing drawn here.
     @MainActor
     func turnFirstFrame(ahead: Double) -> Bool {
         #if DEBUG
@@ -916,19 +881,15 @@ nonisolated enum PaperCardLook {
     /// The most the middle stands off the long edges mid-turn, as a share of the width (about 1 pt).
     static let bow = 0.003
     /// How high the card floats over the page, and how far its shadow falls per point it rises
-    /// (points): the live card's shadow sits 6 pt below it, as if it floated 48 pt up under a light
-    /// above and in front.
+    /// (points), to match the live card's shadow, 6 pt below it.
     static let hover = 48.0
     static let shadowFall = 6.0 / 48.0
-    /// How much of the paper light's swing the card takes: a card turned 60 degrees from the light
-    /// would fall to 65% under the whole of it, muddy for a card held in the hand; at half it falls to
-    /// 82%. The light's direction and model are the splash's.
+    /// How much of the paper light's swing the card takes: under the whole of it a turned card
+    /// looks muddy.
     static let lightShare = 0.5
-    /// How far the card moves back as it turns, as a share of the near edge's rise: 0.6 leaves a
-    /// tenth of the perspective's growth (about 10 pt on a 354 pt card), the turn still reads in depth.
+    /// How far the card moves back as it turns, as a share of the near edge's rise.
     static let recede = 0.6
-    /// The light's band and glint widths, as shares of the card's width (the live card's,
-    /// `PassportCardLight`).
+    /// As shares of the card's width (`PassportCardLight`).
     static let bandWidth = 1.1
     static let glintWidth = 0.16
     /// The sheen band's slant, as the live card's.

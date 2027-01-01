@@ -3,18 +3,16 @@ import Foundation
 import MessagesCore
 import Testing
 
-/// A DM deleted here and started again (New Message: a friend's, or Plain Team's) comes back in
-/// the list. Before, the engine answered with the deleted DM's id and kept it deleted: it never
-/// listed, and the chat never opened (Plain Team live run, 2026-12-16). Nothing deleted comes
-/// back with it, after a relaunch too, and what comes after shows as usual (lead, 2026-12-16).
+/// A DM deleted here and started again (New Message: a friend's, or Plain Team's) comes back in the
+/// list. Nothing deleted comes back with it, after a relaunch too.
 @Suite(.serialized) struct ReopenDeletedDMTests {
     @Test func aDeletedDMStartedAgainComesBackWithNothingFromBefore() async throws {
         let server = FakeServer()
         let clock = TestClock()
         let sleep: @Sendable (TimeInterval) async -> Void = { seconds in
             clock.advance(seconds)
-            // Not a wait for anything: the engine's own wait passes on the test clock, with this
-            // short real step so its loops never spin (as `Pair.make`'s).
+            // The engine's own wait passes on the test clock; this short real step keeps its loops
+            // from spinning.
             try? await Task.sleep(for: .milliseconds(5))
         }
         let ben = await TestDevice.make(transport: server, baseURL: Pair.base, secret: "x", sleep: sleep, now: { clock.now })
@@ -31,8 +29,6 @@ import Testing
         let benID = await ben.accountID
         let chat = try await ana.engine.openConversation(withAccount: benID)
 
-        // Before the delete: words both ways (one with a link), a photo, a Hide mark, a draft, a
-        // pin, a mark unread.
         _ = await ana.send("mine before", in: chat)
         try await eventually("Ben has it") { await ben.said(in: chat).contains("mine before") }
         _ = await ben.send("theirs before https://example.com/before", in: chat)
@@ -64,10 +60,8 @@ import Testing
         try await ana.engine.deleteConversation(conversationID: chat)
         try await eventually("gone from the list") { await !ana.probe.conversations.contains { $0.id == chat } }
 
-        // Started again: the same DM, listed, with nothing from before.
         let again = try await ana.engine.openConversation(withAccount: benID)
         #expect(again.lowercased() == chat.lowercased(), "the same DM")
-        /// `unreadAfter`: how many messages that came after the revival may count as unread.
         func nothingFromBefore(_ device: TestDevice, _ when: String, unreadAfter: Int = 0) async {
             let summary = await device.probe.conversations.first { $0.id == chat }
             #expect(summary != nil, "listed (\(when))")
@@ -88,7 +82,6 @@ import Testing
         try await eventually("listed again") { await ana.probe.conversations.contains { $0.id == chat } }
         await nothingFromBefore(ana, "revived")
 
-        // After a relaunch, with history read again from the server.
         try await ana.engine.closeForTest()
         await ana.probe.stop()
         let anaAgain = await TestDevice.make(

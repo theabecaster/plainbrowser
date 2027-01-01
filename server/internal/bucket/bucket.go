@@ -1,6 +1,5 @@
-// Package bucket is the object store behind an interface: the deletion
-// list (operations 6) and, later, attachments. Tests use the in-memory
-// fake; nothing in tests talks to a real bucket.
+// Package bucket is the object store behind an interface: the deletion list
+// (operations 6) and attachments. Tests use the in-memory fake.
 package bucket
 
 import (
@@ -59,10 +58,10 @@ type Store interface {
 	// Copy copies src to dst inside the bucket, overwriting dst.
 	// ErrNotFound when src is missing.
 	Copy(ctx context.Context, src, dst string) error
-	// PresignPut returns a URL that accepts a PUT of a body with exactly
-	// this length and SHA-256, valid for expires, and the headers the
-	// client must send with it: exactly "Content-Length" (decimal) and
-	// "x-amz-checksum-sha256" (standard base64 of the 32 bytes).
+	// PresignPut returns a URL that accepts a PUT of a body with exactly this
+	// length and SHA-256, valid for expires, and the headers the client must
+	// send with it: "Content-Length" and "x-amz-checksum-sha256" (standard
+	// base64).
 	PresignPut(key string, size int64, sha256 []byte, expires time.Duration) (url string, headers map[string]string, err error)
 	// PresignGet returns a URL that reads the object, valid for expires.
 	PresignGet(key string, expires time.Duration) (url string, err error)
@@ -86,8 +85,8 @@ type Memory struct {
 	objects map[string]memObject
 	now     func() time.Time
 	// Fail, when set, is consulted before every call: a non-nil error is
-	// returned and nothing changes. FailAfter makes the change and then
-	// reports an error (a write that landed without an answer).
+	// returned and nothing changes. FailAfter makes the change and then reports
+	// an error.
 	Fail      func(op, key string) error
 	FailAfter func(op, key string) error
 	// Calls records every call as "op key", in order. Copy records
@@ -375,10 +374,9 @@ func (m *Memory) PresignGet(key string, expires time.Duration) (string, error) {
 	return u, nil
 }
 
-// Upload plays the client of a PresignPut URL (tests). It stores nothing
-// and returns an error when the URL is unknown or expired, the headers
-// differ from the ones PresignPut returned, or the body's length or SHA-256
-// differs from the presigned ones.
+// Upload plays the client of a PresignPut URL (tests). It refuses an unknown or
+// expired URL, other headers than PresignPut returned, or a body of another
+// length or SHA-256.
 func (m *Memory) Upload(url string, headers map[string]string, body []byte) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()

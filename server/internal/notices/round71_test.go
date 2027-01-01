@@ -8,12 +8,10 @@ import (
 	"plainbrowser.com/server/internal/notices"
 )
 
-// The fixes after code review 71: each test failed before its fix.
-
-// Review 71-1: a run lists a waiting push at the decision's revision; the
-// backfill takes the decision as it stands before the run sends it, which
-// moves the row to the new revision. The send reads the row under its lock
-// and sends it, instead of dropping it as moved on.
+// A run lists a waiting push at the decision's revision; the backfill takes the
+// decision as it stands before the run sends it, which moves the row to the new
+// revision. The send reads the row under its lock and sends it, instead of
+// dropping it as moved on.
 func TestAPushMovedByAnAdoptionDuringItsRunGoes(t *testing.T) {
 	e := newEnv(t)
 	ana := e.user("ana")
@@ -41,11 +39,9 @@ func TestAPushMovedByAnAdoptionDuringItsRunGoes(t *testing.T) {
 	}
 }
 
-// Review 71-2, as the lead ruled on review 95-1: deleting two comments'
-// decisions in two transactions at once (retention and Delete Account)
-// takes turns on the floor's one lock, never in a cycle: the second waits
-// for the first to commit, then lands, and the floor ends at the higher
-// revision.
+// Deleting two comments' decisions in two transactions at once takes turns on
+// the floor's one lock, never in a cycle: the second waits for the first to
+// commit, and the floor ends at the higher revision.
 func TestCommentDecisionDeletionsTakeTurnsOnTheFloor(t *testing.T) {
 	e := newEnv(t)
 	ana, ben := e.user("ana"), e.user("ben")

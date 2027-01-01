@@ -5,7 +5,7 @@ import UIKit
 @testable import FeatureUI
 
 /// SwiftUI may resolve a dynamic color on its render thread: the sign-up's problem ink must resolve
-/// off the main thread without Swift's isolation check ending the app (the shape of b91's tilt crash).
+/// off the main thread without Swift's isolation check ending the app.
 @Suite struct PassportInkTests {
     @MainActor @Test func theProblemInkResolvesOffTheMainThread() async {
         let ink = PassportInk.problem()

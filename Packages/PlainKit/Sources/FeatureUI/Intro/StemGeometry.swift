@@ -23,9 +23,7 @@ nonisolated struct StemGeometry {
 
     /// Unit normal of the crease, pointing out of the ring (to the top right).
     let normal: CGPoint
-    /// Unit direction along the crease: the fold's rotation axis.
     let axis: CGPoint
-    /// A point on the crease, the fold's anchor.
     let creasePoint: CGPoint
     /// The ring (minus the folded-away cap), the stem and the small web between them, with the
     /// window cut out. Non-zero fill.

@@ -2,26 +2,24 @@ import BrowserCore
 import Foundation
 import Security
 
-/// Where this phone keeps its sync device id outside the app, so deleting Plain and installing it
-/// again takes over the same Device record in iCloud instead of adding another device.
+/// Kept outside the app, so deleting Plain and installing it again takes over the same Device
+/// record in iCloud instead of adding another device.
 public protocol SyncInstallIDStore: Sendable {
     func read() throws -> String?
     func write(_ id: String) throws
 }
 
-/// The Keychain, whose items outlive the app on iOS (Messages relies on the same,
-/// `FreshInstallSecrets`). This device only and never synced: another device has its own id.
+/// Keychain items outlive the app on iOS. This device only and never synced: another device has its
+/// own id.
 public struct KeychainSyncInstallID: SyncInstallIDStore {
     private let service = "plain.sync.device"
     private let account = "deviceID"
 
-    /// Internal: the app gets one through `make(...)`, which keeps an isolated test run away
-    /// from the owner's Keychain.
+    /// The app gets one through `make(...)`, which keeps isolated test runs out of the Keychain.
     init() {}
 
-    /// The store the app uses: the Keychain, except in an isolated test run (UI and perf tests run
-    /// on the owner's phone), which gets none and never calls `SecItem*`. `isolated` is a
-    /// parameter so a test can ask for either; the app passes nothing.
+    /// Nil in an isolated test run, which never calls `SecItem*`. `isolated` is a parameter for
+    /// tests only.
     public static func make(isolated: Bool = TestIsolation.isActive) -> (any SyncInstallIDStore)? {
         isolated ? nil : KeychainSyncInstallID()
     }

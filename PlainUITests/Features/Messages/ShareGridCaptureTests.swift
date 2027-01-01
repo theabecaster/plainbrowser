@@ -1,9 +1,8 @@
 import XCTest
 
-/// Captures of Send in Plain's people grid (owner feedback, 2026-12-07) on made-up friends
-/// (`-PlainMessagesDesign crowd`): many friends, picks with a note (keyboard up), a live search
-/// (keyboard up), a search that finds nobody, and the same at the largest text size. Skips itself
-/// unless `PLAIN_CAPTURE=1` reaches the runner. Run it through
+/// On made-up friends (`-PlainMessagesDesign crowd`): many friends, picks with a note (keyboard
+/// up), a live search (keyboard up), a search that finds nobody, and the same at the largest text
+/// size. Skips itself unless `PLAIN_CAPTURE=1` reaches the runner. Run it through
 /// `scripts/matrix.sh --rows se,17,duo-inner,17-dark -only-testing:PlainUITests/ShareGridCaptureTests`.
 @MainActor
 final class ShareGridCaptureTests: XCTestCase {

@@ -15,28 +15,24 @@ import (
 	"plainbrowser.com/server/internal/ratelimit"
 )
 
-// startFreshMailTries is how often a Start Fresh notice is tried before it is
-// dropped; startFreshMailWait the wait after the first failed try, doubled
-// after each one (10 min, 20, 40, ... 1280: about 42 hours in all, so a
-// day's used-up send budget or a long provider outage still lets it
-// through, and nothing is ever retried in a storm).
+// startFreshMailTries is how often a notice is tried before it is dropped;
+// startFreshMailWait the wait after the first failed try, doubled each time.
+// About 42 hours in all, to outlast a day's used-up send budget or a long
+// provider outage.
 const (
 	startFreshMailTries = 9
 	startFreshMailWait  = 10 * time.Minute
 )
 
-// SendStartFreshMail is the start_fresh_mail job
-// (docs/research/key-recovery-design.md §0.2): one short email to the
-// account's address for each Start Fresh, written in the replacing
-// transaction. Only an account with an email address that is not a review
-// address. It is counted against the whole daily send budget, re-check
-// reserve included: it goes to an address the account already proved, as a
-// re-check does, so sign-ups that use up their part never silence it. The
-// notice is the person's only word that their other devices were signed
-// out, so a failed send is never the end of it: each row is claimed for one
-// try (its next_at moved past the try, so a restart mid-send tries again
-// later rather than never), and deleted only once it is sent or can never
-// be. At most 50 a run.
+// SendStartFreshMail is the start_fresh_mail job: one short email to the
+// account's address for each Start Fresh, never to a review address. It counts
+// against the whole daily send budget, re-check reserve included, so sign-ups
+// never silence it.
+//
+// The notice is the person's only word that their other devices were signed
+// out. Each row is claimed for one try (its next_at moved past the try, so a
+// restart mid-send tries again later), and deleted only once it is sent, can
+// never be, or its tries are used up. At most 50 a run.
 func (s *Service) SendStartFreshMail(ctx context.Context) error {
 	now := s.now()
 	for range 50 {
@@ -71,10 +67,8 @@ func (s *Service) SendStartFreshMail(ctx context.Context) error {
 	return nil
 }
 
-// sendStartFresh sends one notice. True: it is done (sent, or it can never
-// be: email is off, no address, a review address, the account gone). False:
-// it failed this time (the lookup, the budget, the mail provider) and is
-// tried again.
+// sendStartFresh sends one notice. True: it is done (sent, or it can never be).
+// False: it failed this time and is tried again.
 func (s *Service) sendStartFresh(ctx context.Context, account ids.ID, at, now time.Time) bool {
 	if !s.EmailEnabled() {
 		return true
@@ -107,17 +101,14 @@ func (s *Service) sendStartFresh(ctx context.Context, account ids.ID, at, now ti
 	return true
 }
 
-// StartFreshMessage is the notice of a Start Fresh (key-recovery-design
-// §0.2): text only, no link and no button, so it can never be used to lead
-// someone to a sign-in page. The HTML part is the code email's paper and
-// ink with the same words.
+// StartFreshMessage is the notice of a Start Fresh. No link and no button, so
+// it can never be used to lead someone to a sign-in page.
 func StartFreshMessage(to, handle string, at time.Time, domain string) mail.Message {
 	who := "your account"
 	if handle != "" {
 		who = "@" + handle
 	}
 	when := at.UTC().Format("January 2, 2006 at 15:04 UTC")
-	// The owner's words (2026-12-10): what happened, then what to do, in order.
 	const subject = "Your Plain messages were reset"
 	paragraphs := [][]string{
 		{"Messages for " + who + " were set up again on a new device on " + when + ". Your earlier messages are not on that device, and your other devices were signed out."},
@@ -127,8 +118,8 @@ func StartFreshMessage(to, handle string, at time.Time, domain string) mail.Mess
 			"2. Open Plain on your phone, tap Messages and sign in again.",
 			"3. Tap Start Fresh, not Use Another Device. That signs the other device out."},
 	}
-	// The footer names Plain without its domain: mail apps turn a bare
-	// domain into a link, and this notice carries none.
+	// Without the domain: mail apps turn a bare domain into a link, and this
+	// notice carries none.
 	text := ""
 	for _, p := range paragraphs {
 		text += strings.Join(p, "\n") + "\n\n"
@@ -137,9 +128,9 @@ func StartFreshMessage(to, handle string, at time.Time, domain string) mail.Mess
 	return mail.Message{To: to, Subject: subject, Text: text, HTML: noticeHTML(subject, paragraphs, domain)}
 }
 
-// noticeHTML dresses a notice like the code email (emailCodeHTML): paper
-// and ink, the mark from the web host, no link. Each paragraph's lines
-// after its first (the steps) start on their own line.
+// noticeHTML dresses a notice like the code email (emailCodeHTML), without a
+// link. Each paragraph's lines after its first (the steps) start on their own
+// line.
 func noticeHTML(title string, paragraphs [][]string, domain string) string {
 	mark := ""
 	if domain != "" {

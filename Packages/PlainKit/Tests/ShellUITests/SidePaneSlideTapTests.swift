@@ -5,10 +5,8 @@ import BrowserCore
 import Testing
 import UIKit
 
-/// A touch on the side pane while it slides lands on what the eye sees there: the slide moves the
-/// pane by its transform frame by frame (`placeSidePaneSlide`), and hit testing follows it. A
-/// person's early tap on the drawn Reader opens Reader. (b91 iPad: a UI test's tap during the slide
-/// opened Messages because XCUITest pressed a point it had read before the pane moved on.)
+/// The slide moves the pane by its transform frame by frame (`placeSidePaneSlide`), and hit testing
+/// must follow it.
 @MainActor
 @Suite(.serialized) struct SidePaneSlideTapTests {
     @Test func aTouchMidSlideReachesTheSegmentAsDrawn() async throws {
@@ -19,7 +17,7 @@ import UIKit
             window.isHidden = true
             window.rootViewController = nil
         }
-        // Opened and shut once without a slide, so the pane exists and the next open slides.
+        // So the pane exists and the next open slides.
         #expect(browser.openSidePane(.find, cause: .user))
         browser.settleSidePane()
         browser.closeSidePane(animated: false, cause: .user)
@@ -34,7 +32,6 @@ import UIKit
         }
         try #require(caught, "an animated open was caught in flight within 5 tries")
 
-        // Mid-slide: the pane 120 pt short of its place, held there.
         browser.sidePaneUI.slideDriver.stop()
         browser.placeSidePaneSlide(controller, at: 120)
         window.layoutIfNeeded()
@@ -60,7 +57,7 @@ import UIKit
         return segments.indices.contains(index) ? segments[index] : nil
     }
 
-    /// The picker segment a hit-tested view is, or is inside.
+    /// The segment the view is, or is inside.
     private static func owningSegment(of view: UIView?) -> UIView? {
         var current = view
         while let v = current {

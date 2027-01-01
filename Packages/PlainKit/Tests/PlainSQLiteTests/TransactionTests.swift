@@ -3,7 +3,6 @@ import PlainSQLite
 import Synchronization
 import Testing
 
-/// Transactions, cancellation and transaction callbacks (design section 3), on both writers.
 @Suite struct TransactionTests {
     func make(_ kind: WriterKind) throws -> TestDatabase {
         let database = try TestDatabase(kind)
@@ -51,7 +50,6 @@ import Testing
         await #expect(throws: DatabaseError.self) {
             try await database.writer.read { db in try db.execute(sql: "INSERT INTO t VALUES (1)") }
         }
-        // The in-memory read's query_only ends with the read.
         try await database.writer.write { db in try db.execute(sql: "INSERT INTO t VALUES (1)") }
         #expect(try await count(database) == 1)
     }
@@ -164,7 +162,7 @@ import Testing
         #expect(try await count(database) == 0)
     }
 
-    /// A write's COMMIT is not exempt: cancelled after its last statement, it throws and rolls back.
+    /// Cancelled after its last statement: a write's COMMIT is not exempt.
     @Test(arguments: WriterKind.allCases)
     func cancelledAtCommitWriteRollsBack(_ kind: WriterKind) async throws {
         let database = try make(kind)
@@ -185,7 +183,7 @@ import Testing
         #expect(try await count(database) == 0)
     }
 
-    /// A read's COMMIT is exempt: cancelled after its last statement, it returns its value.
+    /// Cancelled after its last statement: a read's COMMIT is exempt.
     @Test(arguments: WriterKind.allCases)
     func cancelledAtCommitReadReturns(_ kind: WriterKind) async throws {
         let database = try make(kind)
@@ -206,8 +204,7 @@ import Testing
         #expect(try await reading.value == 7)
     }
 
-    /// A COMMIT that fails (a deferred foreign key still broken) throws SQLite's error, rolls the
-    /// write back, reports the rollback to its callbacks, and leaves the connection usable.
+    /// A deferred foreign key is still broken at COMMIT; the connection stays usable.
     @Test(arguments: WriterKind.allCases)
     func aFailedCommitRollsBackAndReportsTheRollback(_ kind: WriterKind) async throws {
         let database = try make(kind)
@@ -258,9 +255,8 @@ import Testing
         #expect(events.withLock { $0 } == ["commit", "rollback 2"])
     }
 
-    /// Callbacks run in the order they were registered, once the transaction ended and before
-    /// the writer's next operation starts (`clearSiteSettings` counts a clear this way, so every
-    /// permission write after it sees the new count).
+    /// `clearSiteSettings` counts a clear this way, so every permission write after it sees the new
+    /// count.
     @Test(arguments: WriterKind.allCases)
     func callbacksRunInOrderBeforeTheNextOperation(_ kind: WriterKind) async throws {
         let database = try make(kind)
@@ -276,7 +272,6 @@ import Testing
         #expect(seenByNextWrite == ["body", "first", "second", "third"])
     }
 
-    /// An empty explicit COMMIT still delivers onCommit.
     @Test(arguments: WriterKind.allCases)
     func emptyCommitsDeliverOnCommit(_ kind: WriterKind) async throws {
         let database = try make(kind)
@@ -292,7 +287,7 @@ import Testing
         #expect(events.withLock { $0 } == ["empty write", "BEGIN; COMMIT"])
     }
 
-    /// The callback receives a working `Database`; its writes are committed in autocommit.
+    /// The callback's writes are committed in autocommit.
     @Test(arguments: WriterKind.allCases)
     func callbacksCanRunSQL(_ kind: WriterKind) async throws {
         let database = try make(kind)
@@ -303,7 +298,6 @@ import Testing
         #expect(try await count(database) == 2)
     }
 
-    /// A cancel during callback SQL neither interrupts nor fails it; the committed data stays.
     @Test(arguments: WriterKind.allCases)
     func cancelInsideACallbackIsSuppressed(_ kind: WriterKind) async throws {
         let database = try make(kind)

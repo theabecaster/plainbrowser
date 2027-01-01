@@ -2,7 +2,7 @@
 // (docs/decisions.md, "Frameless: the frame opens"): the values Plain decides, each with its reason.
 extension FixedChoices {
     /// The way in, as a spring without bounce (seconds): the sides are off the screen about 0.25 s
-    /// after the tap. At the bar's own 0.35 the four sides read as one flash on a 60 fps film.
+    /// after the tap. Shorter, the four sides read as one flash.
     public static let framelessFoldIn: Double = 0.45
     /// The way back: shorter, since the person asked for the bars.
     public static let framelessFoldBack: Double = 0.35
@@ -26,9 +26,8 @@ extension FixedChoices {
     public static let framelessFoldPress: Double = 0.2
     /// The way in is over for the hand here: the last side has left the screen.
     public static let framelessFoldClears: Double = 0.86
-    /// The frame's strengths. Owner, 2026-12-24: too weak. They were soft taps at 0.4 to 0.6, and a phone
-    /// held for reading takes the edge off a tap: below about half strength little is left, and the soft
-    /// generator is the dullest of all. So a firmer style and most of its strength.
+    /// The frame's strengths: a phone held for reading takes the edge off a tap, and below about
+    /// half strength little is left.
     ///
     /// The paper lets go: the medium generator, a push and not a click. Above a gesture's threshold
     /// (0.7), which answers a finger that is still down.

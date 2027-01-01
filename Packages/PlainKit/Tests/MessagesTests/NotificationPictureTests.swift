@@ -6,10 +6,8 @@ import ImageIO
 import Testing
 import UniformTypeIdentifiers
 
-/// Photos and files in notifications (owner, 2026-12-07): the body's words, which photo the row
-/// shows, and the extension's fetch of it (sealed, checked, opened, downscaled, on time).
-/// A minute each: a hang fails its test instead of holding the whole run (the gates open when the
-/// time limit cancels the test, `untilCancelled`).
+/// Photos and files in notifications. A minute each: the gates open when the time limit cancels a
+/// test (`untilCancelled`), so a hang fails it instead of holding the whole run.
 @Suite(.timeLimit(.minutes(1))) struct NotificationPictureTests {
     typealias World = NotificationsTests.World
 
@@ -43,16 +41,14 @@ import UniformTypeIdentifiers
         #expect(one.body == "Photo" && one.picture?.id == id && one.picture?.size == 1000)
         let three = try await plan(w, BodyEncoder.media([Self.ref(), Self.ref(), Self.ref()], text: nil))
         #expect(three.body == "3 Photos" && three.picture != nil)
-        // A caption is the body, as for a card; the picture still shows the photo.
         let captioned = try await plan(w, BodyEncoder.media([Self.ref()], text: "the view\nfrom the top"))
         #expect(captioned.body == "the view" && captioned.picture != nil)
-        // A video's frame would need the whole file: text only.
+        // A video's frame would need the whole file.
         let video = try await plan(w, BodyEncoder.media([Self.ref(type: "video/mp4", size: 5000)], text: nil))
         #expect(video.body == "Video" && video.picture == nil)
-        // A photo past the extension's size is text only.
         let big = try await plan(w, BodyEncoder.media([Self.ref(size: NotificationChoices.pictureMaxBytes + 1)], text: nil))
         #expect(big.body == "Photo" && big.picture == nil)
-        // A file: its name, with no emoji of Plain's (§8).
+        // Its name, with no emoji of Plain's (§8).
         var file = Self.ref(type: "application/pdf")
         file["name"] = "Packing list.pdf"
         file["w"] = nil
@@ -61,7 +57,6 @@ import UniformTypeIdentifiers
         #expect(doc.body == "Packing list.pdf" && doc.picture == nil)
     }
 
-    /// A one-shot gate whose waiters ignore task cancellation.
     final class Gate: @unchecked Sendable {
         private let lock = NSLock()
         private var entered = false
@@ -110,7 +105,7 @@ import UniformTypeIdentifiers
         }
 
         /// The test was cancelled (its time limit): every wait on this gate ends, the test's own
-        /// `waitUntilEntered` too, so a hang fails the test instead of holding the run.
+        /// `waitUntilEntered` too.
         func giveUp() {
             let entering = lock.withLock { () -> [CheckedContinuation<Void, Never>] in
                 entered = true
@@ -123,8 +118,8 @@ import UniformTypeIdentifiers
         }
     }
 
-    /// Runs the test's own waits so that a cancel (the suite's time limit) opens `gates`: the
-    /// stub's stalled fetch still ignores cancellation, as the code under test sees it.
+    /// A cancel (the suite's time limit) opens `gates`; the stub's stalled fetch still ignores
+    /// cancellation, as the code under test sees it.
     static func untilCancelled<T: Sendable>(opening gates: [Gate], _ body: () async throws -> T) async rethrows -> T {
         try await withTaskCancellationHandler(operation: body) {
             for gate in gates { gate.giveUp() }
@@ -138,7 +133,6 @@ import UniformTypeIdentifiers
         func set(_ seconds: TimeInterval) { lock.withLock { self.seconds = seconds } }
     }
 
-    /// The bucket and the API as the extension meets them.
     final class Stub: MessagesTransport, @unchecked Sendable {
         let object: Data
         let hang: Bool
@@ -214,7 +208,6 @@ import UniformTypeIdentifiers
         #expect(stub.requests.last == "https://bucket.example/o?sig=1 -")
         #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == [file.lastPathComponent])
 
-        // Other bytes of the same length: refused whole, nothing kept.
         let tampered = Stub(object: Data(repeating: 7, count: sealed.count))
         try FileManager.default.removeItem(at: file)
         #expect(await NotificationPictureLoad.load(try picture(for: sealed, key: key), api: api, token: token, client: "c", transport: tampered, folder: folder) == nil)
@@ -269,15 +262,13 @@ import UniformTypeIdentifiers
         let processor = NotificationProcessor(secrets: w.secrets.view(as: .appExtension), files: w.files, fetch: { _ in nil })
         let opened = MessagesSessionFile.read(w.files.session)
         #expect(processor.stillShows(p, session: opened))
-        // Signed out and in again meanwhile (a new session generation): judged as a new session.
+        // A new session generation: judged as a new session.
         try MessagesSessionFile(signedIn: true, generation: 9, accountID: w.me.id, deviceID: w.me.device).write(to: w.files.session)
         #expect(!processor.stillShows(p, session: opened))
         try #require(opened).write(to: w.files.session)
         #expect(processor.stillShows(p, session: opened))
-        // The chat went while the picture came: nothing of it shows.
         try w.drop(w.dm)
         #expect(!processor.stillShows(p, session: opened))
-        // Signed out meanwhile.
         let again = try World()
         let q = try await plan(again, BodyEncoder.media([Self.ref()], text: nil))
         let before = MessagesSessionFile.read(again.files.session)
@@ -294,7 +285,6 @@ import UniformTypeIdentifiers
         try Self.jpeg(NotificationChoices.pictureSourceMaxPixels + 1, 8).write(to: huge)
         #expect(NotificationPictureLoad.downscaled(fine, to: folder.appending(path: "fine.jpg")) != nil)
         #expect(NotificationPictureLoad.downscaled(huge, to: folder.appending(path: "huge.jpg")) == nil)
-        // Not a picture at all.
         let text = folder.appending(path: "text")
         try Data("<svg/>".utf8).write(to: text)
         #expect(NotificationPictureLoad.downscaled(text, to: folder.appending(path: "text.jpg")) == nil)

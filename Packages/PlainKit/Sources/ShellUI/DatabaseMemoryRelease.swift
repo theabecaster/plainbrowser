@@ -1,9 +1,7 @@
 import Foundation
 
-/// Frees the databases' memory when the system asks for memory or the app leaves the screen
-/// (docs/research/grdb-removal.md, "Memory"). Storage never sees UIKit, so the app wires the
-/// events here: `AppStores` passes the memory-warning and background notifications, and the
-/// release covers the main database and every open profile database (`ProfileDatabases`).
+/// Frees the memory of the main database and every open profile database when the system asks for memory or
+/// the app leaves the screen. Storage never sees UIKit, so `AppStores` passes the notifications here.
 ///
 /// Events that arrive while a release runs fold into one more release after it.
 @MainActor
@@ -28,7 +26,7 @@ final class DatabaseMemoryRelease {
         for observer in observers { center.removeObserver(observer) }
     }
 
-    /// The release under way, if any, for tests.
+    /// For tests.
     var current: Task<Void, Never>? { running }
 
     private func requested() {

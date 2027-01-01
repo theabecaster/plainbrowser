@@ -1,12 +1,11 @@
 import Foundation
 import MessagesCore
 
-/// A note sent with a link or a shared text, as one message's text (review M7): the link (or the
-/// shared text) is kept whole and the note is cut to the room left, at a character's end, so a
-/// long note never cuts the link. Send in Plain and the share extension say when the note was cut.
+/// A note sent with a link or a shared text, as one message's text: the note is cut to the room
+/// left, so a long note never cuts the link.
 public enum MessagesNote {
-    /// `note`, a new line, then `tail`, within the text limit (`MessagesRules.maxTextScalars`,
-    /// counted after the cleaning the engine does). `tail` is cut only when it alone is over.
+    /// `note`, a new line, then `tail`, within the text limit. `tail` is cut only when it alone is
+    /// over.
     /// - Returns: the text, and whether the note lost anything.
     public static func join(_ note: String, _ tail: String, limit: Int = MessagesRules.maxTextScalars) -> (text: String, noteCut: Bool) {
         let tail = BodyEncoder.clean(tail)
@@ -29,7 +28,7 @@ public enum MessagesNote {
     }
 
     /// The longest start of `text` with at most `scalars` Unicode scalars that ends on a whole
-    /// character (an emoji or an accented letter is never split).
+    /// character.
     public static func prefix(_ text: String, scalars: Int) -> String {
         guard text.unicodeScalars.count > scalars else { return text }
         var count = 0

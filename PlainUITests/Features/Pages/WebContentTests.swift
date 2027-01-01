@@ -1,10 +1,9 @@
 import UIKit
 import XCTest
 
-/// What pages hand to the rest of iOS (docs/decisions.md): phone numbers, addresses and dates
-/// become tappable; the picture menus; calendar files, contact cards and 3D models go to the
-/// system's sheets; and an address loads without its click identifiers. The screenshots are the
-/// proof for the image menu and each sheet.
+/// What pages hand to the rest of iOS: data detection, the picture menus, the system's sheets for
+/// calendar files, contact cards and 3D models, and addresses without their click identifiers. The
+/// screenshots are the proof for the image menu and each sheet.
 @MainActor
 final class WebContentTests: XCTestCase {
     private var server: TestServer!
@@ -29,7 +28,7 @@ final class WebContentTests: XCTestCase {
         link.tap()
     }
 
-    /// Anything in the app, a system sheet's too, whose label or value has one of `texts`.
+    /// A system sheet's too: its label or value has one of `texts`.
     private func anything(_ app: XCUIApplication, _ texts: [String]) -> XCUIElement {
         let format = texts.map { _ in "label CONTAINS[c] %@ OR value CONTAINS[c] %@" }.joined(separator: " OR ")
         let arguments = texts.flatMap { [$0, $0] }
@@ -40,8 +39,7 @@ final class WebContentTests: XCTestCase {
         app.descendants(matching: .any).matching(identifier: "toast").firstMatch
     }
 
-    /// Long-presses `element` until the link menu shows `item` (two tries: the synthesized press
-    /// misses now and then).
+    /// Until the link menu shows `item` (two tries: the synthesized press misses now and then).
     private func openMenu(on element: XCUIElement, showing item: String, in app: XCUIApplication,
                           file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertTrue(element.waitFor(timeout: 5), "\(element)", file: file, line: line)
@@ -80,9 +78,8 @@ final class WebContentTests: XCTestCase {
 
     // MARK: The image menu
 
-    /// A picture that is no link gets WebKit's own picture menu: WebKit never asks the app for
-    /// one (`WKUIDelegate` hands it links only). It has Share, Save to Photos, Copy, Copy Subject
-    /// and Look Up (docs/decisions.md, "The image menu").
+    /// WebKit never asks the app for a menu on a picture that is no link: `WKUIDelegate` hands it
+    /// links only (docs/decisions.md, "The image menu").
     func testALonePictureGetsTheSystemPictureMenu() throws {
         let app = try launch("/picture", heading: "Picture")
         let share = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Share")).firstMatch
@@ -100,8 +97,8 @@ final class WebContentTests: XCTestCase {
         app.tapOutsideOverlay()
     }
 
-    /// A linked picture keeps the link's items, with Save and Copy for the picture (and WebKit's
-    /// Copy Subject and Look Up where the device found something: not in the simulator).
+    /// With Save and Copy for the picture (and WebKit's Copy Subject and Look Up where the device
+    /// found something: not in the simulator).
     func testALinkedPictureKeepsTheLinksItems() throws {
         let app = try launch("/photo", heading: "Photo")
         openMenu(on: app.webViews.images["Sunset"], showing: "linkMenu.copyImage", in: app)
@@ -158,7 +155,7 @@ final class WebContentTests: XCTestCase {
         XCTAssertTrue(app.webViews.staticTexts["Special Files"].waitFor(timeout: 5), "back on the page")
     }
 
-    /// Two events in one file: the sheet takes one, so the file is saved and its toast says so.
+    /// The system's sheet takes one event, so the file is saved and its toast says so.
     func testACalendarWithTwoEventsIsSavedAsADownload() throws {
         let app = try launch("/special", heading: "Special Files")
         tapLink(app, "Two events")
@@ -169,8 +166,7 @@ final class WebContentTests: XCTestCase {
 
     // MARK: Link tracking parameters
 
-    /// An address pasted or typed into the field loads without its click identifiers; campaign
-    /// tags and the page's own parameters stay.
+    /// Campaign tags and the page's own parameters stay.
     func testATypedAddressLoadsWithoutClickIdentifiers() throws {
         let app = try launch("/echo?id=7&utm_source=news&fbclid=IwAR0abc&gclid=Cj0K", heading: "Echo")
         XCTAssertTrue(app.webViews.staticTexts["query=id=7&utm_source=news"].waitFor(timeout: 5),

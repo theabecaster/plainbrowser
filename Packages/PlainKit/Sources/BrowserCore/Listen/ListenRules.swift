@@ -1,9 +1,8 @@
 import Foundation
 
-/// Listen to Page's state machine (docs/decisions.md, "Listen to Page"). Every input (the user's
-/// taps, the lock screen's and AirPods' commands, the voice's progress, the audio session's
-/// interruptions) is an `Event`; the answer is the `Command`s the player runs. Pure, so every
-/// path is tested on macOS with fakes.
+/// Listen to Page's state machine (docs/decisions.md, "Listen to Page"). Every input (taps, the
+/// lock screen's and AirPods' commands, the voice's progress, interruptions) is an `Event`; the
+/// answer is the `Command`s the player runs.
 public struct ListenRules: Sendable, Equatable {
     public enum Phase: Sendable, Equatable {
         /// Nothing to read: no voice, no audio session, nothing on the lock screen.
@@ -15,8 +14,8 @@ public struct ListenRules: Sendable, Equatable {
     }
 
     public enum PauseReason: Sendable, Equatable {
-        /// The user paused (in Plain, on the lock screen, on AirPods), or something that never
-        /// resumes by itself: headphones pulled, a page that began to play sound.
+        /// The user paused, or something that never resumes by itself: headphones pulled, a page
+        /// that began to play sound.
         case user
         /// The system took the audio (a call, Siri, an alarm). Playing again follows its
         /// recommendation; until it gives one, the user can play.
@@ -24,15 +23,12 @@ public struct ListenRules: Sendable, Equatable {
     }
 
     public enum Event: Sendable, Equatable {
-        /// The user started Listen on a page whose text is still being read.
         case request
         /// The text is ready: read it from sentence `at`.
         case prepared(ListenScript, at: Int)
         /// The page had no text to read, or reading it failed.
         case prepareFailed
-        /// The voice began sentence `index` (it only reports ones it was given).
         case began(Int)
-        /// The voice spoke the last sentence.
         case reachedEnd
         case play, pause, toggle
         case skipForward, skipBack
@@ -56,8 +52,8 @@ public struct ListenRules: Sendable, Equatable {
         case activateSession
         /// Give it back, telling other apps they may play again.
         case deactivateSession
-        /// A page's sound took the session: forget it without deactivating it (that would stop
-        /// the page), and let go of the lock screen's commands (the page's player has them now).
+        /// A page's sound took the session: forget it without deactivating it (that would stop the
+        /// page), and let go of the lock screen's commands.
         case releaseSession
         /// Speak from sentence `from` at `speed` (whatever was speaking stops first).
         case speak(from: Int, speed: Double)
@@ -76,8 +72,8 @@ public struct ListenRules: Sendable, Equatable {
     public private(set) var speed: Double
     /// The session was taken and not yet given back (it outlives a page replaced by another).
     public private(set) var holdsSession = false
-    /// A pause asked for before the first word (the user's, a call, headphones pulled): the text
-    /// still arrives, and the voice then waits instead of speaking.
+    /// A pause asked for before the first word: the text still arrives, and the voice then waits
+    /// instead of speaking.
     public private(set) var pendingPause: PauseReason?
 
     public init(speed: Double = FixedChoices.listenDefaultSpeed) {
@@ -165,7 +161,6 @@ public struct ListenRules: Sendable, Equatable {
         case .skipForward:
             guard let script, phase == .playing || isPaused else { return [] }
             guard let next = script.nextParagraph(after: index) else {
-                // Past the last paragraph there is nothing left to read.
                 return phase == .playing ? end() : []
             }
             index = next
@@ -236,8 +231,6 @@ public struct ListenRules: Sendable, Equatable {
         return false
     }
 
-    /// Back to nothing: the voice stops, the session goes back to other apps, the lock screen
-    /// forgets the page.
     private mutating func end() -> [Command] {
         let hadSession = holdsSession
         phase = .idle

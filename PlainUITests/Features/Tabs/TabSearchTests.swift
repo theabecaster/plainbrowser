@@ -1,8 +1,8 @@
 import XCTest
 
-/// Finding an open tab (docs/decisions.md, "Find an open tab"): "Switch to Tab" rows in the
-/// address bar, and Search Tabs over the switcher (open tabs, then archived ones). Pages come from
-/// the local TestServer ("Plain Test A", "Plain Test B", "Plain Test C").
+/// docs/decisions.md, "Find an open tab": "Switch to Tab" rows in the address bar, and Search Tabs
+/// over the switcher (open tabs, then archived ones). Pages come from the local TestServer ("Plain
+/// Test A", "Plain Test B", "Plain Test C").
 @MainActor
 final class TabSearchTests: XCTestCase {
     private var server: TestServer!
@@ -23,7 +23,7 @@ final class TabSearchTests: XCTestCase {
 
     private func field(_ app: XCUIApplication) -> XCUIElement { app.textFields["searchField"] }
 
-    /// Opens the field (if it is not up) and types `text` into it.
+    /// Opens the field if it is not up.
     private func type(_ app: XCUIApplication, _ text: String) {
         let field = field(app)
         if !(field.exists && field.hasKeyboardFocus) {
@@ -41,7 +41,7 @@ final class TabSearchTests: XCTestCase {
         XCTAssertTrue(app.webViews.staticTexts[heading].waitFor(timeout: 10), "page \"\(heading)\" did not show")
     }
 
-    /// Picks `item` from the tabs button's menu (a long press).
+    /// A long press.
     private func tabsMenu(_ app: XCUIApplication, pick item: String) {
         app.openTabsMenu()
         let inMenu = NSPredicate(
@@ -68,7 +68,7 @@ final class TabSearchTests: XCTestCase {
         app.descendants(matching: .any).matching(identifier: "tabCard").count
     }
 
-    /// The switcher's More → Search Tabs; returns the sheet's field, focused.
+    /// The switcher's More → Search Tabs; the sheet's field, focused.
     private func openSearchTabs(_ app: XCUIApplication) -> XCUIElement {
         let more = app.buttons["galleryMenu"]
         XCTAssertTrue(more.waitFor(timeout: 3))
@@ -86,7 +86,7 @@ final class TabSearchTests: XCTestCase {
         return field
     }
 
-    /// Two regular tabs: Page A, then Page B on screen.
+    /// Page A, then Page B on screen.
     private func twoTabs(_ app: XCUIApplication) {
         go(app, to: "/a", heading: "Page A")
         tabsMenu(app, pick: "New Tab")
@@ -95,8 +95,7 @@ final class TabSearchTests: XCTestCase {
 
     // MARK: Address bar
 
-    /// Typing an open tab's title offers "Switch to Tab"; a tap shows that tab and opens nothing
-    /// new. The tab on screen is never offered.
+    /// It opens nothing new. The tab on screen is never offered.
     func testSwitchToAnOpenTabFromTheAddressBar() throws {
         let app = try launch()
         twoTabs(app)
@@ -113,8 +112,8 @@ final class TabSearchTests: XCTestCase {
         XCTAssertEqual(cardCount(app), 2, "no tab was added")
     }
 
-    /// Typing an already-open page's address in a fresh New Tab and picking "Switch to Tab" shows
-    /// that page, closes the untouched empty tab, and moves the switcher's selection to it.
+    /// An already-open page's address typed in a fresh New Tab: the untouched empty tab closes, and
+    /// the switcher's selection moves to the page's tab.
     func testSwitchToAnOpenTabFromANewTabMovesTheSelection() throws {
         let app = try launch()
         go(app, to: "/a", heading: "Page A")
@@ -140,7 +139,6 @@ final class TabSearchTests: XCTestCase {
         XCTAssertTrue(card.isSelected, "page A's card is selected")
     }
 
-    /// Private tabs never show in a regular field, and a private field offers only private tabs.
     func testPrivateAndRegularTabsNeverMeetInTheAddressBar() throws {
         let app = try launch()
         twoTabs(app)
@@ -170,7 +168,7 @@ final class TabSearchTests: XCTestCase {
 
     // MARK: The switcher
 
-    /// More → Search Tabs: typing lists the open tab; a tap opens it from its card.
+    /// A tap opens it from its card.
     func testSearchTabsInTheSwitcherOpensAnOpenTab() throws {
         let app = try launch()
         twoTabs(app)
@@ -190,7 +188,7 @@ final class TabSearchTests: XCTestCase {
         XCTAssertTrue(app.webViews.staticTexts["Page A"].waitFor(timeout: 5))
     }
 
-    /// An archived tab is found after the open ones, and a tap brings it back and opens it.
+    /// After the open ones; a tap brings it back and opens it.
     func testSearchTabsFindsAndRestoresAnArchivedTab() throws {
         var app = try launch(["-PlainTestStore", "-PlainResetStore"])
         twoTabs(app)
@@ -231,7 +229,6 @@ final class TabSearchTests: XCTestCase {
 
     // MARK: Captures
 
-    /// The private list's Search Tabs finds private tabs only.
     func testSearchTabsOnThePrivateSideFindsOnlyPrivateTabs() throws {
         let app = try launch()
         twoTabs(app)
@@ -254,8 +251,8 @@ final class TabSearchTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Private Tabs"].exists)
     }
 
-    /// Screens for the design review (PLAIN_CAPTURE=1, `scripts/matrix.sh`): Switch to Tab rows,
-    /// the Search Tabs sheet before typing and with results, and its private side.
+    /// For design review (PLAIN_CAPTURE=1, `scripts/matrix.sh`): Switch to Tab rows, the Search
+    /// Tabs sheet before typing and with results, and its private side.
     func testCaptureTabFind() throws {
         let environment = ProcessInfo.processInfo.environment
         try XCTSkipUnless(environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
@@ -295,7 +292,7 @@ final class TabSearchTests: XCTestCase {
         attachEveryScreen("tabfind-5-sheet-none")
     }
 
-    /// A wall-clock mark in the log, to find a touch in a screen recording (motion frame strips).
+    /// Wall-clock, in the log, to find a touch in a screen recording (motion frame strips).
     private func mark(_ name: String) {
         print("MOTION MARK \(name) \(Date().timeIntervalSince1970)")
     }

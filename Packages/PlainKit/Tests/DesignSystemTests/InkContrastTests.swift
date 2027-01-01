@@ -3,11 +3,9 @@
 import UIKit
 import XCTest
 
-/// `Palette.inkSecondary`, the start screen's sentence and the sheets' supporting text, keeps
-/// 4.5:1 (WCAG AA, body text) on Paper as it is drawn: the texture averaged at glyph scale (a
-/// 3 pt square, about a stroke and its counter at 17 pt), with the start screen's glow at full
-/// strength on top, by day and by night, and on the private start screen's paper. The texture is
-/// also checked at 2.5 times its strength, so a stronger paper can't quietly break it.
+/// 4.5:1 (WCAG AA, body text) on Paper as it is drawn: the texture averaged at glyph scale (a 3 pt
+/// square, about a stroke and its counter at 17 pt), with the start screen's glow at full strength
+/// on top. Also at 2.5 times the texture's strength, so a stronger paper can't quietly break it.
 @MainActor
 final class InkContrastTests: XCTestCase {
     private typealias RGB = (r: Double, g: Double, b: Double)
@@ -39,8 +37,7 @@ final class InkContrastTests: XCTestCase {
         return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
     }
 
-    /// The tile's 3 pt box means (9 px at 3x, wrapping), with each pixel's distance from the
-    /// sheet's mean scaled by `strength`.
+    /// 9 px at 3x, wrapping; each pixel's distance from the sheet's mean is scaled by `strength`.
     private func boxMeans(_ sheet: PaperTexture.Sheet, strength: Double) -> [RGB] {
         let side = PaperTexture.side
         let p = PaperTexture.pixels(sheet)
@@ -64,7 +61,6 @@ final class InkContrastTests: XCTestCase {
         return means
     }
 
-    /// The lowest contrast of the ink over every box of `sheet`, under the glow.
     private func worstContrast(_ sheet: PaperTexture.Sheet, strength: Double) -> Double {
         let t = sheet == .coal ? PrivateLook.traits : traits(sheet == .day ? .light : .dark)
         let ink = components(Palette.inkSecondary, t)
@@ -85,11 +81,8 @@ final class InkContrastTests: XCTestCase {
         }
     }
 
-    /// The words on a glass card (the Dark Pages suggestion: its title, sentence and No Thanks in
-    /// the label color, Turn On in `accentTextOnGlass`, on `cardGlassTint`) keep 4.5:1 in both themes over a white
-    /// and a black page. The glass is modeled as its tint over the page, which is lighter than the
-    /// rendered glass by night (measured on the Duo over a white page: rgb(39, 66, 85), the model
-    /// gives rgb(59, 84, 103)) and darker than it by day, so the check errs on the safe side.
+    /// 4.5:1 in both themes. The glass is modeled as its tint over the page: lighter than the
+    /// rendered glass by night and darker by day, so the check errs on the safe side.
     func testCardWordsKeepBodyContrastOnGlassOverAnyPage() {
         let pages: [RGB] = [(255, 255, 255), (0, 0, 0)]
         for style in [UIUserInterfaceStyle.light, .dark] {
@@ -107,7 +100,6 @@ final class InkContrastTests: XCTestCase {
         }
     }
 
-    /// The private start screen is drawn dark on its own paper, with its own glow.
     func testSecondaryInkKeepsBodyContrastOnPrivatePaper() {
         let t = PrivateLook.traits
         let paper = components(Palette.privateBackground, t).rgb
@@ -122,9 +114,8 @@ final class InkContrastTests: XCTestCase {
 
     // MARK: Coal, the private look (docs/decisions.md, "Private in black paper")
 
-    /// The private chrome over a white and a black page, in the light and the dark app, with and
-    /// without Increase Contrast: words and live glyphs 10:1, the mark and "Private" 8:1, a glyph
-    /// that cannot act 4:1. The glass is modeled as its tint over the page, with its lift.
+    /// Words and live glyphs 10:1, the mark and "Private" 8:1, a glyph that cannot act 4:1. The
+    /// glass is modeled as its tint over the page, with its lift.
     func testCoalKeepsItsContrastOverAnyPage() {
         let pages: [RGB] = [(255, 255, 255), (0, 0, 0)]
         for style in [UIUserInterfaceStyle.light, .dark] {
@@ -157,11 +148,9 @@ final class InkContrastTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(contrast(components(Palette.privateSelectionInk, t).rgb, components(Palette.privateSelection, t).rgb), 10)
     }
 
-    /// Inside what is private the accent is Coal's ink, and nothing regular's blue comes along;
-    /// outside it stays Lagoon. Words on a filled button keep their contrast in both.
+    /// Private takes Coal's ink; outside it stays Lagoon.
     func testTheAccentFollowsThePrivateLook() {
-        // In a window, as every surface that turns private is: outside one the trait
-        // was still set after its override went away (2026-12-23).
+        // Outside a window the trait stays set after its override goes away.
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 100, height: 100))
         let view = UIView(), child = UIView()
         window.addSubview(view)
@@ -194,8 +183,7 @@ final class InkContrastTests: XCTestCase {
         XCTAssertEqual(components(Palette.accent, child.traitCollection).rgb.b, 255, accuracy: 1, "the regular blue is back")
     }
 
-    /// Private's lift and line cover the whole glass, also when the glass gets its width after them, and
-    /// go outside private.
+    /// Also when the glass gets its width after them.
     func testPrivatesEdgeFollowsTheGlass() throws {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 200))
         let host = UIViewController()
@@ -220,7 +208,6 @@ final class InkContrastTests: XCTestCase {
         Glass.setPrivateEdge(false, on: glass)
         XCTAssertTrue(edge.isHidden)
 
-        // Placed by its frame (the band's host capsule, the switcher's three).
         let placed = Glass.makeView()
         host.view.addSubview(placed)
         Glass.setPrivateEdge(true, on: placed, framed: true)
@@ -237,9 +224,7 @@ final class InkContrastTests: XCTestCase {
         XCTAssertEqual(c.g, c.b, accuracy: 0.5, "\(c)", line: line)
     }
 
-    /// Everything private is black, grey or white: no channel leads in any color, so no green, navy,
-    /// brown or violet is left, and neither the focus rim nor the loading line ends in the regular one's
-    /// blue.
+    /// No channel leads in any color.
     func testEverythingPrivateIsNeutral() {
         let colors = [
             Palette.privateGlassTint, Palette.privateGlassTintOnPaper, Palette.privateBandGlassTint, Palette.privateBarGround, Palette.privateBackground,
@@ -254,8 +239,7 @@ final class InkContrastTests: XCTestCase {
         }
     }
 
-    /// A deeper step cannot be seen on black: what stands on the ground is lifted from it, a card more
-    /// than the address, and a card in Increase Contrast more again.
+    /// A deeper step cannot be seen on black, so what stands on the ground is lifted from it.
     func testWhatStandsOnCoalIsLifted() {
         let t = traits(.dark)
         let steps = [Palette.coal, Palette.coalRaised, Palette.coalLifted].map { components($0, t).rgb.r }

@@ -1,13 +1,13 @@
 #if canImport(UIKit)
 import Testing
 
-/// For a suite that puts a model, a service or a door of its own in `MessagesEntry`: they are one
-/// for the whole process, and suites run side by side. Its tests take turns with every other such
+/// For a suite that puts a model, a service or a door of its own in `MessagesEntry`, which is one
+/// for the whole process while suites run side by side: its tests take turns with every other such
 /// suite's.
 struct OwnMessages: SuiteTrait, TestTrait, TestScoping {
     var isRecursive: Bool { true }
 
-    /// Around a test with all its cases, and not around each case, as `OwnMotion`.
+    /// As `OwnMotion`.
     func scopeProvider(for test: Test, testCase: Test.Case?) -> Self? {
         test.isSuite || testCase != nil ? nil : self
     }

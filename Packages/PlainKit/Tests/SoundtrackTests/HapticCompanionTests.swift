@@ -3,8 +3,7 @@ import Foundation
 @testable import Soundtrack
 import Testing
 
-/// The companion's main-actor face with a recorder in place of the engine: that a run and the
-/// intro's one answer reach the player.
+/// A recorder stands in for the engine.
 @MainActor
 @Suite struct HapticCompanionTests {
     private let recording = HapticRecording()
@@ -41,8 +40,7 @@ import Testing
         #expect(recording.entries.first == .startEngine(1))
         #expect(plays.count == 1 && plays[0].scene == "inside")
 
-        // Off: the feel fades out on the mute's curve, then the pattern stops; the engine
-        // idles.
+        // The engine idles.
         companion.receive(.sound(IntroSound(reason: .muted)))
         await companion.settle()
         if case let .level(envelope)? = recording.entries.last {
@@ -58,7 +56,6 @@ import Testing
         await companion.settle()
         #expect(plays.count == 2)
 
-        // A UI haptic mutes it; a sheet holds it.
         companion.uiHapticPlayed()
         companion.setSheetUp(true)
         await companion.settle()
@@ -78,7 +75,7 @@ import Testing
         #expect(recording.entries.count == count)
     }
 
-    /// A sheet up (or the keyboard) before the engine exists: the engine starts under that level.
+    /// The engine starts under that level.
     @Test func aHoldSetBeforeTheEngineStartsIsKept() async {
         let companion = companion()
         companion.begin()
@@ -94,7 +91,7 @@ import Testing
         #expect(recording.entries.last == .mute(false))
     }
 
-    /// An older run's end (its screen going away late) never ends the run that replaced it.
+    /// Its screen can go away late.
     @Test func anOlderRunsEndDoesNothingToTheRunNow() async {
         let companion = companion()
         let first = companion.begin()

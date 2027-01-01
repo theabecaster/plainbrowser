@@ -1,8 +1,8 @@
 import Foundation
 import BrowserCore
 
-/// The JSON of docs/messages-api.md §12b, as sent. Every enumerated value arrives as a string and
-/// becomes `.unknown` when this build does not know it; unknown members are ignored (§3).
+/// The JSON of docs/messages-api.md §12b, as sent. An enumerated value this build does not know
+/// becomes `.unknown`; unknown members are ignored.
 enum NoticesWire {
     struct Notice: Codable, Sendable {
         var id: String
@@ -23,10 +23,8 @@ enum NoticesWire {
         var appeal: Appeal?
         var can_appeal: Bool
         var appeal_until: Double?
-        // Always sent (api §12b), as are `auto` and `changed_at` above: an answer without one is
-        // not used (reviews 110-3, 116-2, 118-3; no default invents an attribution or a date), so
-        // a missing `claimed` never lets a second phone show the toast, a missing `seen` make a
-        // row drawable, nor a missing `can_appeal` close the field for good.
+        // Always sent, as are `auto` and `changed_at` above: an answer without one is not used,
+        // because a default could let a second phone show the toast or close an appeal for good.
         var seen: Bool
         var toast: Bool
         var claimed: Bool
@@ -70,7 +68,7 @@ enum NoticesWire {
             id = try c.decode(String.self, forKey: .id)
             rev = try c.decode(Int.self, forKey: .rev)
             kind = try c.decode(String.self, forKey: .kind)
-            // Every nullable member is always sent by the server (§12b; review 130-2): missing throws, null decodes as nil.
+            // The server always sends every nullable member: missing throws, null decodes as nil.
             phase = try c.decodeNil(forKey: .phase) ? nil : c.decode(String.self, forKey: .phase)
             rule = try c.decodeNil(forKey: .rule) ? nil : c.decode(Int.self, forKey: .rule)
             auto = try c.decode(Bool.self, forKey: .auto)
@@ -158,8 +156,7 @@ enum NoticesWire {
     struct List: Codable, Sendable {
         var notices: [Notice]
         var unseen: Int?
-        /// `null` on the last page; never left out (§12b): a page without it is not complete, it
-        /// is not used.
+        /// `null` on the last page; a page without it is not used.
         var next: String?
 
         private enum CodingKeys: String, CodingKey {
@@ -176,7 +173,6 @@ enum NoticesWire {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             notices = try c.decode([Notice].self, forKey: .notices)
             unseen = try c.decodeIfPresent(Int.self, forKey: .unseen)
-            // Throws when the member is missing.
             next = try c.decodeNil(forKey: .next) ? nil : c.decode(String.self, forKey: .next)
         }
 
@@ -203,7 +199,7 @@ enum NoticesWire {
         var retry_after_s: Double?
     }
 
-    /// At most `limit` characters (Unicode scalars): longer is not the server's (review 121-1).
+    /// At most `limit` Unicode scalars: the server sends no longer.
     static func clip(_ text: String, _ limit: Int) -> String {
         text.unicodeScalars.count <= limit ? text : String(String.UnicodeScalarView(text.unicodeScalars.prefix(limit)))
     }

@@ -4,8 +4,7 @@ import Testing
 
 @Suite("Short titles: the rules")
 struct TitleShortenerTests {
-    /// Every corpus row gives what it gave when the rules were tuned: a change that moves a row
-    /// updates the corpus on purpose.
+    /// A change that moves a row updates the corpus on purpose.
     @Test func corpusIsLocked() {
         for entry in TitleShortenerCorpus.entries {
             let short = TitleShortener.shorten(entry.title, host: entry.host, isSiteRoot: entry.root)
@@ -13,8 +12,7 @@ struct TitleShortenerTests {
         }
     }
 
-    /// The corpus' score, as reported in docs/research/notes.md ("Short tab titles"): the rules
-    /// alone write what a person would for most titles, and never make one longer.
+    /// The rules alone write what a person would for most titles, and never make one longer.
     @Test func corpusScore() {
         let entries = TitleShortenerCorpus.entries
         #expect(entries.count >= 100)
@@ -149,7 +147,6 @@ struct ShortTitleGuardTests {
 
 @Suite("Short titles: the cache and the model queue")
 struct ShortTitlesTests {
-    /// Answers from a script, counting requests.
     final class ScriptedWriter: ShortTitleWriter, @unchecked Sendable {
         let answer: String?
         private let lock = NSLock()
@@ -202,8 +199,7 @@ struct ShortTitlesTests {
         #expect(titles.cached(key) == nil)
     }
 
-    /// A clear while the rules still run drops their result: a private title never comes back
-    /// after its session ends.
+    /// A private title never comes back after its session ends.
     @Test func clearDropsWorkInFlight() async {
         let titles = ShortTitles(writer: nil, conditions: { true })
         let key = ShortTitleKey(url: url, title: title, isPrivate: true)
@@ -213,7 +209,7 @@ struct ShortTitlesTests {
         #expect(titles.cached(key) == nil)
     }
 
-    /// The same page in a regular and a private tab: two entries, the private one never the model's.
+    /// Two entries, the private one never the model's.
     @Test func privateAndRegularDoNotShare() async {
         let writer = ScriptedWriter(answer: "AirPods Pro")
         let titles = ShortTitles(writer: writer, conditions: { true })

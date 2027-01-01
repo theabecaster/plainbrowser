@@ -1,7 +1,7 @@
 import BrowserCore
 import Testing
 
-/// The pill's one lead word (docs/decisions.md, "The pill's lead word").
+/// docs/decisions.md, "The pill's lead word".
 @Suite struct PillLeadTests {
     @Test func oneWordByPrecedence() {
         #expect(PillLead.resolve(isPrivate: false, isReader: false, isTranslated: false, notSecure: false) == nil)

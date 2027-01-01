@@ -1,9 +1,8 @@
-// The SQLite backend, private to Backend/. The two `DatabaseWriter`s over the C API that
-// `DatabasePool` and `InMemoryDatabase` forward to (design sections 2 to 4).
+// The two `DatabaseWriter`s over the C API that `DatabasePool` and `InMemoryDatabase` forward to.
+// Private to Backend/.
 
 import Foundation
 
-/// `FixedChoices.databaseReaderCount`: GRDB's default; the most concurrent reads seen is 3.
 let defaultReaderCount = 5
 
 /// A WAL file database: one writer, up to `readerCount` lazily opened READONLY readers.
@@ -47,7 +46,7 @@ final class NativeDatabasePool: DatabaseWriter {
         try await writer.run(.writeWithoutTransaction, body)
     }
 
-    /// P1: the main thread never waits on the database (in-memory databases are exempt).
+    /// The main thread never waits on the database (in-memory databases are exempt).
     func bootstrapWrite<T>(_ body: (Database) throws -> T) throws -> T {
         #if DEBUG
         dispatchPrecondition(condition: .notOnQueue(.main))
@@ -75,7 +74,7 @@ final class NativeDatabasePool: DatabaseWriter {
         await readers.releaseMemory()
     }
 
-    /// Writer first, then readers: GRDB's order.
+    /// Writer first, then readers.
     func close() throws {
         try writer.closeSync()
         try readers.close()
@@ -130,18 +129,15 @@ final class NativeInMemoryDatabase: DatabaseWriter {
     }
 }
 
-/// The observation loop (design section 4), started once per iterator (C10). Registration
-/// finishes on the writer queue before the first read starts; the generation is read before each
-/// fetch, so a commit after the fetch's snapshot makes the loop fetch again. Bursts coalesce.
-/// `stop` cancels the loop; the observer is unregistered on the writer queue when it ends.
+/// The observation loop, started once per iterator. Registration finishes on the writer queue
+/// before the first read starts, and the generation is read before each fetch, so a commit after
+/// the fetch's snapshot makes the loop fetch again. Bursts coalesce. `stop` cancels the loop; the
+/// observer is unregistered on the writer queue when it ends.
 ///
-/// `readsOnWriter`: the reads run on the writer's own connection (in memory). The generation is
-/// then read in the fetch's turn of the queue, where every earlier commit has bumped it and no
-/// later one can have, so it is exactly the value's: a commit already in the value never fetches
-/// again, and each commit gives one value (bursts still coalesce). A pool's reader cannot do that
-/// (its snapshot starts apart from the writer's bump): a commit that lands between the generation
-/// read and the snapshot is in the value and still fetches once more, so the same value may come
-/// twice. Never a lost commit either way.
+/// `readsOnWriter` (in memory): the generation is read in the fetch's own turn of the queue, so a
+/// commit already in the value never fetches again. A pool's reader cannot do that: a commit that
+/// lands between the generation read and the snapshot is in the value and still fetches once more,
+/// so the same value may come twice. No commit is ever lost.
 private func nativeObservation<Value: Sendable & Equatable>(
     writer: SerialConnection,
     reader: some DatabaseWriter,

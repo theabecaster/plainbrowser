@@ -19,15 +19,15 @@ import (
 
 // Requests and blocks (wire §8) and moderation's limits on them (4.1).
 const (
-	// dmRequestMax: a DM request its recipient deleted this many times is not started again.
-	// The sender's later messages reach no device of the recipient, as a block's do, and the
-	// sender is not told (moderation 4.1, review M17). Writing first ends it: the recipient's
-	// own message or Accept sets accepted(recipient, sender).
+	// dmRequestMax: a DM request its recipient deleted this many times is not
+	// started again. The sender's later messages reach no device of the
+	// recipient, and the sender is not told (moderation 4.1). The recipient's
+	// own message or Accept ends it.
 	dmRequestMax = 3
-	// requestControlMax: control bundles other than a retract that the sender of a DM request
-	// may send in it per generation while it is one (audit A11). The app sends one, the profile
-	// that goes with the request's message; one more covers a resend. A later one is refused
-	// request_pending, which the app holds until the accept, as it holds a second message.
+	// requestControlMax: control bundles other than a retract that the sender
+	// of a DM request may send per generation. The app sends one, the profile
+	// that goes with the request's message; one more covers a resend. A later
+	// one is refused request_pending, which the app holds until the accept.
 	requestControlMax = 2
 	groupRequestLimit = 5
 	newAccountAge     = 7 * 24 * time.Hour
@@ -69,8 +69,8 @@ func memberRows(ctx context.Context, q db.Querier, conv ids.ID) (map[ids.ID]memb
 }
 
 // checkSanction is check 5 of wire §5: read under the actor's account_guard
-// lock, which a ban takes too, so an action either commits before the ban
-// or is refused (moderation 7.2).
+// lock, which a ban takes too, so an action either commits before the ban or is
+// refused (moderation 7.2).
 func checkSanction(ctx context.Context, tx pgx.Tx, account ids.ID) error {
 	var banned bool
 	err := tx.QueryRow(ctx, `SELECT banned_at IS NOT NULL FROM accounts WHERE id = $1`, account).Scan(&banned)
@@ -124,9 +124,9 @@ func setAccepted(ctx context.Context, q db.Querier, a, b ids.ID, now time.Time) 
 	return err
 }
 
-// countDecline records that account left conv while its membership was
-// still a request: one more group request it deleted from the account that
-// asked. The caller holds the conversation and the account's locks.
+// countDecline records that account left conv while its membership was still a
+// request: one more group request it deleted from the account that asked. The
+// caller holds the conversation and the account's locks.
 func countDecline(ctx context.Context, tx pgx.Tx, conv, account ids.ID) error {
 	var state string
 	var by *ids.ID
@@ -177,10 +177,10 @@ func devicesOf(ctx context.Context, q db.Querier, account ids.ID, except *ids.ID
 	return pgx.CollectRows(rows, pgx.RowTo[ids.ID])
 }
 
-// lockQueues takes lock 5 on every queue of the accounts, in device id
-// order. A transaction that writes to several queues in more than one step,
-// or changes queued rows in place, takes its whole set here first, so the
-// global lock order holds.
+// lockQueues takes lock 5 on every queue of the accounts, in device id order. A
+// transaction that writes to several queues in more than one step, or changes
+// queued rows in place, takes its whole set here first, so the global lock
+// order holds.
 func lockQueues(ctx context.Context, tx pgx.Tx, accounts ...ids.ID) error {
 	_, err := tx.Exec(ctx, `SELECT 1 FROM device_queues WHERE account_id = ANY($1) ORDER BY device_id FOR UPDATE`, accounts)
 	return err
@@ -226,8 +226,7 @@ func (s *Service) acceptRequest(ctx context.Context, tx pgx.Tx, c *conversation,
 		if err := setAccepted(ctx, tx, account, *m.RequestedBy, now); err != nil {
 			return err
 		}
-		// A deleted request's sender is told only when the accept is proved:
-		// without a proof it hears nothing, as before.
+		// A deleted request's sender is told only when the accept is proved.
 		if c.Kind == "dm" && (m.State == "request" || proof != nil) {
 			if err := s.acceptedRow(ctx, tx, c.ID, account, *m.RequestedBy, proof, now); err != nil {
 				return err
@@ -305,10 +304,10 @@ type acceptProof struct {
 }
 
 // HandleAccept is POST /v1/conversations/{id}/accept: ends this account's
-// request state. Safe to repeat. With {"proof": {"ap", "sig"}} (api §8,
-// "Accept proofs") the accepting device's signed statement is checked,
-// kept on the caller's membership and sent to the one who asked; the
-// answer is then 200 {"proof": true}.
+// request state. Safe to repeat. With {"proof": {"ap", "sig"}} (api §8, "Accept
+// proofs") the accepting device's signed statement is checked, kept on the
+// caller's membership and sent to the one who asked; the answer is then 200
+// {"proof": true}.
 func (s *Service) HandleAccept(w http.ResponseWriter, r *http.Request) error {
 	var req struct {
 		Proof *acceptProof `json:"proof"`
@@ -339,8 +338,8 @@ func (s *Service) HandleAccept(w http.ResponseWriter, r *http.Request) error {
 		if err := s.checkAcceptProof(ctx, tx, sess, c, ap, req.Proof, now); err != nil {
 			return err
 		}
-		// Sent to the one who asked once per request: a repeat stores the
-		// newer statement and queues nothing.
+		// Sent once per request: a repeat stores the newer statement and queues
+		// nothing.
 		var had []byte
 		if err := tx.QueryRow(ctx, `SELECT accept_ap FROM conversation_members WHERE conversation_id = $1 AND account_id = $2`,
 			c.ID, sess.Account).Scan(&had); err != nil {
@@ -382,11 +381,10 @@ func (s *Service) HandleAccept(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// checkAcceptProof runs the server's checks of protocol §10A on a statement
-// the caller sent: this DM, its create commit, the caller's account and
-// bound device as acceptor, the commit's actor as requester, a time within
-// the skew, and the device's signature. The caller holds lock 2 and its own
-// lock 3.
+// checkAcceptProof runs the server's checks of protocol §10A on a statement the
+// caller sent: this DM, its create commit, the caller's account and bound
+// device as acceptor, the commit's actor as requester, a time within the skew,
+// and the device's signature. The caller holds lock 2 and its own lock 3.
 func (s *Service) checkAcceptProof(ctx context.Context, tx pgx.Tx, sess *auth.Session, c *conversation, ap *protocol.Accept, p *acceptProof, now time.Time) error {
 	if c.Kind != "dm" || ap.Conversation != c.ID || sess.Device == nil || ap.Acceptor != sess.Account || ap.Device != *sess.Device {
 		return httpx.ErrMalformed
@@ -422,9 +420,9 @@ func (s *Service) checkAcceptProof(ctx context.Context, tx pgx.Tx, sess *auth.Se
 }
 
 // HandleDeleteRequest is DELETE /v1/conversations/{id}/request with
-// {"generation": g}: DM requests only. It changes nothing unless the state
-// is still request and g is current, so a delayed retry deletes neither a
-// newer request nor an accepted conversation.
+// {"generation": g}, for DM requests. It changes nothing unless the state is
+// still request and g is current, so a delayed retry deletes neither a newer
+// request nor an accepted conversation.
 func (s *Service) HandleDeleteRequest(w http.ResponseWriter, r *http.Request) error {
 	var req struct {
 		Generation *int64 `json:"generation"`
@@ -468,11 +466,10 @@ func (s *Service) HandleDeleteRequest(w http.ResponseWriter, r *http.Request) er
 	return nil
 }
 
-// blockTx runs a block or unblock: both accounts' account_guard (lock 1)
-// and account_identity (lock 3) FOR UPDATE, in id order. Every bundle holds
-// its members' identities FOR SHARE and reads blocks under it, so a send
-// either commits before the block (and its rows are voided by it) or sees
-// it.
+// blockTx runs a block or unblock: both accounts' account_guard (lock 1) and
+// account_identity (lock 3) FOR UPDATE, in id order. Every bundle holds its
+// members' identities FOR SHARE and reads blocks under it, so a send either
+// commits before the block (and its rows are voided by it) or sees it.
 func (s *Service) blockTx(w http.ResponseWriter, r *http.Request, fn func(ctx context.Context, tx pgx.Tx, sess *auth.Session, other ids.ID, now time.Time) error) error {
 	ctx := r.Context()
 	sess, err := s.Auth.Authenticate(ctx, r, auth.NeedBound)
@@ -512,10 +509,10 @@ func (s *Service) blockTx(w http.ResponseWriter, r *http.Request, fn func(ctx co
 	return nil
 }
 
-// HandleBlock is PUT /v1/blocks/{account_id}. A block stops content both
-// ways: queued envelope rows between the two accounts become void, the
-// blocker's counting rows for the blocked sender go, and the block is
-// mirrored to the blocker's other devices. The blocked side is not told.
+// HandleBlock is PUT /v1/blocks/{account_id}. A block stops content both ways:
+// queued envelope rows between the two accounts become void, the blocker's
+// counting rows for the blocked sender go, and the block is mirrored to the
+// blocker's other devices. The blocked side is not told.
 func (s *Service) HandleBlock(w http.ResponseWriter, r *http.Request) error {
 	return s.blockTx(w, r, func(ctx context.Context, tx pgx.Tx, sess *auth.Session, other ids.ID, now time.Time) error {
 		var exists bool
@@ -532,9 +529,8 @@ func (s *Service) HandleBlock(w http.ResponseWriter, r *http.Request) error {
 		if already {
 			return nil // already blocked
 		}
-		// Lock 5 on both accounts' queues, then affected countdowns rows in
-		// ascending key order (§13.5 "The start's fence"), before inserting
-		// the block row.
+		// Lock 5 on both accounts' queues, then the affected countdowns rows in
+		// ascending key order, before inserting the block row.
 		if err := lockQueues(ctx, tx, sess.Account, other); err != nil {
 			return err
 		}
@@ -580,8 +576,8 @@ func (s *Service) HandleUnblock(w http.ResponseWriter, r *http.Request) error {
 		if err != nil || tag.RowsAffected() == 0 {
 			return err
 		}
-		// A mention a post stored while the block was committing was hidden
-		// by reads since; it never comes back.
+		// A mention a post stored while the block was committing never comes
+		// back.
 		if err := comments.DropMentionsBetween(ctx, tx, sess.Account, other); err != nil {
 			return err
 		}
@@ -598,12 +594,10 @@ func (s *Service) blockRow(ctx context.Context, tx pgx.Tx, sess *auth.Session, o
 	return s.Enqueue(ctx, tx, to, Row{Kind: "block", At: now, Body: map[string]any{"account_id": other, "blocked": blocked}})
 }
 
-// HandleFriends is GET /v1/friends: the accounts this account is friends with
-// (wire §8 "Friends"). A friend is the other member of a DM in which both
-// members' state is accepted and each accepted the other (accepted(a, b) and
-// accepted(b, a)), with an active handle and a key not deleted. A chat
-// deleted on a phone changes none of that, so a friend stays one on every
-// phone of the account. Blocks are left in: the app's own list hides them.
+// HandleFriends is GET /v1/friends (wire §8 "Friends"). A friend is the other
+// member of a DM in which both members' state is accepted and each accepted the
+// other, with an active handle and a key not deleted. A chat deleted on a phone
+// changes none of that. Blocks are left in: the app's own list hides them.
 func (s *Service) HandleFriends(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	sess, err := s.Auth.Authenticate(ctx, r, auth.NeedBound)
@@ -657,10 +651,10 @@ func (s *Service) HandleBlocks(w http.ResponseWriter, r *http.Request) error {
 	if list == nil {
 		list = []ids.ID{}
 	}
-	// How many times the database was restored to an earlier point
-	// (operations 7.4): the app takes this list as the account's truth, and
-	// puts back the blocks it holds only when this moved since it last read
-	// it (operations 7.5; review round 2, account minors).
+	// How many times the database was restored to an earlier point (operations
+	// 7.4): the app takes this list as the account's truth, and puts back the
+	// blocks it holds only when this moved since it last read it (operations
+	// 7.5).
 	var restores int64
 	if err := s.Pool.QueryRow(ctx, `SELECT coalesce(max(k), 0) FROM restores`).Scan(&restores); err != nil {
 		return err

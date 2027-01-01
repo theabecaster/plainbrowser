@@ -33,14 +33,12 @@ public final class FavoritesModel {
             if edits == editsAtStart { favorites = stored }
             loadFailed = false
         } catch {
-            // The list from an earlier read would be stale under the failure; it replaces it.
             if edits == editsAtStart { favorites = [] }
             loadFailed = true
         }
         isLoaded = true
     }
 
-    /// The name shown for a favorite: its title, or its address when it has none.
     public static func displayTitle(_ favorite: Favorite) -> String {
         if let title = favorite.title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty {
             return title
@@ -48,19 +46,16 @@ public final class FavoritesModel {
         return HistoryModel.displayAddress(favorite.url)
     }
 
-    /// Moves rows the way `List`'s `onMove` reports it.
     public func move(fromOffsets source: IndexSet, toOffset destination: Int) {
         let before = favorites.map(\.id)
-        // What `List`'s `onMove` means: the rows at `source`, in order, land before the row that
-        // was at `destination`.
+        // `onMove`: the rows at `source`, in order, land before the row that was at `destination`.
         let moving = source.map { favorites[$0] }
         let insertAt = destination - source.count(in: 0..<destination)
         favorites = favorites.enumerated().filter { !source.contains($0.offset) }.map(\.element)
         favorites.insert(contentsOf: moving, at: insertAt)
         let after = favorites.map(\.id)
-        // Place every favorite from the first changed index down, top to bottom. Each move only
-        // shifts rows below the one placed, so the rows above stay put and the store ends in
-        // exactly this order. Favorites are a short list, and a single drag usually changes a few.
+        // Place every favorite from the first changed index down. Each move only shifts rows below
+        // the one placed, so the store ends in exactly this order.
         guard let first = before.indices.first(where: { before[$0] != after[$0] }),
               let last = before.indices.last(where: { before[$0] != after[$0] })
         else { return }
@@ -84,7 +79,6 @@ public final class FavoritesModel {
         }
     }
 
-    /// Renames a favorite. An empty name is ignored.
     public func rename(_ favorite: Favorite, to title: String) {
         let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty, let id = favorite.id,
@@ -121,7 +115,6 @@ public final class FavoritesModel {
         if edits == mark { favorites = stored } else { reconcile() }
     }
 
-    /// Returns when every change so far is saved.
     func waitForSaves() async {
         await writes.drain()
     }

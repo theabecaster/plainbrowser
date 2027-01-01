@@ -4,7 +4,6 @@ import Observation
 import PerfSignposts
 import Storage
 
-/// The saved packages a profile keeps (docs/research/tracking-codes.md §8.1).
 public nonisolated protocol PackagesStoring: Sendable {
     func savePackage(
         key: String, code: String, carrier: PackageCarrier, name: String, sourceURL: URL?, sourceTitle: String?, at date: Date
@@ -25,21 +24,17 @@ extension AppDatabase: PackagesStoring {}
 @Observable
 public final class PackagesModel {
     public private(set) var packages: [SavedPackage] = []
-    /// The keys saved: what a strip asks as it draws.
     public private(set) var savedKeys: Set<String> = []
-    /// Read at least once (the places chip waits for it).
     public private(set) var isLoaded = false
     /// The newest read failed before any read succeeded: the sheet says so with Try Again, never a
-    /// blank list (bug audit W12).
+    /// blank list.
     public private(set) var loadFailed = false
-    /// Names the person gave that the store has not taken yet: shown over what it reads, and
-    /// written again on the next read, so a failed write never loses the name (bug audit W12).
+    /// Names the person gave that the store has not taken yet: shown over what it reads, and written
+    /// again on the next read, so a failed write never loses the name.
     @ObservationIgnored private var pendingNames: [Int64: String] = [:]
-    /// Packages whose newest name the store refused: the sheet says "Couldn't save." with Try
-    /// Again, and the typed name stays until a write takes it or the sheet closes (owner,
-    /// 2026-12-20).
+    /// Packages whose newest name the store refused: the sheet offers Try Again, and the typed name
+    /// stays until a write takes it or the sheet closes.
     public private(set) var unsavedNames: Set<Int64> = []
-    /// The last run of `writeNames`: the next one waits for it.
     @ObservationIgnored private var nameWrites: Task<Void, Never>?
 
     @ObservationIgnored private let store: any PackagesStoring
@@ -50,11 +45,8 @@ public final class PackagesModel {
     }
 
     @ObservationIgnored private var generation = 0
-    /// The search field's words (name, carrier or code), filtered in memory: a list of at most
-    /// `packagesLimit` short rows.
     public var query = ""
 
-    /// On their way, newest saved first, as the search leaves them.
     public var onTheWay: [SavedPackage] { packages.filter { !$0.isReceived && matches($0) } }
     /// Received ones (kept `packageReceivedKeep`), newest received first.
     public var received: [SavedPackage] { packages.filter { $0.isReceived && matches($0) } }
@@ -104,7 +96,6 @@ public final class PackagesModel {
                 for (id, name) in names where (try? await store.renamePackage(id: id, name: name)) != nil { written[id] = name }
                 return written
             }.value
-            // A name written is the store's now, unless a newer one replaced it meanwhile.
             for (id, name) in written where self.pendingNames[id] == name { self.pendingNames[id] = nil }
             var unsaved = self.unsavedNames.filter { self.pendingNames[$0] != nil }
             for (id, name) in names where written[id] == nil && self.pendingNames[id] == name { unsaved.insert(id) }
@@ -115,7 +106,6 @@ public final class PackagesModel {
         await run.value
     }
 
-    /// Reads the list after something outside changed it (sync, another window).
     public func refresh() {
         reading?.cancel()
         reading = Task { [weak self] in await self?.reload() }
@@ -132,12 +122,11 @@ public final class PackagesModel {
         if !isLoaded { isLoaded = true }
     }
 
-    /// Saves `code` named `name` (from a chat, or from a page with its source).
     @discardableResult
     public func save(_ code: PackageCode, name: String, sourceURL: URL? = nil, sourceTitle: String? = nil) async -> SavedPackage? {
         let interval = Signposts.signposter.beginInterval(Signposts.packageSave)
         defer { Signposts.signposter.endInterval(Signposts.packageSave, interval) }
-        // Shown filled at once: the glyph is the answer, never a wait.
+        // Shown filled at once, before the write.
         savedKeys.insert(code.key)
         let store = store
         let saved = try? await store.savePackage(
@@ -155,13 +144,11 @@ public final class PackagesModel {
 
     public func rename(_ package: SavedPackage, to name: String) async {
         Signposts.signposter.emitEvent(Signposts.packageRename)
-        // Shown at once, and kept until the store takes it (`reload` writes it again).
         pendingNames[package.id] = name
         if let index = packages.firstIndex(where: { $0.id == package.id }) { packages[index].name = name }
         await reload()
     }
 
-    /// The sheet closed: a name the store refused is given up, and the stored one shows again.
     public func dropUnsavedNames() async {
         guard !unsavedNames.isEmpty else { return }
         for id in unsavedNames { pendingNames[id] = nil }
@@ -177,7 +164,6 @@ public final class PackagesModel {
 
     public func remove(_ package: SavedPackage) async {
         Signposts.signposter.emitEvent(Signposts.packageDelete)
-        // Gone from the list at once; the write follows.
         packages.removeAll { $0.id == package.id }
         savedKeys.remove(package.key)
         pendingNames[package.id] = nil
@@ -187,7 +173,6 @@ public final class PackagesModel {
     }
 
     #if DEBUG
-    /// Tests: the list as given, no store read.
     public func setForTests(_ list: [SavedPackage]) { apply(list) }
     #endif
 }

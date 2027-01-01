@@ -1,8 +1,7 @@
 import Foundation
 
-/// Reads a payment card from the text a camera recognized on it (docs/research/autofill.md,
-/// "Card scan"). iOS has no public card scanner, so Plain reads the card's printed text with
-/// VisionKit and finds the number and the expiry here. Pure: the camera view feeds it lines.
+/// iOS has no public card scanner, so the camera view reads the printed text with VisionKit and the
+/// number and the expiry are found here.
 public enum CardScan {
     public struct Reading: Equatable, Sendable {
         /// Digits only, valid for its brand (length and check digit).
@@ -17,8 +16,8 @@ public enum CardScan {
         "s": "5", "B": "8", "G": "6", "b": "6",
     ]
 
-    /// The card in `lines` (one recognized text each), nil until a whole valid number is there.
-    /// - Parameter now: expiries in the past are other dates on the card ("member since").
+    /// Nil until a whole valid number is there. `now`: expiries in the past are other dates on the
+    /// card ("member since").
     public static func read(_ lines: [String], now: Date = Date(), calendar: Calendar = Calendar(identifier: .gregorian)) -> Reading? {
         guard let number = number(in: lines) else { return nil }
         let expiry = expiry(in: lines, now: now, calendar: calendar)
@@ -26,8 +25,7 @@ public enum CardScan {
     }
 
     static func number(in lines: [String]) -> String? {
-        // The number on one line ("4242 4242 4242 4242"), then stacked in groups over several
-        // lines (some cards print four rows of four).
+        // On one line, then stacked in groups over several (some cards print four rows of four).
         let candidates = lines + [lines.joined(separator: " ")]
         for line in candidates {
             for run in digitRuns(in: line) where CardNumber.isValid(run) { return run }
@@ -35,8 +33,7 @@ public enum CardScan {
         return nil
     }
 
-    /// Runs of digits in `line`, spaces and dashes inside a run ignored, lookalike letters read
-    /// as their digits only inside a run that is mostly digits already.
+    /// Lookalike letters are read as digits only inside a run that is mostly digits already.
     private static func digitRuns(in line: String) -> [String] {
         var runs: [String] = []
         var current = "", letters = 0

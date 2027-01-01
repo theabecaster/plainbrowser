@@ -7,13 +7,11 @@ import Testing
 import UIKit
 #endif
 
-/// A conversation's header gives its title the width there is: in the narrowest side pane a normal
-/// name is whole, the back control stays a chevron, and a hidden trailing control leaves its room
-/// (lead 2026-12-16: "Plain..." on the Duo's inner screen, a group's "R..." in the iPad mini's pane).
-/// The title sits right after Back at every width (owner, 2026-12-18).
+/// In the narrowest side pane a normal name is whole, the back control stays a chevron, and a
+/// hidden trailing control leaves its room.
 @Suite struct ChatHeaderTitleTests {
     #if os(iOS)
-    /// The header as `ConversationViewController.viewDidLoad` builds it, laid out `width` wide.
+    /// As `ConversationViewController.viewDidLoad` builds it.
     @MainActor
     private func header(
         width: CGFloat, summary: ChatSummary, helpLine: String? = nil, trailingShown: Bool = false
@@ -64,10 +62,8 @@ import UIKit
         }
     }
 
-    /// The trailing word takes its room while it shows, and gives it back once gone: hidden,
-    /// shown, hidden again on one header. Shown, the title never runs under the word (at 250 pt
-    /// a group's name is cut then: Hide Again takes most of the row); hidden, the name is whole
-    /// again (Codex code round 1).
+    /// The title never runs under the word: at 250 pt a group's name is cut while Hide Again shows,
+    /// and whole once it is hidden.
     @Test @MainActor func theTrailingWordsRoomIsTheTitlesWhileItIsGone() {
         let laid = header(width: Self.narrowest, summary: Self.runClub)
         defer { withExtendedLifetime(laid.window) {} }
@@ -86,8 +82,7 @@ import UIKit
         #expect(isWhole(name))
     }
 
-    /// A name no width can hold takes the whole row, the hidden word's room too, is cut at its
-    /// end, and VoiceOver still reads it whole.
+    /// It is cut at its end, and VoiceOver still reads it whole.
     @Test @MainActor func aLongNameIsCutAtItsEndAndReadWhole() {
         let long = "A name long enough to take the whole row and more besides"
         let summary = ChatSummary(id: UUID(), title: long, isGroup: false, people: [], preview: "", date: Date())
@@ -96,19 +91,16 @@ import UIKit
         let name = laid.title.labelsForTest.name
         #expect(!isWhole(name))
         #expect(name.lineBreakMode == .byTruncatingTail)
-        // It takes the whole row after the back control, the hidden word's room too.
+        // The hidden word's room too.
         let frame = laid.title.convert(laid.title.bounds, to: laid.header)
         #expect(frame.maxX >= laid.header.bounds.width - Spacing.l - 1, "\(frame)")
-        // A tap where the hidden word sits reaches the title, never the word.
         let word = laid.header.trailingControl.convert(laid.header.trailingControl.bounds, to: laid.header)
         let hit = laid.header.hitTest(CGPoint(x: word.midX, y: word.midY), with: nil)
         #expect(hit.map { $0 === laid.title || $0.isDescendant(of: laid.title) } == true, "\(String(describing: hit))")
         #expect(laid.title.accessibilityLabel?.hasPrefix(long) == true)
     }
 
-    /// At every width the title sits right after Back, never centred (owner, 2026-12-18: "the top
-    /// chat button should be by the back button"): one chevron and a hair from it, as on a phone
-    /// so on an iPad, where centred it floated half a screen away.
+    /// Never centred: one chevron and a hair from Back, on an iPad too.
     @Test(arguments: [Self.narrowest, 402, 1032])
     @MainActor func theTitleSitsRightAfterBack(_ width: CGFloat) throws {
         let laid = header(width: width, summary: Self.team, helpLine: "Automatic answers")
@@ -122,8 +114,8 @@ import UIKit
         #expect(isWhole(laid.title.labelsForTest.name))
     }
 
-    /// Back draws only its chevron's width, and its tap target still spans 44 points: it reaches
-    /// into the margin before it. A touch just past the chevron reaches the title.
+    /// The target reaches into the margin before the chevron. A touch just past the chevron reaches
+    /// the title.
     @Test @MainActor func backKeepsAFullTapTarget() throws {
         let laid = header(width: 402, summary: Self.runClub)
         defer { withExtendedLifetime(laid.window) {} }

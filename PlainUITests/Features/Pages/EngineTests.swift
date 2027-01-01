@@ -1,8 +1,6 @@
 import XCTest
 
-/// The shell on the web engine: pages load through the tab model and come back after a relaunch,
-/// Desktop Site is remembered for the site, blocking turns off and on per site, and reader mode
-/// opens on an article and closes back to the page. Pages come from the local TestServer.
+/// The shell on the web engine. Pages come from the local TestServer.
 @MainActor
 final class EngineTests: XCTestCase {
     private var server: TestServer!
@@ -19,8 +17,7 @@ final class EngineTests: XCTestCase {
         return app
     }
 
-    /// Opens the page menu from More and returns `item`, or nil when the menu doesn't have it (the
-    /// menu is closed again then).
+    /// From More; nil when the menu doesn't have `item` (the menu is closed again then).
     private func menuItem(_ app: XCUIApplication, _ item: String, timeout: TimeInterval = 3) -> XCUIElement? {
         let more = app.buttons["more"]
         XCTAssertTrue(more.waitFor(timeout: 2))
@@ -49,9 +46,8 @@ final class EngineTests: XCTestCase {
         action.tap()
     }
 
-    /// A typed `http://` address on this machine shows its page at once: no HTTPS try first,
-    /// which left a blank page for seconds (ux-audit item 21). Then a closed port says so in
-    /// Plain's words with Reload (item 22).
+    /// No HTTPS try first, which would leave a blank page for seconds. Then a closed port says so
+    /// in Plain's words with Reload.
     func testLocalHTTPAddressLoadsAtOnceAndARefusedOneSaysSo() throws {
         let app = try launch()
         app.submit(server.address("/a"))
@@ -62,7 +58,7 @@ final class EngineTests: XCTestCase {
         field.typeText("http://127.0.0.1:\(server.port)/b")
         let start = Date()
         field.typeText("\n")
-        // The HTTPS try took about 5 s before it fell back; UI queries add 2 to 3 s of their own.
+        // An HTTPS try takes about 5 s before it falls back; UI queries add 2 to 3 s of their own.
         app.waitForPage("Page B", timeout: 4.5)
         print("[plain-measure] Go on http://127.0.0.1 to Page B: \(Int(Date().timeIntervalSince(start) * 1000)) ms")
 
@@ -82,8 +78,7 @@ final class EngineTests: XCTestCase {
         add(attachment)
     }
 
-    /// Back on a link-opened tab's first page closes it and slides back to the opener, which
-    /// takes touches at once (the motion never blocks input).
+    /// The opener takes touches at once: the motion never blocks input.
     func testBackClosesALinkOpenedTabBackToItsOpener() throws {
         let app = try launch()
         app.submit(server.address("/opener"))

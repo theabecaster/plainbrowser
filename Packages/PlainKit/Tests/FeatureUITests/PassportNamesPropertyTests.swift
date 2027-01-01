@@ -4,19 +4,18 @@ import Observation
 import Testing
 @testable import FeatureUI
 
-/// Your Name in Comments under every interleaving (lead, 2026-12-11, after five review rounds of
-/// races): a fake server holds the truth for two accounts; every read and removal the list makes
-/// suspends, is processed by the server and is delivered as separate steps, in a seeded random
-/// order, among random opens, pages, removals (taken or refused), rereads, account changes and
-/// the phone's readiness. After every step:
-///   1. the rows shown are the server's rows for the current account within the loaded range,
-///      less the removals in flight;
-///   2. once everything has settled, the count is the server's;
-///   3. no row of another account ever shows;
-///   4. a row the server still holds is never out of reach: shown, in flight, or past the loaded
-///      range while a page remains;
-///   5. once everything has settled, signed in and ready, the list is loaded;
-///   6. a failed list shows no count (`value == nil`).
+/// Your Name in Comments under every interleaving: a fake server holds the truth for two accounts;
+/// every read and removal suspends, is processed and is delivered as separate steps, in a seeded
+/// random order, among random opens, pages, removals (taken or refused), rereads, account changes
+/// and the phone's readiness. After every step:
+/// 1. the rows shown are the server's rows for the current account within the loaded range, less
+///   the removals in flight;
+/// 2. once everything has settled, the count is the server's;
+/// 3. no row of another account ever shows;
+/// 4. a row the server still holds is shown, in flight, or past the loaded range while a page
+///   remains;
+/// 5. once everything has settled, signed in and ready, the list is loaded;
+/// 6. a failed list shows no count (`value == nil`).
 @MainActor
 @Suite struct PassportNamesPropertyTests {
     /// SplitMix64: one seed, one run.
@@ -33,12 +32,11 @@ import Testing
         mutating func chance(_ percent: Int) -> Bool { below(100) < percent }
     }
 
-    /// A call the list made, waiting on the server.
     @MainActor final class Call {
         enum Kind { case read(cursor: String?), remove(UUID, refused: Bool) }
         let kind: Kind
         let account: String?
-        /// The sign-in it was made under: an answer after another one is not given.
+        /// An answer after another sign-in is not given.
         let session: Int
         var processed: Any?
         var deliverRead: ((Result<CommentNamesPage, CommentsError>) -> Void)?
@@ -51,7 +49,6 @@ import Testing
         var removedID: UUID? { if case .remove(let id, _) = kind { id } else { nil } }
     }
 
-    /// The server and the phone's Messages, scripted.
     @MainActor @Observable final class Server: CommentNamesSource {
         var sessionAccountID: String?
         var ready = true
@@ -61,10 +58,10 @@ import Testing
         @ObservationIgnored var session = 0
         @ObservationIgnored var calls: [Call] = []
         @ObservationIgnored var refusals: [UUID: Bool] = [:]
-        /// The server's own time for each row, to the microsecond; the phone gets milliseconds
-        /// (the wire's `created_at`), as the real server sends (Codex round 37, item 1).
+        /// The server's own time for each row, to the microsecond; the phone gets milliseconds (the
+        /// wire's `created_at`), as the real server sends.
         @ObservationIgnored var precise: [UUID: Double] = [:]
-        /// Whether the next read the server takes fails (offline), drawn by the run.
+        /// Offline, drawn by the run.
         @ObservationIgnored var failsRead: () -> Bool = { false }
         static let pageSize = 3
 
@@ -100,7 +97,6 @@ import Testing
             return at < time || (at == time && a.commentID.uuidString < id)
         }
 
-        /// The server takes the call: reads what it holds now, or removes.
         func process(_ call: Call) {
             let mismatch = call.account == nil || call.account != sessionAccountID || call.session != session
             switch call.kind {
@@ -125,7 +121,7 @@ import Testing
             }
         }
 
-        /// The answer reaches the phone: not given when another sign-in came meanwhile.
+        /// Not given when another sign-in came meanwhile.
         func deliver(_ call: Call) {
             calls.removeAll { $0 === call }
             let stale = call.session != session
@@ -140,8 +136,7 @@ import Testing
         }
     }
 
-    /// One seeded run: its steps, then everything settled; the first broken invariant fails it
-    /// with the seed and the steps that led there.
+    /// The first broken invariant fails it with the seed and the steps that led there.
     func run(seed: UInt64, steps: Int) async -> String? {
         var random = Random(state: seed)
         let server = Server()
@@ -187,7 +182,7 @@ import Testing
             // 3. Nothing of another account.
             let own = account.flatMap { server.everyRow[$0] } ?? []
             if let stranger = shown.first(where: { !own.contains($0) }) { return "3: a row of another account shows (\(stranger))" }
-            // 6. A failed list never shows a count (independent round 41).
+            // 6.
             if model.phase == .failed, let value = model.value { return "6: failed, but value is \(value)" }
             guard let account, model.phase == .loaded else {
                 if strict, server.canListNames { return "5: settled and ready, but the list is \(model.phase)" }
@@ -200,12 +195,12 @@ import Testing
             // 1. The loaded range, less removals in flight.
             let expected = inRange.map(\.commentID).filter { !inFlight.contains($0) }
             if shown != expected { return "1: shows \(shown.map(Self.short)) but the server's range less in-flight is \(expected.map(Self.short))" }
-            // 4. Nothing the server holds is out of reach.
+            // 4.
             for row in truth where !shown.contains(row.commentID) && !inFlight.contains(row.commentID) {
                 let past = reached.map { server.older(row, than: $0) } ?? true
                 if !(model.hasMore && past) { return "4: \(Self.short(row.commentID)) is held but out of reach" }
             }
-            // 2. A count shown is the server's once settled; a stale one is never shown.
+            // 2.
             if settled, model.value != nil, model.count != truth.count { return "2: count \(String(describing: model.count)), server \(truth.count)" }
             return nil
         }
@@ -250,7 +245,6 @@ import Testing
             await settleTurns()
             if let broken = check(settled: false) { return "seed \(seed): \(broken)\nsteps: \(log.joined(separator: "; "))" }
         }
-        // Everything settles: the phone ready, every call taken and answered.
         if !server.ready { server.ready = true; log.append("ready") }
         for _ in 0..<500 {
             await settleTurns()
@@ -264,11 +258,10 @@ import Testing
         }
         await settleTurns()
         guard server.calls.isEmpty else { return "seed \(seed): never settled" }
-        // Settled, but a read may have failed (offline): any count shown must be the server's;
-        // loaded and shown only once reopened below.
+        // A read may have failed (offline): any count shown must be the server's.
         if let broken = check(settled: true) { return "seed \(seed) (settled): \(broken)\nsteps: \(log.joined(separator: "; "))" }
-        // The network back, the Passport opened again: every read answers, and the list ends
-        // loaded with the server's count.
+        // The network back, the Passport opened again: the list ends loaded with the server's
+        // count.
         server.failsRead = { false }
         if server.sessionAccountID == nil {
             server.signIn("a")

@@ -5,10 +5,9 @@ import DesignSystem
 import Testing
 import UIKit
 
-/// The pill shows the site (owner, 2026-12-07: "the url gets truncated weird"): the whole host
-/// while it fits, its subdomain dimmed; else the site alone ("developer.apple.com" becomes
-/// "apple.com"), never a cut subdomain ("…loper.apple.com"). A site's own name is cut only when
-/// nothing else can give way, and nothing in a subdomain can make the pill read as another site.
+/// The whole host while it fits, its subdomain dimmed; else the site alone ("developer.apple.com"
+/// becomes "apple.com"), never a cut subdomain. Nothing in a subdomain can make the pill read as
+/// another site.
 @MainActor
 struct AddressPillSiteFitTests {
     private func pill(
@@ -35,8 +34,7 @@ struct AddressPillSiteFitTests {
         return pill
     }
 
-    /// The host the pill draws: its text after the lead (the private mark and word, a lead word or
-    /// its symbol), and whether the label shows all of it.
+    /// The text after the lead, and whether the label shows all of it.
     private func shownHost(_ pill: AddressPill) throws -> String {
         var text = try #require(pill.restingHostText).string
         for lead in ["Private  ", "Reader — ", "Not Secure — "] {
@@ -77,15 +75,14 @@ struct AddressPillSiteFitTests {
         #expect(pill.restingHostFits && !pill.restingHostFades && pill.restingHostScale == 1)
     }
 
-    /// The SE's pill: a site a little too long is drawn smaller, never under 90%; one still too
-    /// long keeps its end and fades at its head. No ellipsis either way.
+    /// Never under 90%; one still too long keeps its end and fades at its head. No ellipsis either
+    /// way.
     @Test func aSiteTooLongIsDrawnSmallerThenFades() throws {
         let font = UIFont.preferredFont(forTextStyle: .body)
         func width(_ host: String) -> CGFloat { ceil((host as NSString).size(withAttributes: [.font: font]).width) }
-        // The pill's width for `room` of host: 16 pt at each end. A site with no room to be whole
-        // has had Reload and the glyphs give theirs first.
+        // 16 pt at each end. A site with no room to be whole has had Reload and the glyphs give
+        // theirs first.
         func pillWidth(room: CGFloat) -> CGFloat { room + 32 }
-        // Between the site's width and 90% of it: smaller and whole.
         var sawSmaller = false
         for narrower in stride(from: CGFloat(0), through: 16, by: 2) {
             let small = try pill(width: pillWidth(room: width("wikipedia.org") - narrower), host: "en.wikipedia.org")
@@ -103,9 +100,8 @@ struct AddressPillSiteFitTests {
         #expect(!whole.restingHostFades && whole.restingHostScale == 1)
     }
 
-    /// At every width and in every state the pill draws the whole host, the site alone, or (with
-    /// no room even for that) the site cut at its head. Never part of a subdomain, so never a
-    /// trusted name from one beside a cut ("…apple.com.evil-site.co.uk" cut to "apple.com…").
+    /// The whole host, the site alone, or (with no room even for that) the site cut at its head.
+    /// Never part of a subdomain, so never a trusted name from one beside a cut.
     @Test(arguments: [
         (false, false, false), (true, false, false), (false, true, false),
         (false, false, true), (true, false, true), (false, true, true),
@@ -118,7 +114,6 @@ struct AddressPillSiteFitTests {
                 let pill = try pill(width: width, host: host, reader: reader, notSecure: notSecure, isPrivate: isPrivate)
                 let shown = try shownHost(pill)
                 let note = "\(host) at \(width): \(try #require(pill.restingHostText).string)"
-                // Never an ellipsis, never part of a subdomain: the whole host or the site.
                 #expect(shown == whole || shown == site, "\(note)")
                 if shown == site { sawSiteAlone = true }
                 if shown == whole, whole != site {
@@ -130,15 +125,15 @@ struct AddressPillSiteFitTests {
                     #expect(pill.reloadYields, "Reload yields first. \(note)")
                     #expect(pill.restingHostScale >= CGFloat(FixedChoices.pillHostMinimumScale), "\(note)")
                 }
-                // The lead (the private mark, a symbol) is whole whenever there is room for it.
+                // The private mark, or a symbol.
                 if width >= 150 { #expect(pill.restingHostFits, "\(note)") }
             }
             #expect(sawSiteAlone, "\(host): some width shows \(site) alone")
         }
     }
 
-    /// The trusted name an attacker put in a subdomain is dimmed where it shows and gone where
-    /// the room is short; the site is in the ink in both.
+    /// A trusted name in a subdomain is dimmed where it shows and gone where the room is short; the
+    /// site is in the ink in both.
     @Test func anAttackHostReadsAsItsSite() throws {
         let host = "apple.com.evil-site.co.uk"
         let wide = try #require(try pill(width: 430, host: host, glyphs: false).restingHostText)
@@ -151,7 +146,7 @@ struct AddressPillSiteFitTests {
         #expect(tight.restingHostFits && !tight.restingHostFades)
     }
 
-    /// A glyph gives way before a site's name is cut: Messages, then Site Comments.
+    /// Messages, then Site Comments.
     @Test func theGlyphsYieldBeforeTheSiteIsCut() throws {
         // Wide enough for the site and nothing else: whole, no glyphs.
         let font = UIFont.preferredFont(forTextStyle: .body)
@@ -167,11 +162,8 @@ struct AddressPillSiteFitTests {
         #expect(tighter.commentsButton?.alpha == 0, "Site Comments gave its room")
     }
 
-    /// Reload (and Stop) give their room exactly when the site's name would not fit whole beside
-    /// them, and come back when it fits: hidden, out of VoiceOver's list, the host's room grown by
-    /// their 50 pt. Decided by the name and the pill's own width, so "x.com" keeps Reload on every
-    /// phone's pill and "stackoverflow.com" has the whole room on the SE's and the 402 pt phones'.
-    /// The collapse and the open field keep the resting choice; Stop and Reload share it.
+    /// Decided by the name and the pill's own width. The collapse and the open field keep the
+    /// resting choice; Stop and Reload share it.
     @Test func reloadYieldsWhenTheNameDoesNotFit() throws {
         let font = UIFont.preferredFont(forTextStyle: .body)
         func width(_ host: String) -> CGFloat { ceil((host as NSString).size(withAttributes: [.font: font]).width) }
@@ -196,15 +188,12 @@ struct AddressPillSiteFitTests {
                 }
             }
         }
-        // The SE's pill (about 163 pt) and the 402 pt phones' (about 190 pt): the site gets
-        // Reload's room and shows whole ("…overflow.com", "tackoverflow.com" before).
+        // The SE's pill (about 163 pt) and the 402 pt phones' (about 190 pt).
         for pillWidth in [CGFloat(163), 190] {
             let pill = try pill(width: pillWidth, host: "stackoverflow.com", glyphs: false)
             #expect(pill.reloadYields && pill.restingHostFits && !pill.restingHostFades, "\(pillWidth)")
             #expect(pill.restingHostScale == 1 || pillWidth < 190, "full size on the 402 pt phones, \(pillWidth)")
         }
-        // A short name keeps Reload on a pill narrower than any phone's; the next page's long one takes its room,
-        // and a short one gives it back.
         let short = try pill(width: 120, host: "x.com", glyphs: false)
         #expect(!short.reloadYields)
         short.display(url: URL(string: "https://stackoverflow.com/questions"))
@@ -213,7 +202,7 @@ struct AddressPillSiteFitTests {
         short.display(url: URL(string: "https://x.com/home"))
         short.layoutIfNeeded()
         #expect(!short.reloadYields)
-        // Stable: more layout passes and Stop's turn never change it.
+        // More layout passes and Stop's turn never change it.
         let steady = try pill(width: 190, host: "stackoverflow.com", glyphs: false)
         for face in [PillReloadFace.stop, .reload, .stop, .reload] {
             steady.setReload(face)
@@ -221,7 +210,7 @@ struct AddressPillSiteFitTests {
             steady.layoutIfNeeded()
             #expect(steady.reloadYields)
         }
-        // Collapsing, the compact pill takes the row's width: the resting choice stays.
+        // The compact pill takes the row's width: the resting choice stays.
         let collapsing = try pill(width: 163, host: "stackoverflow.com", glyphs: false)
         collapsing.isCompact = true
         collapsing.setCollapse(1)
@@ -234,7 +223,7 @@ struct AddressPillSiteFitTests {
         #expect(!collapsing.reloadYields, "at rest on a wide pill, Reload is back")
     }
 
-    /// Hosts with no known site keep the older rule: whole, cut at the head by the label.
+    /// Whole, or cut at the head by the label.
     @Test(arguments: ["192.168.0.10", "localhost", "printer.lan", "longwalk.example", "alice.github.io"])
     func hostsWithoutASubdomainAreUnchanged(host: String) throws {
         for width in [CGFloat(150), 260, 420] {
@@ -243,7 +232,6 @@ struct AddressPillSiteFitTests {
         }
     }
 
-    /// The private pill keeps the word Private only while the site's whole name fits beside it.
     @Test func privateGivesWayBeforeTheSiteIsCut() throws {
         var dropped = false
         for width in Self.widths {
@@ -254,13 +242,11 @@ struct AddressPillSiteFitTests {
                 continue
             }
             dropped = true
-            // Narrower than the site itself, its head is cut: never a subdomain in its place.
             #expect(!text.contains("developer"), "\(width): \(text)")
         }
         #expect(dropped)
     }
 
-    /// The host sliding in on a bar swipe is the form it will rest in.
     @Test func theIncomingHostTakesTheRestingForm() throws {
         let pill = try pill(width: 215, host: "example.com", glyphs: false)
         pill.beginHostSlide(to: URL(string: "https://developer.apple.com/design"))

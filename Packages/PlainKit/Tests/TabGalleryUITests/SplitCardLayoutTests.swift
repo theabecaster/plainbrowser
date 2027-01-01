@@ -4,11 +4,9 @@ import Foundation
 import Testing
 @testable import TabGalleryUI
 
-/// A split card in the wide grid (docs/research/tab-model-2026-11-30.md, section 6.1): its two
-/// halves share a row, two units wide, at a seam.
 @MainActor
 struct SplitCardLayoutTests {
-    /// The iPad Pro 13-inch in landscape: four columns.
+    /// Four columns.
     let grid = TabGalleryMetrics(
         width: 1366, height: 1024, safeTop: 24, safeBottom: 20, isCompactWidth: false, titleLineHeight: 18, bottomChrome: 68,
         tabCount: 9

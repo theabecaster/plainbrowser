@@ -9,14 +9,10 @@ import (
 	"plainbrowser.com/server/internal/modevents"
 )
 
-// The lead's rulings on reviews 72/73 and 70 (2026-12-11): each test failed
-// before its fix.
-
-// A hold or removal never acts on another comment than the one the
-// operator read: its author deleted it and posted again under the same id
-// between the read and the command. comments show gives the comment's
-// incarnation; a command given a stale one is refused and changes nothing.
-// Without --incarnation it still acts, with a warning on stderr.
+// A hold or removal never acts on another comment than the one the operator
+// read: its author deleted it and posted again under the same id meanwhile. A
+// command given a stale incarnation is refused and changes nothing. Without
+// --incarnation it still acts, with a warning on stderr.
 func TestAHoldNeverActsOnACommentPostedAgain(t *testing.T) {
 	e := newEnv(t)
 	ana := e.user("ana")
@@ -72,9 +68,9 @@ func TestABanReasonIsACodeNotText(t *testing.T) {
 	}
 }
 
-// Review 89-1: two comments under one id never share an incarnation, even
-// posted again in the same microsecond (a clock stepped back, or the
-// previous build's insert): the database numbers every comment it inserts.
+// Two comments under one id never share an incarnation, even posted again in
+// the same microsecond (a clock stepped back, or the previous build's insert):
+// the database numbers every comment it inserts.
 func TestARepostInTheSameMicrosecondHasItsOwnIncarnation(t *testing.T) {
 	e := newEnv(t)
 	ana := e.user("ana")
@@ -88,12 +84,10 @@ func TestARepostInTheSameMicrosecondHasItsOwnIncarnation(t *testing.T) {
 	e.refused("not the one you read", "comments", "hold", c.String(), "--account", "@ana", "--incarnation", token)
 }
 
-// Review 88-1: a ban the previous build makes during the deploy overlap,
-// after the backfill ran, keeps the report it rests on from its own
-// transaction (0031's sanctions_kept), in either report table: neither
-// build's purge, nor the daily release of keeps, deletes it before the
-// backfill gives the ban its decision and the decision holds the report.
-// Once nothing rests on it, both builds' retention applies as before.
+// A ban the previous build makes after the backfill ran keeps the report it
+// rests on from its own transaction (0031's sanctions_kept), in either report
+// table, until the backfill's decision holds it. Once nothing rests on it, both
+// builds' retention applies as before.
 func TestAnOldBuildBanKeepsItsReportAtOnce(t *testing.T) {
 	e := newEnv(t)
 	ana, ben, cy := e.user("ana"), e.user("ben"), e.user("cy")
@@ -159,11 +153,9 @@ func (e *env) generation(u *user) string {
 	return g
 }
 
-// Review 88-2: a ban command never runs again on an account that is not
-// as the operator read it, even once retention deleted every decision and
-// ban count it had. account history gives the account's generation; ban
-// and unban take --generation and refuse a stale one under the account's
-// lock, changing nothing (invite and moderators: the lead's ruling on 96-3).
+// A ban command never runs again on an account that is not as the operator read
+// it, even once retention deleted every decision and ban count it had: ban and
+// unban refuse a stale --generation under the account's lock, changing nothing.
 // Without the flag they act and warn on stderr.
 func TestABanIsNeverReplayedAfterRetention(t *testing.T) {
 	e := newEnv(t)

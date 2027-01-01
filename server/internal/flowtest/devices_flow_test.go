@@ -26,7 +26,6 @@ type person struct {
 	listSig    []byte
 }
 
-// device is one test device.
 type device struct {
 	id    ids.ID
 	key   ed25519.PrivateKey

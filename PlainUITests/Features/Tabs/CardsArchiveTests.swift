@@ -1,9 +1,7 @@
 import XCTest
 
-/// The switcher's cards for tabs never shown since launch (F10 of
-/// docs/research/tab-model-2026-11-30.md: the site on paper, never a dark slab) and the
-/// "N tabs archived · Show" notice after an archive pass (D5). Pages come from the local
-/// TestServer; relaunches use the test store.
+/// The switcher's cards for tabs never shown since launch and the "N tabs archived · Show" notice
+/// after an archive pass. Pages come from the local TestServer; relaunches use the test store.
 @MainActor
 final class CardsArchiveTests: XCTestCase {
     private var server: TestServer!
@@ -34,7 +32,7 @@ final class CardsArchiveTests: XCTestCase {
         XCTAssertTrue(app.webViews.staticTexts[heading].waitFor(timeout: 10), "page \"\(heading)\" did not show")
     }
 
-    /// Picks `item` from the tabs button's menu (a long press).
+    /// A long press.
     private func tabsMenu(_ app: XCUIApplication, pick item: String) {
         app.openTabsMenu()
         let inMenu = NSPredicate(
@@ -45,7 +43,7 @@ final class CardsArchiveTests: XCTestCase {
         action.tap()
     }
 
-    /// Page A's "Go to B" link, opened in the background: a tab that is never shown.
+    /// Page A's "Go to B" link: a tab that is never shown.
     private func openBInBackground(_ app: XCUIApplication) {
         let link = app.webViews.links["Go to B"]
         XCTAssertTrue(link.waitFor(timeout: 5))
@@ -78,11 +76,8 @@ final class CardsArchiveTests: XCTestCase {
             .matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch
     }
 
-    /// The mean brightness (0...1) of `element`'s picture on screen (below its title row), and
-    /// the spread between its darkest and brightest samples: drawn words on paper spread wide,
-    /// blank paper or a slab does not.
-    /// The screen the app shows on: the largest one. On the Duo unfolded, `XCUIScreen.main` is
-    /// the outer screen, dark while the inner one shows the app, so a shot of it reads black.
+    /// The largest screen: on the Duo unfolded, `XCUIScreen.main` is the outer one, dark while the
+    /// inner one shows the app, so a shot of it reads black.
     private var appScreen: XCUIScreen {
         XCUIScreen.screens.max { a, b in
             let x = a.screenshot().image.size, y = b.screenshot().image.size
@@ -134,12 +129,10 @@ final class CardsArchiveTests: XCTestCase {
         add(attachment)
     }
 
-    /// A tab never shown since launch draws its site on paper in the light appearance, where the
-    /// switcher used to show a dark slab: its card is bright, and names the page.
+    /// In the light appearance the card is bright, never a dark slab, and names the page.
     func testRelaunchedTabsNeverShownDrawTheirSiteOnPaper() throws {
-        // The link's menu without WebKit's drag lift under it, which XCUITest waits 60 s on at
-        // each step (`TestIsolation.disablesMenuDrag`, as PrivateModeTests): two such waits ran
-        // the test past its 2 minutes. It drags nothing.
+        // The link's menu without WebKit's drag lift under it, which XCUITest waits 60 s on at each
+        // step (`TestIsolation.disablesMenuDrag`, as PrivateModeTests). It drags nothing.
         var app = try launch(["-PlainTestStore", "-PlainResetStore", "-PlainUITestNoMenuDrag"])
         go(app, to: "/a", heading: "Page A")
         openBInBackground(app)
@@ -160,8 +153,7 @@ final class CardsArchiveTests: XCTestCase {
         XCTAssertGreaterThan(picture.spread, 0.3, "the paper carries the site's icon and words, not blank: \(picture)")
     }
 
-    /// An archive pass at launch moves the idle tabs and the switcher says so once: "2 tabs
-    /// archived · Show". Show opens Archived Tabs; the next open of the switcher says nothing.
+    /// "2 tabs archived · Show", after the pass at launch.
     func testArchivePassSaysSoOnceAndShowOpensArchivedTabs() throws {
         var app = try launch(["-PlainTestStore", "-PlainResetStore"])
         go(app, to: "/a", heading: "Page A")
@@ -219,8 +211,8 @@ final class CardsArchiveTests: XCTestCase {
         XCTAssertFalse(text.exists && text.isHittable, "the notice shows once per pass")
     }
 
-    /// Captures for the design review (PLAIN_CAPTURE=1; PLAIN_CAPTURE_TAG names the appearance):
-    /// a never-shown regular card beside a page's, and a never-shown private one.
+    /// For design review (PLAIN_CAPTURE=1; PLAIN_CAPTURE_TAG names the appearance): a never-shown
+    /// regular card beside a page's, and a never-shown private one.
     func testCaptureNeverShownCards() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         let tag = ProcessInfo.processInfo.environment["PLAIN_CAPTURE_TAG"] ?? "light"

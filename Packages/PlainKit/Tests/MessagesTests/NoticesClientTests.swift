@@ -3,16 +3,13 @@ import Foundation
 @testable import Messages
 import Testing
 
-/// Another entry than the one asked about, on the wire.
 private let otherEntry = #"{"id":"r2","rev":1,"kind":"comment","phase":"removed","rule":6,"auto":false,"basis":null,"at":0,"changed_at":0,"host":null,"text":null,"state":"active","restored":null,"current":true,"outcome":null,"appeal":null,"can_appeal":false,"appeal_until":null,"seen":true,"toast":false,"claimed":false}"#
-/// The entry asked about, with no appeal.
 private let sameEntry = #"{"id":"r1","rev":1,"kind":"comment","phase":"removed","rule":6,"auto":false,"basis":null,"at":0,"changed_at":0,"host":null,"text":null,"state":"active","restored":null,"current":true,"outcome":null,"appeal":null,"can_appeal":false,"appeal_until":null,"seen":true,"toast":false,"claimed":false}"#
-/// Acknowledgment answers naming an entry not asked for, and one entry twice.
 private let strayAcknowledgments: [String] = [
     #"{"notices":["# + otherEntry + "]}",
     #"{"notices":["# + sameEntry + "," + sameEntry + "]}",
 ]
-/// Answers about entry r1 that the contract never gives: by status, the body.
+/// Answers about entry r1 that the contract never gives: status and body.
 private let mismatchedAnswers: [(Int, String)] = [
     (200, "{\"notice\":" + otherEntry + "}"),
     (409, "{\"error\":\"changed\",\"message\":\"x\",\"notice\":" + otherEntry + "}"),
@@ -22,9 +19,8 @@ private let mismatchedAnswers: [(Int, String)] = [
     (409, "{\"error\":\"appeal_exists\",\"message\":\"x\",\"notice\":" + sameEntry + "}"),
 ]
 
-/// The Notices routes of docs/messages-api.md §12b through `NoticesClient`, against the fixture
-/// server (`NoticesFixtureServer`), which keeps the contract's rules: revisions, the window that
-/// starts at the acknowledgment, one appeal per decision, the 409s and a server without Notices.
+/// The Notices routes (docs/messages-api.md §12b) against the fixture server, which keeps the
+/// contract's rules.
 @Suite struct NoticesClientTests {
     private static let now = Date(timeIntervalSince1970: 1_796_342_400)
 
@@ -62,8 +58,7 @@ private let mismatchedAnswers: [(Int, String)] = [
         #expect(notice.appealPhase == "removed")
     }
 
-    /// Every nullable member of a notice and its nested appeal must be present on the wire: missing
-    /// throws, while JSON `null` decodes as `nil` (review 130-2).
+    /// Missing throws, while JSON `null` decodes as `nil`.
     @Test func everyNullableMemberMustBePresent() throws {
         let fullAppeal: [String: Any] = [
             "state": "upheld", "at": 1_796_342_500_000.0,
@@ -113,7 +108,6 @@ private let mismatchedAnswers: [(Int, String)] = [
         #expect(decodedAppeal.appeal?.answered_at == nil && decodedAppeal.appeal?.answer == nil && decodedAppeal.appeal?.note == nil)
     }
 
-    /// Encoding writes every nullable member as JSON `null` rather than omitting it (review 130-2).
     @Test func encodingWritesEveryMemberAsNull() throws {
         let notice = ModerationNotice(id: "n1", rev: 1, kind: .ban, at: Self.now)
         let data = try JSONEncoder().encode(NoticesWire.wire(notice))
@@ -152,7 +146,6 @@ private let mismatchedAnswers: [(Int, String)] = [
         #expect(!answer.isUnderstood)
         let report = ModerationNotice(id: "x", rev: 1, kind: .report, at: Self.now, state: .closed, outcome: .unknown("partly"))
         #expect(!report.isUnderstood)
-        // A wire value goes back out as it came.
         #expect(NoticesWire.wire(report).outcome == "partly")
     }
 
@@ -281,13 +274,11 @@ private let mismatchedAnswers: [(Int, String)] = [
                 return
             }
             #expect(entry.phase == .removed && entry.rev == 2 && entry.rule == 6)
-            // A new decision: not shown yet, so not appealable until acknowledged.
             #expect(!entry.auto && !entry.canAppeal && entry.appealUntil == nil)
         }
     }
 
-    /// `409 moved` carries the non-current entry and checks identity and well-formedness like
-    /// `changed` (review 142-2).
+    /// It carries the entry, checked as `changed` is.
     @Test func aMovedConflictDecodesWithItsEntry() async throws {
         struct Answer: NoticesTransport {
             let apiBaseURL = URL(string: "https://api.example")!
@@ -312,7 +303,6 @@ private let mismatchedAnswers: [(Int, String)] = [
             }
             #expect(entry.id == "r1" && entry.rev == 1 && entry.kind == .ban && entry.state == .active && !entry.current)
         }
-        // Missing notice or ill-formed revision falls back to `.server`.
         let noNotice = NoticesClient(transport: Answer(body: #"{"error":"moved","message":"moved"}"#), now: { Self.now })
         await #expect(throws: NoticesError.server) {
             try await noNotice.appeal("r1", text: "I never broke this rule.", phase: "ban", rev: 1)
@@ -333,13 +323,11 @@ private let mismatchedAnswers: [(Int, String)] = [
         await #expect(throws: NoticesError.limited(until: Self.now.addingTimeInterval(7200))) {
             try await client.appeal("r1", text: "It was my own shop.", phase: "removed", rev: 1)
         }
-        // A refused appeal counted nothing: the next one goes.
         let sent = try await client.appeal("r1", text: "It was my own shop.", phase: "removed", rev: 1)
         #expect(sent.appeal?.state == .waiting)
     }
 
-    /// A 429 whose wait is missing, broken, huge or not a number: never a wait the app cannot
-    /// count; at most a day, at least a second.
+    /// Missing, broken, huge or not a number: at most a day, at least a second.
     @Test(arguments: [("1e300", 86_400.0), ("inf", 60.0), ("nan", 60.0), ("-5", 1.0), ("soon", 60.0), ("120", 120.0)])
     func aLimitsWaitIsBounded(header: String, wait: Double) async {
         struct Limited: NoticesTransport {
@@ -357,8 +345,7 @@ private let mismatchedAnswers: [(Int, String)] = [
         }
     }
 
-    /// A page that names one entry twice (never the server's contract) is not used: the list
-    /// keeps what it has, with Try Again.
+    /// The list keeps what it has, with Try Again.
     @Test func aPageNamingAnEntryTwiceIsRefused() async {
         struct Twice: NoticesTransport {
             let apiBaseURL = URL(string: "https://api.example")!
@@ -373,8 +360,7 @@ private let mismatchedAnswers: [(Int, String)] = [
         await #expect(throws: NoticesError.server) { try await NoticesClient(transport: Twice()).list() }
     }
 
-    /// An acknowledgment's answer that names an entry not asked for, or one twice (never the
-    /// server's contract), is not used: no asked entry is taken for gone on it (review 104-2).
+    /// No asked entry is taken for gone on such an answer.
     @Test(arguments: strayAcknowledgments)
     func anAcknowledgmentAnsweringOtherEntriesIsNotUsed(body: String) async throws {
         struct Answer: NoticesTransport {
@@ -387,13 +373,12 @@ private let mismatchedAnswers: [(Int, String)] = [
         }
         let client = NoticesClient(transport: Answer(body: body), now: { Self.now })
         await #expect(throws: NoticesError.server) { try await client.seen([.init(id: "r1", rev: 1)]) }
-        // The contract's own answer is used.
         let fine = NoticesClient(transport: Answer(body: "{\"notices\":[" + sameEntry + "]}"), now: { Self.now })
         #expect(try await fine.seen([.init(id: "r1", rev: 1)]).map(\.id) == ["r1"])
     }
 
-    /// An entry without `seen`, `toast` or `claimed` (always sent) is not used: a missing
-    /// `claimed` never lets a second phone show the toast (review 110-3).
+    /// `seen`, `toast` and `claimed` are always sent: a missing `claimed` must never let a second
+    /// phone show the toast.
     @Test(arguments: ["current", "seen", "toast", "claimed", "can_appeal", "auto", "changed_at"])
     func anEntryWithoutAMemberItAlwaysHasIsNotUsed(member: String) async {
         struct Answer: NoticesTransport {
@@ -409,9 +394,8 @@ private let mismatchedAnswers: [(Int, String)] = [
         await #expect(throws: NoticesError.server) { try await client.list() }
     }
 
-    /// An entry with a revision below 1, an empty id or one past 64 characters is not used: no
-    /// acknowledgment could name it, and one sent would have the server refuse its whole batch
-    /// (review 120-2).
+    /// A revision below 1, or an id that is empty or past 64 characters: an acknowledgment naming
+    /// it would have the server refuse its whole batch.
     @Test func anEntryWithoutAUsableIdentityIsNotUsed() async {
         struct Answer: NoticesTransport {
             let apiBaseURL = URL(string: "https://api.example")!
@@ -429,8 +413,7 @@ private let mismatchedAnswers: [(Int, String)] = [
         }
     }
 
-    /// More entries than a page holds is not used; a comment longer than the server takes, or a
-    /// note longer than a moderator can write, shows only that much (review 121-1).
+    /// More entries than a page holds is refused; words longer than the server takes are clipped.
     @Test func aPageIsBoundedAndItsWordsClipped() async throws {
         struct Answer: NoticesTransport {
             let apiBaseURL = URL(string: "https://api.example")!

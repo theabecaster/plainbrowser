@@ -1,10 +1,9 @@
 import XCTest
 
-/// Captures of profile photos (docs/decisions.md, "Messages: profile photos"): the profile
-/// screen, its photo menu and the system picker, the crop circle, and friends' photos on every
-/// avatar (the Passport, requests, the Messages list, a conversation and its info), on made-up
-/// photos (`-PlainFixturePhotos`). Debug builds only; it skips itself unless `PLAIN_CAPTURE=1`
-/// reaches the runner. Run it through
+/// docs/decisions.md, "Messages: profile photos", on made-up photos (`-PlainFixturePhotos`): the
+/// profile screen, its photo menu and the system picker, the crop circle, and friends' photos on
+/// every avatar. Debug builds only; it skips itself unless `PLAIN_CAPTURE=1` reaches the runner.
+/// Run it through
 /// `scripts/matrix.sh --rows 17,17-dark,se,duo-inner -only-testing:PlainUITests/ProfilePhotoCaptureTests`.
 @MainActor
 final class ProfilePhotoCaptureTests: XCTestCase {
@@ -78,8 +77,8 @@ final class ProfilePhotoCaptureTests: XCTestCase {
         }
     }
 
-    /// Frame strips of the two transitions: the crop circle opening over the profile, and Choose
-    /// landing the new photo on the profile's avatar (`photo-frames-*`, about one every 0.1 s).
+    /// The crop circle opening over the profile, and Choose landing the new photo on the profile's
+    /// avatar (`photo-frames-*`, about one every 0.1 s).
     func testCapture5Frames() throws {
         let app = XCUIApplication.introSeen()
         app.launchArguments += ["-PlainPassport", "profile-crop", "-PlainFixturePhotos"]

@@ -1,9 +1,8 @@
 import Foundation
 
-/// How a video is made small enough to send: the size and the bitrate its length leaves room for
-/// (media-send-feel, 2026-12-23). The system's exporter picks its own bitrate and does not keep to
-/// a file limit (measured: 8 minutes asked to stay under 99 MB came out at 111), so a long video's
-/// is chosen here, once, and the export runs once.
+/// How a video is made small enough to send: the size and the bitrate its length leaves room for.
+/// The system's exporter picks its own bitrate and does not keep to a file limit, so a long video's
+/// is chosen here and the export runs once.
 public struct VideoFit: Sendable, Equatable {
     /// The picture's long side, in pixels.
     public var longSide: Int
@@ -41,9 +40,8 @@ public struct VideoFit: Sendable, Equatable {
 
 extension FixedChoices {
     /// The sizes a long video is made in, largest first: `least` is where that size starts to show
-    /// blocks in motion, so a smaller picture looks better from there down; `most` is what more
-    /// bits no longer improve. The last `least` is also the end: about 14 minutes. Past it a video
-    /// would arrive as a smear, and is refused where it is picked.
+    /// blocks in motion; `most` is what more bits no longer improve. The last `least` is also the
+    /// end: about 14 minutes. Past it a video is refused where it is picked.
     public static let messagesVideoSteps: [(longSide: Int, least: Int, most: Int)] = [
         (1280, 2_400_000, 8_000_000), (960, 1_400_000, 5_000_000), (640, 850_000, 2_500_000),
     ]

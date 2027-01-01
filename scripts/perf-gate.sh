@@ -285,7 +285,7 @@ done
 
 # Report only, not budgeted: the parts before the keyboard rises, and the perf reference (a bare
 # UIKit screen: the floor for launch, focus, a keystroke and memory on this device) when the run
-# asked for it with TEST_RUNNER_PLAIN_PERF_REFERENCE=1 (docs/research/perf-pass-3.md).
+# asked for it with TEST_RUNNER_PLAIN_PERF_REFERENCE=1.
 jq -r '.[] | .testIdentifier as $t | select($t | test("testReference|testAddressBarFocus|testNewTabToSearchField|LeanField"))
   | .testRuns[].metrics[] | select(.identifier | test("[kK]eyboardStart|reference|launch|physical_absolute"))
   | (.measurements | sort) as $s | select($s | length > 0) | $s[$s | length / 2 | floor] as $m

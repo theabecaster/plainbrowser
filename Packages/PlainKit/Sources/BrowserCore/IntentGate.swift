@@ -1,52 +1,39 @@
-/// One rule for every deferred side-pane change (a late app-link answer or arrival timeout, a
-/// card's post opening, a zoom ending, a notification open): it changes the side pane only if no
-/// newer pane change came since the work started; otherwise its pane effect is dropped quietly,
-/// with a signpost, while its content (tab, page, post) still opens. What the side pane shows
-/// always equals the person's last pane request.
+/// One rule for every deferred side-pane change (a late app-link answer, a card's post opening, a
+/// zoom ending): it changes the side pane only if no newer pane change came since the work started.
+/// Its content (tab, page, post) still opens.
 public struct IntentGate: Sendable {
-    /// Monotonic counter of side-pane changes in one window.
     public private(set) var generation: UInt64 = 0
 
     public init() {}
 
-    /// Records a newer side-pane change, invalidating every ticket taken before this call.
+    /// Records a newer side-pane change; every ticket taken before is stale.
     public mutating func request() {
         generation &+= 1
     }
 
-    /// Proof of the intent generation at the moment a deferred piece of work started.
     public struct Ticket: Sendable, Equatable {
         let generation: UInt64
 
-        /// True when this ticket was captured strictly before `other`.
         public func predates(_ other: Ticket) -> Bool {
             generation < other.generation
         }
     }
 
-    /// Captures the current generation for work that will finish after a wait.
     public func ticket() -> Ticket {
         Ticket(generation: generation)
     }
 
-    /// True while no newer side-pane change has arrived since `ticket` was taken.
     public func isCurrent(_ ticket: Ticket) -> Bool {
         ticket.generation == generation
     }
 }
 
-/// Completion policy for deferred work that finishes after a wait (a late app-link answer or
-/// arrival timeout, a card's post opening, dropped links, queued commands, notifications, Passport
-/// dismissal).
+/// Deferred work that finishes after a wait and may be answered a second time, late.
 ///
-/// Content (making a tab, loading a page, opening a post, selecting a conversation) is never
-/// dropped: `content` always runs once for every non-cancelled item. Only the side-pane effect
-/// (`pane`) is gated by `ticket`: it runs if and only if `ticket` is still current on `gate`;
-/// otherwise `onStale(door)` runs so the shell can signpost the drop.
-///
-/// Work that can time out before a late second answer arrives (such as an app-link check) moves
-/// through `timeOut(...)` and `finishLateAnswer(...)`, preventing a late answer from double-opening
-/// content or touching the side pane a second time.
+/// Content (making a tab, loading a page, opening a post) is never dropped: `content` runs once for
+/// every non-cancelled item. Only `pane` is gated by `ticket`; a stale one runs `onStale(door)`
+/// instead, so the shell can signpost the drop. Work that can time out goes through `timeOut(...)`
+/// and `finishLateAnswer(...)`, so a late answer never opens its content twice.
 public struct LateWork: Sendable {
     public enum Phase: Sendable, Equatable {
         case pending
@@ -61,11 +48,10 @@ public struct LateWork: Sendable {
         self.ticket = ticket
     }
 
-    /// Runs one-shot deferred work at most once: applies `pane()` only if `ticket` is still
-    /// current on `gate` (else invokes `onStale(door)`), and ALWAYS invokes `content()`.
-    /// Calling `finish` again after completion or timeout is a no-op so a late second answer
-    /// cannot double-open content.
-    /// - Returns: `true` if `pane()` ran, `false` if dropped or already settled.
+    /// Runs `content()` always and `pane()` only while `ticket` is current on `gate`. A no-op once
+    /// settled or timed out.
+    ///
+    /// - Returns: `true` if `pane()` ran.
     @discardableResult
     public mutating func finish(
         gate: IntentGate,
@@ -86,7 +72,7 @@ public struct LateWork: Sendable {
         return current
     }
 
-    /// One-shot convenience for callers that do not track a timeout phase.
+    /// For callers that do not track a timeout phase.
     @discardableResult
     public static func finish(
         ticket: IntentGate.Ticket,
@@ -100,10 +86,8 @@ public struct LateWork: Sendable {
         return work.finish(gate: gate, content: content, pane: pane, door: door, onStale: onStale)
     }
 
-    /// Timeout fallback: applies `pane()` only if `ticket` is still current on `gate` (else
-    /// invokes `onStale(door)`), and ALWAYS invokes `content()` to show the held content once.
-    /// Moves to `.timedOut` so a late answer resolves the held item via `finishLateAnswer` instead
-    /// of opening a second time.
+    /// As `finish`, for work whose answer has not come: a late answer then resolves the held item
+    /// through `finishLateAnswer` instead of opening a second time.
     @discardableResult
     public mutating func timeOut(
         gate: IntentGate,
@@ -124,8 +108,7 @@ public struct LateWork: Sendable {
         return current
     }
 
-    /// Resolves a timed-out item when its late answer arrives. Runs `resolve()` at most once and
-    /// never touches the side pane again; a no-op unless `phase == .timedOut`.
+    /// Resolves a timed-out item when its late answer arrives; never touches the side pane.
     @discardableResult
     public mutating func finishLateAnswer(_ resolve: () -> Void) -> Bool {
         guard phase == .timedOut else { return false }
@@ -134,8 +117,8 @@ public struct LateWork: Sendable {
         return true
     }
 
-    /// Marks the work finished without opening content (for example, an external app claimed the
-    /// link before timeout). Any later `finish` or `timeOut` call becomes a no-op.
+    /// Marks the work finished without opening content (an external app claimed the link before the
+    /// timeout).
     public mutating func cancelForAppHandoff() {
         phase = .finished
     }

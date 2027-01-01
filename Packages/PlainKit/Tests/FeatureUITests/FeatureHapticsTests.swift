@@ -5,9 +5,8 @@ import Foundation
 import Storage
 import Testing
 
-/// The haptics the Settings and History models play (docs/research/haptics.md §4.10). Suites run
-/// in parallel, so each test reads only the haptics its own task played (a task-local probe), and
-/// the throttle is off: another test's play must not swallow this one's.
+/// Suites run in parallel, so each test reads only the haptics its own task played (a task-local
+/// probe), and the throttle is off: another test's play must not swallow this one's.
 @MainActor
 final class HapticProbe {
     @TaskLocal static var current: HapticProbe?
@@ -22,10 +21,9 @@ final class HapticProbe {
     }
 }
 
-/// On iOS a play is recorded only once it reaches a window of a foreground-active scene
-/// (`Haptic.play`: "a play with nowhere to go neither records"), and a package test process on the
-/// simulator has no scene, so every play stops before the recorder. These run with `swift test` on
-/// macOS (scripts/test.sh, CI), where the gates and the recorder are the whole play.
+/// On iOS a play is recorded only once it reaches a window of a foreground-active scene, which a
+/// package test on the simulator lacks. These run with `swift test` on macOS (scripts/test.sh, CI),
+/// where the gates and the recorder are the whole play.
 #if canImport(UIKit)
 private let playsReachTheRecorder = false
 #else
@@ -99,7 +97,6 @@ struct FeatureHapticsTests {
     }
 }
 
-/// History whose clear always fails.
 private actor UnclearableHistory: HistoryStoring {
     func visits(matching query: String, limit: Int) async throws -> [HistoryVisit] { [] }
     func deleteHistory(for url: URL) async throws {}

@@ -1,12 +1,11 @@
 import CoreGraphics
 import Foundation
 
-/// Desktop or mobile site.
 nonisolated public enum ContentMode: String, Sendable, Codable, Equatable {
     case mobile, desktop
 }
 
-/// Pure decisions the navigation handlers make. No WebKit types, so they test without a web view.
+/// Pure decisions the navigation handlers make, free of WebKit types.
 nonisolated enum NavigationRules {
     enum SchemeKind: Equatable {
         /// http and https.
@@ -27,17 +26,16 @@ nonisolated enum NavigationRules {
         return .external
     }
 
-    /// How a custom-scheme link is treated (docs/research/app-links.md, 4.3).
     enum ExternalScheme: Equatable {
         /// Mail, Messages, phone, FaceTime: a real tap opens them at once.
         case direct
-        /// Shortcuts: always asks.
+        /// Shortcuts.
         case alwaysAsk
         /// Any other app's scheme: asks.
         case generic
         /// Android's `intent:`: never handed to iOS; only its http(s) fallback loads.
         case intent
-        /// Plain's own `plainbrowser:` links: handled inside Plain.
+        /// Plain's own `plainbrowser:` links.
         case own
     }
 
@@ -53,8 +51,8 @@ nonisolated enum NavigationRules {
     /// `plainbrowser`, and `plainbrowser.dev` in Plain Dev (`PlainLink.scheme`).
     static let ownScheme = "plainbrowser"
 
-    /// The web page an Android `intent:` link falls back to (`S.browser_fallback_url` in its
-    /// fragment), when that is an http or https address with a host. Nil otherwise.
+    /// `S.browser_fallback_url` in the `intent:` link's fragment, when that is an http or https
+    /// address with a host.
     static func intentFallback(_ url: URL) -> URL? {
         guard url.scheme?.lowercased() == "intent" else { return nil }
         let text = url.absoluteString
@@ -70,9 +68,8 @@ nonisolated enum NavigationRules {
         return nil
     }
 
-    /// What a custom-scheme navigation does.
     enum ExternalAction: Equatable {
-        /// Open it now, with no question.
+        /// With no question.
         case open
         /// "Open this link in another app?" (if the tab's gate and limit allow).
         case ask
@@ -84,10 +81,10 @@ nonisolated enum NavigationRules {
     }
 
     /// - Parameters:
-    ///   - tapped: the user started it: a real tap, or a link activation while an assistive
-    ///     technology runs (`AppLinkRules.isTapped`).
-    ///   - realTap: a real tap on the web view was seen. Only that opens anything with no
-    ///     question: an assistive activation cannot be told from a script's click, so it asks.
+    ///   - tapped: a real tap, or a link activation while an assistive technology runs
+    ///     (`AppLinkRules.isTapped`).
+    ///   - realTap: only this opens anything with no question: an assistive activation cannot be
+    ///     told from a script's click, so it asks.
     static func externalAction(for url: URL, tapped: Bool, realTap: Bool, isMainFrame: Bool) -> ExternalAction {
         switch externalScheme(of: url) {
         case .intent:
@@ -104,12 +101,11 @@ nonisolated enum NavigationRules {
         }
     }
 
-    /// An `http://` address WebKit's HTTPS-first try can't help: a local or private host (an IP
-    /// address, `localhost`, `.local`, `.localhost`, `.internal`, `.home.arpa`, or a one-word
-    /// intranet name), or an explicit port other than 80. None of these has a public certificate,
-    /// and a server on an HTTP port that gets a TLS hello usually just waits, so the upgrade sat
-    /// on a blank page for seconds before falling back. These load as asked; every other
-    /// `http://` address still tries HTTPS first (`FixedChoices.httpsUpgradeAlwaysOn`).
+    /// An `http://` address WebKit's HTTPS-first try can't help: a local or private host, or an
+    /// explicit port other than 80. None of these has a public certificate, and a server on an HTTP
+    /// port that gets a TLS hello usually just waits, so the upgrade sits on a blank page for
+    /// seconds. Every other `http://` address still tries HTTPS first
+    /// (`FixedChoices.httpsUpgradeAlwaysOn`).
     static func keepsHTTPAsRequested(_ url: URL) -> Bool {
         guard url.scheme?.lowercased() == "http", let host = url.host()?.lowercased(), !host.isEmpty else {
             return false
@@ -124,13 +120,11 @@ nonisolated enum NavigationRules {
     }
 
     /// Desktop on a pane whose shorter side is at least `EngineChoices.desktopMinimumSide`, where
-    /// wide panes get desktop sites at all (`EngineChoices.widePanesGetDesktopSites(on:)`: not on
-    /// an iPhone, as in Safari).
+    /// wide panes get desktop sites at all.
     static func contentMode(forPaneSize size: CGSize, widePanesGetDesktop: Bool) -> ContentMode {
         widePanesGetDesktop && min(size.width, size.height) >= EngineChoices.desktopMinimumSide ? .desktop : .mobile
     }
 
-    /// True when a `Content-Disposition` header asks for a download.
     static func isAttachment(contentDisposition: String?) -> Bool {
         guard let value = contentDisposition?.trimmingCharacters(in: .whitespaces).lowercased() else {
             return false
@@ -140,13 +134,11 @@ nonisolated enum NavigationRules {
 
     enum ResponseDecision: Equatable { case allow, download, cancel }
 
-    /// Main frame: attachments, Wallet passes and types WebKit can't show become downloads; PDFs
-    /// and anything else WebKit renders show inline. Subframes download only on an explicit
-    /// attachment, so an ad iframe can't drop a file by serving an odd type. A pass downloads so
-    /// it goes through the page's own session (cookies, a POST's answer); the download offers it
-    /// to Wallet when it ends (`DownloadCoordinator`), and the page stays where it was. A calendar
-    /// file, contact card or 3D model (`isSystemFile`) does the same for its system sheet, even as
-    /// `text/plain` that WebKit would show as text.
+    /// Main frame: attachments, Wallet passes, system files and types WebKit can't show become
+    /// downloads; anything WebKit renders shows inline. Subframes download only on an explicit
+    /// attachment, so an ad iframe can't drop a file by serving an odd type. A pass or a system
+    /// file (even as `text/plain`) downloads so it goes through the page's own session (cookies, a
+    /// POST's answer).
     static func responseDecision(
         isMainFrame: Bool, canShowMIMEType: Bool, contentDisposition: String?, isWalletPass: Bool = false,
         isSystemFile: Bool = false
@@ -157,19 +149,19 @@ nonisolated enum NavigationRules {
         return isMainFrame ? .download : .cancel
     }
 
-    /// WebKit shows these inline as a PDF page.
+    /// WebKit shows these inline.
     static func isPDF(mimeType: String?) -> Bool {
         guard let mimeType = mimeType?.lowercased() else { return false }
         return mimeType == "application/pdf" || mimeType == "text/pdf" || mimeType == "application/x-pdf"
     }
 
-    /// The site key for remembered choices: the host without a leading `www.`.
+    /// The host without a leading `www.`.
     static func siteKey(for url: URL?) -> String? {
         guard let host = url?.host()?.lowercased(), !host.isEmpty else { return nil }
         return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
     }
 
-    /// Whether a tapped link leaves the current site (universal links open only then, like Safari).
+    /// Universal links open only when a tapped link leaves the current site, as in Safari.
     static func isCrossSite(from current: URL?, to target: URL) -> Bool {
         guard let targetSite = siteKey(for: target) else { return false }
         return siteKey(for: current) != targetSite
@@ -188,17 +180,17 @@ nonisolated enum NavigationRules {
             && error.userInfo[NSURLErrorFailingURLPeerTrustErrorKey] != nil
     }
 
-    /// Errors that are not worth an error page: a cancelled load (the user stopped it or a new
-    /// navigation replaced it) and WebKit's "frame load interrupted" after a download decision.
+    /// Not worth an error page: a cancelled load, and WebKit's "frame load interrupted" after a
+    /// download decision.
     static func isSilentError(_ error: NSError) -> Bool {
         (error.domain == NSURLErrorDomain && error.code == NSURLErrorCancelled)
             || (error.domain == "WebKitErrorDomain" && error.code == 102)
     }
 
-    /// A download file name that is safe to write: no path separators, no leading dots, not empty.
+    /// Safe to write: no path separators, no leading dots, not empty.
     static func sanitizedFilename(_ name: String) -> String {
         // One path component: no folder separator, and no control character (a line break or a
-        // NUL in a name a server sent).
+        // NUL).
         let cleaned = String(String.UnicodeScalarView(name.unicodeScalars.map {
             CharacterSet.controlCharacters.contains($0) ? "_" : $0
         }))

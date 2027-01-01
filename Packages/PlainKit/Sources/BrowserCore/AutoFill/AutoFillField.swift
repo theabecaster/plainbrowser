@@ -1,7 +1,6 @@
 import Foundation
 
-/// What one form field asks for (docs/research/autofill.md). The contact kinds make an address,
-/// the card kinds a payment card; a field is one or neither, never both.
+/// The contact kinds make an address, the card kinds a payment card.
 public enum AutoFillKind: String, Sendable, CaseIterable, Codable {
     case name, givenName, middleName, familyName
     case organization
@@ -37,8 +36,8 @@ public enum AutoFillGroup: String, Sendable, Codable {
     case address, card
 }
 
-/// One field of a form, as the page's script describes it: what the site wrote about the field,
-/// never what the user typed in it (`value` is set only in a submitted form, `AutoFillCapture`).
+/// What the site wrote about the field, never what the user typed in it (`value` is set only in a
+/// submitted form, `AutoFillCapture`).
 public struct AutoFillField: Sendable, Equatable, Codable {
     /// Its place in the snapshot: the script fills by this number.
     public var index: Int
@@ -89,8 +88,8 @@ public struct AutoFillField: Sendable, Equatable, Codable {
         self.value = value
     }
 
-    /// Reads the script's report. Every string is cut to `FixedChoices.autoFillTextLimit`: a page
-    /// writes these attributes, so a page can make them any size.
+    /// Every string is cut to `FixedChoices.autoFillTextLimit`: a page writes these attributes, so
+    /// a page can make them any size.
     public init?(report: [String: Any], index: Int) {
         func text(_ key: String) -> String {
             String((report[key] as? String ?? "").prefix(FixedChoices.autoFillTextLimit))

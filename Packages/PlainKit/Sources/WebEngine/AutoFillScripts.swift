@@ -2,18 +2,14 @@
 import BrowserCore
 import WebKit
 
-/// The page side of AutoFill (docs/research/autofill.md, docs/decisions.md "AutoFill").
-///
-/// One script in every frame, in a content world of its own that pages can't reach. It does three
-/// things and decides nothing:
-/// - **Describes** the form around a field the user focuses: what the site wrote about each field
-///   (its `autocomplete`, name, label, placeholder), whether a person can see it, never its value.
-///   The classifier is Swift (`AutoFillClassifier`).
-/// - **Fills** when the engine calls `fill` with the values as arguments. The values exist in the
-///   page only from that call on, in the fields themselves; nothing is kept in JavaScript.
-/// - **Reports a sent form**: the values of the fields the engine marked (classified, never the
-///   security code), once the form was submitted or its page went away. Never in a private tab:
-///   there the script is built without this part's switch (`captures`).
+/// The page side of AutoFill (docs/decisions.md "AutoFill"): one script in every frame, in a
+/// content world of its own that pages can't reach. It decides nothing:
+/// - **Describes** the form around a field the user focuses, never a field's value. The classifier
+///   is Swift (`AutoFillClassifier`).
+/// - **Fills** when the engine calls `fill` with the values as arguments; nothing is kept in
+///   JavaScript.
+/// - **Reports a sent form**: the values of the fields the engine marked, never the security code.
+///   Never in a private tab: there the script is built without this part (`captures`).
 ///
 /// The world is made with WebKit's AutoFill configuration (iOS 27): fields Plain fills take the
 /// system's filled tint, and fields inside closed shadow roots are found.
@@ -27,8 +23,8 @@ enum AutoFillScripts {
         return WKContentWorld(configuration: configuration)
     }()
 
-    /// The launch argument that lets a loopback page (the UI tests' local server, plain HTTP)
-    /// count as secure for cards. Never set outside a test; Debug builds only read it.
+    /// Lets a loopback page (the UI tests' local server, plain HTTP) count as secure for cards.
+    /// Debug builds only.
     static let trustsLoopbackArgument = "-PlainAutoFillTrustsLoopback"
 
     static var trustsLoopbackByArgument: Bool {
@@ -39,12 +35,11 @@ enum AutoFillScripts {
         #endif
     }
 
+    /// Made once per kind: every tab has the same one, and each copy holds its 28 KB of source.
     /// - Parameters:
     ///   - captures: whether a sent form is reported (never in a private tab).
-    ///   - allowsSynthetic: whether typing a page dispatched itself counts as the user's
-    ///     (`UserScripts.allowsSyntheticPresses`: the package tests type with `dispatchEvent`).
-    ///
-    /// Made once per kind: every tab has the same one, and each copy holds its 28 KB of source.
+    ///   - allowsSynthetic: whether typing a page dispatched itself counts as the user's (package
+    ///     tests only).
     @MainActor static func script(captures: Bool, allowsSynthetic: Bool) -> WKUserScript {
         let kind = Kind(captures: captures, allowsSynthetic: allowsSynthetic)
         if let made = scripts[kind] { return made }
@@ -59,13 +54,11 @@ enum AutoFillScripts {
     private struct Kind: Hashable { var captures: Bool; var allowsSynthetic: Bool }
     @MainActor private static var scripts: [Kind: WKUserScript] = [:]
 
-    /// The smallest side, in CSS pixels, of a field a person could see and tap. Smaller is a
-    /// field made to be filled unseen.
+    /// In CSS pixels. A smaller field is one made to be filled unseen.
     static let smallestField = 8
 
-    /// How far, in CSS pixels, a field may be above or below the focused one and still be filled
-    /// or described as visible: about two screens. A field parked far down a page made tall for
-    /// it is one the user never saw when they tapped.
+    /// How far, in CSS pixels, a field may be above or below the focused one and still be filled:
+    /// about two screens. A field parked far down a tall page is one the user never saw.
     static let farthestField = 1500
 
     static func source(captures: Bool, allowsSynthetic: Bool = false) -> String {

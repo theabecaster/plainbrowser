@@ -12,7 +12,6 @@ public struct AboutView: View {
 
     public var body: some View {
         List {
-            // The name on the paper itself, in the intro's New York with its coral fold.
             Section {
                 VStack(spacing: 6) {
                     DisplayText(emphasis: info.name)
@@ -25,7 +24,6 @@ public struct AboutView: View {
             }
 
             Section {
-                // Sharing acts on the app, and About is the app's own page (share-plain §2).
                 SharePlainRow()
                 linkRow("Source Code", info.sourceURL)
                 linkRow("Privacy Policy", info.privacyPolicyURL, id: "aboutPrivacy")
@@ -50,7 +48,6 @@ public struct AboutView: View {
         .sheetTitle(String(localized: "About"))
     }
 
-    /// A row that opens a page: its name, and the arrow that says it leaves the sheet.
     private func linkRow(_ title: LocalizedStringKey, _ url: URL, id: String? = nil) -> some View {
         Link(destination: url) {
             EdgeSymbolLabel(title: Text(title), symbol: "arrow.up.right")
@@ -60,8 +57,8 @@ public struct AboutView: View {
     }
 }
 
-/// A row's name with a symbol that says what a tap does, at the row's edge at every text size
-/// (`LabeledContent` puts it under the name at the large ones).
+/// A row's name with a symbol at the row's edge at every text size (`LabeledContent` puts it
+/// under the name at the large ones).
 struct EdgeSymbolLabel: View {
     let title: Text
     let symbol: String
@@ -74,8 +71,6 @@ struct EdgeSymbolLabel: View {
     }
 }
 
-/// Credits as rows, in the Source Code row's style: what it is, where it is from and its license,
-/// and the source's page one tap away.
 struct CreditsView: View {
     let title: String
     let credits: [AboutInfo.Credit]
@@ -85,8 +80,6 @@ struct CreditsView: View {
             Section {
                 ForEach(credits) { credit in
                     Link(destination: credit.url) {
-                        // The arrow keeps its place at the trailing edge, centered on the row,
-                        // however long the source line wraps.
                         HStack(spacing: 12) {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(credit.part)
@@ -110,7 +103,6 @@ struct CreditsView: View {
     }
 }
 
-/// One license or notice text, read off the main thread when it opens.
 struct DocumentView: View {
     let document: AboutInfo.Document
     @State private var text: String?

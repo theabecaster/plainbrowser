@@ -477,8 +477,8 @@ console.log(JSON.stringify({href: o.attrs.href ?? null, hidden: "hidden" in o.at
 	}
 }
 
-// G8 (the web half): a sentinel in the path, query and Referer reaches no
-// log line; the route logged is the template.
+// A sentinel in the path, query and Referer reaches no log line; the route
+// logged is the template.
 func TestRouteNames(t *testing.T) {
 	s, _ := site(t, nil)
 	for path, want := range map[string]string{
@@ -594,8 +594,7 @@ func TestSitePage(t *testing.T) {
 	}
 }
 
-// ?lang=es: /site and /support in Spanish (owner, 2026-12-24 and 2026-12-27).
-// Any other language gets the English.
+// /site and /support in Spanish. Any other language gets the English.
 func TestSitePageSpanish(t *testing.T) {
 	s, _ := site(t, func(c *Config) { c.SupportEmail = "help@example.com" })
 	for _, c := range []struct {

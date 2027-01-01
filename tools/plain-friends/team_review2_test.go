@@ -1,7 +1,5 @@
 package main
 
-// Tests for review round 2 (Codex, part D): each names its finding.
-
 import (
 	"bytes"
 	"context"
@@ -360,7 +358,7 @@ func TestRound2NoAnswerAfterPurgeOrOff(t *testing.T) {
 	if fx.count(`SELECT count(*) FROM outbox`) != 0 {
 		t.Fatal("an answer was written after the purge")
 	}
-	// Not Now during the call ends it too (owner, 2026-12-27).
+	// Not Now during the call ends it too.
 	ai.during = func() { fx.deliver(p, choiceBody("no", 200, 0)) }
 	id := proto.NewV4().String()
 	fx.deliver(p, question(id, fx.clock.now().Add(5*time.Second).Unix()))

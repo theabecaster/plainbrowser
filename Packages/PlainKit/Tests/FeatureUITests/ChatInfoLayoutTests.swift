@@ -7,14 +7,12 @@ import Testing
 import UIKit
 #endif
 
-/// Info's composition (chat-details-design, 2026-12-18): in a short window the header is one row
-/// as tall as what it holds, never the tall header's room around a short row (before: about 60 pt
-/// of empty paper above and below it on the Duo's screens); its picture and the tiles start at the
-/// cards' edge.
+/// In a short window the header is one row as tall as what it holds; its picture and the tiles
+/// start at the cards' edge.
 @MainActor @Suite(.serialized) struct ChatInfoLayoutTests: ChatGalleryTestSupport {
     #if os(iOS)
-    /// The Duo's outer screen (466 by 678, under `messagesInfoCompactHeaderBelowHeight`) and the
-    /// iPhone 17 (tall: the centred header).
+    /// The Duo's outer screen (under `messagesInfoCompactHeaderBelowHeight`) and the iPhone 17 (the
+    /// centred header).
     @Test(arguments: [CGSize(width: 466, height: 678), CGSize(width: 402, height: 874)])
     func theHeaderIsAsTallAsItsContentAndEdgesLineUp(_ size: CGSize) async throws {
         let model = MessagesFixtureModel(.gallery)
@@ -40,7 +38,7 @@ import UIKit
             let header = try #require(controller.collectionView.layoutAttributesForItem(at: IndexPath(item: 0, section: 0)))
             let cell = try #require(controller.collectionView.cellForItem(at: IndexPath(item: 0, section: 0)))
             cell.layoutIfNeeded()
-            // What the header's row draws: its content's own height, and a little air.
+            // Its content's own height, and a little air.
             let content = cell.contentView.systemLayoutSizeFitting(
                 CGSize(width: header.frame.width, height: UIView.layoutFittingCompressedSize.height),
                 withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel
@@ -51,7 +49,6 @@ import UIKit
                 #expect(header.frame.height < 100, "compact header \(header.frame.height)")
             }
 
-            // The group card (name and Members) and the tiles start at the same edge.
             let group = try #require(controller.collectionView.layoutAttributesForItem(at: IndexPath(item: 0, section: 1)))
             let tiles = try #require(controller.collectionView.layoutAttributesForItem(at: IndexPath(item: 0, section: 2)))
             #expect(abs(group.frame.minX - tiles.frame.minX) < 0.5, "card \(group.frame) tiles \(tiles.frame)")

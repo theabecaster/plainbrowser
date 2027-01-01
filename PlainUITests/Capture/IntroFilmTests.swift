@@ -1,8 +1,8 @@
 import XCTest
 
-/// First starts for `scripts/matrix.sh --record`: the launch screen, the splash and the intro's first
-/// page. Prints each launch's time, to cut the film. Skips itself unless `PLAIN_CAPTURE=1` reaches
-/// the runner.
+/// For `scripts/matrix.sh --record`: the launch screen, the splash and the intro's first page.
+/// Prints each launch's time, to cut the film. Skips itself unless `PLAIN_CAPTURE=1` reaches the
+/// runner.
 @MainActor
 final class IntroFilmTests: XCTestCase {
     private var log: [String] = []
@@ -22,7 +22,7 @@ final class IntroFilmTests: XCTestCase {
         RunLoop.current.run(until: Date().addingTimeInterval(1))
     }
 
-    /// The first launch is the install's first: nothing kept, the shaders not compiled.
+    /// Nothing kept, the shaders not compiled.
     func testFirstStarts() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         executionTimeAllowance = 600
@@ -32,7 +32,6 @@ final class IntroFilmTests: XCTestCase {
         print("[intro-film]\n\(log.joined(separator: "\n"))\n[intro-film end]")
     }
 
-    /// The first run's hand-over in every icon's colors.
     func testFirstRunIcons() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         executionTimeAllowance = 600
@@ -42,8 +41,8 @@ final class IntroFilmTests: XCTestCase {
         print("[intro-film]\n\(log.joined(separator: "\n"))\n[intro-film end]")
     }
 
-    /// The main thread is blocked where the renderer takes over from Core Animation: for the fold, for
-    /// the dive alone, and for the fold of a first run; or the renderer's own thread is. Then the same starts with nothing in the way.
+    /// The main thread is blocked where the renderer takes over from Core Animation, or the
+    /// renderer's own thread is. Then the same starts with nothing in the way.
     func testStalledStarts() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         executionTimeAllowance = 900
@@ -58,8 +57,8 @@ final class IntroFilmTests: XCTestCase {
         print("[intro-film]\n\(log.joined(separator: "\n"))\n[intro-film end]")
     }
 
-    /// The screen turns, or is touched, at several moments round the opening; and an update intro, which
-    /// comes after an ordinary dive and has no mark.
+    /// At several moments round the opening; and an update intro, which comes after an ordinary
+    /// dive and has no mark.
     func testFirstRunDisturbed() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         executionTimeAllowance = 900

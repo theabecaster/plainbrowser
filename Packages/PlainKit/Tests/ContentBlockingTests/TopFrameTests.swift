@@ -1,7 +1,6 @@
-// The page the user opened is never blocked by a rule that doesn't say `$document`, as in
-// Adblock: the lists' top-frame rule (tools/blocklists, "The page the user opened";
-// docs/decisions.md, "Content blocking lists", 2026-12-05). WebKit runs these; macOS WebKit applies
-// the same rules, so they run in `swift test` too (about 2 s), not only on a simulator.
+// A rule that doesn't say `$document` never blocks the page the user opened (docs/decisions.md,
+// "Content blocking lists"). macOS WebKit applies the same rules, so these run in `swift test` too
+// (about 2 s).
 import BrowserCore
 @testable import ContentBlocking
 import CryptoKit
@@ -11,13 +10,11 @@ import WebKit
 
 @MainActor
 @Suite(.serialized) struct TopFrameTests {
-    /// The owner's report: an Instagram ad link to a shop's `/adv/` page showed "This site is
-    /// restricted on this device." (EasyList's `.com/adv/`, no type, blocked the page itself).
+    /// EasyList's `.com/adv/`, which names no type, matches this page itself.
     static let reportedPage = URL(string:
         "\(TopFrameProbe.scheme)://www.olive-verse.com/adv/christmas2?fbclid=IwZXh0bgNhZW0BMABhZGlkAasdfghjkl&utm_source=ig&utm_medium=paid&utm_id=120200000000000000&utm_content=christmas")!
 
-    /// The bundled list that holds EasyList's `.com/adv/` rule opens both pages under `/adv/`, and
-    /// still blocks an image and an iframe under `/adv/` on them.
+    /// An image and an iframe under `/adv/` are still blocked on them.
     @Test func bundledListOpensTheReportedPageAndStillBlocksItsAds() async throws {
         let directory = try #require(RuleListManifest.bundledDirectory)
         let manifest = try await RuleListManifest.load(from: directory)
@@ -38,9 +35,8 @@ import WebKit
         }
     }
 
-    /// A small list in the order the tool writes: a `document`-only rule still blocks the page the
-    /// user opened (WebKit's error 104, Plain's "Plain blocked this page."), and a hiding rule
-    /// after the top-frame rule still hides.
+    /// A small list in the order the tool writes. WebKit's error 104 is Plain's "Plain blocked this
+    /// page."
     @Test func documentRulesStillBlockAndHidingStillHides() async throws {
         let probe = try await TopFrameProbe(json: "[" + [
             Self.adv, Self.topFrame, Self.hide, Self.blockedPageRule,
@@ -59,9 +55,8 @@ import WebKit
         #expect(LoadFailure(domain: nsError.domain, code: nsError.code) == .blockedByPlain, "\(nsError)")
     }
 
-    /// Hiding rules above the top-frame rule keep hiding: WebKit doesn't undo a page's hiding with
-    /// an ignore-previous-rules for its document, a site's own rules or generic ones (measured;
-    /// the tool keeps the converter's hiding where it put it).
+    /// WebKit doesn't undo a page's hiding with an ignore-previous-rules for its document, so the
+    /// tool keeps the converter's hiding where it put it.
     @Test func hidingAboveTheTopFrameRuleStays() async throws {
         let page = URL(string: "\(TopFrameProbe.scheme)://www.example.com/page")!
         for hide in [Self.siteHide, Self.hide] {
@@ -71,9 +66,8 @@ import WebKit
         }
     }
 
-    /// Open Anyway (owner, 2026-12-05): a page the pages list blocked opens once the user chooses
-    /// it, on that site only, and its ads stay blocked. Through `ContentBlocker`, with a network
-    /// list and a pages list as the tool writes them.
+    /// On that site only, and its ads stay blocked. A network list and a pages list as the tool
+    /// writes them.
     @Test func openAnywayOpensTheSiteAndKeepsItsAdsBlocked() async throws {
         let (store, storeURL) = try makeTemporaryStore()
         defer { removeStore(at: storeURL) }
@@ -111,7 +105,6 @@ import WebKit
         await relaunched.prepare()
         #expect(relaunched.isPageOpenedAnyway(blocked))
 
-        // A private tab's choice is the private session's only.
         blocker.openPageAnyway(host: "example.org", isPrivate: true)
         #expect(blocker.isPageOpenedAnyway(otherSite, isPrivate: true))
         #expect(!blocker.isPageOpenedAnyway(otherSite))
@@ -124,13 +117,11 @@ import WebKit
         blocker.apply(to: controller, forMainFrameURL: otherSite)
         await #expect(throws: (any Error).self) { try await probe.load(otherSite) }
 
-        // Forgotten in Site Settings: the page is blocked again.
         blocker.forgetOpenedPage(host: "example.com")
         blocker.apply(to: controller, forMainFrameURL: blocked)
         await #expect(throws: (any Error).self) { try await probe.load(blocked) }
     }
 
-    /// A folder with `lists` (name, JSON, kind) and their manifest, as `ContentBlocker` reads it.
     static func writeLists(_ lists: [(name: String, json: String, kind: String?)]) throws -> URL {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("plain-cb-lists-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -154,8 +145,7 @@ import WebKit
     static let blockedPageRule = #"{"trigger":{"url-filter":"\\/blocked-page","resource-type":["document"]},"action":{"type":"block"}}"#
 }
 
-/// One web view with one compiled list, loading pages from the `plaintest` scheme offline. Every
-/// page has an image and an iframe under `/adv/` and an element with class `adv-hide`.
+/// Every page has an image and an iframe under `/adv/` and an element with class `adv-hide`.
 @MainActor final class TopFrameProbe: NSObject, WKURLSchemeHandler, WKNavigationDelegate {
     struct Result {
         var requested: [URL]
@@ -182,7 +172,6 @@ import WebKit
     private var requested: [URL] = []
     private var finished: CheckedContinuation<Void, any Error>?
 
-    /// A web view with `json` compiled and attached.
     convenience init(json: String) async throws {
         let (store, url) = try makeTemporaryStore()
         let list = try #require(try await store.compileContentRuleList(forIdentifier: "top-frame-test", encodedContentRuleList: json))
@@ -191,7 +180,7 @@ import WebKit
         self.init(controller: controller, storeURL: url)
     }
 
-    /// A web view on `controller`, whose lists the caller manages.
+    /// The caller manages the lists on `controller`.
     init(controller: WKUserContentController, storeURL: URL? = nil) {
         self.storeURL = storeURL
         super.init()

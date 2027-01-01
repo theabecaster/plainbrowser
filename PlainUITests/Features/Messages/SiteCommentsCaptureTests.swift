@@ -1,17 +1,15 @@
 #if DEBUG
 import XCTest
 
-/// Captures of Site Comments (docs/research/site-comments-design.md): every state of the sheet
-/// on a scripted client (`-PlainTestComments <state>`, Debug builds), the page sheet's row and a
-/// comment's menu, for design review, plus what VoiceOver reads. It skips itself unless
-/// `PLAIN_CAPTURE=1` reaches the runner. Run it through
+/// On a scripted client (`-PlainTestComments <state>`, Debug builds), for design review, plus what
+/// VoiceOver reads. It skips itself unless `PLAIN_CAPTURE=1` reaches the runner. Run it through
 /// `scripts/matrix.sh -only-testing:PlainUITests/SiteCommentsCaptureTests`.
 /// `PLAIN_DESIGN_STATES=a,b` captures only those states.
 @MainActor
 final class SiteCommentsCaptureTests: XCTestCase {
     private var server: TestServer!
 
-    /// The states, by their `SiteCommentsFixture` name.
+    /// By their `SiteCommentsFixture` name.
     private static let states = [
         "loaded", "expanded", "more-replies", "loading", "empty", "empty-signed-out", "signed-out", "offline", "failed",
         "host-off", "opted-out", "global-off", "read-only", "banned", "replying", "counter", "over-limit", "pending",
@@ -64,7 +62,7 @@ final class SiteCommentsCaptureTests: XCTestCase {
         app.terminate()
     }
 
-    /// A comment's menu from its ellipsis button: someone else's, then one's own.
+    /// From its ellipsis button: someone else's, then one's own.
     func testCaptureMenus() throws {
         let app = launch(state: "loaded")
         XCTAssertTrue(sheet(in: app).waitFor(timeout: 30))
@@ -81,7 +79,7 @@ final class SiteCommentsCaptureTests: XCTestCase {
         app.terminate()
     }
 
-    /// What VoiceOver reads (section 8, "Accessibility"), on the loaded thread.
+    /// On the loaded thread.
     func testVoiceOverLabels() throws {
         let app = launch(state: "loaded")
         XCTAssertTrue(sheet(in: app).waitFor(timeout: 30))
@@ -153,9 +151,9 @@ final class SiteCommentsCaptureTests: XCTestCase {
     }
 }
 
-/// A comment's age as VoiceOver reads it ("4 hours ago", "hace 4 horas"): the system's relative
-/// formatter in the run's language, as the app makes it (`SiteCommentsWording.spokenAge`). The
-/// double-length run keeps English: the formatter does not go through the catalog.
+/// The system's relative formatter in the run's language, as the app makes it
+/// (`SiteCommentsWording.spokenAge`). The double-length run keeps English: the formatter does not
+/// go through the catalog.
 private func spokenAge(hours: Int) -> String {
     let formatter = RelativeDateTimeFormatter()
     formatter.unitsStyle = .full

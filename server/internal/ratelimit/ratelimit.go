@@ -140,10 +140,10 @@ func Sweep(ctx context.Context, q db.Querier, now time.Time) error {
 	return err
 }
 
-// Reserve counts one use of rule for key only while the window holds fewer
-// than rule.Limit: the look and the count are one statement, so concurrent
-// callers never pass more than the limit, and a refusal counts nothing
-// (review N18). Release gives the use back.
+// Reserve counts one use of rule for key only while the window holds fewer than
+// rule.Limit: the look and the count are one statement, so concurrent callers
+// never pass more than the limit, and a refusal counts nothing. Release gives
+// the use back.
 func Reserve(ctx context.Context, q db.Querier, now time.Time, rule Rule, key []byte) error {
 	start, end := windowOf(now, rule.Window)
 	tag, err := q.Exec(ctx, `INSERT INTO rate_limits AS r (bucket, key, window_start, window_end, n)
@@ -189,7 +189,7 @@ func Count(ctx context.Context, tx db.Querier, now time.Time, account [16]byte, 
 }
 
 // CountScoped is Count for a counter with a scope: the host of a per-host
-// counter (Site Comments §10), or "" for a per-account one.
+// counter, or "" for a per-account one.
 func CountScoped(ctx context.Context, tx db.Querier, now time.Time, account [16]byte, kind, scope string, limit, n int, w Window) error {
 	start, end := windowOf(now, time.Duration(w))
 	var cur int

@@ -1,10 +1,8 @@
 #if DEBUG
 import XCTest
 
-/// Films the in-app notice's card (docs/research/in-app-notices.md) with real touches, for
-/// `scripts/matrix.sh --record`: it comes and goes, is tapped, thrown away, held into its chat, and
-/// several come in a row. Prints each step's time, to cut the film by. Skips itself unless
-/// `PLAIN_CAPTURE=1` reaches the runner.
+/// With real touches, for `scripts/matrix.sh --record`. Prints each step's time, to cut the film
+/// by. Skips itself unless `PLAIN_CAPTURE=1` reaches the runner.
 @MainActor
 final class InAppNoticeCaptureTests: XCTestCase {
     override func setUp() async throws {
@@ -17,8 +15,7 @@ final class InAppNoticeCaptureTests: XCTestCase {
     func testCaptureSticker() throws { try film() }
     func testCaptureStickerPrivate() throws { try film(isPrivate: true) }
 
-    /// Every state of the card, for the state sheet. The row says the appearance, the text size
-    /// and the language.
+    /// For the state sheet. The row says the appearance, the text size and the language.
     func testCaptureStates() throws {
         let (server, app, card) = try launch()
         defer { server.stop() }
@@ -97,7 +94,7 @@ final class InAppNoticeCaptureTests: XCTestCase {
         attachMainScreen("state-t-typing-address")
     }
 
-    /// Beside a chat open in the side pane, where there is one: another chat's card is over the page.
+    /// In the side pane, where there is one: another chat's card is over the page.
     func testCaptureBesidePane() throws {
         let (server, app, card) = try launch(extra: ["-PlainMessagesOpen", "conversation:1"])
         defer { server.stop() }
@@ -135,7 +132,7 @@ final class InAppNoticeCaptureTests: XCTestCase {
         attachMainScreen("late-shorter")
     }
 
-    /// Only the fall: over a page, then over a chat being typed in, with the keyboard up.
+    /// Over a page, then over a chat being typed in, with the keyboard up.
     func testCaptureFall() throws {
         var (server, app, card) = try launch()
         for (name, n) in [("page", 4), ("keyboard", 13)] {
@@ -175,7 +172,6 @@ final class InAppNoticeCaptureTests: XCTestCase {
         return (server, app, app.descendants(matching: .any)["inAppNotice"].firstMatch)
     }
 
-    /// Where the card lives, in points.
     private func report(_ app: XCUIApplication, _ card: XCUIElement) {
         let pill = app.descendants(matching: .any)["addressPill"].firstMatch
         print("[in-app-notice] place window \(app.windows.firstMatch.frame) card \(card.frame) pill \(pill.exists ? pill.frame : .null)")

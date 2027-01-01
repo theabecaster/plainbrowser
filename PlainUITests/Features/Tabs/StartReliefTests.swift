@@ -1,10 +1,9 @@
 import XCTest
 
-/// The start screen goes into the paper with the search sheet and comes back out of it, in the real
-/// app on the display's own clock (the package tests step the frames by hand).
+/// In the real app on the display's own clock; the package tests step the frames by hand.
 @MainActor
 final class StartReliefTests: XCTestCase {
-    /// Tap, sink, close, rise, rest: on a regular tab and on a private one.
+    /// On a regular tab and on a private one.
     func testSearchPressesTheStartScreenInAndItComesBackToRest() throws {
         continueAfterFailure = false
         let app = XCUIApplication.introSeen()

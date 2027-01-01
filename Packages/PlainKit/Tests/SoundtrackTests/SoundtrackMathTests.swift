@@ -3,7 +3,6 @@ import BrowserCore
 import Foundation
 import Testing
 
-/// The scheduler's arithmetic, the clock other consumers follow, and the update intros' ladder.
 @Suite struct SoundtrackMathTests {
     private let eighth: Int64 = 15_000
 
@@ -12,13 +11,11 @@ import Testing
         #expect(SoundtrackMath.nextGridFrame(after: 30_000, lead: 0, grid: eighth) == 30_000)
         // Just past a line: the next one.
         #expect(SoundtrackMath.nextGridFrame(after: 30_001, lead: 0, grid: eighth) == 45_000)
-        // The lead pushes past a line that is too close.
         #expect(SoundtrackMath.nextGridFrame(after: 29_000, lead: 1_440, grid: eighth) == 45_000)
         #expect(SoundtrackMath.nextGridFrame(after: 28_000, lead: 1_440, grid: eighth) == 30_000)
-        // Before the players start (negative frames): the first line at or after.
+        // Before the players start frames are negative.
         #expect(SoundtrackMath.nextGridFrame(after: -2_400, lead: 1_440, grid: eighth) == 0)
         #expect(SoundtrackMath.nextGridFrame(after: -20_000, lead: 1_440, grid: eighth) == -15_000)
-        // Everywhere: on the grid, at least the lead away, under one grid step more.
         for frame in stride(from: Int64(-40_000), to: 1_000_000, by: 777) {
             let target = SoundtrackMath.nextGridFrame(after: frame, lead: 1_440, grid: eighth)
             #expect(target % eighth == 0)
@@ -52,7 +49,6 @@ import Testing
             #expect(value >= last && value <= 1)
             last = value
         }
-        // A new target mid-ramp starts from the value there: no jump.
         let before = ramp.value(at: 3_400)
         ramp.move(to: 0, at: 3_400, over: 2_400)
         #expect(ramp.value(at: 3_400) == before)
@@ -107,16 +103,14 @@ import Testing
         #expect(Soundtrack.launchMode(arguments: ["Plain"]) == .on)
         #expect(Soundtrack.launchMode(arguments: ["Plain", "-PlainInMemoryStore"]) == .off)
         #expect(Soundtrack.launchMode(arguments: ["Plain", "-PlainTestStore", "-PlainSoundtrack", "silent"]) == .silent)
-        // The argument does nothing outside an isolated run, and nothing else turns sound on in one.
+        // The argument does nothing outside an isolated run.
         #expect(Soundtrack.launchMode(arguments: ["Plain", "-PlainSoundtrack", "silent"]) == .on)
         #expect(Soundtrack.launchMode(arguments: ["Plain", "-PlainInMemoryStore", "-PlainSoundtrack", "on"]) == .off)
         #expect(Soundtrack.launchMode(arguments: ["Plain", "-PlainInMemoryStore", "-PlainSoundtrack"]) == .off)
     }
 
-    /// The fade-in (owner, 2026-12-05): equal-power over 1.6 s from the first rendered sample.
-    /// The ramp is on the music clock (frame 0 = the first sample the players render), so a late
-    /// first buffer only delays the quiet start: the first sample heard is at zero, and no step
-    /// of the 5 ms level updates is a jump.
+    /// Equal-power over 1.6 s on the music clock (frame 0 is the first sample the players render),
+    /// so a late first buffer only delays the quiet start.
     @Test func theFadeInHidesTheWarmUpAndNeverJumps() {
         let rate = 48_000.0
         var ramp = SoundtrackRamp(0)
@@ -135,7 +129,6 @@ import Testing
             last = value
         }
         #expect(abs(last - 1) < 1e-6)
-        // The mute and the other fades: equal-power falls, gentle at first, at zero at the end.
         var mute = SoundtrackRamp(1)
         mute.move(to: 0, at: 0, over: Int64(FixedChoices.soundtrackMuteFade * rate), curve: .equalPower)
         #expect(mute.value(at: Int64(0.2 * rate)) > 0.9)

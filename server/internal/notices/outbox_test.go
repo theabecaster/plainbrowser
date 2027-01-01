@@ -19,10 +19,9 @@ import (
 	"plainbrowser.com/server/internal/reportalerts"
 )
 
-// The push and the emails (design §6, §7): 10 minutes held, sent under the
-// decision's lock, dropped when it moved on; generic text; 2 pushes a day;
-// one email per ban, unban and ban answer, only to an email sign-in, with
-// no sign-in link.
+// The push and the emails: 10 minutes held, sent under the decision's lock,
+// dropped when it moved on; generic text; 2 pushes a day; one email per ban,
+// unban and ban answer, only to an email sign-in, with no sign-in link.
 func TestOutboxSends(t *testing.T) {
 	e := newEnv(t)
 	ana := e.user("ana")
@@ -135,10 +134,10 @@ func TestOutboxRetries(t *testing.T) {
 	}
 }
 
-// The operator hears of appeals by email only (owner, 2026-12-09: no push
-// to his phone): the alert mail names a new appeal once, under the alerts'
-// pace and caps, and the digest lists every waiting one; each by decision
-// id, kind, age and handle, never the appeal's text or who reported.
+// The operator hears of appeals by email only: the alert mail names a new
+// appeal once, under the alerts' pace and caps, and the digest lists every
+// waiting one; each by decision id, kind, age and handle, never the appeal's
+// text or who reported.
 func TestAppealsInOperatorMail(t *testing.T) {
 	e := newEnvWith(t, func(c *config.Config) { c.ReportAlertEmail = "ops@example.org" })
 	ana, ben := e.user("ana"), e.user("ben")
@@ -235,8 +234,8 @@ func TestAnAppealMadeWhileItsAlertIsSentIsAlertedNext(t *testing.T) {
 	}
 }
 
-// A reopening still waiting when the previous build closes the account
-// again (it makes no decision) never says the account is open (review 56).
+// A reopening still waiting when the previous build closes the account again
+// (it makes no decision) never says the account is open.
 func TestAReopeningAfterAPreviousBuildsBanIsCancelled(t *testing.T) {
 	e := newEnv(t)
 	ana := e.user("ana")
@@ -260,9 +259,8 @@ func TestAReopeningAfterAPreviousBuildsBanIsCancelled(t *testing.T) {
 	}
 }
 
-// A moderation-notice APNs 410 clears activity_token, activity_token_at and
-// activity_tag alongside the alert push token, guarded by WHERE push_token = $2
-// so a concurrently refreshed token (and its activity fields) is kept.
+// An APNs 410 clears activity_token, activity_token_at and activity_tag
+// alongside the alert push token, only while push_token is still the one used.
 func TestOutboxTokenGoneClearsActivityFields(t *testing.T) {
 	e := newEnv(t)
 	ana := e.user("ana")
@@ -293,8 +291,8 @@ func TestOutboxTokenGoneClearsActivityFields(t *testing.T) {
 		t.Fatalf("ana device after 410: expected all push and activity fields cleared, matched %d rows", got)
 	}
 
-	// Guard check: if the device's push_token changed before the 410 cleanup
-	// runs, neither push_token nor the activity fields are cleared.
+	// The device's push_token changes before the 410 cleanup runs: nothing is
+	// cleared.
 	e.push.SetRespond(func(i int, env apns.Environment, n apns.Notification) (apns.Result, error) {
 		e.exec(`UPDATE devices SET push_token = $2 WHERE device_id = $1`, ben.device, benNewTok)
 		return apns.Result{Status: 410, Reason: "Unregistered"}, nil
@@ -310,11 +308,9 @@ func TestOutboxTokenGoneClearsActivityFields(t *testing.T) {
 	}
 }
 
-// J1c item 2 (round 1 item 10 remainder): moderation-notice 410 token cleanup
-// shares the countdown start fence's row lock protocol (lockTargetCountdownsForDevices
-// before updating devices, with hasUnlockedTargetCountdowns restart). Holding
-// an affected countdowns row FOR UPDATE in another transaction must block the
-// moderation cleanup until released, and let it clear the tokens once released.
+// The 410 token cleanup takes the countdown start fence's row lock: holding an
+// affected countdowns row FOR UPDATE in another transaction must block it until
+// released.
 func TestOutboxTokenGoneLocksCountdownRow(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()

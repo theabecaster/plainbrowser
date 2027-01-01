@@ -1,8 +1,6 @@
 import XCTest
 
-/// docs/state-rules.md end to end: the tabs slot's faces, the start screen with nothing open,
-/// empty tabs that are tabs like any other, private closes that offer no regular Reopen, and closing the
-/// last private tab back to the regular one. Pages come from the local TestServer.
+/// docs/state-rules.md end to end. Pages come from the local TestServer.
 @MainActor
 final class StateRulesTests: XCTestCase {
     private var server: TestServer!
@@ -17,8 +15,8 @@ final class StateRulesTests: XCTestCase {
         return app
     }
 
-    /// Edits the page's own address and goes, in the same tab: the page sheet's Edit puts the
-    /// caret at the address's end, and the address is rewritten from there.
+    /// The page's own address, in the same tab: the page sheet's Edit puts the caret at the
+    /// address's end, and the address is rewritten from there.
     private func edit(_ app: XCUIApplication, to path: String) {
         app.buttons["more"].tap()
         let address = app.buttons["pageSheet.address"]
@@ -33,7 +31,7 @@ final class StateRulesTests: XCTestCase {
         field.typeText(server.address(path) + "\n")
     }
 
-    /// Closes the search field by tapping the space above it.
+    /// With a tap above it.
     private func closeSearch(_ app: XCUIApplication) {
         // The sheet's grabber, or Cancel where the field is in the top bar (the inner screen).
         let grabber = app.buttons["search.close"]
@@ -49,7 +47,7 @@ final class StateRulesTests: XCTestCase {
         app.buttons["addressPill"].waitForStableFrame()
     }
 
-    /// Closes a New Tab's field; the empty tab stays (since 2026-11-30 it stays untouched too).
+    /// The empty tab stays.
     private func keepNewTabAndCloseSearch(_ app: XCUIApplication) {
         let field = app.textFields["searchField"]
         XCTAssertTrue(field.waitFor(timeout: 2))
@@ -57,26 +55,25 @@ final class StateRulesTests: XCTestCase {
         closeSearch(app)
     }
 
-    /// The bar is at the top: the Duo's inner screen and iPad-size windows (docs/decisions.md,
-    /// "Duo inner screen: Safari's top bar"). That bar has no swipe up, and the side pane can show
-    /// beside the page (it is where Find on Page opens).
+    /// The Duo's inner screen and iPad-size windows (docs/decisions.md, "Duo inner screen: Safari's
+    /// top bar"). That bar has no swipe up, and the side pane can show beside the page (it is where
+    /// Find on Page opens).
     private func barIsOnTop(_ app: XCUIApplication) -> Bool {
         let pill = app.buttons["addressPill"].firstMatch
         return pill.exists && pill.frame.midY < app.windows.firstMatch.frame.height / 2
     }
 
-    /// Closes an open menu with a tap outside it, and checks that it went. The point is taken in
-    /// the window: on the Duo's inner screen in landscape the app element's frame is the screen's
-    /// upright one (669 x 951) while the window and everything in it is 951 x 669, so a point
-    /// taken in the app lands somewhere else. With the bar at the top the menu hangs from it and
-    /// the keyboard can be up (seen on the simulator), so the point is in the page, clear of both; with the bar at the
-    /// bottom the menu rises from it, so the point is near the top.
+    /// With a tap outside it, taken in the window: on the Duo's inner screen in landscape the app
+    /// element's frame is the screen's upright one (669 x 951) while the window and everything in
+    /// it is 951 x 669. With the bar at the top the menu hangs from it and the keyboard can be up,
+    /// so the point is in the page, clear of both; with the bar at the bottom the menu rises from
+    /// it, so the point is near the top.
     private func closeMenu(_ app: XCUIApplication, _ item: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
         let window = app.windows.firstMatch
         var point = barIsOnTop(app) ? CGVector(dx: 0.15, dy: 0.4) : CGVector(dx: 0.5, dy: 0.1)
-        // The simulator's own keyboard can push the menu up to the top (docs/testing.md, "A keyboard
-        // with no first responder"): the point near the top was then on New Tab, and the tap opened
-        // one. So where the menu covers the point, the tap goes beside the menu.
+        // The simulator's own keyboard can push the menu up to the top (docs/testing.md, "A
+        // keyboard with no first responder"), over the point near the top: then the tap goes beside
+        // the menu.
         let row = item.frame, frame = window.frame
         let tap = CGPoint(x: frame.minX + frame.width * point.dx, y: frame.minY + frame.height * point.dy)
         if tap.y > row.minY - 40, tap.x > row.minX - 24, tap.x < row.maxX + 24 {
@@ -88,9 +85,9 @@ final class StateRulesTests: XCTestCase {
         XCTAssertTrue(item.waitForNonExistence(timeout: 3), "a tap outside closes the menu", file: file, line: line)
     }
 
-    /// Swipes up on the bar's pill and checks that neither the switcher nor the search field
-    /// came of it: the swipe with nothing to open (the start screen alone), and every swipe up on
-    /// a top bar, where it hides the controls of a page (a short swipe to the screen's top edge must not pass for a tap).
+    /// Neither the switcher nor the search field comes of a swipe up on the pill: with nothing to
+    /// open (the start screen alone), and on a top bar, where it hides the controls of a page (a
+    /// short swipe to the screen's top edge must not pass for a tap).
     private func swipeUpOpensNothing(_ app: XCUIApplication, _ why: String, file: StaticString = #filePath, line: UInt = #line) {
         app.buttons["addressPill"].swipeUp(velocity: .fast)
         XCTAssertFalse(app.scrollViews["tabGallery"].waitFor(timeout: 1), "no switcher: \(why)", file: file, line: line)
@@ -98,10 +95,9 @@ final class StateRulesTests: XCTestCase {
         XCTAssertFalse(field.exists && field.hasKeyboardFocus, "the swipe up never opens search: \(why)", file: file, line: line)
     }
 
-    /// Opens the switcher from a page the way this screen's bar does: the swipe up on the pill
-    /// where the bar is at the bottom. Up from a top bar's address hides the controls instead
-    /// (state rules, section 3): they come back by the bottom edge, and Tabs is the way in, with
-    /// the same predicate (principle 3).
+    /// The way this screen's bar does: the swipe up on the pill where the bar is at the bottom. Up
+    /// from a top bar's address hides the controls instead (docs/state-rules.md, section 3): they
+    /// come back by the bottom edge, and Tabs is the way in.
     private func openSwitcherFromTheBar(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
         if barIsOnTop(app) {
             swipeUpOpensNothing(app, "a top bar", file: file, line: line)
@@ -113,7 +109,7 @@ final class StateRulesTests: XCTestCase {
         }
     }
 
-    /// Picks an item from the tabs slot's long-press menu.
+    /// From its long press.
     private func tabsMenu(_ app: XCUIApplication, pick item: String, file: StaticString = #filePath, line: UInt = #line) {
         app.openTabsMenu(file: file, line: line)
         let action = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", item)).firstMatch
@@ -129,8 +125,8 @@ final class StateRulesTests: XCTestCase {
 
     // MARK: Tests
 
-    /// A failed load names the address that was tried, and Find on Page takes the bar's place;
-    /// where the side pane can show, it opens there beside the page and the bar stays.
+    /// The address that was tried; where the side pane can show, Find on Page opens there beside
+    /// the page and the bar stays.
     func testFailedPillAndFindReplacesTheBar() throws {
         let app = try launch()
         app.submit(server.address("/long"))
@@ -144,8 +140,8 @@ final class StateRulesTests: XCTestCase {
         find.tap()
         if onTop {
             // The top bar's screens (the Duo's inner screen, an iPad): Find on Page opens the side
-            // pane's Find, a list of matches beside the page (state rules, section 4). There is no
-            // find bar, so nothing replaces the page's bar: it stays, and the pane closes itself.
+            // pane's Find, a list of matches beside the page. There is no find bar: the page's bar
+            // stays, and the pane closes itself.
             let pane = app.otherElements["sidePane"]
             let field = app.descendants(matching: .any)["sidePane.findField"]
             XCTAssertTrue(field.waitFor(timeout: 3), "Find on Page opens the side pane's Find")
@@ -178,10 +174,10 @@ final class StateRulesTests: XCTestCase {
         XCTAssertEqual(fastWait(for: [tried], timeout: 10), .completed, "the pill shows the address that was tried")
     }
 
-    /// Nothing open: no switcher, no Back or Forward; More and the shortcuts reach the rest. The
-    /// wide top bar keeps every button's place: Back and Forward dimmed, and Tabs, which opens the
-    /// empty switcher. New Tab shows on the Duo's bars and the top bar, never on the phone bar
-    /// (docs/state-rules.md, "Nothing open" and "New Tab"; owner, 2026-12-22).
+    /// No Back or Forward either; More and the shortcuts reach the rest. The wide top bar keeps
+    /// every button's place: Back and Forward dimmed, and Tabs, which opens the empty switcher. New
+    /// Tab shows on the Duo's bars and the top bar, never on the phone bar (docs/state-rules.md,
+    /// "Nothing open" and "New Tab").
     func testEmptyStartScreenHasNoSwitcher() throws {
         let app = try launch()
         closeSearch(app)
@@ -232,10 +228,10 @@ final class StateRulesTests: XCTestCase {
         XCTAssertFalse(app.buttons["menu.newPrivateTab"].exists, "New Private Tab lives with the tabs")
     }
 
-    /// Forward's place waits while a finger is on the phone bar (`ControlRules.forwardHeld`,
-    /// `BarTouchTracker`): history that changes under a held swipe on the pill moves nothing until
-    /// the lift, then Forward leaves or joins in one spring. A test cannot look at the bar while
-    /// its finger is down, so the bar log (`-PlainBarLog`) says what happened.
+    /// History that changes under a held swipe on the pill moves nothing until the lift, then
+    /// Forward leaves or joins in one spring (`ControlRules.forwardHeld`, `BarTouchTracker`). A
+    /// test cannot look at the bar while its finger is down, so the bar log (`-PlainBarLog`) says
+    /// what happened.
     func testForwardWaitsForAFingerOnThePhoneBar() throws {
         let app = try launch(["-PlainBarLog"])
         app.submit(server.address("/history-later"))
@@ -251,8 +247,8 @@ final class StateRulesTests: XCTestCase {
         try XCTSkipUnless(app.onPhoneBar, "the Duo's bars keep Forward in place")
 
         // The row on screen, left to right. VoiceOver's own order is not readable here: the test
-        // tree lists the pill before Back, and VoiceOver sorts by place (to check on a device).
-        // Tabs is the grabber on the pill's top edge, not in the row (2026-12-11).
+        // tree lists the pill before Back, and VoiceOver sorts by place. Tabs is the grabber on the
+        // pill's top edge, not in the row.
         let row = ["back", "forward", "addressPill", "more"]
         let frames = row.map { app.buttons[$0].firstMatch.frame }
         for (left, right) in zip(frames, frames.dropFirst()) {
@@ -292,8 +288,8 @@ final class StateRulesTests: XCTestCase {
         XCTAssertTrue(forward.waitFor(timeout: 3))
     }
 
-    /// Taps the page's `button` (history changes 4 s later), then holds a short swipe on the pill
-    /// (toward a previous tab there is none of: it springs back) for 8 s. The bar log's events
+    /// History changes 4 s after the tap on the page's `button`; the held short swipe on the pill
+    /// (toward a previous tab there is none of: it springs back) lasts 8 s. The bar log's events
     /// since the tap: `down` first when the finger came before the change.
     private func holdOnBar(_ app: XCUIApplication, log: XCUIElement, after button: String) -> [String] {
         let (before, _) = barLog(log)
@@ -307,7 +303,7 @@ final class StateRulesTests: XCTestCase {
         return Array(recent.suffix(max(0, min(after - before, recent.count))))
     }
 
-    /// Two tabs now: the slot is Tabs, or on the phone bar (no Tabs button) the address says so.
+    /// The slot is Tabs, or on the phone bar (no Tabs button) the address says so.
     private func assertTwoTabs(_ app: XCUIApplication, phoneBar: Bool, file: StaticString = #filePath, line: UInt = #line) {
         if phoneBar {
             XCTAssertEqual(app.barTabCount(), "2 tabs", "two tabs now", file: file, line: line)
@@ -323,12 +319,10 @@ final class StateRulesTests: XCTestCase {
         return (count, recent)
     }
 
-    /// The phone bar (every iPhone but the Duo; owner, 2026-11-29): one row, Back, the pill, then
-    /// Messages and More, with no "+" and no empty Forward slot; Tabs is the grabber inside the
-    /// pill (owner, 2026-12-11; lead, variant B), with no element of its own: the address carries
-    /// the tab count. Forward joins Back's capsule while there is somewhere forward, and only the
-    /// pill's leading end moves for it: Back and More keep their frames. New Tab is the page
-    /// sheet's first tab chip and the tabs menu's first item.
+    /// Every iPhone but the Duo: Back, the pill, then Messages and More, with no "+" and no empty
+    /// Forward slot; Tabs is the grabber inside the pill, with no element of its own: the address
+    /// carries the tab count. Only the pill's leading end moves for Forward: Back and More keep
+    /// their frames. New Tab is the page sheet's first tab chip and the tabs menu's first item.
     func testPhoneBarIsOneRowAndForwardJoinsBack() throws {
         let app = try launch()
         app.submit(server.address("/a"))
@@ -409,9 +403,9 @@ final class StateRulesTests: XCTestCase {
         XCTAssertLessThan(app.buttons["menu.newTab"].frame.minY, app.buttons["menu.newPrivateTab"].frame.minY, "first in the menu")
     }
 
-    /// VoiceOver reads the bar's row in its order, not by place (the pill sits a point higher than
-    /// the buttons): Back, Forward, the address, Tabs, More, and New Tab before More where the bar
-    /// has one (the top bar). The accessibility tree is what VoiceOver walks.
+    /// Not by place (the pill sits a point higher than the buttons): Back, Forward, the address,
+    /// Tabs, More, and New Tab before More where the bar has one (the top bar). The accessibility
+    /// tree is what VoiceOver walks.
     func testVoiceOverReadsTheBarRowInOrder() throws {
         let app = try launch()
         app.submit(server.address("/a"))
@@ -439,8 +433,7 @@ final class StateRulesTests: XCTestCase {
         XCTAssertEqual(order, ["back", "forward", "address"] + tabs + newTab + ["more"], "VoiceOver's order: \(order)")
     }
 
-    /// One page tab: the slot is Tabs, and a tap opens the switcher the swipe up opens, with the
-    /// page's card alone (no New Tab card); the bar's + adds the second tab.
+    /// With the page's card alone, as the swipe up; the bar's + adds the second tab.
     func testOneTabTabsButtonOpensTheSwitcher() throws {
         let app = try launch()
         app.submit(server.address("/a"))
@@ -481,9 +474,8 @@ final class StateRulesTests: XCTestCase {
         XCTAssertTrue(waitForTabCount(gallery, 2))
     }
 
-    /// One page tab: the swipe up opens the switcher with its card alone (under a top bar, which
-    /// has no swipe up, Tabs does), and the bar's + opens a second tab's search field. There is no
-    /// New Tab card (owner, 2026-11-27).
+    /// Under a top bar, which has no swipe up, Tabs opens it; the bar's + opens a second tab's
+    /// search field.
     func testOneTabSwipeUpShowsItsCardAlone() throws {
         let app = try launch()
         app.submit(server.address("/a"))
@@ -497,7 +489,6 @@ final class StateRulesTests: XCTestCase {
         XCTAssertTrue(app.buttons["galleryNewTab"].exists, "the bar keeps its +")
         XCTAssertTrue(app.buttons["galleryDone"].exists)
 
-        // Done goes back to the page; Show All Tabs opens the same switcher.
         app.buttons["galleryDone"].tap()
         app.waitForPage("Page A")
         XCTAssertTrue(gallery.waitForNonExistence(timeout: 3))
@@ -514,9 +505,8 @@ final class StateRulesTests: XCTestCase {
         assertTwoTabs(app, phoneBar: app.hasPhoneBar())
     }
 
-    /// One page tab: swiping its card up closes it and lands on the start screen with no tabs, at
-    /// rest (owner, 2026-12-07; until then the search field), never an empty switcher. With no
-    /// tab left, the swipe up bumps.
+    /// Swiped up, the only card closes: the start screen with no tabs, at rest, never an empty
+    /// switcher.
     func testOneTabCardSwipedAwayGoesToSearch() throws {
         let app = try launch()
         app.submit(server.address("/a"))
@@ -533,14 +523,13 @@ final class StateRulesTests: XCTestCase {
         Thread.sleep(forTimeInterval: 0.8)
         XCTAssertFalse(field.exists && field.hasKeyboardFocus, "at rest, keyboard down")
 
-        // No tab left: nothing to show, the swipe up bumps.
+        // Nothing to show: the swipe up bumps.
         XCTAssertFalse(app.tabsButton.exists)
         swipeUpOpensNothing(app, "no tab")
     }
 
-    /// An empty tab is a tab (owner, 2026-11-29; it was dropped when left until then): New Tab on it
-    /// adds another, each is a "New Tab" card, leaving one keeps it, and closing one offers no
-    /// Reopen (it has nothing to bring back).
+    /// New Tab on one adds another, each is a "New Tab" card, leaving one keeps it, and closing one
+    /// offers no Reopen (it has nothing to bring back).
     func testEmptyTabsAreTabs() throws {
         let app = try launch()
         app.submit(server.address("/a"))
@@ -562,7 +551,6 @@ final class StateRulesTests: XCTestCase {
         XCTAssertTrue(waitForTabCount(gallery, 2), "the empty tab is a card; found \(String(describing: gallery.value))")
         let cards = gallery.descendants(matching: .any).matching(identifier: "tabCard")
         XCTAssertTrue(cards.matching(NSPredicate(format: "label == 'New Tab'")).firstMatch.exists, "a New Tab card")
-        // The gallery's + adds a tab beside the empty one.
         app.buttons["galleryNewTab"].tap()
         closeSearch(app)
         app.openSwitcher()
@@ -585,8 +573,7 @@ final class StateRulesTests: XCTestCase {
         XCTAssertFalse(app.buttons["reopenTab"].waitFor(timeout: 1), "an empty tab has nothing to reopen")
     }
 
-    /// An empty regular tab comes back after a relaunch like any tab (owner, 2026-11-29); the
-    /// switcher lists it as a New Tab card.
+    /// As a New Tab card in the switcher.
     func testAnEmptyTabSurvivesRelaunch() throws {
         continueAfterFailure = false
         server = try startTestServer()
@@ -608,10 +595,10 @@ final class StateRulesTests: XCTestCase {
         app.launchArguments += ["-PlainTestStore"]
         app.launch()
         XCTAssertTrue(app.waitForFirstScreen())
-        // Back on the tab the user left: the empty one, its start screen.
-        XCTAssertTrue(app.otherElements["emptyTab"].waitFor(timeout: 5), "the empty tab came back on screen")
+        // Back on the tab the user left: the empty one, its start screen, out of reach while the search sheet is open.
         let field = app.textFields["searchField"]
         if field.exists, field.hasKeyboardFocus { closeSearch(app) }
+        XCTAssertTrue(app.otherElements["emptyTab"].waitFor(timeout: 5), "the empty tab came back on screen")
         app.openSwitcher()
         let gallery = app.scrollViews["tabGallery"]
         XCTAssertTrue(gallery.waitFor(timeout: 3))
@@ -620,9 +607,8 @@ final class StateRulesTests: XCTestCase {
         XCTAssertTrue(cards.matching(NSPredicate(format: "label == 'New Tab'")).firstMatch.exists)
     }
 
-    /// Closing a private tab never offers a regular Reopen, and closing the last private tab stays
-    /// private: a fresh private start screen with no tabs, at rest, never the regular tab (owner D3 = A,
-    /// 2026-11-30; until then it went back to the regular tab that was open).
+    /// Closing the last private tab stays private: a fresh private start screen with no tabs, at
+    /// rest, never the regular tab.
     func testLastPrivateCloseStaysPrivateWithNoReopen() throws {
         let app = try launch()
         app.submit(server.address("/a"))
@@ -650,7 +636,6 @@ final class StateRulesTests: XCTestCase {
         XCTAssertFalse(app.webViews.staticTexts["Page B"].exists)
     }
 
-    /// In the gallery, a private card's close shows no Reopen toast.
     func testPrivateCardCloseOffersNoReopen() throws {
         let app = try launch()
         app.submit(server.address("/a"))
@@ -671,10 +656,8 @@ final class StateRulesTests: XCTestCase {
         XCTAssertFalse(app.buttons["reopenTab"].waitFor(timeout: 1), "private tabs never come back")
     }
 
-    /// With only private tabs open and an empty regular tab, the switcher stays regular: it opens
-    /// on the regular list, never the private one (opening it never changes the mode, owner
-    /// 2026-11-29), where the empty tab is its New Tab card; the private tabs are one tap away on
-    /// its Private side.
+    /// The switcher opens on the regular list (opening it never changes the mode), where the empty
+    /// tab is its New Tab card; the private tabs are one tap away on its Private side.
     func testPrivateTabsReachableFromTheStartScreen() throws {
         let app = try launch()
         closeSearch(app)
@@ -699,8 +682,7 @@ final class StateRulesTests: XCTestCase {
         XCTAssertTrue(app.buttons["galleryPrivate"].isSelected)
     }
 
-    /// While a page loads, the page menu offers Stop in Reload's place; stopped before it
-    /// committed, the tab stays on the page it showed.
+    /// Stopped before it committed, the tab stays on the page it showed.
     func testStopReplacesReloadWhileLoading() throws {
         let app = try launch()
         app.submit(server.address("/a"))
@@ -712,9 +694,8 @@ final class StateRulesTests: XCTestCase {
         // The reload runs before the address is edited; it changes nothing on screen.
         pause(1)
 
-        // In the same tab: edit the page's address.
-        // `/held` answers only when released, so the page is still loading when the menu opens,
-        // however long the steps before it take (a slow host's idle waits outlasted `/slow`'s 8 s).
+        // In the same tab: edit the page's address. `/held` answers only when released, so the page
+        // is still loading when the menu opens, however long the steps before it take.
         addTeardownBlock { [server] in server?.releaseHeld() }
         edit(app, to: "/held")
         // The held load starts before More opens, so the menu shows Stop.
@@ -728,8 +709,8 @@ final class StateRulesTests: XCTestCase {
         XCTAssertTrue(app.webViews.staticTexts["Page A"].waitFor(timeout: 3))
     }
 
-    /// The open search sheet is never empty and never draws over the start screen's mark: on a
-    /// first run its one sentence shows and the mark steps back; rows do the same.
+    /// On a first run the open sheet's one sentence shows and the mark steps back; rows do the
+    /// same.
     func testStartScreenYieldsToSuggestions() throws {
         let app = try launch()
         let field = app.textFields["searchField"]

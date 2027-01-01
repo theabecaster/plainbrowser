@@ -1,19 +1,17 @@
 import Foundation
 
-// Passport's fixed choices (docs/research/messages-share-profile.md §10, docs/research/share-plain.md,
-// docs/messages-auth.md). In a file of its own so the Messages lanes never meet in FixedChoices.swift.
+// Passport's fixed choices.
 extension FixedChoices {
     // MARK: The code
 
-    /// A fresh sign-in's code alert asked again (a code that didn't match) waits this long after
-    /// the last one: the system alert's dismissal takes about 0.3 s, and an alert asked for while
-    /// the last is still leaving is not shown.
+    /// A code that didn't match is asked again this long after the last alert: the system drops an
+    /// alert asked for while another is still leaving (about 0.3 s).
     public static let passportCodeAskAgainAfter: Duration = .milliseconds(450)
 
     /// How long a card's one-time number stays live, from the moment it was drawn: long enough
     /// for a slow check, short enough that a posted screenshot soon does nothing.
     public static let metCodeLife: TimeInterval = 600
-    /// Live one-time numbers kept at once: few codes are shown in ten minutes, and it bounds memory.
+    /// Live one-time numbers kept at once.
     public static let metCodesMax = 4
     /// The QR's error correction: 25 % recovery for glare and scratched protectors, at version 8.
     public static let qrCorrectionLevel = "Q"
@@ -48,14 +46,13 @@ extension FixedChoices {
     /// goes on to Messages by itself: the moment is seen, and costs no tap.
     public static let passportPrintHold: TimeInterval = 0.9
     /// The sign-in page scrolls the field that took the keyboard clear of it this long after the
-    /// focus moved: the keyboard's own rise (about 0.25 to 0.3 s) is over, so the room it left is
-    /// known and the scroll runs once, not against the rise.
+    /// focus moved: the keyboard's rise is then over, and the room it left is known.
     public static let passportKeyboardSettle: TimeInterval = 0.3
 
     /// A handle's length (docs/messages-auth.md §6.4, rule 1).
     public static let handleLength = 3...20
-    /// The handle field asks the server this long after the last keystroke: one request per
-    /// pause, not per letter (the server allows 30 checks a minute).
+    /// The handle field asks the server this long after the last keystroke (the server allows 30
+    /// checks a minute).
     public static let handleCheckDelay: TimeInterval = 0.35
 
     // MARK: Invites and sharing
@@ -74,54 +71,45 @@ extension FixedChoices {
 
     // MARK: The print
 
-    /// The Passport's print, once after sign-up: the card rises, the handle types itself, the
-    /// stamp lands. Short enough to watch, and a tap ends it at its end state.
+    /// The Passport's print, once after sign-up: the card rises, the handle types itself, the stamp
+    /// lands. A tap ends it at its end state.
     public static let passportPrintRise: TimeInterval = 0.5
-    /// A new account's card waits this long after the username field opens before it shows, so
-    /// it arrives once the keyboard has risen (a keyboard's rise is about 0.35 s) and only where
-    /// it still fits: never for a moment only to step aside (owner, 2026-12-08).
+    /// A new account's card waits this long after the username field opens before it shows, so it
+    /// arrives once the keyboard has risen and only where it still fits.
     public static let passportCardSettle: TimeInterval = 0.45
     /// The longest the sign-in page stays blank for the keyboard when a new account's profile
-    /// replaces the start (`PassportSignUpView.cross`): about a keyboard's rise; past it the page
-    /// comes anyway (a hardware keyboard raises none).
+    /// replaces the start (`PassportSignUpView.cross`); past it the page comes anyway (a hardware
+    /// keyboard raises none).
     public static let passportKeyboardWait: TimeInterval = 0.6
     public static let passportPrintLetter: TimeInterval = 0.07
     public static let passportPrintStampDelay: TimeInterval = 0.25
-    /// How long a sign-in tapped in the intro waits for the engine's first Keychain read
-    /// (seconds). The read takes well under a second; past this the Keychain is not answering
-    /// (locked, restoring) and the step says Messages can't be reached.
+    /// How long a sign-in tapped in the intro waits for the engine's first Keychain read (seconds);
+    /// past this the step says Messages can't be reached.
     public static let passportSessionWait = 5
-    /// Start Fresh tapped on the Messages list opens the Passport with its confirmation up. The
-    /// confirmation waits this long after the Passport's home appears: a dialog asked for while
-    /// the sheet is still arriving is dropped by the system, and one that lands a beat after the
-    /// sheet reads as its answer rather than a second thing at once.
+    /// Start Fresh tapped on the Messages list opens the Passport with its confirmation up, this
+    /// long after the Passport's home appears: the system drops a dialog asked for while the sheet
+    /// is still arriving.
     public static let passportStartFreshAskDelay: TimeInterval = 0.6
     /// The profile photo as stored and sent: a square this many pixels wide, JPEG at this quality.
     /// Avatars draw at 44 to 96 pt, so 320 px holds at 3x, and the file stays near 30 KB.
     public static let profilePhotoSide = 320
-    /// Whether the profile offers a photo. On since friends receive it (a sealed attachment per
-    /// conversation, sent again before the server's 30 days end, docs/decisions.md "Messages:
-    /// profile photos"); off, only a photo already set could be removed.
+    /// Whether the profile offers a photo (docs/decisions.md "Messages: profile photos"); off, only
+    /// a photo already set could be removed.
     public static let profilePhotoToFriends = true
     public static let profilePhotoQuality = 0.8
-    /// A picked or taken photo is decoded at most this many pixels on its long side for the
-    /// crop circle: a 4x zoom still gives the 320-pixel square from real pixels, and the bitmap
-    /// stays near 16 MB.
+    /// A picked or taken photo is decoded at most this many pixels on its long side for the crop
+    /// circle: a 4x zoom still gives the 320-pixel square from real pixels, in about 16 MB.
     public static let profilePhotoSourceMax = 2048
     /// How far the crop circle zooms in: a face in a group photo, not single pixels.
     public static let profilePhotoMaxZoom: CGFloat = 4
-    /// The crop circle opens at least this long after a photo was picked or taken: the picker's
-    /// or the camera's own dismissal (about 0.35 s) is over, so the two presentations never meet.
+    /// The crop circle opens at least this long after a photo was picked or taken: the picker's or
+    /// the camera's own dismissal (about 0.35 s) is over, so the two presentations never meet.
     public static let profilePhotoCoverSettle: TimeInterval = 0.45
     /// A profile name's longest, in characters: a full name fits, a paragraph does not.
     public static let profileNameMax = 40
-    /// Update Plain, under "Update Plain to use Messages." (review §4): Plain's page in the App
-    /// Store app, else on the web, for every install. Nothing an app can read tells a TestFlight
-    /// install from one App Review is testing: both carry a `sandboxReceipt` and run in the
-    /// sandbox (`AppTransaction.environment`), so a choice by receipt sent App Review to
-    /// TestFlight (app-store audit A10). The App Store page is right for review and for every
-    /// App Store install; a TestFlight tester gets the build from TestFlight, which tells them
-    /// of it on its own. (store-1-0, 2026-12-09: it was TestFlight for everyone until then.)
+    /// Update Plain, under "Update Plain to use Messages.": Plain's page in the App Store app, else
+    /// on the web, for every install. Never TestFlight by receipt: nothing an app can read tells a
+    /// TestFlight install from one App Review is testing (both carry a `sandboxReceipt`).
     public static var passportUpdateURLs: (first: URL, fallback: URL) {
         (URL(string: "itms-apps://apps.apple.com/app/id\(appStoreID)")!, URL(string: "https://apps.apple.com/app/id\(appStoreID)")!)
     }

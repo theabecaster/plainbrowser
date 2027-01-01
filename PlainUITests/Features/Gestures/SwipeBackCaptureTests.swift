@@ -1,11 +1,9 @@
 #if DEBUG
 import XCTest
 
-/// The swipes back slowly, for frame strips (docs/research/gestures-audit.md): a conversation's
-/// edge swipe back to the list, Info's swipe down, Add Friends' edge swipe back to the Passport,
-/// and Reader slid off its page. Each drag is slow and its start and end times are attached (`mark-…`, seconds since
-/// 1970), so a screen recording made beside the run can be cut to them. Skips itself unless
-/// `PLAIN_CAPTURE=1` reaches the runner.
+/// The swipes back slowly, for frame strips. Each drag's start and end times are attached
+/// (`mark-…`, seconds since 1970), so a screen recording made beside the run can be cut to them.
+/// Skips itself unless `PLAIN_CAPTURE=1` reaches the runner.
 @MainActor
 final class SwipeBackCaptureTests: XCTestCase {
     override func setUp() async throws {
@@ -15,7 +13,6 @@ final class SwipeBackCaptureTests: XCTestCase {
     }
 
     func testCaptureSwipesBack() throws {
-        // A conversation, back to the list by the edge.
         var app = XCUIApplication.introSeen()
         app.launchArguments += ["-PlainMessagesDesign", "standard", "-PlainMessagesOpen", "conversation:0"]
         app.launch()
@@ -30,7 +27,7 @@ final class SwipeBackCaptureTests: XCTestCase {
             row.tap()
             pause(1.5)
             app.descendants(matching: .any).matching(identifier: "chat.title").allElementsBoundByIndex.first { $0.isHittable }?.tap()
-            // Info's bar has no title at rest (chat-details-design): its middle, on Done's line.
+            // Info's bar has no title at rest: its middle, on Done's line.
             XCTAssertTrue(app.descendants(matching: .any)["chat.info.list"].firstMatch.waitFor(timeout: 5), "Info opened")
             pause(1.5)
             let title = app.buttons["Done"].firstMatch.frame
@@ -40,7 +37,6 @@ final class SwipeBackCaptureTests: XCTestCase {
         }
         app.terminate()
 
-        // Add Friends on the Passport, back by the edge.
         app = XCUIApplication.introSeen()
         app.launchArguments += ["-PlainPassport", "add-pushed"]
         app.launch()
@@ -55,7 +51,6 @@ final class SwipeBackCaptureTests: XCTestCase {
         pause(1.5)
         app.terminate()
 
-        // Reader over an article, slid off by the edge to the page under it.
         let server = try startTestServer()
         defer { server.stop() }
         app = XCUIApplication.introSeen()
@@ -76,7 +71,7 @@ final class SwipeBackCaptureTests: XCTestCase {
 
     // MARK: Pieces
 
-    /// A drag at a walking pace, its start and end times attached as `mark-<name>-start/-end`.
+    /// At a walking pace.
     private func slowDrag(_ app: XCUIApplication, _ name: String, from: CGVector, to: CGVector, edge: Bool) {
         let window = app.windows.firstMatch
         var start = window.coordinate(withNormalizedOffset: from)

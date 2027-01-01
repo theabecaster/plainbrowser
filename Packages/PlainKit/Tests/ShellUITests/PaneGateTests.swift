@@ -11,10 +11,9 @@ import UIKit
 import UserNotifications
 import WebEngine
 
-/// `SidePaneUIState`'s side-pane gate, width / Full Width choices (F6), and late completion
-/// parity: `.late` changes apply only while their ticket is current, any real `.user` change
-/// (including width / Full Width / drag start) invalidates earlier tickets, a refused `.late`
-/// change touches neither pane state nor gate generation, and content always opens.
+/// `.late` changes apply only while their ticket is current, any real `.user` change (width, Full
+/// Width and drag start included) invalidates earlier tickets, a refused `.late` change touches
+/// neither pane state nor gate generation, and content always opens.
 @MainActor
 @Suite(.serialized, .ownMessages) struct PaneGateTests {
     // MARK: SidePaneUIState cause & gate rules
@@ -91,7 +90,7 @@ import WebEngine
         state.set(requested: true, section: .messages, cause: .user)
         let cardTicket = state.ticket()
 
-        // User picks Full Width synchronously before the spring finishes committing `takesOver`.
+        // Before the spring finishes committing `takesOver`.
         let chose = state.chooseWidth(takesOver: true, cause: .user)
         let generationAfterChoice = state.intents.generation
         #expect(chose)
@@ -166,7 +165,7 @@ import WebEngine
         let post = Self.sendPost(card: card, in: model)
         let controller = MessagesViewController(model: model, style: .pane)
 
-        // 1. User taps a card while the pane is at Narrow beside the page.
+        // 1. A card is tapped while the pane is at Narrow beside the page.
         let ticketBeforeFullWidth = browser.sidePaneUI.ticket()
         browser.messagesOpenPost(post, from: controller, cause: .user)
         await opener.waitForRequestCount(1)
@@ -178,7 +177,7 @@ import WebEngine
         #expect(browser.sidePaneUI.takesOver)
         #expect(browser.sidePaneUI.widthChoice.takesOver)
 
-        // 3. The delayed card answer arrives: Full Width stays, and dev's post viewer opens.
+        // 3. The delayed card answer arrives: Full Width stays, and the post viewer opens.
         opener.answerNext(false)
         await Self.waitUntil { !browser.messagesUI.isOfferingCardToApp }
         #expect(browser.sidePaneUI.takesOver)
@@ -238,7 +237,7 @@ import WebEngine
         opener.answerNext(false)
         await Self.waitUntil { !browser.messagesUI.isOfferingCardToApp }
 
-        // History stays selected, dev's detached post viewer opens, and no regular tab is added.
+        // The detached post viewer opens, and no regular tab is added.
         #expect(browser.sidePaneUI.isRequested)
         #expect(browser.sidePaneUI.section == .history)
         #expect(browser.isShowingPostViewer)
@@ -308,7 +307,7 @@ import WebEngine
         #expect(!browser.sidePaneUI.takesOver)
         #expect(!browser.sidePaneUI.widthChoice.takesOver)
 
-        // 2. Capture a ticket, then repeat Full Width: must bump the gate.
+        // 2. Repeating Full Width must bump the gate.
         let ticket = browser.sidePaneUI.ticket()
         let generationBeforeRepeat = browser.sidePaneUI.intents.generation
         #expect(divider.move(to: .takeOver, cause: .user))
@@ -316,7 +315,6 @@ import WebEngine
         #expect(browser.sidePaneUI.intents.generation > generationBeforeRepeat)
         #expect(!browser.sidePaneUI.intents.isCurrent(ticket))
 
-        // 3. A late completion carrying the pre-repeat ticket must be refused.
         #expect(!browser.sidePaneUI.set(takesOver: false, cause: .late(ticket, door: "test")))
         #expect(!divider.move(to: .rest(.narrow), cause: .late(ticket, door: "test")))
         #expect(browser.sidePaneUI.widthChoice.takesOver)
@@ -358,7 +356,7 @@ import WebEngine
             }
         )
 
-        // 1. Generic notification arrives on cold launch with no browser yet; lookup suspends.
+        // 1. The notification arrives on a cold launch with no browser yet; the lookup suspends.
         let response = MessagesNotifications.ReceivedResponse(
             category: NotificationChoices.category, conversation: nil, thread: "push-ref",
             action: UNNotificationDefaultActionIdentifier
@@ -371,7 +369,7 @@ import WebEngine
         #expect(!target.wasBound)
         #expect(target.ticket == nil)
 
-        // 2. First browser registers before user input: binds immediately to its initial ticket.
+        // 2. The first browser registers before user input: it binds at once to its initial ticket.
         let browser = try Self.makeBrowser()
         frontBrowser = browser
         binder.registerBrowser(browser)
@@ -384,7 +382,7 @@ import WebEngine
         browser.sidePaneUI.set(requested: true, section: .history, cause: .user)
         #expect(!browser.sidePaneUI.intents.isCurrent(initialTicket))
 
-        // 4. Push-thread lookup now resolves: History stays open (never takes a fresh ticket).
+        // 4. The lookup resolves: it never takes a fresh ticket.
         resolveContinuation?.resume(returning: "conv-123")
         await task.value
         #expect(deliveredConversation == "conv-123")
@@ -410,10 +408,10 @@ import WebEngine
         let browserB = try Self.makeBrowser()
         browserB.sidePaneUI.set(requested: true, section: .history, cause: .user)
 
-        // 1. Browser existed at receipt, then is released before delivery: `hadBrowserAtReceipt`
-        //    stays true by value and a newer browser does not inherit its target. The pane effect
-        //    is dropped (`notification.otherWindow`), while the conversation still routes to the
-        //    surviving front browser (`browserB`) to match dev's window choice (C4).
+        // 1. The browser at receipt is released before delivery: `hadBrowserAtReceipt` stays true
+        //   by value and a newer browser does not inherit its target. The pane effect is dropped
+        //   (`notification.otherWindow`), and the conversation still goes to the surviving front
+        //   browser (`browserB`).
         let target: NotificationTargetBinder.PendingTarget = try autoreleasepool {
             let browserA = try Self.makeUnloadedBrowser()
             let pending = binder.begin(frontBrowser: browserA)
@@ -456,8 +454,7 @@ import WebEngine
             Issue.record("Expected unbound notification target to drop pane effect rather than mint a fresh ticket")
         }
 
-        // 3. Another browser exists and is still alive when a different window is in front:
-        //    drops pane effect and routes content to the front browser (`browserB`), matching dev.
+        // 3. The browser at receipt is alive but a different window is in front: the same.
         let browserC = try Self.makeBrowser()
         let otherWindowTarget = binder.begin(frontBrowser: browserC)
         if case .dropPane(let door, let contentBrowser) = otherWindowTarget.delivery(
@@ -514,8 +511,8 @@ import WebEngine
         defer { coordinator.home.codeDisappeared() }
         await Self.waitUntil { coordinator.home.code != nil }
 
-        // 1. Scan arrives; user accepts. Prepared delivery must be captured BEFORE `accept` awaits,
-        //    and home-scanner completion leaves coordinator navigation state untouched (S5).
+        // 1. Prepared delivery must be captured before `accept` awaits, and the home scanner's
+        //   completion leaves the coordinator's navigation state untouched.
         coordinator.showsMyCode = true
         coordinator.showsScanner = true
         service.simulateScan(by: "ana", accepted: false)
@@ -543,8 +540,8 @@ import WebEngine
         #expect(coordinator.showsMyCode)
         #expect(coordinator.showsScanner)
 
-        // 2. Same originating window stays in front, but user switches pane section mid-accept:
-        //    the pre-await ticket is stale, so the newer section stays.
+        // 2. The same window stays in front, but the pane's section changes mid-accept: the
+        //   pre-await ticket is stale.
         delivered = nil
         dismissedBeforeDelivery = false
         frontBrowser = browserA
@@ -581,8 +578,8 @@ import WebEngine
             MessagesEntry.service = previousService
         }
 
-        // 1. Suspended returning-account sign-in: delivery is prepared synchronously before auth
-        //    awaits and carried across readiness and notification permission.
+        // 1. Returning-account sign-in: delivery is prepared before auth awaits and carried across
+        //   readiness and notification permission.
         let browserA = try Self.makeBrowser()
         browserA.view.bounds = CGRect(x: 0, y: 0, width: 951, height: 669)
         browserA.duo.layout = DuoLayout(DuoLayoutInput(
@@ -641,7 +638,6 @@ import WebEngine
         #expect(signInPrepareCount == 1)
         #expect(!signInDelivered)
 
-        // Notification permission runs next; pre-await delivery is carried through Turn On.
         let notifTask = Task { await signInFlow.turnOnNotifications() }
         await Self.waitUntil { notifContinuation != nil }
         notifContinuation?.resume()
@@ -653,9 +649,9 @@ import WebEngine
         #expect(browserA.sidePaneUI.isRequested)
         #expect(browserA.sidePaneUI.section == .history)
 
-        // 2. Suspended sign-up: delivery is prepared synchronously when handle submission starts
-        //    (before handle check / save / print); if the originating browser is released before
-        //    completion, delivery falls back to `frontBrowser` dropping only the pane step.
+        // 2. Sign-up: delivery is prepared when handle submission starts (before handle check, save
+        //   and print). If the originating browser is released before completion, delivery falls
+        //   back to `frontBrowser` and drops only the pane step.
         let signUpService = PassportFixtureService()
         var setHandleContinuation: CheckedContinuation<Void, Never>?
         var setHandleEnteredContinuation: CheckedContinuation<Void, Never>?
@@ -684,7 +680,6 @@ import WebEngine
             )
         }
 
-        // Capture originating browser in a scope, then release it mid-sign-up.
         do {
             let originBrowser = try Self.makeUnloadedBrowser()
             frontBrowser = originBrowser
@@ -748,8 +743,8 @@ import WebEngine
         let defaults = try #require(UserDefaults(suiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
-        // 1. Returning-account sign-in: A stays alive with its original ticket still current while
-        //    B becomes front. Delivery goes to B (matching dev) with only the pane step dropped.
+        // 1. Returning-account sign-in: A stays alive with its ticket still current while B becomes
+        //   front. Delivery goes to B with only the pane step dropped.
         let signInService = PassportFixtureService()
         signInService.script.existingHandle = "abe"
         var signInContinuation: CheckedContinuation<Void, Never>?
@@ -780,7 +775,6 @@ import WebEngine
         await Self.waitUntil { signInContinuation != nil }
         #expect(signInPrepareCount == 1)
 
-        // Browser A stays alive with its ticket untouched; B becomes the front window.
         frontBrowser = browserB
         signInContinuation?.resume()
         signInContinuation = nil
@@ -797,7 +791,7 @@ import WebEngine
         #expect(browserB.sidePaneUI.isRequested)
         #expect(browserB.sidePaneUI.section == .history)
 
-        // 2. Sign-up: A stays alive with its original ticket still current while B becomes front.
+        // 2. Sign-up: the same.
         frontBrowser = browserA
         browserB.messagesUI.debugDroppedPaneDoors.removeAll()
 
@@ -838,7 +832,6 @@ import WebEngine
         await signUpFlow.submitHandle()
         #expect(signUpPrepareCount == 1)
 
-        // Browser A stays alive with its ticket untouched; B becomes the front window.
         frontBrowser = browserB
         if setHandleContinuation == nil {
             await withCheckedContinuation { setHandleEnteredContinuation = $0 }
@@ -884,7 +877,7 @@ import WebEngine
         let defaults = try #require(UserDefaults(suiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
-        // 1. Continue with Apple button: prepares synchronously before its Task executes.
+        // 1. Continue with Apple.
         let browser1 = try Self.makeBrowser()
         browser1.view.bounds = CGRect(x: 0, y: 0, width: 951, height: 669)
         browser1.duo.layout = wideLayout
@@ -911,9 +904,9 @@ import WebEngine
         }
         let appleForm = PassportSignInForm(flow: appleFlow, place: .sheet, scroll: nil, pinned: nil)
         appleForm.triggerAppleContinue()
-        // Synchronously before the scheduled Task runs: delivery is already prepared.
+        // Before the scheduled Task runs.
         #expect(applePrepareCount == 1)
-        // Mutating the pane before the Task runs invalidates the pre-Task ticket.
+        // Invalidates the pre-Task ticket.
         browser1.sidePaneUI.set(requested: true, section: .history, cause: .user)
         if !appleDelivered {
             await withCheckedContinuation { appleDeliveredContinuation = $0 }
@@ -923,7 +916,7 @@ import WebEngine
         #expect(browser1.sidePaneUI.isRequested)
         #expect(browser1.sidePaneUI.section == .history)
 
-        // 2. Username Return (`submitHandle`): prepares synchronously before its Task executes.
+        // 2. Username Return (`submitHandle`).
         let browser2 = try Self.makeBrowser()
         browser2.view.bounds = CGRect(x: 0, y: 0, width: 951, height: 669)
         browser2.duo.layout = wideLayout
@@ -982,7 +975,7 @@ import WebEngine
         #expect(browser2.sidePaneUI.isRequested)
         #expect(browser2.sidePaneUI.section == .history)
 
-        // 3. Username Continue (`setHandle`): prepares synchronously before its Task executes.
+        // 3. Username Continue (`setHandle`).
         let browser3 = try Self.makeBrowser()
         browser3.view.bounds = CGRect(x: 0, y: 0, width: 951, height: 669)
         browser3.duo.layout = wideLayout
@@ -1054,14 +1047,14 @@ import WebEngine
         let staleTicket = browser.sidePaneUI.ticket()
         browser.sidePaneUI.set(requested: true, section: .history, cause: .user)
 
-        // 1. Stale ticket on the same window: pane stays History, Add Friends presents exactly once.
+        // 1. Stale ticket on the same window.
         browser.showMessagesRequests(cause: .late(staleTicket, door: "notification.requests"))
         #expect(showRequestsCount == 1)
         #expect(presenters.first === browser)
         #expect(browser.sidePaneUI.isRequested)
         #expect(browser.sidePaneUI.section == .history)
 
-        // 2. Window-changed / unbound delivery: pane stays History, Add Friends presents exactly once.
+        // 2. Window-changed or unbound delivery.
         showRequestsCount = 0
         presenters.removeAll()
         browser.showMessagesRequestsDroppingPane(door: "notification.requests.otherWindow")
@@ -1085,8 +1078,8 @@ import WebEngine
             MessagesEntry.service = previousService
         }
 
-        // 1. Wide layout (side pane): neither controller exists yet; stale conversation open keeps
-        //    History open and creates the hidden wide pane controller with the conversation open.
+        // 1. Wide layout: no controller exists yet; a stale conversation open creates the hidden
+        //   pane controller with the conversation open.
         let wideBrowser = try Self.makeBrowser()
         wideBrowser.view.bounds = CGRect(x: 0, y: 0, width: 951, height: 669)
         wideBrowser.duo.layout = DuoLayout(DuoLayoutInput(
@@ -1100,7 +1093,7 @@ import WebEngine
 
         let wideStaleTicket = wideBrowser.sidePaneUI.ticket()
         wideBrowser.sidePaneUI.set(requested: true, section: .history, cause: .user)
-        // The pane is on screen, as the layout has it once History is asked for.
+        // As the layout has it once History is asked for.
         wideBrowser.duo.layout = DuoLayout(DuoLayoutInput(
             pageArea: CGRect(x: 0, y: 24, width: 951, height: 645),
             isRegularWidth: true, isRegularHeight: true, tabLayout: .above, requestedSidebar: .rail,
@@ -1121,8 +1114,7 @@ import WebEngine
         #expect(wideBrowser.sidePaneUI.controller?.messages?.openConversation == targetID)
         #expect(wideBrowser.sidePaneUI.controller?.messages?.isShown == true)
 
-        // 2. Narrow layout (full-screen surface): neither controller exists yet; stale conversation
-        //    open creates the hidden narrow surface with the conversation open and keeps History.
+        // 2. Narrow layout: the same, with the hidden full-screen surface.
         let narrowBrowser = try Self.makeBrowser()
         narrowBrowser.view.bounds = CGRect(x: 0, y: 0, width: 390, height: 844)
         narrowBrowser.duo.layout = DuoLayout(DuoLayoutInput(
@@ -1166,8 +1158,8 @@ import WebEngine
             MessagesEntry.service = previousService
         }
 
-        // 1. Narrow -> Wide with only the narrow surface already created: stale open must open in
-        //    the wide side-pane controller (creating it hidden), never in the hidden surface.
+        // 1. Narrow to wide with only the narrow surface created: the stale open must go to the
+        //   wide side-pane controller (created hidden), never to the hidden surface.
         do {
             let browser1 = try Self.makeBrowser()
             let window1 = Self.makeWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
@@ -1222,8 +1214,7 @@ import WebEngine
             #expect(browser1.sidePaneUI.controller?.messages?.isShown == true)
         }
 
-        // 2. Wide -> Narrow with only the wide side-pane controller already created: stale open
-        //    must open in the narrow surface (creating it hidden), never in the hidden pane.
+        // 2. Wide to narrow with only the side-pane controller created: the reverse.
         do {
             let browser2 = try Self.makeBrowser()
             let window2 = Self.makeWindow(frame: CGRect(x: 0, y: 0, width: 951, height: 669))
@@ -1300,9 +1291,8 @@ import WebEngine
             sidePaneOpen: false, sidePaneWidth: .narrow, sidePaneTakesOver: false
         ))
 
-        // 1. Current ticket after restore with a page tab and Messages open: pane step closes
-        //    Messages, gallery presents, and dev's exact `presentGallery(...) == nil` fallback
-        //    invokes `beginAddressEditing()` whenever `presentGallery` returns nil.
+        // 1. A current ticket after restore with a page tab and Messages open: the pane step closes
+        //   Messages, and a nil `presentGallery` falls back to `beginAddressEditing()`.
         let browser1 = try Self.makeBrowser()
         browser1.view.bounds = CGRect(x: 0, y: 0, width: 390, height: 844)
         browser1.duo.layout = narrowLayout
@@ -1318,8 +1308,8 @@ import WebEngine
         #expect(browser1.isShowingGallery)
         #expect(browser1.focusUI.debugBeginAddressEditingCount == 1)
 
-        // 2. Current ticket with no cards (lone fallback only): gallery stays shut and
-        //    `beginAddressEditing()` runs.
+        // 2. A current ticket with no cards (lone fallback only): the gallery stays shut and
+        //   `beginAddressEditing()` runs.
         let browser2 = try Self.makeBrowser()
         browser2.view.bounds = CGRect(x: 0, y: 0, width: 390, height: 844)
         browser2.duo.layout = narrowLayout
@@ -1330,8 +1320,8 @@ import WebEngine
         #expect(!browser2.isShowingGallery)
         #expect(browser2.focusUI.debugBeginAddressEditingCount == 1)
 
-        // 3. Cold-launch deferred Show Tabs (`sessionDidLoadForCommands`) with a current ticket:
-        //    closes Messages, opens gallery, and runs dev's `presentGallery(...) == nil` fallback.
+        // 3. Show Tabs deferred on a cold launch (`sessionDidLoadForCommands`), with a current
+        //   ticket.
         let browser3 = try Self.makeBrowser()
         browser3.view.bounds = CGRect(x: 0, y: 0, width: 390, height: 844)
         browser3.duo.layout = narrowLayout
@@ -1363,9 +1353,8 @@ import WebEngine
             MessagesEntry.service = previousService
         }
 
-        // 1. Post-restore stale `perform(.showTabs, cause: .late)` on a window-backed browser
-        //    whose page can snapshot: gallery zooms open, Messages stays, and address editing is
-        //    NOT invoked (dev eligibility, S1).
+        // 1. A stale Show Tabs after restore, on a window-backed browser whose page can snapshot:
+        //   the gallery zooms open and Messages stays.
         let browser1 = try Self.makeBrowser()
         let window1 = Self.makeWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
         browser1.traitOverrides.horizontalSizeClass = .compact
@@ -1395,9 +1384,7 @@ import WebEngine
         #expect(browser1.isMessagesSurfaceOpen)
         #expect(browser1.focusUI.debugBeginAddressEditingCount == 0)
 
-        // 2. Cold-launch deferred Show Tabs (`sessionDidLoadForCommands`) on a window-backed
-        //    browser whose page can snapshot after Messages opened: gallery zooms open, Messages
-        //    stays, and address editing is NOT invoked (S1).
+        // 2. Show Tabs deferred on a cold launch, after Messages opened: the same.
         let browser2 = try Self.makeBrowser()
         let tab2 = browser2.session.tabs.newTab(url: URL(string: "https://example.com/page-two")!)
         browser2.show(tab2)
@@ -1550,7 +1537,7 @@ import WebEngine
         #expect(surface.view.isHidden)
         #expect(countingModel.messagesReadCounts[targetID, default: 0] == expectedReads)
 
-        // Unknown conversation ID preserves dev's `summary(id) != nil` eligibility with zero reads.
+        // An unknown conversation ID is not eligible (`summary(id) != nil`), with zero reads.
         let unknownID = UUID()
         let openedUnknown = browser.openMessages(
             conversationID: unknownID.uuidString, cause: .late(staleTicket, door: "notification")
@@ -1606,7 +1593,6 @@ import WebEngine
         #expect(browser.sidePaneUI.isRequested)
         #expect(browser.sidePaneUI.section == .messages)
 
-        // Synchronous user address submit still dismisses the viewer beside the pane.
         browser.pill.textField.text = "https://example.com/user-typed"
         _ = browser.textFieldShouldReturn(browser.pill.textField)
         #expect(!browser.isShowingPostViewer)
@@ -1655,13 +1641,11 @@ import WebEngine
         let urlB = URL(string: "https://www.instagram.com/p/post-b/")!
         let urlC = URL(string: "https://www.instagram.com/p/post-c/")!
 
-        // 1. Viewer A opens beside Messages and settles to `.shown`.
         #expect(browser.openPostViewer(Self.makePost(url: urlA), from: controller, cause: .user))
         await Self.waitForPostViewerPhase(browser, .shown)
         #expect(browser.messagesUI.viewer.rules.phase == .shown)
         #expect(browser.messagesUI.viewer.leavesWithMessages)
 
-        // 2. Card B is tapped while Messages is open, then the user switches the pane to History.
         browser.messagesOpenPost(Self.sendPost(url: urlB, in: model), from: controller, cause: .user)
         await opener.waitForRequestCount(1)
 
@@ -1671,8 +1655,8 @@ import WebEngine
         #expect(browser.messagesUI.viewer.rules.phase == .closing)
         #expect(browser.messagesUI.viewer.isClosingAutomatically)
 
-        // 3. B answers negatively during A's automatic fade: A finishes closing synchronously,
-        //    its fade completion is invalidated, B opens, and History stays selected.
+        // 3. B is answered during A's automatic fade: A finishes closing at once, its fade
+        //   completion is invalidated, and B opens.
         opener.answerNext(false)
         await Self.waitUntil { !browser.messagesUI.isOfferingCardToApp }
         #expect(!browser.messagesUI.isOfferingCardToApp)
@@ -1690,8 +1674,8 @@ import WebEngine
         #expect(browser.sidePaneUI.isRequested)
         #expect(browser.sidePaneUI.section == .history)
 
-        // 4. An explicit user close stays refused and `openPostViewer` returns true (dev parity:
-        //    never falls through to opening a regular tab) while keeping the closing viewer untouched.
+        // 4. An explicit user close stays refused and `openPostViewer` returns true, so it never
+        //   falls through to a regular tab.
         let tabCountBeforeExplicit = browser.session.tabs.entries(private: false).count
         browser.closePostViewer()
         #expect(browser.messagesUI.viewer.rules.phase == .closing)
@@ -1739,7 +1723,7 @@ import WebEngine
 
         let controller = MessagesViewController(model: model, style: .pane)
 
-        // 1. Popup replay child arrives DURING the automatic close fade.
+        // 1. The popup replay's child arrives during the automatic close fade.
         #expect(browser.openPostViewer(Self.makePost(url: URL(string: "https://www.instagram.com/p/viewer-fade/")!), from: controller, cause: .user))
         await Self.waitForPostViewerPhase(browser, .shown)
         let opener1 = try #require(browser.messagesUI.viewer.tab)
@@ -1759,7 +1743,7 @@ import WebEngine
         #expect(browser.sidePaneUI.isRequested)
         #expect(browser.sidePaneUI.section == .history)
 
-        // 2. Popup replay child arrives AFTER the automatic close fade completes (opener is warm).
+        // 2. It arrives after the fade completes (the opener is warm).
         browser.sidePaneUI.set(requested: true, section: .messages, cause: .user)
         #expect(browser.isMessagesInPane)
         #expect(browser.openPostViewer(Self.makePost(url: URL(string: "https://www.instagram.com/p/viewer-warm/")!), from: controller, cause: .user))
@@ -1783,7 +1767,7 @@ import WebEngine
         #expect(browser.sidePaneUI.isRequested)
         #expect(browser.sidePaneUI.section == .history)
 
-        // 3. Explicit user close still refuses a child tab (dev parity).
+        // 3. An explicit user close still refuses a child tab.
         browser.sidePaneUI.set(requested: true, section: .messages, cause: .user)
         #expect(browser.openPostViewer(Self.makePost(url: URL(string: "https://www.instagram.com/p/viewer-explicit/")!), from: controller, cause: .user))
         await Self.waitForPostViewerPhase(browser, .shown)
@@ -1798,10 +1782,9 @@ import WebEngine
         #expect(browser.currentTab === child2)
     }
 
-    // MARK: Ordinary links (owner, 2026-12-26)
+    // MARK: Ordinary links
 
-    /// A post closed after its viewer went on to a page: the card shows the post again, not that
-    /// page. One closed on the post is kept as it was.
+    /// Not the page its viewer went on to.
     @Test func aCardTappedAgainShowsItsPostNotThePageFollowedFromIt() async throws {
         let model = MessagesFixtureModel(.standard)
         let browser = try Self.makeBrowser()
@@ -1838,8 +1821,8 @@ import WebEngine
         #expect(browser.messagesUI.viewer.warmTab == nil)
     }
 
-    /// An ordinary link's card beside the page: two quick taps ask iOS once. An app that takes it
-    /// leaves the tabs and the chat alone; with none, one new tab and the pane closes.
+    /// An app that takes the link leaves the tabs and the chat alone; with none, one new tab opens
+    /// and the pane closes.
     @Test func anOrdinaryLinkCardOpensOneTabOrItsApp() async throws {
         let model = MessagesFixtureModel(.standard)
         let opener = ControlledAppLinkOpener()
@@ -1926,7 +1909,6 @@ import WebEngine
         let controller = MessagesViewController(model: model, style: .pane)
         let post = Self.sendPost(url: URL(string: "https://www.instagram.com/p/same-card/")!, in: model)
 
-        // 1. First tap opens the post viewer beside Messages and settles to `.shown`.
         browser.messagesOpenPost(post, from: controller, cause: .user)
         await opener.waitForRequestCount(1)
         opener.answerNext(false)
@@ -1939,8 +1921,7 @@ import WebEngine
         #expect(browser.isShowingPostViewer)
         #expect(browser.session.tabs.entries(private: false).count == tabCountBefore)
 
-        // 2. Tap the same card again while its post is shown: refused open returns true as on dev,
-        //    so no fallback tab is created and the existing viewer stays untouched.
+        // 2. The refused open returns true, so no fallback tab is created.
         browser.messagesOpenPost(post, from: controller, cause: .user)
         await opener.waitForRequestCount(2)
         opener.answerNext(false)
@@ -1995,18 +1976,17 @@ import WebEngine
         await Self.waitForPostViewerPhase(browser, .shown)
         let opener = try #require(browser.messagesUI.viewer.tab)
 
-        // Capture the replay's pane ticket before Messages leaves the side pane (as `WebViewPool`
-        // does via `host?.popupPaneTicket(for: tab)` when queueing a pop-up replay).
+        // Before Messages leaves the side pane, as `WebViewPool` does when queueing a pop-up
+        // replay.
         let preCloseTicket = try #require(browser.popupPaneTicket(for: opener))
 
-        // Leaving Messages triggers the automatic close; the viewer settles into `warmTab`.
+        // The automatic close settles the viewer into `warmTab`.
         browser.sidePaneUI.set(requested: true, section: .history, cause: .user)
         await Self.waitForPostViewerPhase(browser, .closed)
         #expect(browser.messagesUI.viewer.warmTab === opener)
         #expect(browser.messagesUI.viewer.warmClosedAutomatically)
 
-        // The pre-close replay completes after the close: opener is adopted, child opens, and
-        // History stays selected.
+        // The opener is adopted and the child opens.
         let child = browser.session.pool.makeTab()
         browser.pool(browser.session.pool, didOpen: child, from: opener, ticket: preCloseTicket)
 
@@ -2057,16 +2037,14 @@ import WebEngine
         await Self.waitForPostViewerPhase(browser, .shown)
         let opener = try #require(browser.messagesUI.viewer.tab)
 
-        // Messages leaves the side pane; the viewer closes automatically and becomes warm.
         browser.sidePaneUI.set(requested: true, section: .history, cause: .user)
         await Self.waitForPostViewerPhase(browser, .closed)
         #expect(browser.messagesUI.viewer.rules.phase == .closed)
         #expect(browser.messagesUI.viewer.warmTab === opener)
         #expect(browser.messagesUI.viewer.warmClosedAutomatically)
 
-        // 1. A fresh pop-up requested AFTER the viewer became warm (ticket captured now via
-        //    `popupPaneTicket`, as `WebViewPool+Popups` does) is refused: no new tab, opener stays
-        //    warm and hidden, and the pane stays on History.
+        // 1. A pop-up requested after the viewer became warm: no new tab, and the opener stays warm
+        //   and hidden.
         let postCloseTicket = try #require(browser.popupPaneTicket(for: opener))
         let freshChild = browser.session.pool.makeTab()
         browser.pool(browser.session.pool, didOpen: freshChild, from: opener, ticket: postCloseTicket)
@@ -2079,7 +2057,7 @@ import WebEngine
         #expect(browser.sidePaneUI.isRequested)
         #expect(browser.sidePaneUI.section == .history)
 
-        // 2. A fresh pop-up with no ticket (3-arg `didOpen`) is also refused.
+        // 2. The same with no ticket (3-arg `didOpen`).
         let unticketedChild = browser.session.pool.makeTab()
         browser.pool(browser.session.pool, didOpen: unticketedChild, from: opener)
 
@@ -2135,8 +2113,8 @@ import WebEngine
         let controller = try #require(browser.makeMessagesController(style: .pane))
         let takeLateOpener = try #require(controller.takeLateOpener)
 
-        // 1. Link opener taken at tap, then user switches to History at Full Width:
-        //    link opens its tab, while the pane stays on History at Full Width.
+        // 1. A link opener taken at the tap, then History at Full Width: the link opens its tab and
+        //   the pane stays.
         let linkOpener = takeLateOpener()
         browser.sidePaneUI.set(requested: true, section: .history, takesOver: true, cause: .user)
         #expect(browser.sidePaneUI.section == .history && browser.sidePaneUI.takesOver)
@@ -2152,9 +2130,8 @@ import WebEngine
         #expect(browser.sidePaneUI.takesOver)
         #expect(browser.sidePaneUI.widthChoice.takesOver)
 
-        // 2. Post opener taken at tap, then user switches to History at Full Width before openPost runs:
-        //    post viewer opens, while the pane stays on History at Full Width (uses the earlier ticket,
-        //    never mints a fresh one inside `messagesOpenPost`).
+        // 2. A post opener, the same: `messagesOpenPost` uses the earlier ticket, never a fresh
+        //   one.
         browser.sidePaneUI.set(requested: true, section: .messages, takesOver: true, cause: .user)
         let postOpener = takeLateOpener()
         browser.sidePaneUI.set(requested: true, section: .history, takesOver: true, cause: .user)
@@ -2173,8 +2150,8 @@ import WebEngine
         #expect(browser.sidePaneUI.takesOver)
         #expect(browser.sidePaneUI.widthChoice.takesOver)
 
-        // 3. Narrow full-screen Messages surface: opener taken, then user toggles Messages (bumping
-        //    the gate) and leaves it open; late openLink opens the tab without dismissing Messages.
+        // 3. Narrow full-screen Messages: toggling it bumps the gate, so the late openLink opens
+        //   the tab without dismissing Messages.
         let phone = try Self.makeBrowser()
         let phoneWindow = Self.makeWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
         phone.traitOverrides.horizontalSizeClass = .compact
@@ -2222,7 +2199,7 @@ import WebEngine
             MessagesEntry.service = previousService
         }
 
-        // Wide pane: no newer request, so both link and post opens give the page its room (leave Full Width).
+        // Wide pane, no newer request: link and post opens both leave Full Width.
         let browser = try Self.makeBrowser()
         let window = Self.makeWindow(frame: CGRect(x: 0, y: 0, width: 951, height: 669))
         browser.traitOverrides.horizontalSizeClass = .regular
@@ -2256,9 +2233,8 @@ import WebEngine
         #expect(browser.currentTab?.url == linkURL)
         #expect(!browser.sidePaneUI.isRequested, "Messages goes away for the link's tab (owner, 2026-12-26)")
 
-        // Wide pane POST open: late opener with a current ticket must leave the pane and post
-        // viewer in the same state as a person's own `.user` card tap (`controller.onOpenPost`)
-        // from the same Full Width state.
+        // The late opener with a current ticket must end in the same state as a person's own card
+        // tap (`controller.onOpenPost`).
         struct PostPaneResult: Equatable {
             let isRequested: Bool
             let section: SidePaneSection
@@ -2334,7 +2310,7 @@ import WebEngine
         #expect(latePostState.isShowingPostViewer == userPostState.isShowingPostViewer)
         #expect(latePostState.viewerURL == userPostState.viewerURL)
 
-        // Narrow phone surface: no newer request, so openLink opens the tab and closes Messages as today.
+        // Narrow phone surface, no newer request: openLink opens the tab and closes Messages.
         let phone = try Self.makeBrowser()
         let phoneWindow = Self.makeWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
         phone.traitOverrides.horizontalSizeClass = .compact
@@ -2363,8 +2339,6 @@ import WebEngine
     }
     #endif
 
-    /// Covering or unsending a card while iOS checks its universal link opens nothing when the
-    /// negative answer arrives (review round 1, 3.1).
     @MainActor @Test func aCardCoveredDuringItsAppCheckOpensNothing() async throws {
         let opener = ControlledAppLinkOpener()
         let previousOpener = AppLinkCenter.shared.opener
@@ -2393,7 +2367,6 @@ import WebEngine
         controller.open(chat, animated: false)
         browser.sidePaneUI.set(requested: true, section: .messages, cause: .user)
 
-        // 1. Hide the card's message while iOS checks its universal link.
         let hiddenPost = Self.sendPost(url: URL(string: "https://example.com/covered-card")!, in: model, conversation: chat)
         browser.messagesOpenPost(hiddenPost, from: controller, cause: .user)
         await opener.waitForRequestCount(1)
@@ -2404,7 +2377,6 @@ import WebEngine
         #expect(browser.session.tabs.entries(private: false).count == tabCountBefore)
         #expect(browser.currentTab === initialTab)
 
-        // 2. Unsend a card's message while iOS checks its universal link.
         let unsentPost = Self.sendPost(url: URL(string: "https://example.com/unsent-card")!, in: model, conversation: chat)
         browser.messagesOpenPost(unsentPost, from: controller, cause: .user)
         await opener.waitForRequestCount(2)
@@ -2415,7 +2387,6 @@ import WebEngine
         #expect(browser.session.tabs.entries(private: false).count == tabCountBefore)
         #expect(browser.currentTab === initialTab)
 
-        // 3. Turn Hide Media on while iOS checks its universal link.
         let hidesMediaPost = Self.sendPost(url: URL(string: "https://www.instagram.com/p/hides-media-card/")!, in: model, conversation: chat)
         browser.messagesOpenPost(hidesMediaPost, from: controller, cause: .user)
         await opener.waitForRequestCount(3)
@@ -2448,8 +2419,8 @@ import WebEngine
         surface.didMove(toParent: browser)
         browser.messagesUI.surface = surface
 
-        // 1. Newer pane request invalidates the Back zoom's ticket: pane stays at the newer
-        //    request while dev's opener removal and `messagesMayCloseForBack` tab close still run.
+        // 1. A newer pane request invalidates the Back zoom's ticket: the opener removal and
+        //   `messagesMayCloseForBack`'s tab close still run.
         let postTab1 = browser.session.tabs.newTab(url: URL(string: "https://example.com/post-one")!)
         browser.show(postTab1)
         MessagesEntry.openers[postTab1.id] = MessagesOpener(conversation: UUID(), message: UUID())
@@ -2469,8 +2440,8 @@ import WebEngine
         #expect(browser.session.tabs.existingTab(postTab1.id) == nil)
         #expect(browser.currentTab === otherTab)
 
-        // 2. Page asked during Back (`asked != nil`) with a newer pane request: no early return
-        //    before dev's opener removal and tab close.
+        // 2. The same with a page asked for during Back (`asked != nil`): no early return before
+        //   them.
         let postTab2 = browser.session.tabs.newTab(url: URL(string: "https://example.com/post-two")!)
         browser.show(postTab2)
         MessagesEntry.openers[postTab2.id] = MessagesOpener(conversation: UUID(), message: UUID())
@@ -2494,7 +2465,7 @@ import WebEngine
 
     // MARK: Background settle — in-flight side-pane open and close settle before returning
 
-    /// The background guard and per-scene notification are covered by
+    /// The background guard and the per-scene notification are covered by
     /// `MessagesButtonTapsTests.testLeavingTheAppMidWay` (`away`). Under a loaded parallel run a
     /// slide can end before the settle, so each direction is retried up to 5 times until caught in
     /// flight.
@@ -2517,7 +2488,6 @@ import WebEngine
         browser.view.layoutIfNeeded()
         #expect(browser.duo.layout?.sidePaneAvailable == true)
 
-        // 1. Opening animated leaves the slide in flight; settling puts it open.
         var openSeen = false
         for _ in 0..<5 {
             #expect(browser.openSidePane(.history, cause: .user))
@@ -2532,12 +2502,11 @@ import WebEngine
                 break
             }
             browser.closeSidePane(animated: false, cause: .user)
-            // Yield the main actor so parallel work ending the slide early can run between tries.
+            // So parallel work that ends the slide early can run between tries.
             await Task.yield()
         }
         try #require(openSeen, "an animated open was caught in flight and settled within 5 tries")
 
-        // 2. Closing animated leaves the slide in flight; settling puts it hidden.
         let paneView = try #require(browser.sidePaneUI.controller?.view)
         var closeSeen = false
         for _ in 0..<5 {

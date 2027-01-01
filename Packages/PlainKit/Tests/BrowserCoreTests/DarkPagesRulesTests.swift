@@ -2,7 +2,6 @@ import BrowserCore
 import Foundation
 import Testing
 
-/// Dark Pages' choices and its one suggestion (docs/research/dark-pages-optin.md, "State model").
 @Suite struct DarkPagesRulesTests {
     // MARK: Page appearance
 
@@ -84,7 +83,6 @@ import Testing
         #expect(!ignored.mayShow(onSite: "b.example", session: 1), "not again in the same session")
         #expect(!ignored.mayShow(onSite: "a.example", session: 2), "not on the site it was ignored on")
         #expect(ignored.mayShow(onSite: "b.example", session: 2), "another site, next time")
-        // Ignored again: the same rule from there, with no limit on how often.
         let again = ignored.shown(onSite: "b.example", session: 2)
         #expect(again.mayShow(onSite: "a.example", session: 3))
         #expect(!again.mayShow(onSite: "b.example", session: 3))

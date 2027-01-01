@@ -7,12 +7,10 @@ import Storage
 import Testing
 import UIKit
 
-/// A no from iOS about on-device speech is asked again (docs/decisions.md, "Dictate asks again after
-/// a no"): the microphone comes without a relaunch, and never pops into a moving field.
+/// docs/decisions.md, "Dictate asks again after a no".
 @MainActor
 @Suite("Dictate asks again", .serialized, .timeLimit(.minutes(1)))
 struct DictationAskAgainTests {
-    /// What the phone answers, and how it was asked.
     private final class Phone: Sendable {
         private let state = OSAllocatedUnfairLock(initialState: (yes: false, asked: 0, onMain: 0))
         func say(_ yes: Bool) { state.withLock { $0.yes = yes } }
@@ -47,7 +45,7 @@ struct DictationAskAgainTests {
         #expect(phone.onMain == 0)
     }
 
-    /// The field closes, or Plain comes back to the front: asked again, and the next opening has it.
+    /// When the field closes, or Plain comes back to the front.
     @Test(.ownMotion, arguments: [false, true])
     func theNextOpeningHasTheMicrophone(_ fromTheBackground: Bool) async throws {
         let (browser, window, phone) = try Self.host()
@@ -83,7 +81,7 @@ struct DictationAskAgainTests {
         #expect(Self.hasMicrophone(browser))
     }
 
-    /// A rotation or a fold moves the field with the sheet itself at rest.
+    /// The sheet itself is at rest.
     @Test func aYesDuringAFoldShowsAfterIt() async throws {
         let (browser, window, phone) = try Self.host()
         defer { Self.tearDown(browser, in: window) }
@@ -97,7 +95,7 @@ struct DictationAskAgainTests {
         #expect(Self.hasMicrophone(browser))
     }
 
-    /// A finger holds the sheet: also when a motion it took over reports its end late.
+    /// Also when a motion it took over reports its end late.
     @Test func aYesUnderAFingerWaitsForTheRelease() async throws {
         let (browser, window, phone) = try Self.host()
         defer { Self.tearDown(browser, in: window) }
@@ -142,8 +140,7 @@ struct DictationAskAgainTests {
         #expect(Self.hasMicrophone(browser))
     }
 
-    /// Ends the field's motion as its last frame does: the package test host sends its window no
-    /// frames, so the motion never begins by itself here.
+    /// As its last frame does: the package test host sends its window no frames.
     private static func endMotion(_ browser: BrowserViewController) {
         browser.sheetUI.driver.complete()
         #expect(browser.sheetUI.morphInterval == nil, "the field is at rest")
@@ -153,7 +150,7 @@ struct DictationAskAgainTests {
         if case .options(.resting?, _, _) = browser.pill.accessory { true } else { false }
     }
 
-    /// The launch's own question, after its first frame, gets a no. Then the field is closed.
+    /// To the launch's own question, after its first frame. Then the field is closed.
     private static func hearNo(_ browser: BrowserViewController, _ phone: Phone) async throws {
         let dictation = browser.focusUI.dictation
         while phone.asked == 0 || dictation.isAskingSupport { await Task.yield() }

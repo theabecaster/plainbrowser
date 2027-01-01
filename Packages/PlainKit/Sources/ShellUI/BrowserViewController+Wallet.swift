@@ -7,11 +7,9 @@ import WebEngine
 // MARK: - Wallet passes from pages (docs/decisions.md, "Wallet passes from pages")
 
 extension BrowserViewController {
-    /// A page's "Add to Apple Wallet": the system's Add sheet, as Safari shows it, over whatever is
-    /// on screen. The pass never becomes a file; the engine saves it as a download only when it
-    /// can't be read or this sheet can't be shown.
+    /// A page's "Add to Apple Wallet": the system's Add sheet. The engine saves the pass as a download
+    /// only when it can't be read or this sheet can't be shown.
     public func download(_ download: Download, addToWallet passes: WalletPasses, done: @escaping () -> Void) -> Bool {
-        // No window (the scene is going): the pass is saved as a download instead.
         guard view.window != nil else { return false }
         let sheet: UIViewController
         let watcher = WalletSheetWatcher(done: done)
@@ -27,20 +25,17 @@ extension BrowserViewController {
             return false
             #endif
         }
-        // The sheet keeps its watcher (the delegate is weak), and a swipe down ends it too.
         watcher.retain(by: sheet)
         sheet.presentationController?.delegate = watcher
         Signposts.signposter.emitEvent(Signposts.walletShow, "\(passes.count, privacy: .public)")
         topPresenter.present(sheet, animated: true)
-        // UIKit refused it (the screen is busy leaving): the pass is saved instead.
+        // UIKit refused it (the screen is busy leaving).
         return sheet.presentingViewController != nil
     }
 }
 
-/// Dismisses the Add sheet when PassKit says it is finished (Add or Cancel) and runs `done` once,
-/// whichever way the sheet went.
-/// The sheet's delegate (`PKAddPassesViewControllerDelegate`, by its selector: PassKit is not
-/// linked) and its presentation's.
+/// Dismisses the Add sheet when PassKit says it is finished and runs `done` once, whichever way the
+/// sheet went. Its delegate by selector: PassKit is not linked.
 private final class WalletSheetWatcher: NSObject, UIAdaptivePresentationControllerDelegate {
     private var done: (() -> Void)?
     nonisolated(unsafe) private static var key: UInt8 = 0
@@ -76,7 +71,6 @@ private final class WalletSheetWatcher: NSObject, UIAdaptivePresentationControll
 
 #if DEBUG
 /// The Add sheet's stand-in for UI tests: PassKit shows no sheet for a pass Apple didn't sign.
-/// It names how many passes would be added, with Add and Cancel, as the real sheet does.
 private final class WalletStandInSheet: UIViewController {
     private let count: Int
     private let finish: (UIViewController) -> Void

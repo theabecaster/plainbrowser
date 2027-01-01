@@ -6,9 +6,8 @@ import Messages
 import Soundtrack
 import UIKit
 
-/// The system's sign-in sheet (docs/messages-auth.md §4.1): Sign in with Apple asking for the
-/// name only (never the email). One request at a time; a closed sheet throws
-/// `PassportFailure.cancelled`.
+/// The system's sign-in sheet: Sign in with Apple asking for the name only (never the email).
+/// One request at a time; a closed sheet throws `PassportFailure.cancelled`.
 @MainActor
 public final class PassportAuthorizer: NSObject, PassportAuthorizing {
     /// The window the sheets present over.
@@ -79,8 +78,7 @@ extension PassportAuthorizer: ASAuthorizationControllerDelegate, ASAuthorization
     }
 }
 
-/// A sign-in sheet for the fixtures (Debug captures and UI tests): no system sheet, always the
-/// same answer.
+/// A sign-in sheet for the fixtures: no system sheet, always the same answer.
 @MainActor
 final class PassportFixtureAuthorizer: PassportAuthorizing {
     func apple(nonce: String) async throws -> AppleCredential {

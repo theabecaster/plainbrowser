@@ -1,8 +1,6 @@
 import XCTest
 
-/// App Store guidelines 1.2 and 5.1.1(i) in the app (docs/app-store-readiness.md): the sign-in
-/// form says continuing agrees to the terms, with the terms and the privacy policy one tap away,
-/// and Settings > About links the privacy policy, the terms and the support page. Each test
+/// App Store guidelines 1.2 and 5.1.1(i) in the app (docs/app-review-guide.md). Each test
 /// attaches its screen for review.
 @MainActor
 final class StoreReadinessUITests: XCTestCase {
@@ -17,7 +15,6 @@ final class StoreReadinessUITests: XCTestCase {
         add(attachment)
     }
 
-    /// The Passport's sign-in, signed out: the terms line under Continue with Apple and Email.
     func testSignInAgreesToTheTerms() {
         let app = XCUIApplication.introSeen()
         app.launchArguments += ["-PlainPassport", "offer"]
@@ -31,7 +28,6 @@ final class StoreReadinessUITests: XCTestCase {
         shot("store-signin-terms")
     }
 
-    /// Settings > About: Privacy Policy, Terms of Use and Support rows.
     func testAboutLinksThePolicyTermsAndSupport() {
         let app = XCUIApplication.introSeen()
         app.launch()
@@ -44,8 +40,7 @@ final class StoreReadinessUITests: XCTestCase {
         XCTAssertTrue(settings.waitFor(timeout: 3))
         settings.tap()
         let about = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'About'")).firstMatch
-        // The list, not a row in it: rows below the first screen (Import, since AutoFill came
-        // above it) are made only once scrolled to.
+        // The list, not a row in it: rows below the first screen are made only once scrolled to.
         XCTAssertTrue(app.collectionViews.firstMatch.waitFor(timeout: 3), "Settings opened")
         for _ in 0..<8 where !(about.exists && about.isHittable) { app.collectionViews.firstMatch.swipeUp() }
         about.tap()

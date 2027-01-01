@@ -1,6 +1,5 @@
 import Foundation
 
-/// Prekey rules for the sender and the owning device (protocol §7).
 public enum PrekeyRules {
     public enum Refusal: Error, Equatable, Sendable {
         /// The prekey names a list version above the accepted one: fetch the list first (rule 3).
@@ -9,12 +8,9 @@ public enum PrekeyRules {
         case noCurrentPrekey
     }
 
-    /// The prekey a sender seals to: the one whose window contains `nowMs` (the server's time when
-    /// the engine knows it, else the sender's own clock), signed by the device key from the
-    /// accepted list, naming this account and device (rule 3). With none, and `aheadAllowanceMs`
-    /// above zero (no server time), the earliest window starting at most that far ahead: a clock
-    /// a few minutes slow still reaches a device that just enrolled. Never an expired window,
-    /// never one further ahead.
+    /// The prekey a sender seals to (rule 3): the one whose window contains `nowMs`, signed by the
+    /// device key from the accepted list. With no server time, `aheadAllowanceMs` lets a slow clock
+    /// take the earliest window that far ahead. Never an expired window.
     public static func select(
         from offered: [SignedPrekey], device: DeviceList.Entry, account: ID16, acceptedListVersion: UInt64, nowMs: UInt64,
         aheadAllowanceMs: UInt64 = 0
@@ -39,9 +35,8 @@ public enum PrekeyRules {
         return .failure(needNewer ? .needNewerList : .noCurrentPrekey)
     }
 
-    /// The `not_before` of each window to sign so that 5 lie ahead (rule 1): the current window and
-    /// the four after it, each starting where the previous one ends. With no usable window (a new
-    /// device, or one that was away past its last window) the first starts now.
+    /// The `not_before` of each window to sign so that 5 are ready (rule 1). With no usable window
+    /// the first starts now.
     public static func windowsToCreate(existing: [Prekey], nowMs: UInt64) -> [UInt64] {
         let live = existing.filter { $0.notAfter > nowMs }.sorted { $0.notBefore < $1.notBefore }
         var count = live.count
@@ -55,9 +50,9 @@ public enum PrekeyRules {
         return out
     }
 
-    /// The private prekeys to delete (rule 6): each retired prekey whose watermark this device has
-    /// committed or recorded, and, whatever the server says, each one 30 days and 1 hour past its
-    /// `not_after`. The NSE never calls this (rule 7).
+    /// Rule 6: each retired prekey whose watermark this device has recorded and, whatever the
+    /// server says, each one 30 days and 1 hour past its `not_after`. The NSE never calls this
+    /// (rule 7).
     public static func deletable(
         held: [(id: ID16, notAfter: UInt64)], retired: [(id: ID16, watermark: UInt64)], queueCommitted: UInt64, nowMs: UInt64
     ) -> [ID16] {
@@ -68,7 +63,6 @@ public enum PrekeyRules {
     }
 }
 
-/// One device a bundle is sealed to.
 public struct SealTarget: Equatable, Sendable {
     public let account: ID16
     public let device: ID16
@@ -79,9 +73,8 @@ public struct Audience: Equatable, Sendable {
     public let targets: [SealTarget]
     /// Accounts the bundle names as excluded, shown "Not delivered to Ana" (§6 rule 2).
     public let excluded: [ID16]
-    /// Other members none of whose devices had a usable prekey now (a window not yet started on
-    /// the sender's clock, none fetched yet): the send waits and tries again with fresh bundles,
-    /// so nothing meant for them is lost (lead ruling, 2026-12-16).
+    /// Members none of whose devices had a usable prekey now: the send waits for fresh bundles, so
+    /// nothing meant for them is lost.
     public let waiting: [ID16]
 
     public init(targets: [SealTarget], excluded: [ID16], waiting: [ID16] = []) {
@@ -92,15 +85,14 @@ public struct Audience: Equatable, Sendable {
 }
 
 public enum AudienceFailure: Error, Equatable, Sendable {
-    /// No pin for a member yet: fetch its list (first contact), then plan again.
+    /// Fetch the member's list (first contact), then plan again.
     case needList(ID16)
-    /// A prekey names a newer list than the accepted one: fetch it, then plan again.
+    /// Fetch the newer list, then plan again.
     case needNewerList(ID16)
 }
 
-/// The required devices of a `message` bundle (protocol §8): every non-dormant device in the
-/// accepted list of every member, the sender's own devices included, minus the accounts the bundle
-/// excludes. Accounts in `changed` are excluded; deleted accounts are never sealed to.
+/// The required devices of a `message` bundle (protocol §8). Accounts in `changed` are excluded;
+/// deleted accounts are never sealed to.
 public enum AudiencePlanner {
     public struct Offered: Sendable {
         public let dormant: Bool
@@ -128,8 +120,8 @@ public enum AudiencePlanner {
             }
             var reached = false, unready = false
             for d in devices {
-                // No offer for a listed device (the server has no prekey of it) or a dormant one:
-                // skipped, as rule 5 says; only a window the clock has not reached is waited for.
+                // Dormant, or no prekey at the server: skipped, as rule 5 says. Only a window the
+                // clock has not reached is waited for.
                 guard let o = offered(account, d.deviceID), !o.dormant else { continue }
                 switch PrekeyRules.select(
                     from: o.prekeys, device: d, account: account, acceptedListVersion: t.head.list.version, nowMs: nowMs,
@@ -148,7 +140,6 @@ public enum AudiencePlanner {
     }
 }
 
-/// Resend requests and answers (protocol §11 "Resend requests").
 public enum ResendRules {
     public enum RequestDecision: Equatable, Sendable {
         case send
@@ -167,9 +158,7 @@ public enum ResendRules {
         return .send
     }
 
-    /// Rule 2: a sending device answers only a device it sealed the bundle to, whose account is
-    /// not `changed`, that is in its account's current accepted list, for a message sent in the
-    /// last 7 days that is not unsent or deleted, fewer than 3 times.
+    /// Rule 2: which resend requests a sending device answers.
     public static func mayAnswer(
         requesterDevice: ID16, requester: ContactTrust, audience: Set<ID16>, sentAtMs: UInt64, nowMs: UInt64,
         unsentOrDeleted: Bool, answersSoFar: Int

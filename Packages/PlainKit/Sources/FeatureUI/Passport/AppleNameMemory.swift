@@ -1,15 +1,10 @@
 import BrowserCore
 import Foundation
 
-/// The name Sign in with Apple shares, kept until a sign-in carries it to the engine.
-///
-/// Apple sends the person's name only the first time they sign in to this app with that Apple
-/// Account; every later sign-in carries none (owner, 2026-12-05: signed in with Apple and the
-/// profile came up empty). Once a sign-in works, the engine keeps the name with the session and
-/// saves it to the account (protocol §9A), so this holds it only across a sign-in that failed
-/// before any account existed, keyed by Apple's id for the person.
-///
-/// In the app's own defaults (`TestIsolation.defaults`), so deleting Plain deletes it.
+/// The name Sign in with Apple shares, kept until a sign-in carries it to the engine: Apple
+/// sends it only the first time a person signs in to this app. This holds it only across a
+/// sign-in that failed before any account existed, keyed by Apple's id for the person. In the
+/// app's own defaults, so deleting Plain deletes it.
 nonisolated enum AppleNameMemory {
     static let prefix = "PlainAppleName."
 

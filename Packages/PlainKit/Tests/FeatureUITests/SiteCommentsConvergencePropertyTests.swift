@@ -5,12 +5,11 @@ import Foundation
 import Messages
 import Testing
 
-/// Site Comments convergence under random interleavings: a fake server matches production
-/// (`SiteCommentsFeed` + `server/internal/comments/read.go`) — paginating top-level comments and
-/// replies with cursors, filtering blocked authors after pagination while keeping the cursor,
-/// returning nil from `/one` for non-visible roots or blocked rows, and keeping deleted roots
-/// with surviving replies as placeholders in page reads. After random interleavings settle, the
-/// sheet's rows equal a window read of the server truth with the same loaded cursors, and ids
+/// Under random interleavings against a fake server that matches production (`SiteCommentsFeed` +
+/// `server/internal/comments/read.go`): it pages comments and replies with cursors, filters blocked
+/// authors after pagination while keeping the cursor, returns nil from `/one` for non-visible roots
+/// or blocked rows, and keeps deleted roots with surviving replies as placeholders. Once settled,
+/// the sheet's rows equal a window read of the server's truth with the same loaded cursors, and ids
 /// are unique.
 @MainActor
 @Suite(.serialized) struct SiteCommentsConvergencePropertyTests {
@@ -23,7 +22,7 @@ import Testing
     nonisolated static let handles: [String: String] = [me: "me", robin: "robin", leo: "leo", ana: "ana"]
     nonisolated static let names: [String: String?] = [me: "Me", robin: "Robin García", leo: "Leo Brandt", ana: nil]
 
-    /// SplitMix64: one seed, one run (matches `PassportNamesPropertyTests.Random`).
+    /// SplitMix64: one seed, one run.
     struct Random {
         var state: UInt64
         mutating func next() -> UInt64 {
@@ -93,12 +92,12 @@ import Testing
         let confirm: Bool
     }
 
-    /// Fake server + Messages truth for one thread. Every client call suspends in `calls` so the
-    /// driver can process it on the server and deliver its answer in any order.
+    /// Every client call suspends in `calls` so the driver can process it on the server and deliver
+    /// its answer in any order.
     @MainActor final class Server {
         var roots: [SiteComment] = []
         var replies: [UUID: [SiteComment]] = [:]
-        /// Current viewer account id; nil when signed out (Codex round 53, item 1).
+        /// Nil when signed out.
         var viewerID: String? = SiteCommentsConvergencePropertyTests.me
         var blockedByAccount: [String: Set<String>] = [:]
         var likedByAccount: [String: Set<UUID>] = [:]
@@ -116,14 +115,14 @@ import Testing
         }
         var commentsDeleting: Set<UUID> = []
         var pendingDeletes: [PendingDelete] = []
-        /// Refusal events emitted by `MessagesEngine` alongside `.notDeleted` so both delivery
-        /// orders race with held window re-reads (Codex round 51, item 4).
+        /// Emitted by `MessagesEngine` alongside `.notDeleted`, so both delivery orders race with
+        /// held window reads.
         var pendingRefusalEvents: [UUID] = []
         var calls: [Call] = []
-        /// Small page sizes match production pagination + viewer-filtered empty pages.
+        /// Small, so viewer-filtered pages come up empty.
         var pageSize: Int? = 3
         var replyPageSize: Int? = 3
-        /// Transient offline read failures to exercise backoff retry on window re-reads (c52 item 1).
+        /// Exercises the backoff of window reads.
         var offlineReadsRemaining = 0
         var nextPostMode: PostMode = .succeeds
         var nextDeleteMode: DeleteMode = .deleted
@@ -179,8 +178,8 @@ import Testing
             return copy
         }
 
-        /// Production pagination (`SiteCommentsFeed.swift`): slice raw rows first, keep `next`,
-        /// then filter blocked authors for the viewer so a page may be empty with a next cursor.
+        /// As `SiteCommentsFeed.swift`: slice raw rows first, keep `next`, then filter blocked
+        /// authors, so a page may be empty with a next cursor.
         func pageSlice(of all: [SiteComment], cursor: String?, size: Int?) -> SiteCommentsPage {
             if let size {
                 let start = cursor.flatMap(Int.init) ?? 0
@@ -197,16 +196,16 @@ import Testing
             )
         }
 
-        /// Window read of `all` from cursor `nil` up to `loadedCursor` (nil means exhausted).
+        /// From cursor `nil` up to `loadedCursor` (nil means exhausted).
         func windowSlice(of all: [SiteComment], loadedCursor: String?, size: Int?) -> [SiteComment] {
             guard let size else { return all.filter { !isHidden($0) }.map(forViewer) }
             let end = min(loadedCursor.flatMap(Int.init) ?? all.count, all.count)
             return Array(all.prefix(end)).filter { !isHidden($0) }.map(forViewer)
         }
 
-        /// Production `/one` semantics (`server/internal/comments/read.go` + `SiteCommentsFeed`):
-        /// returns nil for non-visible roots (including deleted roots with replies) and hides
-        /// blocked comments or replies under blocked parents.
+        /// As production's `/one` (`server/internal/comments/read.go` + `SiteCommentsFeed`): nil
+        /// for non-visible roots (deleted roots with replies included), blocked comments and
+        /// replies under blocked parents.
         func freshOne(_ id: UUID) -> (comment: SiteComment, parent: SiteComment?)? {
             if let root = roots.first(where: { $0.id == id }) {
                 guard root.state == .visible, !isHidden(root) else { return nil }
@@ -221,7 +220,7 @@ import Testing
             return nil
         }
 
-        // MARK: Server mutations (matching server rules in docs/research/comment-mentions-design.md)
+        // MARK: Server mutations
 
         func applyPost(
             _ comment: SiteComment, parent: UUID?, replyTo: String?, mentioning: SiteCommentMentionPost?, account: String?
@@ -318,8 +317,8 @@ import Testing
             }
         }
 
-        /// Block by the current viewer: permanently deletes mentions between viewer and `account`
-        /// (§1.2) and adds `account` to the viewer's `blocked` set.
+        /// Deletes the mentions between viewer and `account` for good, and adds `account` to the
+        /// viewer's `blocked` set.
         func applyBlock(_ account: String) {
             guard let blocker = viewerID else { return }
             let account = account.lowercased()
@@ -594,8 +593,8 @@ import Testing
 
     // MARK: One seeded run
 
-    /// Seeds 5 top-level roots (spanning 2 pages at `pageSize = 3`) and 4 replies on `root1`
-    /// (spanning 2 reply pages at `replyPageSize = 3`), including blocked-filterable authors.
+    /// 5 roots (2 pages at `pageSize = 3`) and 4 replies on `root1` (2 pages at
+    /// `replyPageSize = 3`), blocked-filterable authors included.
     private func seedServer(_ server: Server) {
         let robinM = SiteCommentMention(accountID: Self.robin, handle: "robin", start: 6, length: 6, name: "Robin García")
         let leoM = SiteCommentMention(accountID: Self.leo, handle: "leo", start: 17, length: 4, name: "Leo Brandt")
@@ -662,8 +661,8 @@ import Testing
         let field = model.field
         var log: [String] = []
         var postNumber = 0
-        // Track own posts confirmed in this sheet and parents that were expanded/loaded so the
-        // oracle allows only what the binding design keeps beyond the loaded cursor (tier 1, ea8127d8d).
+        // Own posts confirmed in this sheet and parents that were expanded, so the oracle allows
+        // only what the design keeps beyond the loaded cursor.
         var sheetTopPosts: Set<UUID> = []
         var sheetReplies: [UUID: Set<UUID>] = [:]
         var loadedParents: Set<UUID> = []
@@ -695,7 +694,7 @@ import Testing
             return server.calls.isEmpty && model.isIdleForTesting
         }
 
-        // Initial load and expand the first thread so paginated replies participate from the start.
+        // So paginated replies take part from the start.
         let initialLoad = Task { await model.load() }
         guard await drainCalls(randomly: false) else { model.close(); return "seed \(seed): initial load never settled" }
         await initialLoad.value
@@ -713,8 +712,8 @@ import Testing
             let roll = random.below(100)
             switch roll {
             case ..<11:
-                // Local Post, or an unchanged Try Again retry after a failed Post (including lost
-                // responses where the server stored the comment; Codex round 51, item 3).
+                // A Post, or an unchanged Try Again after a failed one (including lost answers
+                // where the server stored the comment).
                 guard server.viewerID != nil, model.phase == .thread, !model.isPosting else { continue }
                 if model.postFailure != nil, model.canPost, random.chance(70) {
                     let postModeRoll = random.below(100)
@@ -751,8 +750,7 @@ import Testing
                 model.post()
 
             case ..<20:
-                // Local Delete of an own loaded comment (including offline refusals and roots with
-                // surviving replies; c52 items 1 and 3).
+                // Offline refusals and roots with surviving replies included.
                 guard server.viewerID != nil, model.phase == .thread else { continue }
                 let own = allLoaded().filter { model.canDelete($0) }
                 guard !own.isEmpty else { continue }
@@ -772,8 +770,8 @@ import Testing
                 model.delete(target)
 
             case ..<27:
-                // Settle one pending Delete or deliver a queued refusal event (both orders with
-                // direct `.notDeleted` and held window re-reads; Codex round 51, item 4).
+                // One pending Delete settles, or a queued refusal event is delivered: both orders
+                // with `.notDeleted` and held window reads.
                 if !server.pendingRefusalEvents.isEmpty, server.pendingDeletes.isEmpty || random.chance(50) {
                     let id = server.pendingRefusalEvents.remove(at: random.below(server.pendingRefusalEvents.count))
                     log.append("refusalEvent \(short(id))")
@@ -793,7 +791,6 @@ import Testing
                 }
 
             case ..<32:
-                // Clear History and Data discarding pending Deletes (Codex round 53, item 3).
                 let cancelled = Array(server.commentsDeleting.union(server.pendingDeletes.map(\.id)))
                 guard !cancelled.isEmpty else { continue }
                 server.commentsDeleting = []
@@ -803,7 +800,6 @@ import Testing
                 model.deletesCancelled(cancelled)
 
             case ..<38:
-                // Sign out or switch accounts while reads or writes may be held (Codex round 53, item 1).
                 let choices: [String?] = [nil, Self.me, Self.leo].filter {
                     $0 != server.viewerID && !server.hasPendingCallFor($0)
                 }
@@ -819,7 +815,7 @@ import Testing
                 model.accountChanged(server.viewerAccount)
 
             case ..<44:
-                // Remove My Name (sheet or Passport; Passport may arrive during `.loading`).
+                // From the sheet or the Passport, which may arrive during `.loading`.
                 guard let viewer = server.viewerID else { continue }
                 if model.phase == .thread, random.chance(50) {
                     let mentioningMe = allLoaded().filter { model.canRemoveMyName($0) }
@@ -849,8 +845,7 @@ import Testing
                 model.toggleLike(target)
 
             case ..<58:
-                // Block or unblock a friend (from the sheet or from outside, racing held page reads;
-                // Codex round 52, item 4).
+                // From the sheet or from outside, racing held page reads.
                 guard server.viewerID != nil else { continue }
                 let friendIDs = server.friends().map(\.id)
                 guard !friendIDs.isEmpty else { continue }
@@ -882,8 +877,8 @@ import Testing
                 }
 
             case ..<64:
-                // Remote delete of own comment (another sheet, including during `.loading`; c52 item 2)
-                // or unannounced remote post/delete by others.
+                // One's own comment deleted in another sheet (during `.loading` too), or an
+                // unannounced post or delete by others.
                 if let viewer = server.viewerID, random.chance(45) {
                     let own = (server.roots + server.replies.values.flatMap { $0 }).filter {
                         $0.state == .visible && $0.authorID?.lowercased() == viewer && !server.commentsDeleting.contains($0.id)
@@ -914,7 +909,6 @@ import Testing
                 }
 
             case ..<73:
-                // Paging: loadMore (top-level page 2+), toggleReplies, moreReplies, or full reload.
                 guard model.phase == .thread else { continue }
                 let pageRoll = random.below(100)
                 if pageRoll < 35, model.hasMore {
@@ -946,7 +940,6 @@ import Testing
                 }
 
             default:
-                // Process or deliver one held call in random order.
                 guard !server.calls.isEmpty else { continue }
                 let call = server.calls[random.below(server.calls.count)]
                 if call.processed == nil {
@@ -964,8 +957,7 @@ import Testing
             await yieldTurns()
         }
 
-        // Settle phase: reconnect offline reads and finish all pending Deletes (while earlier
-        // calls may still be held).
+        // Pending Deletes finish while earlier calls may still be held.
         server.offlineReadsRemaining = 0
         while !server.pendingDeletes.isEmpty {
             let pending = server.pendingDeletes.remove(at: random.below(server.pendingDeletes.count))
@@ -982,8 +974,8 @@ import Testing
             await yieldTurns()
         }
 
-        // If unannounced remote mutations happened, start a fresh load WHILE earlier delayed
-        // answers are still held so the new load races them rather than masking bugs after settle.
+        // After unannounced remote changes, a fresh load starts while earlier answers are still
+        // held, so it races them rather than mask a bug.
         if allowUnannouncedRemote, server.unannouncedChange {
             server.unannouncedChange = false
             log.append("settle overlapping load")
@@ -992,8 +984,6 @@ import Testing
             await yieldTurns()
         }
 
-        // Release all held calls, refusal events, and newly spawned window re-reads in random
-        // order until completely idle.
         for _ in 0..<2_000 {
             await yieldTurns()
             if !server.pendingRefusalEvents.isEmpty, server.calls.isEmpty || random.chance(35) {
@@ -1032,8 +1022,6 @@ import Testing
             return "seed \(seed): never settled (calls:\(server.calls.count), pendingDeletes:\(server.pendingDeletes.count), refusals:\(server.pendingRefusalEvents.count), idle:\(model.isIdleForTesting))\nsteps: \(log.joined(separator: "; "))"
         }
 
-        // Invariant: after settling, the sheet equals a window read of truth with the same loaded
-        // cursors plus only locally kept own posts allowed by the design, and all ids are unique.
         if let mismatch = compare(
             model: model, server: server, sheetTopPosts: sheetTopPosts, sheetReplies: sheetReplies,
             eligibleSnapshotParents: loadedParents.union(postedReplyParents)
@@ -1043,9 +1031,8 @@ import Testing
         return nil
     }
 
-    /// Seeded run for a shared reply whose parent is outside page 1, racing a held `/one(reply)`
-    /// against Passport name removals on parent, reply, or both (c52 item 6), parent deletion,
-    /// likes, blocks/unblocks, and top-level/reply paging.
+    /// A shared reply whose parent is outside page 1: a held `/one(reply)` races name removals on
+    /// parent, reply, or both, the parent's deletion, likes, blocks and unblocks, and paging.
     private func runSharedReplyOutsideFirstPage(seed: UInt64) async -> String? {
         var random = Random(state: seed)
         let server = Server()
@@ -1103,7 +1090,7 @@ import Testing
                 break
             }
         }
-        // Wait for `open(at: replyOutside.id)` to issue `/one(replyOutside)` and snapshot stale rows.
+        // And its rows, now stale.
         var heldReplyOne: Call?
         for _ in 0..<40 {
             await yieldTurns()
@@ -1116,8 +1103,7 @@ import Testing
         }
         guard let heldReplyOne else { model.close(); return "seed \(seed): open(at:) never asked for one(replyOutside)" }
 
-        // While `/one(replyOutside)` is held, mutate `rootOutside` and/or `replyOutside` externally
-        // (Passport removal on parent, reply, or both — c52 item 6 — or another sheet's delete).
+        // Changed from outside while `/one(replyOutside)` is held.
         if deleteParentScenario {
             server.applyDelete(rootOutside.id)
             log.append("deleteConfirmed(rootOutside)")
@@ -1148,8 +1134,6 @@ import Testing
             }
         }
 
-        // Mix random actions (likes, robin blocks/unblocks, loadMore, moreReplies, call deliveries
-        // including releasing `heldReplyOne`) before settling.
         for _ in 0..<30 {
             let roll = random.below(100)
             switch roll {
@@ -1211,8 +1195,6 @@ import Testing
             return "seed \(seed): never settled (calls:\(server.calls.count), idle:\(model.isIdleForTesting))\nsteps: \(log.joined(separator: "; "))"
         }
 
-        // Verify unique ids, window-read equality with pinned card target `rootOutside`/`replyOutside`,
-        // and updated mentions/placeholder/replies.
         guard model.phase == .thread else { return "seed \(seed): phase \(model.phase)" }
         let windowRoots = server.windowSlice(of: server.roots, loadedCursor: model.loadedTopCursorForTesting, size: server.pageSize)
         var expectedRoots = windowRoots
@@ -1258,10 +1240,9 @@ import Testing
         return nil
     }
 
-    /// Oracle: compares the settled sheet against a window read of server truth using the sheet's
-    /// exact loaded top-level and reply cursors, allowing only locally kept own posts beyond the
-    /// loaded cursor (and snapshot parents that were already showing replies) as required by the
-    /// binding design (tier 1, ea8127d8d).
+    /// The oracle: the settled sheet against a window read of the server's truth at the sheet's own
+    /// loaded cursors. Beyond them it allows only own posts kept locally and the snapshot parents
+    /// that were already showing replies.
     private func compare(
         model: SiteCommentsModel, server: Server,
         sheetTopPosts: Set<UUID>, sheetReplies: [UUID: Set<UUID>], eligibleSnapshotParents: Set<UUID>
@@ -1389,8 +1370,8 @@ import Testing
         }
     }
 
-    /// Fixed regression seeds from tier 1 on ea8127d8d (stray replies in unloaded threads and an
-    /// unexpanded parent resurrected as a snapshot root).
+    /// Stray replies in unloaded threads, and an unexpanded parent that comes back as a snapshot
+    /// root.
     @Test func ea8127d8dRegressionSeedsConverge() async {
         let localOnlySeeds: [UInt64] = [34, 66, 210]
         let remoteSeeds: [UInt64] = [1145, 1193]
@@ -1442,7 +1423,6 @@ import Testing
     }
 }
 
-/// `nonisolated` adapter forwarding `SiteCommentsClient` calls to the `@MainActor` fake server.
 private nonisolated struct SiteCommentsConvergenceClient: SiteCommentsClient {
     let server: SiteCommentsConvergencePropertyTests.Server
 

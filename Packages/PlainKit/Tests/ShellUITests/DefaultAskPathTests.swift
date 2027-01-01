@@ -8,11 +8,9 @@ import Testing
 import UIKit
 import WebEngine
 
-/// From what an older build kept on the phone to the default-browser row in the open field
-/// (docs/decisions.md, "The default-browser reminder really shows"): the rules are
+/// docs/decisions.md, "The default-browser reminder really shows". The rules are
 /// `DefaultBrowserAsksTests`'; this is what a person sees of them.
 @MainActor @Suite(.serialized) struct DefaultAskPathTests {
-    /// A phone with `kept` on it, for a build that can be the default.
     private func phone(_ kept: DefaultBrowserKept) -> UserDefaults {
         let name = "DefaultAskPathTests-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: name)!
@@ -21,7 +19,7 @@ import WebEngine
         return defaults
     }
 
-    /// `launch`: what happens to the launch's own field, before any tab is in.
+    /// What happens to the launch's own field, before any tab is in.
     private func withBrowser(
         _ phone: UserDefaults, splash: Bool = false, launch: (BrowserViewController) -> Void = { _ in },
         _ body: (BrowserViewController) async throws -> Void
@@ -52,7 +50,7 @@ import WebEngine
         try await body(browser)
     }
 
-    /// Opens the field as a tap on the bar does. Returns whether the ask is a row in the sheet.
+    /// As a tap on the bar does. Returns whether the ask is a row in the sheet.
     private func opensWithRow(_ browser: BrowserViewController) -> Bool {
         browser.endAddressEditing()
         browser.pillTapped()
@@ -78,7 +76,6 @@ import WebEngine
                 #expect(!browser.startShowsOffer(private: false, profile: work), "the sentence names the profile")
             }
             #expect(opensWithRow(browser))
-            // Closed: over for its wait, in the next opening too.
             DefaultBrowserAsks.update(defaults: phone) { $0.end(at: .now) }
             #expect(!opensWithRow(browser))
         }
@@ -95,7 +92,7 @@ import WebEngine
         }
     }
 
-    /// The first field after the update is the launch's own, open before any tab is in.
+    /// The launch's own, open before any tab is in.
     @Test(arguments: DefaultBrowserKept.allCases) func theLaunchFieldHasItBeforeTheTabsAreIn(kept: DefaultBrowserKept) async throws {
         func hasRow(_ browser: BrowserViewController) -> Bool {
             browser.currentTab == nil && browser.isEditingAddress && browser.sheet.shownRows.contains { $0.pick == .defaultBrowser }

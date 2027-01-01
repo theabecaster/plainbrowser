@@ -2,18 +2,14 @@
 import DesignSystem
 import UIKit
 
-// `-PlainSheetPaneTapAfter <ms>`, Debug builds: the next time the search sheet starts opening
-// animated, the app taps the side pane's History segment `<ms>` later through the same routing a
-// finger takes. XCUITest waits for the app to be idle before every tap, so it cannot tap inside a
-// running transition at a chosen gap; this script can.
+// `-PlainSheetPaneTapAfter <ms>` (Debug builds): `<ms>` into the search sheet's next animated open, the app taps
+// the side pane's History segment through the routing a finger takes. XCUITest waits for the app to be idle, so it
+// cannot tap inside a running transition.
 //
-// The report is a tiny element named `debug.sheetPaneTap` on the root view: label `rest` once
-// motion ends (or `timeout` if the 10 s settle deadline passes), value one line:
+// The element `debug.sheetPaneTap` reports: label `rest` once motion ends (or `timeout` after 10 s), value one line:
 // `progress=<0.00> hit=<segment|pane|sheet|other|nowatcher> editing=<0|1> laidOutOpen=<0|1> sheetHidden=<0|1> final=<0.00> reopened=<0|1> section=<history|...> dismissal=<reason|none>`.
 private enum SheetPaneTapScript {
-    /// `-PlainSheetPaneTapAfter <ms>`, read once from the launch arguments.
     static let delayMs: Double? = BrowserViewController.debugNumber("-PlainSheetPaneTapAfter")
-    /// One-shot: fires on the first animated search-sheet open.
     static var didArm = false
 }
 
@@ -22,8 +18,6 @@ private final class SheetPaneTapWatch {
 }
 
 extension BrowserViewController {
-    /// Armed by `-PlainSheetPaneTapAfter <ms>`: taps the side pane's History segment mid-open and
-    /// writes the settled state to `debug.sheetPaneTap`.
     func debugSheetPaneTapOnOpen(animated: Bool) {
         guard animated, let delayMs = SheetPaneTapScript.delayMs, !SheetPaneTapScript.didArm else { return }
         SheetPaneTapScript.didArm = true
@@ -42,8 +36,7 @@ extension BrowserViewController {
         Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(delayMs))
             guard let self else { return }
-            // `fromFirstFrame` starts the spring clock on the first display tick; under heavy load
-            // wait briefly so the spring has left 0 before tapping.
+            // Under heavy load the spring may still be at 0.
             let moveDeadline = ContinuousClock.now + .seconds(1)
             while sheetUI.driver.isRunning, sheetUI.driver.value < 0.01, ContinuousClock.now < moveDeadline {
                 try? await Task.sleep(for: .milliseconds(8))
@@ -75,22 +68,21 @@ extension BrowserViewController {
                 hit = "other"
             }
 
-            // Route through the pane's installed touch watcher with the hit-tested view, then send
-            // the segment's primary action if the hit reached it.
+            // Through the pane's touch watcher, then the segment's primary action if the hit reached it.
             if let watcher = sidePaneUI.touchWatcher, let watcherView = watcher.view, watcherView === paneView {
                 if watcher.isEnabled, let hitView, hitView.isDescendant(of: watcherView) {
                     _ = watcher.began(on: [hitView])
                     if let segment, hitView.isDescendant(of: segment), let control = segment as? UIControl {
                         control.sendActions(for: .primaryActionTriggered)
                     }
-                    // A finger lifts after the control acts (`SidePaneTouchWatcher.onControlLift`).
+                    // A finger lifts after the control acts.
                     watcher.debugLiftControl()
                 }
             } else {
                 hit = "nowatcher"
             }
 
-            // The lift's close runs on the next turn of the main loop: the watch starts after it.
+            // The lift's close runs on the next turn of the main loop.
             await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
 
             let watch = SheetPaneTapWatch()
@@ -103,7 +95,6 @@ extension BrowserViewController {
             }
             defer { SpringDriver.debugOnTick = previousTick }
 
-            // Wait for the sheet's spring and the side pane's section change to settle, bounded at 10 s.
             let settleDeadline = ContinuousClock.now + .seconds(10)
             var settledFrames = 0
             while ContinuousClock.now < settleDeadline {

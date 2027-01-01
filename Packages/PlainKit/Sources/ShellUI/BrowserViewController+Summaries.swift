@@ -11,13 +11,11 @@ import TipKit
 import UIKit
 import WebEngine
 
-/// The summary on screen (or kept behind a source opened from it). One at a time: a new summary
-/// replaces it.
+/// The summary on screen (or kept behind a source opened from it). One at a time.
 final class SummaryUIState {
     var run: SummaryRun?
     var screen: SummaryScreenModel?
     var input: SummaryRun.Input?
-    /// Sources open in private tabs when the summary started from one.
     var isPrivate = false
     /// The sheet is closing to show a source: the run keeps going, and Back on that tab's first
     /// page brings the summary back.
@@ -26,12 +24,10 @@ final class SummaryUIState {
     /// Sends summary reports (`POST /v1/ai-reports`), made on the first Send.
     var reports: AIReportClient?
     #if DEBUG
-    /// `-PlainAIReportFails` failed its one Send.
     var failedTestReport = false
     #endif
-    /// The page Browse for Me started over from the fresh search after time away: Search Instead
-    /// opens a new tab over it, as a search from that field would (the one exception to typing in
-    /// place). Nil from the pill or a new tab: Search Instead loads in the tab on screen.
+    /// The page Browse for Me started over from the fresh search after time away: Search Instead opens
+    /// a new tab over it. Nil otherwise: Search Instead loads in the tab on screen.
     weak var freshSearchPage: WebEngine.Tab?
 }
 
@@ -44,9 +40,8 @@ extension BrowserViewController {
         return false
     }
 
-    /// Browse for Me, the first item in the suggestion list, by the rules: shown (with its place)
-    /// while the text would search and the model can run, gone with no leftover space otherwise.
-    /// Cheap (no pass over the tabs): it runs per keystroke.
+    /// Browse for Me, the first item in the suggestion list, while the text would search and the model
+    /// can run. Cheap (no pass over the tabs): it runs per keystroke.
     @discardableResult
     func updateBrowseForMe(query: String) -> Bool {
         var state = ChromeState()
@@ -58,11 +53,9 @@ extension BrowserViewController {
         return sheet.setBrowseForMe(query: rules.browseForMe && !trimmed.isEmpty ? trimmed : nil)
     }
 
-    /// The model's answer changed (Apple Intelligence turned on, the model ready): the entries
-    /// follow at once, the search sheet's row included.
+    /// The model's answer changed (Apple Intelligence turned on, the model ready).
     func summaryAvailabilityChanged() {
-        // A summary on its way when the model goes away ends in one line, not a stuck spinner; a
-        // finished one stays to be read.
+        // A summary on its way when the model goes away ends in one line, not a stuck spinner.
         if !session.summaries.isAvailable, let run = summaryUI.run, run.isRunning {
             Signposts.signposter.emitEvent(Signposts.systemAccessNotice, "summary ended: model unavailable")
             run.end(with: .unavailable)
@@ -70,14 +63,12 @@ extension BrowserViewController {
         updateButtons()
         guard isEditingAddress else { return }
         updateFieldAccessory()
-        // As `queryChanged` sees it: the page's own address, untouched, is not a query.
         let text = pill.textField.text ?? ""
         if updateBrowseForMe(query: text == pageAddress?.absoluteString ? "" : text) {
             sheet.applyHeaderNow()
         }
     }
 
-    /// Summarize Page, in the page menu's row with Find and Reader.
     func summarizeMenuItems(_ rules: ControlRules) -> [UIMenuElement] {
         guard rules.summarizePage else { return [] }
         let action = UIAction(title: String(localized: "Summarize Page"), image: UIImage(systemName: "text.line.3.summary")) { [weak self] _ in
@@ -106,8 +97,7 @@ extension BrowserViewController {
         startRun(input, on: screen)
     }
 
-    /// Where Summarize Page came from: the menu (the pinch tip may show in its sheet) or the
-    /// pinch (which retires that tip).
+    /// The pinch retires its own tip, which may show in the menu's sheet.
     enum SummarizeSource { case menu, pinch }
 
     func summarizePage(from source: SummarizeSource = .menu) {
@@ -120,7 +110,6 @@ extension BrowserViewController {
             tip: source == .menu && presentedViewController == nil ? PinchToSummarizeTip.forMenuSummary() : nil
         ) else { return }
         if source == .pinch { PinchToSummarizeTip.pinchUsed() }
-        // Weak: a page closed meanwhile has no text to give.
         // Whether the page was loading when the last read began: a load that ends during the read
         // still earns the second read.
         let loadingAtRead = SummaryLoadFlag()
@@ -130,8 +119,7 @@ extension BrowserViewController {
             loadingAtRead.value = tab.isLoading
             return try await ReaderExtractor.text(in: page, limit: FixedChoices.summaryMaxPageText)
         }, settle: { [weak self, weak tab] in
-            // A page summarized while it loads may not have its text yet: wait for the load, then
-            // read again, only if it is still the same page and still readable.
+            // A page summarized while it loads may not have its text yet: wait, then read again.
             guard let tab, loadingAtRead.value || tab.isLoading else { return false }
             let clock = ContinuousClock()
             let deadline = clock.now + FixedChoices.summaryLoadWait
@@ -144,8 +132,7 @@ extension BrowserViewController {
         startRun(input, on: screen)
     }
 
-    /// Shows the summary sheet with its first state and wires its actions, or nil when another
-    /// sheet is up (nothing then starts out of sight). Replaces a summary kept from before.
+    /// Nil when another sheet is up: nothing then starts out of sight.
     private func presentSummary(_ progress: SummaryProgress, isPrivate: Bool, tip: (any Tip)? = nil) -> SummaryScreenModel? {
         guard presentedViewController == nil else { return nil }
         cancelSummary()
@@ -158,9 +145,8 @@ extension BrowserViewController {
             summaryUI.run?.cancel()
             startRun(input, on: screen)
         }
-        // Search Instead is the query the user typed, searched: it loads where a typed search
-        // does, in the tab on screen (owner, 2026-11-30: "Same tab"), or in a new tab over the
-        // page from the fresh search after time away, as that field's search does.
+        // Loads where a typed search does: in the tab on screen, or in a new tab over the page from
+        // the fresh search after time away.
         screen.onSearchInstead = { [weak self] query in
             guard let self, let url = data.searchEngine.resultsURL(for: query) else { return }
             let page = summaryUI.freshSearchPage
@@ -193,8 +179,7 @@ extension BrowserViewController {
     /// One report, sent anonymously (`AIReportClient`): signed in or not, private tab or not.
     private func sendSummaryReport(_ report: AIReport, id: UUID, reason: AIReportReason) async -> Bool {
         #if DEBUG
-        // UI tests and screenshots: no network. `-PlainAIReportFails`: the first Send fails, so
-        // the sheet's error line and the second try can be seen.
+        // UI tests and screenshots: no network. `-PlainAIReportFails`: the first Send fails.
         let arguments = ProcessInfo.processInfo.arguments
         if arguments.contains("-PlainTestSummaries") {
             try? await Task.sleep(for: .milliseconds(300))
@@ -210,7 +195,6 @@ extension BrowserViewController {
         return await client.send(report, id: id, reason: reason)
     }
 
-    /// The summary sheet is up (not closing to show a source, not behind another sheet).
     private var isShowingSummarySheet: Bool {
         !summaryUI.keepsRun && presentedViewController?.view.accessibilityIdentifier == "summarySheet"
             && presentedViewController?.presentedViewController == nil
@@ -218,7 +202,6 @@ extension BrowserViewController {
 
     private func showSummarySheet(_ screen: SummaryScreenModel, signpost: StaticString) {
         let host = UIHostingController(rootView: SummaryView(model: screen))
-        // A page sheet in compact width, a centered card in a regular window (FeatureSheets.sheet).
         host.modalPresentationStyle = .formSheet
         host.view.accessibilityIdentifier = "summarySheet"
         present(host, signpost: signpost) { [weak self] in self?.summarySheetClosed() }
@@ -231,11 +214,9 @@ extension BrowserViewController {
             guard let screen else { return }
             let before = screen.progress.stage
             screen.apply(progress)
-            // The model went away under the run: read its state again, so the entries leave now
-            // (and come back by themselves once it is ready), not on the next return to the app.
+            // The model went away under the run: its state is read again, so the entries leave now.
             if progress.stage == .failed(.unavailable), before != progress.stage { self?.session.summaries.refresh() }
-            // Done or failed, once, while the sheet shows it: the user waited (haptics plan, §4.8).
-            // Behind a source, the sheet says so when it comes back.
+            // Once, while the sheet shows it: the user waited.
             guard let self, let haptic = progress.stage.outcomeHaptic(after: before), self.isShowingSummarySheet else { return }
             haptic.play(in: self.view)
         }
@@ -262,8 +243,8 @@ extension BrowserViewController {
         summaryUI.returnTab = nil
     }
 
-    /// A citation or a source row: a new tab, shown (the summary waits behind it, Back returns),
-    /// or one behind the page from the row's menu.
+    /// A new tab, shown (the summary waits behind it, Back returns), or one behind the page from the
+    /// row's menu.
     private func openSummarySource(_ url: URL, background: Bool) {
         let isPrivate = summaryUI.isPrivate
         if background {
@@ -293,7 +274,6 @@ extension BrowserViewController {
     }
 }
 
-/// A summary's note of whether its page was loading when its text was read (`summarizePage`).
 @MainActor private final class SummaryLoadFlag: Sendable {
     var value = false
 }

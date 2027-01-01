@@ -4,9 +4,6 @@ import PlainSQLite
 @testable import Storage
 import Testing
 
-/// iCloud sync's side of the database: tracking, the outbox, record names and system fields,
-/// payloads and snapshots, applying records and deletions, history deletes, other devices, and
-/// stopping and restarting for another account.
 @Suite struct SyncScenarios {
     func sync() async throws {
         let run = try ScenarioRun("Sync")
@@ -158,7 +155,7 @@ import Testing
         try run.finish()
     }
 
-    /// Outbox revisions, asserted by behavior rather than by value (plan, "Scenario transcripts").
+    /// By behavior, as the values are not stable.
     @Test func outboxRevisionsAreFreshAndNeverReused() async throws {
         let db = try AppDatabase.inMemory()
         try await db.startSyncTracking()
@@ -171,7 +168,6 @@ import Testing
         try await db.removeFavorite(url: URL(string: entity.key)!)
         let second = try #require(try await db.pendingSyncChange(entity))
         #expect(second.revision > first.revision)
-        // A stale acknowledgement leaves the newer change.
         try await db.renameFavorite(id: 999, title: "x")
         try await db.markSyncSent(entity, revision: first.revision)
         #expect(try await db.pendingSyncChange(entity)?.revision == second.revision)
@@ -179,8 +175,7 @@ import Testing
         #expect(all == all.sorted() && Set(all).count == all.count)
     }
 
-    /// SQLite-clock and Swift-clock stamps, which the transcripts fold to `<now>`, are in the run's
-    /// window and ordered.
+    /// The transcripts fold SQLite-clock and Swift-clock stamps to `<now>`.
     @Test func clockStampsAreInTheWindowAndOrdered() async throws {
         let db = try AppDatabase.inMemory()
         let start = Date().addingTimeInterval(-0.002)
@@ -193,10 +188,9 @@ import Testing
         #expect(changes.map(\.changedAt) == changes.sorted { $0.revision < $1.revision }.map(\.changedAt).sorted())
     }
 
-    /// What `<now>` folds away in the transcripts, asserted first: each history delete's record
-    /// carries the bounds it was given and a `toDate` from the delete's moment; its outbox change
-    /// is stamped with that `toDate`; later deletes never end earlier; the visits removed are
-    /// exactly those inside the bounds; and the payload sends the stored bounds.
+    /// What `<now>` folds away in the transcripts: each history delete's record carries the bounds
+    /// it was given and a `toDate` from the delete's moment, its outbox change is stamped with that
+    /// `toDate`, and later deletes never end earlier.
     @Test func historyClearBoundsAndRecordsRelate() async throws {
         let db = try AppDatabase.inMemory()
         try await db.startSyncTracking()
@@ -215,7 +209,6 @@ import Testing
 
         struct Clear: Sendable {
             var id: String, url: String?, from: Date?, to: Date
-            /// The stored toDate and the outbox stamp, as stored.
             var toValue: DatabaseValue, stamp: DatabaseValue?
         }
         let (clears, visits) = try await db.writer.read { database -> ([Clear], [(String, Date)]) in
@@ -241,13 +234,10 @@ import Testing
         #expect(single.from == nil)
         #expect(range.to >= start && range.to <= middle)
         #expect(single.to >= range.to && single.to <= end)
-        // The outbox change of each clear is stamped with the clear's own toDate, as stored.
         #expect(range.stamp == range.toValue)
         #expect(single.stamp == single.toValue)
-        // Only the visit before the range's start, of the page the single delete left alone, stays.
         #expect(visits.map(\.0) == [page.absoluteString])
         #expect(visits.map(\.1) == [Fixed.date(100)])
-        // The payload sends the stored bounds.
         let payload = try await db.syncPayload(for: SyncEntity(.historyClear, range.id), now: end)
         #expect(payload == .historyClear(SyncedHistoryClear(id: range.id, url: nil, from: Fixed.date(150), to: range.to)))
     }

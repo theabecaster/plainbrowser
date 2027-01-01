@@ -12,9 +12,9 @@
 # Dev's account is never touched: the checks use made-up data and no sign-in.
 #
 # Through the queue's device host only (scripts/testflight.sh runs it beside the archive):
-#   PLAIN_PRIORITY=1 ~/.claude/scripts/plain-remote.zsh device <lane> 'scripts/phone-check.sh --out <dir>'
+#   PLAIN_PRIORITY=1 PLAIN_REMOTE_OUT=<dir> ~/.claude/scripts/plain-remote.zsh device <lane> scripts/phone-check.sh
 #   --out <dir>       where the verdict, the evidence, the result bundle and any crash report go
-#                     (default build/phone-check)
+#                     (default the queue's PLAIN_REMOTE_OUT, else build/phone-check)
 #   --no-reinstall    leave the Debug build (a lane looking at a failure)
 #   --token <t>       the cut's token, first on the verdict's line (a late run never answers another cut)
 # <dir>/verdict is written the moment the checks end, before the reinstall:
@@ -30,7 +30,7 @@ env_device=${PLAIN_DEVICE:-}
 [[ -f scripts/local.env ]] && source scripts/local.env
 PLAIN_DEVICE=${env_device:-${PLAIN_DEVICE:-}}
 
-OUT=build/phone-check REINSTALL=1 TOKEN=-
+OUT=${PLAIN_REMOTE_OUT:-build/phone-check} REINSTALL=1 TOKEN=-
 while (( $# )); do
   case $1 in
     --out) (( $# >= 2 )) || exit 2; OUT=$2; shift 2 ;;
@@ -78,7 +78,11 @@ if [[ $free == <-> ]] && (( free < 1000 )); then
 fi
 
 since=$(date +%s)
-[[ ${PLAIN_NO_XCODEGEN:-} == 1 && -d Plain.xcodeproj ]] || xcodegen generate --quiet
+# Never on: a project left from an earlier job would build, and answer for other code.
+if ! [[ ${PLAIN_NO_XCODEGEN:-} == 1 && -d Plain.xcodeproj ]] && ! xcodegen generate --quiet; then
+  verdict "fail the check did not build: xcodegen could not make the project"
+  exit 1
+fi
 rm -rf $OUT/phone-check.xcresult
 bounded 480 xcodebuild -project Plain.xcodeproj -scheme Plain -configuration Debug -destination "id=$PLAIN_DEVICE" \
   -derivedDataPath build/phone-check-debug -allowProvisioningUpdates -allowProvisioningDeviceRegistration \

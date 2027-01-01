@@ -1,10 +1,10 @@
 # UI reference: simple surface, complete options
 
-Plain follows the interface style of Pteron, the owner's iOS remote for Rex: few settings, every useful option one tap away on the thing it acts on, and nothing on screen without a reason.
+Plain is fast, native and feature-rich, with no trade-off between them, and its power needs no settings. Few settings, every useful option one tap away on the thing it acts on, and nothing on screen without a reason.
 
 ## Settings
 
-- As few top-level rows as possible, at most two levels deep, opened as a sheet with a single "Done" button. No search (twelve rows; the research puts search at about thirty rows or three levels) and no section headers: grouped cards say what goes together (settings-clean lane, 2026-12-09; docs/decisions.md, "Settings, simplified: the person first, rows in cards").
+- As few top-level rows as possible, at most two levels deep, opened as a sheet with a single "Done" button. No search and no section headers: grouped cards say what goes together (docs/decisions.md, "Settings, simplified: the person first, rows in cards").
 - **The structure, top to bottom, one card each:**
   1. **The person:** the Passport row. Signed in, their picture (52 pt, fixed), their name in New York and "@username" under it; otherwise "Messages" with the Passport glyph and the one line the sign-in page leads with for the state ("Message friends and comment on any site."). A tap opens the Passport over Settings, the same sheet Messages' avatar opens: one place for the account, never a second account screen in Settings. Messages' own options (Blocked, Read Receipts, Notifications, Sign Out, Delete Account) stay on the Passport, the thing they act on.
   2. **How you browse:** Set as Default Browser (only while Plain is not the default; it opens iOS Settings and stores nothing), Search Engine, Archive Tabs, Tab Layout (last, so the line that says why it is dimmed sits under it).
@@ -15,20 +15,20 @@ Plain follows the interface style of Pteron, the owner's iOS remote for Rex: few
 - Each row shows its current value, for example "Google", "After 1 Week" or "Original". A value names what the user gets, never a bare "Off" for a choice whose name doesn't say what is off (Page Appearance says "Original" in Settings; the page's own menu keeps Off beside its line "As the site made it").
 - Each row but the person's and Clear's leads with its symbol, the row glyph of docs/ui-motion.md §2.2 (body size, in the accent), as the Passport's rows do: Set as Default Browser `arrow.up.forward.app`, Search Engine `magnifyingglass`, Archive Tabs `archivebox`, Tab Layout `sidebar.left`, Appearance `paintpalette`, Page Appearance `circle.lefthalf.filled` (the suggestion card's), App Icon `apps.iphone`, AutoFill `rectangle.and.pencil.and.ellipsis`, Privacy Report `shield.lefthalf.filled` (its report's), Import `square.and.arrow.down` (the start screen's Import), About `info.circle`. The symbol only marks the row; VoiceOver reads the name and the value.
 - Every row is a choice the user understands and would want to make, or a place that belongs to the app rather than to a page or a tab (AutoFill's saved items, the 30-day Privacy Report, Import, About). Places that act on pages or tabs live there, not here: History, Reading List, Favorites, Downloads and Archived Tabs are in the page sheet, the tabs and the switcher.
-- **No explanatory footers; state the feature; a line only when the user must act** (owner, 2026-12-09: "just provide the feature; if the user wants all that info they can go to the privacy policy"). A screen is its title, its controls and its field labels. No footer says how a feature works, where data is kept, what syncs, what asks for Face ID or what Plain never does: the privacy policy holds that, and a sentence the user did not ask for plants doubt. A line shows only when the user must act or cannot act: an error ("Check the card number."), or a blocked state, said in one short line and only in that state ("Set a passcode to save cards."). A value that needs a sentence to explain it gets a clearer name, not a footer ("After 1 Week" under Archive Tabs). Never an "i" button or an info sheet unless a state cannot be understood without it. A control that loses the words around it keeps its meaning for VoiceOver in its own label or hint.
+- **No explanatory footers; state the feature; a line only when the user must act.** A screen is its title, its controls and its field labels. No footer says how a feature works, where data is kept, what syncs, what asks for Face ID or what Plain never does: the privacy policy holds that, and a sentence the user did not ask for plants doubt. A line shows only when the user must act or cannot act: an error ("Check the card number."), or a blocked state, said in one short line and only in that state ("Set a passcode to save cards."). A value that needs a sentence to explain it gets a clearer name, not a footer ("After 1 Week" under Archive Tabs). Never an "i" button or an info sheet unless a state cannot be understood without it. A control that loses the words around it keeps its meaning for VoiceOver in its own label or hint.
 - Labels are Title Case nouns ("Search Engine", "Clear History and Data").
 - **Paper lists** (every sheet with cards, not only Settings): `paperList()` on the `List`, `paperRows()` or `placeMarkRow` on its rows. One card color, 16 pt over the first card, 24 pt between cards; never a gap of a screen's own. A row with a symbol is a `GlyphRow`, `SettingsLabel`, `ValueLabel` or, when it picks from a menu, `ChoiceRow`, so a wrapped value starts under the name, not under the symbol. In a list as narrow as a side pane a row's time follows its address, and the title has the whole width (`TimedRowLabel`). A sheet's title is centered; one too wide for that takes the free room beside it, then shrinks, and only then is cut.
-- A row that can't act on this screen is left out, with no line saying why (Tab Layout on a screen too narrow for a tab list; lead's design read, 2026-12-16). Its value is kept and the row comes back where it applies.
+- A row that can't act on this screen is left out, with no line saying why (Tab Layout on a screen too narrow for a tab list). Its value is kept and the row comes back where it applies.
 
 **Fixed choices.** Every value Plain decides instead of asking lives in one file of named constants, with a short comment saying why (`BrowserCore/FixedChoices.swift`). Examples: blocking is always on, cookie banners are rejected, translation is on the device, PDFs are Letter or A4 by region, haptics follow iOS (System Haptics, no switch of Plain's, except the haptic music of the intro and of Plain's places, which the music glyph turns off with the music on the screens it plays on), text follows Dynamic Type, the archive default is a week and archived tabs leave after 30 days, Appearance starts on System, and no page appearance is chosen (every site as made).
 
 ## Options live on the object
 
 - **Page sheet** (More, or a long press on the pill; Arc's page sheet in Plain's paper): a bottom sheet sized to its content (on a phone on its side too: on the bottom edge, at most 80% of the window's height so the page shows above it, its rows scrolling inside; upright it stops a little short of the top, so its handle never sits where iOS starts Notification Center), a popover under More on wide screens (regular width and regular height; a Pro Max on its side gets the sheet, and so does a window that turns compact with it open), drawn by Plain: card and arrow one paper surface with the cards' hairline edge (never a glass arrow or rim around paper). **One order on every screen and in every state; a block shows only where something in it applies and otherwise drops out, never moves** (docs/decisions.md, "The page sheet, simplified"). Top to bottom: the **address row**, a capsule card with Back and Forward (dimmed at a limit), the host (a tap edits the address in the field, with Copy inside it; Return loads in the same tab; with two or more profiles the profile's name under it, quiet: "Work"), Copy Link (a check mark answers in place) and Reload (Stop while loading, `stop.circle` in the same slot: an X at a sheet's corner reads as "close the sheet"; Safari's in-field X belongs where nothing else can close); a long press on any of its icons shows it large; **tiles**, at most four captioned cards for the page actions people reach for most: Find, Reader, Summarize (on an article in a language the user reads, where Apple Intelligence runs) or Translate (Translated while it is; the two never apply together), Share always last; a tile whose mode is on (Reader while the reader is open, Translated) shows in the accent and turns it off; then **the page's chips**, one captioned row of what people do with this page: Favorite and Read Later (in the accent once kept: the filled star, "Saved"; a tap removes it), Send (Send in Plain, once there is someone to send to) and Comments (Site Comments, where the page has a thread); a lone chip shows as a full row; then **the page's rows**: Listen to Page on an article (while the page is read, the same row is its controls: "Playing" or "Paused" under it, a menu with Previous Paragraph, Pause or Play, Next Paragraph, Speed and Stop Listening, which stays open and changes in place), **Site Settings**, Save PDF to Files (on a PDF); then, on wide screens, **the window's chips** (Open in Other Pane, or Swap Panes and Close Pane; Side Pane, in the accent while open; Other Windows, a menu); then Leave Private (private tabs only), Downloads (while its list has a row, "1 in progress"), and last **the places** as captioned chips: New Tab first where the bar has no "+" (the phone bar), then History, Reading List, Packages, Favorites and Settings (New Tab alone with them is a row of its own: six chips do not fit the SE); where the phone bar's tabs slot is the grabber, New Tab and Show All Tabs ("All Tabs") are a tabs row of their own above them. **Site Settings is everything Plain remembers for the site**, one menu: Zoom first (magnifier minus, the percent, magnifier plus, side by side; a step keeps the menu open and shows the new size; the percent resets, never dimmed), then Hide Distracting Items (Hidden Items once the site has some: Hide More Items, Show Hidden Items), then Desktop Site, Content Blocking, Open Blocked Pages, Privacy Report once a tracker was blocked on the page ("3 trackers blocked", opening the page's report), Cookie Banner Blocking and Page Appearance (captioned "Appearance" there, under the site's name: the longer title was hyphenated on the narrower phones), each named for what it controls and checked while on, then Pop-ups once the site tried to open one or is allowed ("Allowed" or "Blocked" under it), then the permissions the site asked for. **What is not in the sheet, and where it is:** New Private Tab, Reopen Closed Tab and Archived Tabs are with the tabs they act on (the tabs button's long press, the switcher's Private side, More menu and archive notice, the start screen's shortcuts; Reopen also the close toast and ⌘⇧T); Print and Save as PDF are in the share sheet, where Safari and Chrome keep them. No "More" inside More: only Site Settings, Other Windows and, while a page is read, Listen's controls open a menu. The default sheet on a page fits the narrowest iPhone (SE) and the Duo's outer screen without scrolling. Where the rows are taller than the room, popover or bottom sheet, the gaps between them close up as far as needed (12 down to 4 pt, all the same; `PageSheetSpacing`), nothing else gets smaller. A bottom sheet that would still cut its last row (a phone on its side) keeps the regular gaps and scrolls. The blocked-trackers count lives in Site Settings' Privacy Report, not on the sheet's face: WebKit gives no public count, and Plain's own count is honest but partial (docs/decisions.md, "Privacy Report").
-- **Address bar, the page's address in the field:** a tap on the pill over a page opens the field with the page's full address, all selected, and Copy (`link`) inside the field at its trailing end. Typing over it (or pasting, dictating, clearing then typing) is a new query, and putting the caret in the address and changing part of it edits this page: both load in the same tab, as in Safari and Chrome, so Back returns to the page in that tab's history (owner, 2026-11-30: "Same tab"). A row or a favorite picked from the field loads in the same tab too. The one exception is the fresh search after four hours away, which opens a new tab over the page the user came back to. Copy shows only while the address is untouched. No row under the field stands for the page. On the search engine's results page the pill shows the query, and a tap brings it back selected, to refine in the same tab. The page sheet's host opens the same field with the caret at the address's end. New tabs and the start screen open the field empty.
+- **Address bar, the page's address in the field:** a tap on the pill over a page opens the field with the page's full address, all selected, and Copy (`link`) inside the field at its trailing end. Typing over it (or pasting, dictating, clearing then typing) is a new query, and putting the caret in the address and changing part of it edits this page: both load in the same tab, as in Safari and Chrome, so Back returns to the page in that tab's history. A row or a favorite picked from the field loads in the same tab too. The one exception is the fresh search after four hours away, which opens a new tab over the page the user came back to. Copy shows only while the address is untouched. No row under the field stands for the page. On the search engine's results page the pill shows the query, and a tap brings it back selected, to refine in the same tab. The page sheet's host opens the same field with the caret at the address's end. New tabs and the start screen open the field empty.
 - **Finding an open tab:** typing in the field offers open tabs that match as "Switch to Tab" rows (`square.on.square` in the accent, the title over "Switch to Tab · host"; "Switch to Window" for another window's), nearest the field, before the page rows; a tap shows that tab instead of loading it again. In the switcher, More → Search Tabs (⌘F) opens a sheet that finds the list's open tabs, then its archived ones.
 - **Inline completion:** typing the start of a site you visited draws the rest of its address selected after the caret ("git" + "hub.com"), and its row sits nearest the field; Return goes there, Backspace takes the completion away, Right Arrow (or End, Tab) makes it text. Hosts first, a path only once typed into; never a search, never a private tab's page; no setting (docs/state-rules.md, "Search field").
-- **The search sheet (Arc Search's, in paper):** the pill grows into a paper card over the dimmed page; the field ends at the card's top (18.7% down the screen), rows run top down under it, and the card runs to the bottom edge behind the keyboard. In the empty field: a microphone (dictation on the phone) and Browse for Me; once typed in, the clear button. The way out is always visible: the handle at the sheet's top (swipe down, or tap it) and the dimmed page above (tap it); under a top bar, Cancel beside the field. Nothing beside or in the sheet offers Messages: someone typing an address has not asked to message, so its bar button does what its neighbours do (owner, 2026-12-22). Spec and frames: docs/research/arc-address-expand.md. Under a top bar (iPad, the unfolded Duo) the sheet stands in the middle of its page, the field and Cancel centered in it as one.
+- **The search sheet (Arc Search's, in paper):** the pill grows into a paper card over the dimmed page; the field ends at the card's top (18.7% down the screen), rows run top down under it, and the card runs to the bottom edge behind the keyboard. In the empty field: a microphone (dictation on the phone) and Browse for Me; once typed in, the clear button. The way out is always visible: the handle at the sheet's top (swipe down, or tap it) and the dimmed page above (tap it); under a top bar, Cancel beside the field. Nothing beside or in the sheet offers Messages: someone typing an address has not asked to message, so its bar button does what its neighbours do. Why: docs/decisions.md, "Search sheet: the pill grows into it". Under a top bar (iPad, the unfolded Duo) the sheet stands in the middle of its page, the field and Cancel centered in it as one.
 - **Page Appearance, apart from Plain's own** (docs/decisions.md, "Page appearance"): three themes for websites, never Plain's colors: Dark (every page dark: the site's dark design, else Plain darkens it), Light (every page light: the site's light design, else Plain lightens it) and Off (exactly as the site made it). It is a theme for pages, not a dark-mode switch: both directions work the same, and pictures, video, canvases and emoji are never inverted. Nothing is chosen at first. The first page that could use it offers it once, in a small card by the address bar: in Plain's dark colors a light-only page offers Dark ("Page Appearance" / "Show every website dark, even ones made only in light?" / No Thanks, Use Dark), in its light colors a dark-only page offers Light in the same words mirrored (Use Light). A pick from the page's control is for that site only, the first one too; the default changes only on purpose: Use for All Sites, Settings, or that card. The control is a glyph at the pill's leading edge while Plain changes the page (a moon, a sun, or a slashed circle for a site Off against a default); its tap opens the menu, whose title says whether it shows this site's choice or the default. The menu's three items say what they do in one line each ("Light sites turn dark", "Dark sites turn light", "As the site made it"). Site Settings has the same menu; Settings has the default under Appearance, as its own row with no footer: "Page" in its name keeps it apart from Plain's own colors. A page that is dark for what it shows (a player, a map, a photo viewer, a code editor) is never lightened.
 - **Automatic, with a way out:** cookie banners are answered (rejected where the banner allows it) on every site, and a foreign page offers Translate Page in its menu. Each has its switch or item on the page, never in Settings. The one hint Plain gives about a feature is a single toast the first time ever it applies ("This page is in French", Translate); after that the menu is the way.
 - **On-device AI:** Browse for Me is a row under the search field while the text would search, and a button in the empty field that arms it for Return; Summarize Page is a tile in the page sheet on articles, and a pinch in on the page at its smallest zoom. Both write on the phone with Apple Intelligence and are left out where it can't run (no hint, no dimmed item). The summary is a paper sheet with its title and Done pinned at the top: the query or page title in New York, an honest progress line, then short headings and bullet points, each ending with small numbered citations in Lagoon that open their source, and the numbered sources at the end. A finished summary ends with one quiet Report row (a flag and "Report" in the ink's secondary step): its sheet shows exactly what Plain gets and asks why, and the row then reads "Reported" with a check. No nag, no prompt to report.
@@ -38,8 +38,8 @@ Plain follows the interface style of Pteron, the owner's iOS remote for Rex: few
   child tab; a long press on Open offers Allow Pop-ups for the site. Site Settings has the same
   choice as Pop-ups. No setting, no dialog, never a second notice unless one comes right after a
   tap on the page.
-- **Switched-off features** (camera, microphone, location, Photos, cellular data; research in
-  docs/research/permissions-states.md): Plain never asks or explains at launch, and puts no screen
+- **Switched-off features** (camera, microphone, location, Photos, cellular data;
+  docs/decisions.md, "Switched-off features"): Plain never asks or explains at launch, and puts no screen
   before iOS's own prompt, which appears when a site first asks. Right after the user says no
   there, nothing more. Later, when something the user or a site wanted is blocked by a switch of
   Plain's in Settings, one line says so where it happened, in Plain's words: a toast ("Camera is
@@ -57,15 +57,14 @@ Plain follows the interface style of Pteron, the owner's iOS remote for Rex: few
   (`PillLead`; docs/decisions.md). The page sheet's host still says Not Secure under any of them.
 - **Profiles live in the tab switcher, not Settings:** with a second profile a capsule over the cards names the profile shown, and its menu switches, makes, renames and deletes profiles. While Personal is the only one, New Profile is in the switcher's More menu. Clear History and Data clears every profile. The capsule only changes the list shown; the window moves to a profile only when the user opens a card, New Tab or an archived tab in that list (a Reopen there brings the card back to the list; closing its last card keeps the list on screen, empty, with its Reopen). No other control changes the window's profile, and none asks: the strip, the sidebar, the swipe, ⌘1–9, undo, links from other apps and the split entries all stay in it (F14 of the tab model).
 - **Swipe actions:** quick actions with no confirmation, for example close a tab or delete a history row.
-- **Confirmations:** only for destructive actions that affect a lot, for example Clear History and Data or Close All Tabs. Close All asks once in both modes, with the same words on every surface (the tabs menu, the switcher's More): "Close All 5 Tabs", "Close All 3 Private Tabs" (`CloseAllWording`; owner D8 = A, 2026-11-30). It closes only the mode and the profile on screen (private: every private tab of the window) and never changes the mode. Close Other Tabs asks the same way when it closes more than one: "Close 7 Other Tabs", "Close 3 Other Private Tabs" (`CloseOthersWording`); one other tab goes at once.
-- **A confirmation comes from the control that asked** (owner, 2026-12-09, on the Duo: Sign Out's and Delete Account's came up at the top of the screen). The system shows it as a popover pointing at that control (on iOS 27 the phones too; a wide screen, the Duo's inner screen or an iPad, always), so the dialog hangs on the control itself (SwiftUI's `confirmationDialog` on that view; UIKit's action sheet with that view or bar item as `sourceView`/`sourceItem`), never on the screen or a list. Its anchor is never inside a disabled or conditional container: the dialog goes after the control's own `.disabled` (a dialog takes the enabled state of the view it hangs on), and on nothing that can go while its question still stands. One state still asks, so only one question is ever up. A question no control asked (a sign-in that reached another account, a code to type) is an alert, which the system centers; one too tall to sit beside its control at the accessibility text sizes (Start Fresh's, Sign Out's, Delete Account's) is Plain's own question sheet instead: its words scroll and both answers stay whole at the bottom (the system's alert cut its Cancel there on the Duo's inner screen).
-- **Quiet destructive actions** (owner, 2026-12-09, the Passport's Delete Account): a rare destructive action on an account screen is a quiet red text button, last on the screen. Red words (`Style.destructive`, the system red) in the body's regular weight, no fill, border or card, centered under the last card and set apart from it (48 pt), in that card's footer, never a row of its own (a row's button takes taps across the row), never in a menu, so people who look for it find it (App Store 5.1.1(v) for Delete Account). Its target is the words plus a margin, at least 44 pt tall, never the screen's width; a press dims the words. It keeps its confirmation, the sentence that names the loss. Everyday destructive actions (Sign Out, a request's Delete) keep their rows and buttons (`QuietDestructiveButtonStyle`).
+- **Confirmations:** only for destructive actions that affect a lot, for example Clear History and Data or Close All Tabs. Close All asks once in both modes, with the same words on every surface (the tabs menu, the switcher's More): "Close All 5 Tabs", "Close All 3 Private Tabs" (`CloseAllWording`). It closes only the mode and the profile on screen (private: every private tab of the window) and never changes the mode. Close Other Tabs asks the same way when it closes more than one: "Close 7 Other Tabs", "Close 3 Other Private Tabs" (`CloseOthersWording`); one other tab goes at once.
+- **A confirmation comes from the control that asked.** The system shows it as a popover pointing at that control (on iOS 27 the phones too; a wide screen, the Duo's inner screen or an iPad, always), so the dialog hangs on the control itself (SwiftUI's `confirmationDialog` on that view; UIKit's action sheet with that view or bar item as `sourceView`/`sourceItem`), never on the screen or a list. Its anchor is never inside a disabled or conditional container: the dialog goes after the control's own `.disabled` (a dialog takes the enabled state of the view it hangs on), and on nothing that can go while its question still stands. One state still asks, so only one question is ever up. A question no control asked (a sign-in that reached another account, a code to type) is an alert, which the system centers; one too tall to sit beside its control at the accessibility text sizes (Start Fresh's, Sign Out's, Delete Account's) is Plain's own question sheet instead: its words scroll and both answers stay whole at the bottom (the system's alert cut its Cancel there on the Duo's inner screen).
+- **Quiet destructive actions**: a rare destructive action on an account screen is a quiet red text button, last on the screen. Red words (`Style.destructive`, the system red) in the body's regular weight, no fill, border or card, centered under the last card and set apart from it (48 pt), in that card's footer, never a row of its own (a row's button takes taps across the row), never in a menu, so people who look for it find it (App Store 5.1.1(v) for Delete Account). Its target is the words plus a margin, at least 44 pt tall, never the screen's width; a press dims the words. It keeps its confirmation, the sentence that names the loss. Everyday destructive actions (Sign Out, a request's Delete) keep their rows and buttons (`QuietDestructiveButtonStyle`).
 - **Gestures are shortcuts, never the only way.** Every gesture has a menu equivalent, and menus name the gesture where it helps ("Next Tab — or swipe the bar left", one short line each).
 
 ## Gestures and keys
 
-Safari's, so a Safari user's hands already know them (inventory and sources:
-docs/research/gestures.md). Each acts only where its control would (docs/state-rules.md,
+Safari's, so a Safari user's hands already know them (docs/decisions.md, "Safari's gestures and keys"). Each acts only where its control would (docs/state-rules.md,
 principle 3); with nothing to do a gesture bumps, a key does nothing.
 
 | Gesture or key | Does | Where | Same as |
@@ -78,7 +77,7 @@ principle 3); with nothing to do a gesture bumps, a key does nothing.
 | Swipe down on a sheet | Close it (the system's) | Every sheet without a Back; a sheet that must not lose work holds (Report while sending) | Done |
 | Edge swipe from the trailing edge | Forward while the page has somewhere forward; else, on the Duo's inner screen, opens the side pane | Every page | Forward; More: Show Side Pane |
 | Pull the page down | Reload: the arrow runs through the brand's colors, fills with Lagoon when armed (haptic) and spins until the load ends | Loaded pages, not the reader or an error | More: Reload |
-| Pinch in on a page at its smallest zoom | Summarize the page (Arc Search's): a firm tap as the fingers close past 70 %, a tick if they open back; lift armed and the summary opens. It was All Tabs on the inner screen (Safari on iPad) until 2026-12-02 | Every screen, wherever Summarize Page is offered; a pinch that starts zoomed in stays zoom | More: Summarize |
+| Pinch in on a page at its smallest zoom | Summarize the page (Arc Search's): a firm tap as the fingers close past 70 %, a tick if they open back; lift armed and the summary opens. | Every screen, wherever Summarize Page is offered; a pinch that starts zoomed in stays zoom | More: Summarize |
 | Pinch, double tap | Zoom the page (WebKit) | Every page | More: Zoom |
 | Tap the status bar | Top of the page; with the bar hidden, the bar first | Every page | — |
 | Tap the bottom edge | The hidden bar back | While the bar is hidden | — |
@@ -113,7 +112,7 @@ Holding ⌘ lists the shortcuts where the system shows that overlay. VoiceOver a
 get the bar's gestures as actions on the pill (Previous Tab, Next Tab, New Tab, Show All Tabs),
 and the two-finger scrub closes the search field or the overview.
 
-### Forms with the keyboard up (2026-12-05, keyboard pass)
+### Forms with the keyboard up
 
 Every text field lays out on every screen Plain supports with the keyboard up
 (`KeyboardCaptureTests` on the matrix rows, docs/device-matrix.md):
@@ -147,9 +146,11 @@ Every text field lays out on every screen Plain supports with the keyboard up
   message, the faces of who read it, earlier versions. No row comes or goes from the press
   until the menu has closed: a message that arrives then comes in once the system reports the
   close over (about 1 s after it begins), so the held message lands in the row it left. A change in place (a
-  reaction, who read it) shows at once. Text with no bubble (emoji alone) lifts with no plate and no
+  reaction, who read it) shows at once: the held message takes its reactions before the menu asks where
+  it lands, so it comes down whole and in its new place. The lifted and the landing outline are as wide, by a
+  speck where a pill's side would be, or the system shows the words twice. Text with no bubble (emoji alone) lifts with no plate and no
   shadow. Reduce Motion: the system's own crossfade.
-- **A link's card in Messages (2026-12-07; docs/research/post-previews.md).** Top line: the
+- **A link's card in Messages** (docs/decisions.md, "Post previews: every shared link gets its card"). Top line: the
   site's mark (an SF Symbol from `CardSite`, never a logo), who posted it (the author, else the
   handle, else what the address is: "Instagram reel", "Reddit", the host), and the site's name at
   the line's end. Then the picture at its own shape (9:16 for a reel or a Short, never taller than
@@ -157,11 +158,10 @@ Every text field lays out on every screen Plain supports with the keyboard up
   post's caption, a page's headline, a song's title. A card with nothing read adds its address
   and never says only "Link". A person's or a page's own address (a profile, not a post) shows its picture as a small square beside the words. Words that only repeat the first line are left out. In the composer the card's row shows as soon as a link settles,
   with a spinner where the picture goes; Send waits for it 1.5 s at most.
-- **Photos, videos and files in Messages (2026-12-07, owner: "should feel native to our app").**
+- **Photos, videos and files in Messages.**
   + leads the composer's field (Photos, Camera, Files); what is picked has its place in a tray above the
   field at once, with the sending bar at its foot while it is read, and goes with the text as its caption. A photo or a video pasted into the field (or, on
-  an iPad, dragged onto the composer) joins the same tray, with no words of its own. **A picked photo or video opens before it is sent**
-  (owner, 2026-12-23): its tile is 112 pt high in the picture's own shape (down to 72 pt where the
+  an iPad, dragged onto the composer) joins the same tray, with no words of its own. **A picked photo or video opens before it is sent**: its tile is 112 pt high in the picture's own shape (down to 72 pt where the
   keyboard leaves little of the chat, and lower on a phone on its side, where the field comes first; under 56 pt play stands at the leading end and × at the other, with no length), with a play sign in its middle and × in its corner, both on the same
   dark disc; a tap zooms it into the same viewer, and back into the tray. One photo is a rounded bubble at its own shape; two
   or more stack as cards (Messages since iOS 17) that a sideways swipe goes through and a tap
@@ -169,7 +169,7 @@ Every text field lays out on every screen Plain supports with the keyboard up
   which pages through the conversation's photos and videos, pinches, double-taps, and swipes down
   back into the bubble. A video opened by a tap plays by itself. The user's own plays from the
   moment its bubble is there, whatever its send does: nothing of the
-  send stands in its middle. **The sending bar** (owner, 2026-12-22: "C") is 3 pt high and as wide as
+  send stands in its middle. **The sending bar** is 3 pt high and as wide as
   the picture, under it, in the row "Delivered" takes over, so nothing moves when it does. It is one
   bar from Send to the server's answer and only moves forward; it shows only what happened, with no
   creep. A small × in the picture's top left corner cancels, as the message's menu does; on a file the
@@ -182,14 +182,13 @@ Every text field lays out on every screen Plain supports with the keyboard up
   it is here the bar fills and fades, and its row stays, empty, until the chat is next opened: nothing
   a person reads moves for it. Files are bubbles with their
   icon, name and size, opened in Quick Look.
-- **A photo or video picked in Files goes as what it is** (2026-12-22): by its content, the photo
+- **A photo or video picked in Files goes as what it is**: by its content, the photo
   picker's way. What Plain can't show, an animated GIF, a picture of several pages, RAW and
   Photoshop files stay files. A photo or video that came as a file keeps its row, and a tap opens
   it in the same viewer. What a tap loads opens once it is here, if the person is still looking.
   Plain never asks to read the photo library: the system picker hands copies over, and Save adds
   with add-only access.
-- **A shared post opens over the chat, not in a tab (2026-12-07, owner: "a sort of web view that
-  gives me the option to make it into a tab").** A card's tap zooms its post out of the card into
+- **A shared post opens over the chat, not in a tab.** A card's tap zooms its post out of the card into
   the post viewer: Plain's header (Close, the page's title and host, Open as Tab, a menu with
   Share and Copy Link) over the post. Close or a swipe down on the header puts it back in its
   card. "Open as Tab" is the only way a post becomes a tab, and it moves the page as it is:
@@ -212,7 +211,7 @@ Every text field lays out on every screen Plain supports with the keyboard up
   the field and takes the first tap on any button. The 6-digit code has the full keyboard at its
   numbers there (`emailedCodeField()`), and only its digits count.
 
-### AutoFill (2026-12-07)
+### AutoFill
 
 Addresses and cards fill web forms with one tap (docs/decisions.md, "AutoFill for addresses and
 cards"; when each part shows: docs/state-rules.md, "AutoFill").
@@ -233,7 +232,7 @@ cards"; when each part shows: docs/state-rules.md, "AutoFill").
 - **Saving is one toast with Save**, after the checkout: "Save Visa •••• 4242?", "Save this
   address?", or both in one question. Then "Saved to AutoFill". Never an alert, never twice.
 - **Settings > AutoFill** is two lists, Addresses and Cards, each ending in its Add row (accent),
-  with no footers (owner, 2026-12-09: "too wordy"). The one line is the blocked state: with no
+  with no footers. The one line is the blocked state: with no
   passcode Add Card dims and "Set a passcode to save cards." shows under it. Rows delete by
   swipe, as History's do. A card's row never shows its number; opening it asks first. The
   editors' fields carry the system's content types, so the keyboard offers the user's own
@@ -243,7 +242,7 @@ cards"; when each part shows: docs/state-rules.md, "AutoFill").
   Settings' AutoFill row has no footer: its value says what is saved.
 - **Glyphs:** `Glyph.address`, `Glyph.card`, `Glyph.scanCard` (docs/ui-motion.md).
 
-### The Return key (owner, 2026-12-05)
+### The Return key
 
 Every text field's Return says what it does and does it, as iOS users expect:
 
@@ -257,18 +256,18 @@ Every text field's Return says what it does and does it, as iOS users expect:
 ## Chrome
 
 - The page gets the screen. Controls show only while they apply, for example the progress bar while loading or a "Reopen tab" toast after a close.
-- No badges, banners or standing overlays. One exception, the owner's (2026-12-07): Messages' unread shows as the system's red dot on the bar's Messages button and on the side pane's Messages segment. Nothing else wears a badge. And one notice, also the owner's (2026-12-22): a message that arrives while Plain is in front shows as a sticker put on the top of the page for a few seconds (docs/state-rules.md, "The in-app notice"). A person speaks in it. What the app has to say stays in the toast at the bottom.
-- **Messages is a button of Plain's own bar** (every layout, owner 2026-12-07: "add the messages button to the side bar and equivalent in other screens"): by the pill in the phone bar's trailing capsule (Messages, More), the top bar's (Messages, Tabs, New Tab, More; on the Duo's inner screen Messages and Tabs are a pair on the pill's other side, away from the clock), the skinny bar and the Duo's vertical bar, on pages and the start screen, private tabs too. It is the one way in: no Messages in More, the pill or under the start screen's mark. Selected (filled, in the accent, on its circle: ui-motion.md, "On is a circle") while Messages is on screen; a tap then goes back to the page. Beside the Duo's vertical bar, Messages filling the window rests the page's buttons.
+- No badges, banners or standing overlays. One exception: Messages' unread shows as the system's red dot on the bar's Messages button and on the side pane's Messages segment. Nothing else wears a badge. And one notice: a message that arrives while Plain is in front shows as a sticker put on the top of the page for a few seconds (docs/state-rules.md, "The in-app notice"). A person speaks in it. What the app has to say stays in the toast at the bottom.
+- **Messages is a button of Plain's own bar** (every layout): by the pill in the phone bar's trailing capsule (Messages, More), the top bar's (Messages, Tabs, New Tab, More; on the Duo's inner screen Messages and Tabs are a pair on the pill's other side, away from the clock), the skinny bar and the Duo's vertical bar, on pages and the start screen, private tabs too. It is the one way in: no Messages in More, the pill or under the start screen's mark. Selected (filled, in the accent, on its circle: ui-motion.md, "On is a circle") while Messages is on screen; a tap then goes back to the page. Beside the Duo's vertical bar, Messages filling the window rests the page's buttons.
 - **Listen to Page sits in the pill while it reads** (every layout): headphones at the resting pill's leading end, before Site Comments and Page Appearance, on a filled disc in the accent while the voice speaks and bare in the ink while it is paused (the state is in the shape, not only the color), on every page of the window, so the voice that goes on over every page is always one tap away. Its tap is the controls (the page's title; Previous Paragraph, Pause or Play, Next Paragraph as one row that keeps the menu open; Speed; Stop Listening). It never yields to the host. No player bar over the page: the content keeps all its room. The lock screen and AirPods have the same controls; a private tab's page shows there as "Private Page" (docs/decisions.md, "Listen to Page").
 - **Site Comments sits in the pill** (every layout), at the resting pill's leading end opposite Reload, sized and weighted as Reload, in the ink, on every page with a thread, then Page Appearance toward the host. They go with the open field and fade with the collapse as Reload does. A glyph arriving fades in place and the ones after it slide one place (`Motion.content`).
-- **A package sits beside Site Comments on a carrier's tracking page** (every layout; packages-from-page, owner 2026-12-19): `shippingbox` right after Site Comments, toward the host, when the page's address holds a tracking code; a tap opens Add Package with the code and carrier filled in and the name focused. Once the code is saved it is `shippingbox.fill` in the accent and a tap opens the package. Same size, weight, fade and collapse as Site Comments; on a pill too narrow for every glyph it gives its room after Messages and before Site Comments (docs/state-rules.md, "A host too long for the pill").
+- **A package sits beside Site Comments on a carrier's tracking page** (every layout): `shippingbox` right after Site Comments, toward the host, when the page's address holds a tracking code; a tap opens Add Package with the code and carrier filled in and the name focused. Once the code is saved it is `shippingbox.fill` in the accent and a tap opens the package. Same size, weight, fade and collapse as Site Comments; on a pill too narrow for every glyph it gives its room after Messages and before Site Comments (docs/state-rules.md, "A host too long for the pill").
 - **The floating controls read over any page.** Liquid Glass shows the page almost unblurred, so
   each glass control on the page (the pill, the button capsules) has a paper ground under it
   (`ChromeScrim`): the glass's own shape, its edge softened over 2 pt, nothing past it, inside
   the control so it moves and fades with it. Never a band, never a halo: the page shows in the
   gaps between capsules, so they float apart.
-- **The phone bar's tabs slot is a grabber, not a button** (owner, 2026-12-11; docs/state-rules.md,
-  "The phone bar"; lead, variant B): a sheet grabber's capsule (36 by 4 pt) inside the pill's
+- **The phone bar's tabs slot is a grabber, not a button** (docs/state-rules.md,
+  "The phone bar"): a sheet grabber's capsule (36 by 4 pt) inside the pill's
   glass at its top inner edge, as a sheet's grabber sits inside the surface it moves. In the bar's
   own ink at low contrast, on its material, never over the page, so it never reads as a mark
   through the page's words, and it costs no page. It takes no touch: the swipe up from the bar is
@@ -293,17 +292,15 @@ Every text field's Return says what it does and does it, as iOS users expect:
   filled (Coal's ink, dark words on it, for Private). Neutral in every step: never navy (the dark app), green, violet,
   brown or orange. Never the colour alone: beside a black page the paper's grain, the lifted steps with
   their edge, the mark and the word say it together. The two sides are always named; the way out is the other word
-  ("Tabs") or "Leave Private", which More holds on every private tab, a page too (owner D2 = B,
-  2026-11-30: no Private label on the strip or the sidebar). Closing tabs never leaves private:
+  ("Tabs") or "Leave Private", which More holds on every private tab, a page too, with no Private label on the strip or the sidebar. Closing tabs never leaves private:
   the last private tab's close and Close All Private Tabs end the private session and leave a
-  fresh empty private tab (owner D3 = A, D10 = A), and a link from another app opens in a new
-  private tab (D11 = B). Leaving is always the user's choice.
+  fresh empty private tab, and a link from another app opens in a new
+  private tab. Leaving is always the user's choice.
 - **On wide screens private is a mode, as on the phone:** the strip and the sidebar list the
   shown mode's tabs only, never the two mixed; the strip shows from that mode's second page tab
-  (one tab too with Above, D7 A), the sidebar from the first. The mode control is the tab
+  (one tab too with Above), the sidebar from the first. The mode control is the tab
   switcher's Private | Tabs, on every screen, and, beside the skinny bar, the sidebar footer's
-  Private switch (owner, 2026-12-01: "private mode can be toggled from the side menu where the
-  tabs are"); the strip has none (owner, 2026-11-28: "keep the main interface clean"). Quiet ways in: the "+" long
+  Private switch; the strip has none. Quiet ways in: the "+" long
   press, the tabs menu and More (New Private Tab), ⇧⌘N, a link's Open in Private Tab. Ways out:
   More's Leave Private, the "+" long press (New Tab), the switcher's Tabs side.
   While private the strip, the band and the whole sidebar column are Coal. A split shows one
@@ -311,24 +308,23 @@ Every text field's Return says what it does and does it, as iOS users expect:
 - **Wide screens (the Duo's inner screen) follow Safari there:** one top bar under the status bar,
   Back and Forward at its leading end, the address in the middle (at most 560 pt), Messages, Tabs, New Tab
   and More at its trailing end; on the Duo even pairs, Messages and Tabs before the address, New Tab and
-  More after it (docs/research/duo-bar-composition.md). The system's vertical bar is off, so the page has the full width. Tab
+  More after it (docs/decisions.md, "Duo inner screen: even pairs around an address in the middle"). The system's vertical bar is off, so the page has the full width. Tab
   Layout Above adds a 34 pt row of tabs under the bar's controls, on the bar's own band (no
   surface of its own), one tab too; Left and Right show a 52 pt
   rail of site icons beside the page instead, in landscape and portrait, which widens to titles
-  (a drag, or Show Titles at its foot). Beside the sidebar the bar is **skinny** (owner,
-  2026-12-01): the sidebar's toggle (`sidebar.leading` before Back with Left, `sidebar.trailing`
+  (a drag, or Show Titles at its foot). Beside the sidebar the bar is **skinny**: the sidebar's toggle (`sidebar.leading` before Back with Left, `sidebar.trailing`
   after the pill with Right, the tabs slot's place; its long press the tabs menu), Back, Forward
   and a compact pill (36 pt of glass in the 44 pt row, subheadline text, a small Reload); no Tabs, "+" or More. The sidebar holds what left the bar: New Tab
   on its first row, then the tabs, then a footer under a hairline with the Private switch (a
   filled private mark on a tile of Coal's ink while on), All Tabs (the switcher; its long press the tabs menu),
   More (the page sheet, Settings inside) and Show Titles. It shows from the first tab, never
   coming or going as tabs open and close; the toggle hides it (the page takes the width back in
-  the same spring) and a swipe in from its edge shows it again where the page has no history that way (with history the edge goes back or forward, as without the sidebar). Two tabs side by side are one entry, one entry's space everywhere (owner, 2026-12-01): one
+  the same spring) and a swipe in from its edge shows it again where the page has no history that way (with history the edge goes back or forward, as without the sidebar). Two tabs side by side are one entry, one entry's space everywhere: one
   tab's width in the strip and one row in the sidebar, both sites' icons joined and the focused
   half's title, one × (Close Split); one card wide in the wide switcher, its panes at a seam at a
   whole page's scale. It stays while another tab is on screen; its menu is where a split is
   managed: Separate Tabs, Swap Sides, Close for each half, Close Split
-  (docs/research/split-tab-entry.md, docs/research/tab-model-2026-11-30.md, section 6.1). The row spans the screen's width less the
+  (docs/decisions.md, "A split is one tab entry"). The row spans the screen's width less the
   band's insets, its tabs sharing it equally down to 140 pt (then it scrolls), and starts 10 pt
   under the status items. In the row only the tab on screen is a plate (a solid card ringed in
   Lagoon, with its close button); the others are flat on the band with a hairline between them.
@@ -338,7 +334,7 @@ Every text field's Return says what it does and does it, as iOS users expect:
   the row and its gap, 74 pt there (Safari 84), 82 under the iPad's status bar (Safari 86). Behind the row and the strip is one
   band of Liquid Glass across the pages, from the top edge, as Safari has there; the address
   pill floats on it in its own glass, and the buttons beside it are bare glyphs in ink with no
-  capsule behind them (owner, 2026-11-29), each a 44 pt target with the pointer's highlight and
+  capsule behind them, each a 44 pt target with the pointer's highlight and
   the button's press dimming; Back and Forward are both always there, dimmed when they have
   nowhere to go. The band reaches under the strip when there is one. While reading the band rises to the status row's height and shows only the site's
   host in a small glass capsule where the address was ("apple.com"), clear of the status items; a
@@ -375,28 +371,26 @@ Every text field's Return says what it does and does it, as iOS users expect:
   for "more things here". The page sheet it opens holds the page's tools and the app's places,
   Settings among them as a captioned `gearshape` chip. A gear on the button would hide Find, Share
   and Reader behind a picture of Settings (docs/decisions.md, "More looks like More").
-- **The phone bar is one row** (every iPhone but the Duo, upright and on its side; owner,
-  2026-11-29): Back in a round glass capsule, the pill, then Tabs and More in one capsule. Three
-  pieces of glass, four glyphs and the host; about 9% of an iPhone 17's height at rest (it was two
-  rows, 16%). Forward joins Back's capsule only while there is somewhere forward: the capsule
-  grows toward the pill in one spring and Forward fades in where it lands; Back, Tabs and More
+- **The phone bar is one row** (every iPhone but the Duo, upright and on its side): Back in a round glass capsule, the pill, then Messages and More in one capsule. Three
+  pieces of glass, four glyphs and the host; about 9% of an iPhone 17's height at rest. Forward joins Back's capsule only while there is somewhere forward: the capsule
+  grows toward the pill in one spring and Forward fades in where it lands; Back, Messages and More
   never move, and nothing changes width while a finger is on the bar. There is no "+": New Tab is
-  the page sheet's first tab chip, the first item of the long press on Tabs, the card past the
-  last tab, the switcher's "+" and ⌘T. The pill searches in the tab on screen (2026-11-30). A host too long for the pill
+  the page sheet's first tab chip, the first item of the tabs menu (hold More), the card past the
+  last tab, the switcher's "+" and ⌘T. The pill searches in the tab on screen. A host too long for the pill
   becomes its site alone ("developer.apple.com" reads "apple.com"; where the whole host fits, the
   subdomain is dimmed): never an ellipsis, never part of a subdomain. "Not Secure" becomes its
   triangle first. A site's own name gets the room of the glyphs and of the word Private (never
-  the mark) before it is drawn smaller (to 90% at most) and, last, fades at its head (2026-12-07; docs/decisions.md, "The pill shows the site").
+  the mark) before it is drawn smaller (to 90% at most) and, last, fades at its head (docs/decisions.md, "The pill shows the site").
   While reading the capsules drop away and the small pill takes the row's centre, the host whole.
-  docs/state-rules.md §3, "The phone bar"; docs/research/phone-bar.md.
+  docs/state-rules.md §3, "The phone bar".
 - **The bar's buttons** (the Duo's vertical bar and top bar): Back, Forward, Tabs, New Tab ("+") and
-  More. The phone bar has Back, Forward while it applies, Tabs and More. New Tab opens a
+  More. The phone bar has Back, Forward while it applies, Messages and More. New Tab opens a
   tab of the kind on screen with the keyboard up; its long press offers the other kind. Share is
   the page sheet's last tile, not a bar button (Safari 26 and Chrome keep it out of the bar too).
   New Tab hides on the start screen, which is already a new tab. A New Tab whose field the user
-  closes untouched goes back to the page it came from (docs/research/new-tab.md).
+  closes untouched goes back to the page it came from.
 
-### Hide Controls (frameless, 2026-12-24)
+### Hide Controls (frameless)
 
 - The way in is a push of the address off its own edge ("Gestures", above), whole, small pill or slim band. More's Hide
   Controls, a row with its glyph after Site Settings, is there for whoever does not push. No button floats over the page.
@@ -406,12 +400,11 @@ Every text field's Return says what it does and does it, as iOS users expect:
   shows a thin line at the top edge.
 - A tap on the bottom 44 pt brings everything back; Escape does the same on a keyboard.
 - Felt clearly while reading, on the frame's own moments: a full tap and a crisp one on the way in, one
-  full tap on the way back (medium 0.85, rigid 0.9; medium 1.0). Owner, 2026-12-24: the soft taps before
-  them were too weak in the hand.
+  full tap on the way back (medium 0.85, rigid 0.9; medium 1.0).
 - The words: "Hide Controls" (More) and "Tap the
   bottom edge to show controls" (the hint, Plain's one toast with an ×, as the frame leaves the screen, until it was read once and the edge used after it).
 
-### The toast (2026-12-22, one-toast)
+### The toast
 
 One look for every short message: `ToastView` in DesignSystem, for the page, the switcher, the Passport,
 Site Comments and Messages. Never a second one.
@@ -428,7 +421,7 @@ Site Comments and Messages. Never a second one.
   unasked that took things out of view (archived tabs). A closed account stays until
   touched; "Saving as PDF…" stays while it saves. A finger on it, or its menu, holds it.
 - **Words:** one short sentence with no full stop; a full stop only between two sentences and after the
-  second (owner, 2026-12-22).
+  second.
 - **One button at most.** At the accessibility sizes it stands under the words.
 - **Motion:** it rises 12 pt and leaves 8 pt down. When another takes its place the old words go, the
   capsule takes its new shape, then the new words come. A swipe down sends it away.
@@ -461,16 +454,16 @@ Site Comments and Messages. Never a second one.
   sentence points at a button it shows the button's symbol ("Tap (More) on a page, then Favorite.").
 - After the last tab closes, Plain goes straight to the search field. There is no empty screen in between.
 - **Opening with tabs:** the last tab, exactly as it was, from the first frame (its saved picture until the live page has loaded), the bar resting, no keyboard. After 4 hours away, a fresh search over it instead: keyboard up, the tab behind a paper veil, a swipe down back to it. With no tabs, search with the keyboard up. Rules in docs/state-rules.md, "Launch and return".
-- **First run:** the owner chose a short intro, shown once on first launch and never again after it is finished or skipped. It is the Stem mark (the launch splash's own, or assembling where there was none), one promise, what's inside, an icon picker (left out where the icon can't change), a live blocking demo and, where Apple Intelligence can run, a live Browse for Me demo (with Turn On Apple Intelligence only while it is off), then two setup pages, the default browser and the account, and it dissolves into the search field with the keyboard up. The tour's steps have Skip, which ends the tour and goes to the setup; a setup page has "Setup" and its own count of rings in the tour's place, and Not Now, which always means "not this one, go on". It asks no permissions and sets nothing up by itself: what it offers (Apple Intelligence, when off; the default browser; an account) is a button beside Not Now, shown once, and an account is never needed; camera, location and notifications are still asked only when a site needs them. Its structure follows Arc Search's intro; its look is Plain's own (docs/research/intro.md): paper, a dawn window at the top with the mark on its sill, New York headlines with a coral fold-cut underline, paper cards and a Lagoon Liquid Glass button. These are the intro's own; the rest of the app keeps the rules below.
-- **First-run music:** the intro plays a quiet bossa loop under its steps (five sampled instruments; the band grows as the sun climbs, each step change lands a short figure, Let's Go resolves on a chord, Skip and Not Now fade). The music follows the steps and the steps never wait for it. One speaker glyph turns the music and the haptic music off and on together; on by default, it plays even on Silent. Silent when the user's own audio is playing, under VoiceOver, during a call, when Plain is not in front. Update intros and Passport's sign-up use the same music (`docs/research/intro-sound.md`).
-- **Update intros:** people who finished the intro before a feature the owner chose see an update intro for it once: that feature's intro steps, at the first cold launch after the update, whatever it opens to. Only owner-ordered update intros; never one for every feature, and never a new step in their intro. The intro's account page, its last ("Your Plain account"), offers sign in or create a Passport, beside a Not Now of equal width, once, never a reminder later; people whose intro came before the setup pages see the ones they lack once, as an update intro; nothing outside Messages and Site Comments changes without it.
+- **First run:** a short intro, shown once on first launch and never again after it is finished or skipped. It is the Stem mark (the launch splash's own, or assembling where there was none), one promise, what's inside, an icon picker (left out where the icon can't change), a live blocking demo and, where Apple Intelligence can run, a live Browse for Me demo (with Turn On Apple Intelligence only while it is off), then two setup pages, the default browser and the account, and it dissolves into the search field with the keyboard up. The tour's steps have Skip, which ends the tour and goes to the setup; a setup page has "Setup" and its own count of rings in the tour's place, and Not Now, which always means "not this one, go on". It asks no permissions and sets nothing up by itself: what it offers (Apple Intelligence, when off; the default browser; an account) is a button beside Not Now, shown once, and an account is never needed; camera, location and notifications are still asked only when a site needs them. Its structure follows Arc Search's intro; its look is Plain's own (docs/decisions.md, "First-run intro"): paper, a dawn window at the top with the mark on its sill, New York headlines with a coral fold-cut underline, paper cards and a Lagoon Liquid Glass button. These are the intro's own; the rest of the app keeps the rules below.
+- **First-run music:** the intro plays a quiet bossa loop under its steps (five sampled instruments; the band grows as the sun climbs, each step change lands a short figure, Let's Go resolves on a chord, Skip and Not Now fade). The music follows the steps and the steps never wait for it. One speaker glyph turns the music and the haptic music off and on together; on by default, it plays even on Silent. Silent when the user's own audio is playing, under VoiceOver, during a call, when Plain is not in front. Update intros and Passport's sign-up use the same music (docs/decisions.md, "Intro soundtrack").
+- **Update intros:** people who finished the intro before a chosen feature see an update intro for it once: that feature's intro steps, at the first cold launch after the update, whatever it opens to. Only chosen features get one; never one for every feature, and never a new step in their intro. The intro's account page, its last ("Your Plain account"), offers sign in or create a Passport, beside a Not Now of equal width, once, never a reminder later; people whose intro came before the setup pages see the ones they lack once, as an update intro; nothing outside Messages and Site Comments changes without it.
 - **First run on wide screens:** a window regular both ways is designed for its room, never a scaled-up phone. At least 750 pt wide and wider than tall (the inner screen and iPads in landscape) the intro is a two-column spread: the art leading (the dawn window and the step's picture), then the headline, its line and the buttons at the foot of the trailing column, meeting on the Duo's crease with the crease kept clear (`IntroRules.columns`). The top row runs across the spread, the spread keeps the phone's margins and stops at 760 pt tall, centered. Narrower or upright (or at an accessibility text size) it is one column: the phone's window and mark at the column's width, then the step and its buttons centered together. Buttons there are 320 pt at most. See docs/decisions.md, "Intro on wide screens".
-- **Default browser:** three places offer it: the intro's "Make Plain your default" page, a later ask that comes back while Plain is not the default (a row in the empty search field, and the empty start screen's card with the mark, one sentence and "Set as Default Browser"; one X closes both) and Settings' row. When it shows: docs/state-rules.md, "Later default-browser asks". The intro stays on its page during the trip to iOS Settings and says "Plain is your default" there only on the system's yes. In Plain Dev, which can't be the default, that page plays its answered state without opening Settings. `FixedChoices.defaultBrowserPromptsEnabled` is on since Apple granted the default-browser entitlement (2026-12-02).
+- **Default browser:** three places offer it: the intro's "Make Plain your default" page, a later ask that comes back while Plain is not the default (a row in the empty search field, and the empty start screen's card with the mark, one sentence and "Set as Default Browser"; one X closes both) and Settings' row. When it shows: docs/state-rules.md, "Later default-browser asks". The intro stays on its page during the trip to iOS Settings and says "Plain is your default" there only on the system's yes. In Plain Dev, which can't be the default, that page plays its answered state without opening Settings.
 
 ## Visual and motion
 
 - One accent color (Lagoon Blue, from `Brand/identity.md`) and semantic colors from `DesignSystem`. No hard-coded colors in features.
-- **One brand exception to the single accent: the focus rim.** The focused address field's rim and the progress bar (a page's load, and a photo, video or file on its way up in a chat) run from Shallows Mint to Lagoon Blue (`Brand/identity.md`, "URL bar"), and the bar ends in a Coral tip. That gradient is the brand's own mark of "the page is live here", drawn only on those things; mint appears nowhere else as a control color. The third place, by the owner's order of 2026-12-15, is the countdown's Live Activity: its outline, ring, chosen answer and island time wear the same kind of gradient in the chosen app icon's colors (Dawn's is the rim itself), and Now takes the color of the icon's fold (`CountdownCardTheme`, docs/decisions.md, "The countdown card wears the app icon's colors"). A change that adds mint or a second gradient to any other control breaks this rule. Checked by `FocusCaptureTests` and `CountdownCardThemeTests`.
+- **One brand exception to the single accent: the focus rim.** The focused address field's rim and the progress bar (a page's load, and a photo, video or file on its way up in a chat) run from Shallows Mint to Lagoon Blue (`Brand/identity.md`, "URL bar"), and the bar ends in a Coral tip. That gradient is the brand's own mark of "the page is live here", drawn only on those things; mint appears nowhere else as a control color. The third place is the countdown's Live Activity: its outline, ring, chosen answer and island time wear the same kind of gradient in the chosen app icon's colors (Dawn's is the rim itself), and Now takes the color of the icon's fold (`CountdownCardTheme`, docs/decisions.md, "Countdown card in the icon's colors"). A change that adds mint or a second gradient to any other control breaks this rule. Checked by `FocusCaptureTests` and `CountdownCardThemeTests`.
 - A tab is shown by its site's icon on a small lifted tile (the sidebar, the strip, the switcher's cards), the same tile for every site; a site without an icon shows its first letter in New York on that tile. The tab on screen is marked in Lagoon.
 - System text styles with Dynamic Type. Tap targets are at least 44 pt (the tappable area, not only the frame around it).
 - Lists of pages with a time (History, Archived Tabs) put the time under the title from the
@@ -483,10 +476,10 @@ Site Comments and Messages. Never a second one.
   viewer, so the finger does not slide from one to the next. A bar button with a long-press menu
   (Back with a history list, Forward, Tabs, New Tab) has no viewer: its menu opens at a
   one-second hold, as at every size. The pill's Reload, Page Appearance and Listen still show the
-  viewer first and open their menu if the hold goes on (docs/polish-backlog.md). A card's or the strip's close button has no viewer: a hold
+  viewer first and open their menu if the hold goes on. A card's or the strip's close button has no viewer: a hold
   there is the tab's, whose menu has Close Tab at the text size (docs/decisions.md, "Large
   Content Viewer").
-- Corner radii of 6–10 pt for controls and chips. Grouped paper rows in sheets are exempt: they keep the system's inset-grouped radius (about 26 pt), the iOS look (lead's call, 2026-11-27). Liquid Glass only on floating controls, built with one shared helper.
+- Corner radii of 6–10 pt for controls and chips. Grouped paper rows in sheets are exempt: they keep the system's inset-grouped radius (about 26 pt), the iOS look. Liquid Glass only on floating controls, built with one shared helper.
 - **Messages wears the sheets' look** (`MessagesDesign`): a screen's title, a conversation's name included, in New York at the headline size; avatars a New York initial on the person's wash, the same wash in Messages and the Passport; one main button (Lagoon a step deeper, headline, capsule) for the one action of a screen, with Apple's own control for Continue with Apple; the search field the sheets' flat capsule; destructive rows in red.
 - **Sheet headers stay.** Every sheet's title and Done (and Back on a pushed screen) sit in a header pinned above the list (`sheetTitle` in `FeatureUI/Style.swift`), never in the system's bar, which hides on scroll at a compact height (the Duo's outer screen). Done sits in the trailing corner and Back in the leading one, lined up with the cards' edges (16 pt in, counting the safe area; the largest iPhones' lists take 20, so there the controls sit 4 pt nearer the edge); header controls are plain accent text or symbols, not glass, with Done in semibold. A list's search field is its first row and scrolls away with the rows; Search Tabs, whose field is the sheet's purpose, keeps it pinned under the header with the keyboard up. Over the private list Search Tabs is Coal, drawn dark, as the private search sheet.
 - **Split: which pane has the focus.** The pane the bar acts on looks as it always does; the
@@ -496,8 +489,8 @@ Site Comments and Messages. Never a second one.
   Contrast or Reduce Transparency the dim is a step clearer and the focused pane also gets a 1 pt
   hairline in the accent. The veil takes no touches (a tap on the dim pane focuses it) and
   VoiceOver never sees it.
-- Motion vocabulary: `.snappy(0.15–0.3)` for most changes, `.spring(0.32–0.42, bounce 0–0.12)` for gesture-driven moves, `.easeInOut(0.2)` crossfade under Reduce Motion. The full table is in the plan; glyphs, motion by kind of change and transition patterns are in docs/ui-motion.md.
-- **Haptics** (docs/research/haptics.md has the research and the full inventory). One `Haptic` enum, eight kinds, each with one meaning:
+- Motion vocabulary: `.snappy(0.15–0.3)` for most changes, `.spring(0.32–0.42, bounce 0–0.12)` for gesture-driven moves, `.easeInOut(0.2)` crossfade under Reduce Motion. Glyphs, motion by kind of change and transition patterns are in docs/ui-motion.md.
+- **Haptics.** One `Haptic` enum, eight kinds, each with one meaning:
 
   | Kind | Feel | Meaning | Examples |
   |---|---|---|---|
@@ -511,7 +504,7 @@ Site Comments and Messages. Never a second one.
   | `nothingThere` | soft impact, 0.5, at most once a second | instant refusal, nothing to do | Return in an empty field, a swipe with nowhere to go, Find with no matches |
 
   Rules:
-  1. A haptic marks a moment, not a tap. A button whose result is on screen (Back, Tabs, Reload, Share, Done, a sheet opening) plays nothing. The exception is Plain's signature motions, felt as well as seen (owner, 2026-12-22): a round button turning on or off (`OnCircle`: `tap`, then `selection`), private's ink in and out, and the profiles' turn. One tap uses `Haptic`; two or three are a `HapticFigure` on the motion's own moments: the system's generators, so System Haptics rules them, and the gates of every other kind; at most three taps, never two figures at once. The launch splash is outside this: it plays on Core Haptics (`HapticCuePlayer`), and its paper crackle (`SplashPress`, 13 grains in 0.3 s) is a texture, the one exception to the three taps and to rule 10's 60 ms (owner, 2026-12-23).
+  1. A haptic marks a moment, not a tap. A button whose result is on screen (Back, Tabs, Reload, Share, Done, a sheet opening) plays nothing. The exception is Plain's signature motions, felt as well as seen: a round button turning on or off (`OnCircle`: `tap`, then `selection`), private's ink in and out, and the profiles' turn. One tap uses `Haptic`; two or three are a `HapticFigure` on the motion's own moments: the system's generators, so System Haptics rules them, and the gates of every other kind; at most three taps, never two figures at once. The launch splash is outside this: it plays on Core Haptics (`HapticCuePlayer`), and its paper crackle (`SplashPress`) is a texture, the one exception to the three taps and to rule 10's 60 ms.
   2. Outcomes after a wait, or invisible ones, get `success` or `failed`. Instant visible outcomes get nothing.
   3. One haptic per gesture outcome. A threshold announced while the finger was down makes the release silent; a flick that commits without arming plays once, as the spring starts.
   4. Thresholds play both ways: `threshold` crossing in, `selection` crossing back, with 10 pt of hysteresis (`ThresholdLatch`, `FixedChoices.hapticThresholdHysteresis`).
@@ -522,14 +515,14 @@ Site Comments and Messages. Never a second one.
   9. Reduce Motion keeps the haptics that report something: they play with the crossfade. Haptics scored to a motion (the splash's fold and dive taps) go with the motion (decisions.md, "Haptics under Reduce Motion").
   10. Nothing from the background: an outcome plays with its toast when the toast appears. Two haptics inside 60 ms are one event, and the first wins (`FixedChoices.hapticMinimumGap`).
   11. iOS mutes haptics while the microphone or camera records, and Plain keeps it that way. One exception: Dictate's nudge, let through for that one tap (`FixedChoices.dictationHapticWindow`).
-  12. A new haptic adds a row to the inventory in docs/research/haptics.md, and its check to docs/research/haptics-checklist.md (the lead's reference for the final device pass, not a list for the owner).
-  13. The intro's haptic music (docs/research/intro-haptics.md) is not a UI haptic and never stands in for one: it is the soundtrack felt, always softer than the lightest UI haptic, quiet for 180 ms after any of them (`Haptic.observe`), and the one place with a control of Plain's: the music glyph (`MusicToggle`: `speaker.wave.2` or `speaker.slash`, VoiceOver "Music", On or Off) turns the music and the haptic music off and on together. It sits immediately before Skip on the intro and the update intros and in Passport's header. On at every launch, never saved, hidden where it cannot change what is heard or felt.
-  14. The start screen's taps (in, back, a new tab made) are part of its paper motion: they play only where it plays, and never beside another figure (docs/research/haptics.md).
+  12. The code is the inventory: `DesignSystem/Haptic.swift` and its callers.
+  13. The intro's haptic music is not a UI haptic and never stands in for one: it is the soundtrack felt, always softer than the lightest UI haptic, quiet for 180 ms after any of them (`Haptic.observe`), and the one place with a control of Plain's: the music glyph (`MusicToggle`: `speaker.wave.2` or `speaker.slash`, VoiceOver "Music", On or Off) turns the music and the haptic music off and on together. It sits immediately before Skip on the intro and the update intros and in Passport's header. On at every launch, never saved, hidden where it cannot change what is heard or felt.
+  14. The start screen's taps (in, back, a new tab made) are part of its paper motion: they play only where it plays, and never beside another figure.
 
 ## Wording
 
 - Short and plain, with Title Case for labels and sentence case for footers and messages.
-- Packages says "tracking number" (Spanish "número de rastreo"), never "code" (owner, 2026-12-20): "Tracking Number", "Copy Tracking Number", "Not a tracking number". "Code" stays for the Plain code a friend scans.
+- Packages says "tracking number" (Spanish "número de rastreo"), never "code": "Tracking Number", "Copy Tracking Number", "Not a tracking number". "Code" stays for the Plain code a friend scans.
 - Error messages are written by Plain from known error cases, never raw WebKit or server text.
   A page that can't load says why in one sentence, with Reload (`LoadFailure`): "You're
   offline.", "Plain can't find this site.", "The site refused the connection.", "The site isn't answering.", "The site took too
@@ -557,13 +550,11 @@ Site Comments and Messages. Never a second one.
   that folds: the phone idiom, and UIKit's `UIHingeInteraction` reports a hinge or the window is a
   foldable's (a vertical bar edge, or both size classes regular). Never on an iPad. Never the
   device model.
-- No AI provider's name anywhere the app shows or ships (owner, 2026-12-10: "dont mention
-  anythgin about or llm provider in the UI as that cold change int he future"): not on a card,
+- No AI provider's name anywhere the app shows or ships: not on a card,
   in a setting, in VoiceOver, in the help or the release notes, and not in Plain Team's answers.
-  The app calls it Plain's AI, or the Plain Team AI, and never says "AI provider" (owner,
-  2026-12-10). The consent card's small Privacy Policy link is where the processor is named; no
-  answer or article repeats the policy (owner: "no need for so much mention of the policy").
-- Plain Team's voice (owner, 2026-12-10: "short like a cool company employee DMing you"): first
+  The app calls it Plain's AI, or the Plain Team AI, and never says "AI provider". The consent card's small Privacy Policy link leads to where the processor is named; no
+  answer or article repeats the policy.
+- Plain Team's voice: first
   person, contractions, one or two short sentences, the answer first. No corporate phrases ("I'm
   unable to", "please note", "as an AI"), no policy mentions, at most one exclamation mark, no
   emoji unless the person used one. Never pretends to be a person or claims feelings; says so when
@@ -574,7 +565,7 @@ Site Comments and Messages. Never a second one.
   which has room, is "Open Settings".
 - A link to another app's scheme asks "Open this link in another app?" (Cancel, Open). It names
   no app: Plain cannot know which app would open. When nothing opens: "Couldn't open this link"
-  A post card's Open in App with no app: "Couldn't open this link" (docs/research/app-links.md).
+  A post card's Open in App with no app: "Couldn't open this link" (docs/decisions.md, "Links that belong to an app").
 - An item captioned under its symbol uses the same short caption everywhere it shows (the page menu's rows and the start screen's shortcuts: "Private Tab", "Reopen Tab", "Archive"), with the full name for VoiceOver.
 - The same action has the same symbol everywhere: Copy Link is `link`, Share `square.and.arrow.up`, Close Tab `xmark`.
 - The private lock uses Safari's words: "Private Browsing is Locked", and a button that names what will ask: "Unlock with Face ID", "Unlock with Touch ID", "Unlock with Optic ID", or "Unlock" when only the passcode can (read on the device at lock time, never from the model). Its glyph is the system's: `faceid`, `touchid`, `opticid`, `lock.fill`. Its button is a capsule of Coal's ink on Coal, the private side's filled look (the switcher's Private side), not the Lagoon accent. docs/state-rules.md, "Private lock".
@@ -624,26 +615,25 @@ Site Comments and Messages. Never a second one.
 
 - Widgets, controls and shortcuts use the app's own words and actions: "Search in Plain", "New Tab", "New Private Tab", "Open Favorite", "Show Tabs", "Open URL". Each ends on the screen a tap in Plain would reach; none adds a mode of its own.
 - The search widget is paper and the brand's dawn window, with the field drawn like the resting pill and favorites as the monogram discs from above the keyboard. Tinted and clear Home Screens get the same shapes as outlines in the tint.
-- No page appears in Spotlight: no favorite, tab, history or Reading List entry (owner, 2026-12-18). Spotlight shows only Plain's actions above, which name no page. Nothing from a private tab leaves the app (no Handoff either).
-- **"Plain" in another app's share sheet** (owner, 2026-12-09: "the buttons are huge ... the share in Plain Messages should be the top priority"): a paper card at the screen's foot over the dimmed host app, as tall as what it holds, with the grabber, Cancel, a swipe down and a tap above it to leave. Sending is its purpose and gets its weight: the link is one compact line at the top, the people fill the card (56 pt faces, two-line names, four to a phone's row, `ShareGrid.Card`), and the search field shows only past three rows of them. Secondary actions never take a row of big tiles: Read Later and Add to Favorites are two quiet capsules in the card's foot, and that same place becomes the note with Send inside it once someone is picked, so nothing above it moves. Outcomes show in place by symbol and motion (the plate's check, the save's filled symbol and "Added to …"); a state with nobody to send to says why in one line with its symbol, once. Rows and words in docs/state-rules.md, "The share sheet".
+- No page appears in Spotlight: no favorite, tab, history or Reading List entry. Spotlight shows only Plain's actions above, which name no page. Nothing from a private tab leaves the app (no Handoff either).
+- **"Plain" in another app's share sheet**: a paper card at the screen's foot over the dimmed host app, as tall as what it holds, with the grabber, Cancel, a swipe down and a tap above it to leave. Sending is its purpose and gets its weight: the link is one compact line at the top, the people fill the card (56 pt faces, two-line names, four to a phone's row, `ShareGrid.Card`), and the search field shows only past three rows of them. Secondary actions never take a row of big tiles: Read Later and Add to Favorites are two quiet capsules in the card's foot, and that same place becomes the note with Send inside it once someone is picked, so nothing above it moves. Outcomes show in place by symbol and motion (the plate's check, the save's filled symbol and "Added to …"); a state with nobody to send to says why in one line with its symbol, once. Rows and words in docs/state-rules.md, "The share sheet".
 
-## Passport (2026-12-05, msg-passport lane)
+## Passport
 
-- The Passport is a paper sheet with the pinned header, opened from Messages' avatar and from Settings' first row (since 2026-12-09, owner: "there should be a way in Settings to view Passport"), over whichever is on screen; from Settings a finished sign-in closes it back to Settings. Signed out it is one page that reveals itself in place (`PassportSignInForm`, the same view on the intro's Messages step): the intro's short conversation (what Messages is; never an empty card: the card is the account's, owner, 2026-12-08), "Messages" and "Message friends and comment on any site." (no lock line: owner, 2026-12-05), centered over the buttons as an empty state, Continue with Apple (Apple's button, the main action) and a quieter bordered Continue with Email. Continue with Email turns into the email field where it stands (arrow to send); the code field opens under the address (tap the address or Change to fix it); a new account's name and username open in place of the buttons, then the print. No Back button and no second screen: every part is reversed on the page. Motion is height and opacity (`Motion.reveal`); a part's words go before the next one's come. Under Reduce Motion nothing moves: parts are in place at once and only fade, out then in; the open field is kept above the keyboard.
+- The Passport is a paper sheet with the pinned header, opened from Messages' avatar and from Settings' first row, over whichever is on screen; from Settings a finished sign-in closes it back to Settings. Signed out it is one page that reveals itself in place (`PassportSignInForm`, the same view on the intro's Messages step): the intro's short conversation (what Messages is; never an empty card: the card is the account's), "Messages" and "Message friends and comment on any site." (no lock line), centered over the buttons as an empty state, Continue with Apple (Apple's button, the main action) and a quieter bordered Continue with Email. Continue with Email turns into the email field where it stands (arrow to send); the code field opens under the address (tap the address or Change to fix it); a new account's name and username open in place of the buttons, then the print. No Back button and no second screen: every part is reversed on the page. Motion is height and opacity (`Motion.reveal`); a part's words go before the next one's come. Under Reduce Motion nothing moves: parts are in place at once and only fade, out then in; the open field is kept above the keyboard.
 - The card is a fixed object (ID-1, at most 400 pt wide): its text does not follow Dynamic Type. At the accessibility sizes the Passport adds Username, Member Since and Number rows that do.
 - The card's back is Brand paper with ink modules in every appearance, with nothing over the code.
 - Rows sit on the thing they act on: the profile, then Add Friends (one row, with the friend-request count), then Messages' privacy rows, then Sign Out, then Delete Account apart, as quiet red words that end the screen ("Quiet destructive actions" above). Destructive actions confirm with the sentence that names the loss. Every step after has a way out: a code alert's Cancel and its action always work, a code that does not work is asked again with the reason, and closing the Passport stops it.
 
-## Add Friends (2026-12-07, add-friends-ux lane)
+## Add Friends
 
-Spec: `docs/research/add-friends-redesign.md` (owner approved 2026-12-07).
+Why: docs/decisions.md, "Add Friends: one screen for every way to add someone".
 
 - **One screen for every way to add someone**, the same from everywhere: the Messages header's
-  `person.badge.plus` (beside New Message; the Passport is the user's own picture, trailing, owner
-  2026-12-07), the empty list's Add Friends, the list's "2 friend requests" row, New Message's Add
+  `person.badge.plus` (beside New Message; the Passport is the user's own picture, trailing), the empty list's Add Friends, the list's "2 friend requests" row, New Message's Add
   Friends row and its "Add @ben" for a typed username, a group's Add People, the Passport's Add
   Friends row. From a picker it opens over the picker; closing it comes back with the picks kept.
-- **A commenter opens their person card** (2026-12-09): a tap on "@leo" in Site Comments (or the
+- **A commenter opens their person card**: a tap on "@leo" in Site Comments (or the
   comment menu's "Add @leo"; "Message @leo" for a friend opens the chat) shows the person card
   over the thread, from what the phone already knows, with the one button for where things
   stand (Add, Requested · Message, Accept, Message, Unblock) and the header's ••• with Report…
@@ -655,9 +645,9 @@ Spec: `docs/research/add-friends-redesign.md` (owner approved 2026-12-07).
   have not answered, with Message).
 - **Every action answers in its row** and the row stays until the screen closes: Add becomes
   "@ben · Requested" with Message, Accept "@leo · Friends" with Message, Join "Joined" with Open.
-  No jump into the conversation (owner, 2026-12-07). A failure is one line in the row and the
+  No jump into the conversation. A failure is one line in the row and the
   button becomes Try Again.
-- **The word is Username** everywhere the user sees it (owner, 2026-12-07); `handle` stays in code.
+- **The word is Username** everywhere the user sees it; `handle` stays in code.
 - **A scan, a link or a commenter opens the person card:** their picture, name in New York,
   "@username", one button. No title, no seal: a scan still verifies underneath, and a code that doesn't match offers
   Scan Again, never Add. A key change is the conversation's to show.
@@ -667,7 +657,7 @@ Spec: `docs/research/add-friends-redesign.md` (owner approved 2026-12-07).
 - Settings > About gains Share Plain, first in its section: it shares one link and nothing else.
 - State is shown by the field's ring (hairline, accent, red), a symbol at its end and at most one line under it. The line keeps its height while empty, so nothing moves when it arrives.
 
-## Mentions in groups (2026-12-09, group-mentions lane)
+## Mentions in groups
 
 Rules: docs/state-rules.md, "Messages: mentions"; docs/decisions.md, "Messages: group mentions".
 
@@ -678,14 +668,12 @@ Rules: docs/state-rules.md, "Messages: mentions"; docs/decisions.md, "Messages: 
   changing size follow on the same spring; under Reduce Motion it fades. Nothing else moves: a
   pick, a mention arriving and a tap have no animation of their own.
 - **In a bubble:** the person's name, semibold, in the accent on others' bubbles; on the user's
-  own bubble the text's own color. A mention of the user looks the same, with no wash behind it
-  (owner, 2026-12-10). A tap opens the person; VoiceOver: "Open Ana".
+  own bubble the text's own color. A mention of the user looks the same, with no wash behind it. A tap opens the person; VoiceOver: "Open Ana".
 - **The list:** `@` before the count of a group that mentions the user, until read.
 
-## Mentions in Site Comments (2026-12-10, comment-mentions lane)
+## Mentions in Site Comments
 
-Rules: docs/state-rules.md, "Site Comments: mentions of friends"; design in
-docs/research/comment-mentions-design.md §5.
+Rules: docs/state-rules.md, "Site Comments: mentions of friends"; docs/decisions.md has the same title.
 
 - **The same `@` as in a group.** The comment field uses the chat's mention controller: the same
   strip, rows, pick, unit Backspace and keys. Only friends show. A pick puts the name in; Post sends
@@ -704,7 +692,7 @@ docs/research/comment-mentions-design.md §5.
   and fades on the crossfade (tint only, no scale); VoiceOver focus lands on it, nothing spoken
   added. Under Reduce Motion the tint comes and goes on linear fades.
 
-## Delete for Me (2026-12-15, delete-for-me-menus lane)
+## Delete for Me
 
 Rules: docs/state-rules.md, "Message menu: Delete for Me"; docs/decisions.md, "Delete for Me in
 the menus".
@@ -717,7 +705,7 @@ the menus".
 - **Motion:** none of its own. The row leaves the chat as any removed row does, the tile leaves
   the gallery as an Undo Send's does; a reply's quote turns to "Original message not available".
 
-## Hidden messages (2026-12-08, hidden-media lane)
+## Hidden messages
 
 Rules: docs/state-rules.md, "Messages: hidden messages"; docs/decisions.md, "Hidden messages".
 
@@ -726,13 +714,12 @@ Rules: docs/state-rules.md, "Messages: hidden messages"; docs/decisions.md, "Hid
   the words promise only what it does. The ask's reason line (Touch ID, the passcode): "Show
   hidden messages." Show All on a cover's menu has the subtitle "Until you leave", so it reads
   apart from Unhide, which lasts: Unhide's subtitle is "On all your devices", and its ask says
-  "Stop hiding this message." No line under the Hide Media switch (owner, 2026-12-09: no
-  explanatory hints under settings rows; removed 2026-12-10). No other explanation, tip or intro:
+  "Stop hiding this message." No line under the Hide Media switch. No other explanation, tip or intro:
   the cover arriving in place says what Hide did.
 - **The cover** is a bubble, not a card: one fixed size (a one-line bubble's height at the text
   size in use, 2.2 times as wide), `eye.slash` in the secondary ink, in the sender's bubble
   color. Every covered message looks the same, so nothing about it shows.
-- **Motion: one move, the row's (hidden-rework, 2026-12-09).** Every cover move is one
+- **Motion: one move, the row's.** Every cover move is one
   `Motion.contentSpring` run as a Core Animation spring (`Motion.animate(spring:)`), so every
   120 Hz frame is drawn; the message acted on keeps its top on screen. Show: the cover opens from
   its own size to the message's with the row, and the message shows through it as it opens (the
@@ -747,20 +734,19 @@ Rules: docs/state-rules.md, "Messages: hidden messages"; docs/decisions.md, "Hid
 - **Show All and Hide Again** share the header's trailing place: Show All while the chat holds a
   covered message and nothing hidden shows, Hide Again while anything hidden shows. The words
   crossfade in place (`Motion.crossfadeDuration`); the place arrives and leaves with
-  `Motion.quick`. Words, not `eye` and `eye.slash`: a glyph there read as a state (design review
-  1). Hide Media is a switch row under Mute in the chat's Info.
+  `Motion.quick`. Words, not `eye` and `eye.slash`: a glyph there read as a state. Hide Media is a switch row under Mute in the chat's Info.
 - **VoiceOver:** a cover reads "Hidden message", then the sender and time; its hint "Double-tap
   to show." Its actions are its menu's.
 
-## A chat's Info and its gallery (2026-12-10, chat-gallery lane)
+## A chat's Info and its gallery
 
-Rules: docs/state-rules.md, "Messages: a chat's Info and its gallery"; design and the iMessage
-comparison: docs/research/chat-gallery-design.md.
+Rules: docs/state-rules.md, "Messages: a chat's Info and its gallery"; docs/decisions.md, "Messages: a chat's
+gallery in Info".
 
 - **Info is one list:** the picture and name (centred: the screen is about them), a group's name
   and Members row, Mute and Hide Media as one row of tiles filling the width, then the gallery.
   The bar has no word at rest and takes the chat's name once it scrolls away; a group's picture
-  carries a camera badge instead of "Change Photo" under it (chat-details-design, 2026-12-18). Report, Block and Leave Group or Delete Conversation are the bar's ••• menu,
+  carries a camera badge instead of "Change Photo" under it. Report, Block and Leave Group or Delete Conversation are the bar's ••• menu,
   opposite Done (options live on the thing they act on). Its first height ends one row of tiles
   under the tabs.
 - **Three tabs, Media, Links, Files**, the system's segmented control on the paper (as the side
@@ -777,41 +763,40 @@ comparison: docs/research/chat-gallery-design.md.
   its place; Pin and Unpin move the item on `Motion.content`, with the `tap` haptic only when the
   pinned group is off screen; the viewer zooms out of the tile (ui-motion §4.1).
 
-## Countdowns on messages (2026-12-09, chat-timer-plan lane)
+## Countdowns on messages
 
 - **On the message, two ways in:** hold Send for the presets (5, 10, 20, 30 min, 1 hour), or
   + › Countdown, whose pick waits above the field as a chip with ×. No custom time, no setting.
-- **One running per chat; your own is replaced** (owner, 2026-12-15): while your own runs,
+- **One running per chat; your own is replaced**: while your own runs,
   Countdown is offered as usual and a new one replaces it (the old one's record says "Replaced").
   The Live Activity is not ended and started again: the same card changes to the new message and
-  time on every phone (phones before b77: end + start).
+  time on every phone.
   While someone else's runs, both ways in stay, dimmed, with one line of state and no dialog:
   + › Countdown is one dimmed row whose second line is "Ana · 18:32 left" (their first name, the
   time left as the menu opens); Hold Send opens its presets dimmed under the same line. No hourly
   or daily limit.
 - **The bubble says it:** a thin ring and the time inside the bubble, in the bubble's own ink; "Now"
   at zero (one pulse, a cross-fade under Reduce Motion); the quiet record after 15 minutes.
-- **Answers are one tap, and look it** (countdown-answers-clear, owner 2026-12-16: "the in and
-  countdown actions isn't obvious to my friends"): three buttons under someone else's countdown,
+- **Answers are one tap, and look it**: three buttons under someone else's countdown,
   each its emoji and its whole answer, "👍 I'm in", "⏳ Late", "👎 Can't": the emoji is the
   reaction the tap makes, so the button explains itself. Subheadline semibold, the emoji at the
   same size, 38 pt tall (44 to the finger), a quiet paper face with a firm ink edge (16% by day,
   24% by night), no shadow (no button in the chat has one). A tap answers: the emoji flies to its
   chip, the rest fades. The message menu and the notification have the same three.
-- **The first time, once per account** (owner, 2026-12-16): over the buttons of the first countdown
+- **The first time, once per account**: over the buttons of the first countdown
   a person can answer, one line in the footer's ink, "Ana started a countdown. Tap one to answer."
   (the sender's first name), and one slow sweep of light across the three buttons as the row comes
   on screen (none under Reduce Motion). It ends at the first answer or when the chat closes,
   never with a button; it never blocks reading, typing or scrolling. The Lock Screen card's
   headline says "Ana started a countdown" in that time. Everybody gets it once, people who
   answered countdowns before included.
-- **An answer is a reaction** (answers-as-reactions, owner 2026-12-15): 👍 In, ⏳ Late, 👎 Can't on
+- **An answer is a reaction**: 👍 In, ⏳ Late, 👎 Can't on
   the bubble, the same chips as any reaction; reacting with one of them is the vote. Nothing under
   the bubble but the capsules (unanswered) and the seen faces, which mean only "seen". The record
   ("Ended 9:20 PM · Ana, Leo in") is the result once it ends.
 - **The sender's options live on the message:** +5 Min, Cancel Countdown, and from zero Nudge, which
   only fills the composer with mentions. Nothing is sent by itself; no nag, no hint.
-- **The Lock Screen card and the expanded island say who** (owner, 2026-12-15): the ring holds
+- **The Lock Screen card and the expanded island say who**: the ring holds
   the sender's Plain photo (their initial on their wash without one; one's own on one's own); to its
   right the sender's name, ", group" only when both fit the line; the message under it in smaller
   type, two lines at most; on one's own, "You" and who is in, only when somebody is; the time on the
@@ -823,10 +808,9 @@ comparison: docs/research/chat-gallery-design.md.
   one filled with the icon's gradient, the other two an outline, still one tap to change.
 - Wording: `CountdownWording` (FeatureUI), `CountdownWords` (notifications).
 
-## Notices (2026-12-09, mod-notices-app lane)
+## Notices
 
-Design: `docs/research/mod-notices-design.md` §3, §4 (on `mod-notices`); contract: `docs/messages-api.md`
-§12b. Rules: docs/state-rules.md, "Notices"; decision: "Moderation notices in the app".
+Contract: `docs/messages-api.md` §12b. Rules: docs/state-rules.md, "Notices"; decision: "Moderation notices in the app".
 
 - **Where it lives: the Passport, and only while there is something.** A "Notices" row
   (`envelope.open`) in its own card after Add Friends, shown only while the server has Notices and
@@ -864,18 +848,3 @@ Design: `docs/research/mod-notices-design.md` §3, §4 (on `mod-notices`); contr
 - **Links open in Plain:** the support line and Rules open the page in a tab of the window in
   front; the Passport closes first.
 
-| Where | String |
-|---|---|
-| Passport row, screen title | Notices |
-| Entry titles | Comment Removed · Comment Hidden · Account Closed · Decision Reversed · Report Reviewed · Notice (a kind this build doesn't know) |
-| Who decided | A person at Plain decided this. · Hidden after reports. A person will decide. (automatic hold) · A person at Plain will decide. (a hold by hand) |
-| A ban | You can't use Messages or post comments. Your comments are hidden. · Harassment in messages you sent · Rules (the rule line says where it was broken: "…in comments you posted", "…on this account") |
-| The rule | <Rule> · Rules (Rules opens the terms; rules 10 and 11 now named: Others' work, Explicit content in public) |
-| Standing | Appeal · Appeal by Mar 9 · Appeal sent Dec 9 · Plain kept its decision. · This broke the rule named above. · Plain looked at the comments around it. · “<note>” · Your comment is back. · Your account is open again. · You deleted this comment. · Questions: plainbrowser.com/support |
-| A report's outcome | Plain acted on it. · No rule was broken. |
-| The field | What did Plain get wrong? (prompt) · Cancel · Send Appeal / Sending (VoiceOver) · <n> characters left (VoiceOver) |
-| A failed send | Couldn't send. Try again. · You're offline. · You can appeal again at 4:30 PM. (another day: "…again Dec 10, 4:30 PM.") |
-| The screen | Couldn't load. · You're offline. · Try Again |
-| Banned Passport | Reason: Harassment in messages you sent. (the rule and where it was broken, one line; "…in comments you posted.", "…on this account.", or "Reason: Harassment." without Notices) · Think it's a mistake? Ask for a Review (opens the field; the support page when Notices can't) · Notices |
-| Toasts (Show) | Plain closed your account · Plain removed your comment on example.com · Plain restored your comment on example.com · Plain reversed its decision on your comment · Your account is open again · Plain answered your appeal |
-| Push (server's `loc-key`, shown in the phone's language) | An update about your account |

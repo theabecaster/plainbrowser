@@ -2,19 +2,16 @@
 import DesignSystem
 import UIKit
 
-/// Supplies per-section layout specs and lightweight change keys to `ChatGalleryGridLayout`.
 @MainActor
 protocol ChatGalleryGridLayoutDelegate: AnyObject {
-    /// Cheap O(1) identity and version for `section`, used to detect which sections changed
-    /// without re-measuring untouched sections.
+    /// Identity and version for `section`, O(1), so changed sections are found without measuring.
     func gridLayout(_ layout: ChatGalleryGridLayout, sectionKeyFor section: Int) -> ChatGalleryGridLayout.SectionKey?
-    /// Computes the layout specification for `section` at `width`.
     func gridLayout(_ layout: ChatGalleryGridLayout, specForSection section: Int, width: CGFloat) -> ChatGalleryGridLayout.Spec
 }
 
-/// Custom collection view layout for Info's Media tab: O(changed sections) `prepare()`,
-/// binary-searched visible section lookup, and O(1) index math for square media tiles so
-/// landings on a large gallery never re-solve untouched sections.
+/// Info's Media tab. A landing on a large gallery never re-solves untouched sections: `prepare()`
+/// costs the changed ones, visible sections are found by binary search and square tiles by index
+/// math.
 @MainActor
 final class ChatGalleryGridLayout: UICollectionViewLayout {
     static let cardDecorationKind = "ChatGalleryGridLayout.card"
@@ -33,11 +30,10 @@ final class ChatGalleryGridLayout: UICollectionViewLayout {
     }
 
     nonisolated struct UpdateHint: Equatable, Sendable {
-        /// Section indices removed (in pre-update numbering).
         var removed: IndexSet = []
-        /// Section indices inserted (in post-update numbering).
+        /// In post-update numbering.
         var inserted: IndexSet = []
-        /// Section indices whose items changed (in post-update numbering).
+        /// In post-update numbering.
         var changed: IndexSet = []
     }
 
@@ -62,21 +58,19 @@ final class ChatGalleryGridLayout: UICollectionViewLayout {
     private var preparedDisplayScale: CGFloat = 0
     private var preparedLayoutDirection: UITraitEnvironmentLayoutDirection = .leftToRight
     private var contentHeight: CGFloat = 0
-    /// True after a data-source invalidation until `prepare()` runs, so `prepare()` records
-    /// `syncedInCurrentBatch` only for batch updates and not for standalone initial layouts.
+    /// Until `prepare()` runs after a data-source invalidation: `syncedInCurrentBatch` is set only for
+    /// batch updates, not for a first layout.
     private var inDataSourceUpdate = false
-    /// Set when `prepare()` already synced `sections` for the current batch update so a
-    /// subsequent `prepare(forCollectionViewUpdates:)` only re-measures explicitly reloaded sections.
+    /// `prepare()` already synced `sections` for this batch: `prepare(forCollectionViewUpdates:)`
+    /// measures only explicitly reloaded sections.
     private var syncedInCurrentBatch = false
     private var measuredInCurrentBatch = Set<Int>()
-    /// Optional section-level delta hint supplied before a diffable section apply so
-    /// `recomputeIncremental` splices and visits only changed/inserted sections.
+    /// Set before a diffable apply, so `recomputeIncremental` visits only changed and inserted
+    /// sections.
     private var pendingUpdateHint: UpdateHint?
 
     #if DEBUG
-    /// Cumulative count of sections whose `Spec` was recomputed during `prepare()` or updates.
     private(set) var sectionsMeasuredForTest = 0
-    /// Cumulative count of `sectionKeyFor` delegate calls made by the layout.
     private(set) var sectionsVisitedForTest = 0
     #endif
 
@@ -89,8 +83,6 @@ final class ChatGalleryGridLayout: UICollectionViewLayout {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    /// Drops cached section layouts so the next `prepare()` performs a full recompute (used on
-    /// Dynamic Type trait changes and tab layout swaps).
     func invalidateCaches() {
         needsFullRecompute = true
         needsDataSourceSync = false
@@ -104,8 +96,6 @@ final class ChatGalleryGridLayout: UICollectionViewLayout {
         hasPrepared = false
     }
 
-    /// Supplies section-level delta indices before a diffable section apply so
-    /// `recomputeIncremental` splices `sections` and visits only changed/inserted sections.
     func setUpdateHint(_ hint: UpdateHint) {
         guard let existing = pendingUpdateHint else {
             pendingUpdateHint = hint
@@ -146,7 +136,6 @@ final class ChatGalleryGridLayout: UICollectionViewLayout {
         )
     }
 
-    /// Clears any unconsumed update hint so the next `prepare()` falls back to the full path.
     func clearUpdateHint() {
         pendingUpdateHint = nil
     }
@@ -249,8 +238,8 @@ final class ChatGalleryGridLayout: UICollectionViewLayout {
         guard !updateItems.isEmpty else { return }
 
         if syncedInCurrentBatch {
-            // `prepare()` already synced `sections` to the post-update data source. Re-measure any
-            // explicitly reloaded section that was not already measured in this batch.
+            // Already synced to the post-update data source: only an explicitly reloaded section not measured
+            // in this batch is left.
             guard let collectionView, let delegate else { return }
             let width = effectiveWidth(for: collectionView, boundsWidth: collectionView.bounds.width)
             var reloaded = Set<Int>()
@@ -280,9 +269,8 @@ final class ChatGalleryGridLayout: UICollectionViewLayout {
             return
         }
 
-        // `prepare(forCollectionViewUpdates:)` ran before `prepare()`: sync sections by key in the
-        // upcoming `prepare()`, and mark explicitly reloaded sections dirty so they re-measure even
-        // when their section key is unchanged.
+        // This ran before `prepare()`, which will sync sections by key: explicitly reloaded ones are
+        // marked dirty, as their key may be unchanged.
         needsDataSourceSync = true
         for update in updateItems where update.updateAction == .reload {
             if let path = update.indexPathAfterUpdate ?? update.indexPathBeforeUpdate, !path.isEmpty,

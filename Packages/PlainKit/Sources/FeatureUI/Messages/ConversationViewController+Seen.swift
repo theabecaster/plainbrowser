@@ -4,14 +4,11 @@ import os
 import PerfSignposts
 import UIKit
 
-/// A group's faces moving as people read on (group-seen; docs/research/group-seen.md,
-/// docs/ui-motion.md §3): a face that changes message glides from where it stood to its new
-/// place on `Motion.content`, with the rows making and closing its room; one that arrives from
-/// nowhere on screen fades in where it lands, one that leaves fades out where it was. Under
-/// Reduce Motion the history crossfades instead (`apply`'s settle path), and nothing glides.
-/// Everything here comes from the measured rows, never from a cell's views.
+/// A group's faces as people read on: one that changes message glides, one from nowhere on screen
+/// fades in, one that leaves fades out where it was. Everything here comes from the measured rows,
+/// never from a cell's views.
 extension ConversationViewController {
-    /// Where a face stands: its person, its message and its frame in the collection view's content.
+    /// The frame is in the collection view's content.
     struct SeenFace {
         var person: ChatPerson
         var message: UUID
@@ -26,13 +23,11 @@ extension ConversationViewController {
         return bubble.message.seenBy.map(\.id)
     }
 
-    /// The shown faces of `rows` (as the layout places them now) within a screen of the view.
     func seenFaces(_ rows: [ChatRowLayout]) -> [UUID: SeenFace] {
         let area = collectionView.bounds.insetBy(dx: 0, dy: -collectionView.bounds.height)
         let rtl = collectionView.effectiveUserInterfaceLayoutDirection == .rightToLeft
         var faces: [UUID: SeenFace] = [:]
-        // Only the rows within that area (a binary search for the first): a long history costs
-        // what is on screen.
+        // Only the rows within that area: a long history costs what is on screen.
         var index = layout.firstIndex(below: area.minY) ?? rows.count
         while index < rows.count, let frame = layout.frame(at: index), frame.minY < area.maxY {
             defer { index += 1 }
@@ -49,16 +44,14 @@ extension ConversationViewController {
         return faces
     }
 
-    /// Where a message's row starts in the new layout, if it is still there.
     private func rowTop(of message: UUID) -> CGFloat? {
         indexByMessage[message].flatMap { layout.frame(at: $0)?.minY }
     }
 
-    /// Starts the faces' moves from `before` to where the new rows put them. Call after the new
-    /// heights are set and before the rows animate; `land` goes inside that animation and
-    /// `finish` in its completion. `shift`: how far the content moved under the old faces.
-    /// `rebase`: rows above changed without moving on screen (an earlier page, kept in place by
-    /// the anchor): each face starts from where its row stands now.
+    /// Call after the new heights are set and before the rows animate; `land` goes inside that
+    /// animation and `finish` in its completion. `shift`: how far the content moved under the old
+    /// faces. `rebase`: rows above changed without moving on screen, so each face starts from where its
+    /// row is now.
     func startSeenGlide(from before: [UUID: SeenFace], shift: CGFloat, rebase: Bool = false) -> SeenGlide? {
         // One move at a time: a read that lands while faces still glide puts them in place first.
         activeSeenGlide?.finish()
@@ -86,8 +79,7 @@ extension ConversationViewController {
     }
 }
 
-/// One set of face moves (`ConversationViewController.startSeenGlide`): copies of the faces fly
-/// over the history while the real faces wait hidden at their new places.
+/// Copies of the faces fly over the history while the real faces wait hidden at their new places.
 @MainActor final class SeenGlide {
     private weak var collectionView: UICollectionView?
     private var moves: [(id: UUID, copy: ChatAvatarView, target: CGRect)] = []
@@ -126,13 +118,13 @@ extension ConversationViewController {
         face.layer.borderWidth = 1.5
         face.layer.borderColor = Palette.background.resolvedColor(with: collectionView?.traitCollection ?? .current).cgColor
         face.show(person)
-        // Round, with its initial, from its first frame: laid out before it flies.
+        // Laid out before it flies: round, with its initial, from its first frame.
         face.layoutIfNeeded()
         collectionView?.addSubview(face)
         return face
     }
 
-    /// Inside the rows' animation: the real faces wait, the copies fly, leavers and newcomers fade.
+    /// Call inside the rows' animation.
     func land() {
         guard let collectionView else { return }
         let moving = Set(moves.map(\.id))
@@ -155,7 +147,6 @@ extension ConversationViewController {
         }
     }
 
-    /// After the move: the real faces take over from their copies.
     func finish() {
         for holder in holders {
             for move in moves { holder.release(move.id) }

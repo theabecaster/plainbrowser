@@ -8,8 +8,7 @@ import Synchronization
 import Testing
 import UniformTypeIdentifiers
 
-/// The icon fetch for a favorite never visited (`LiveSiteIconFetcher`): where its redirects may
-/// go, the size limit, and what it keeps of an image. A stub answers every request: no network.
+/// A stub answers every request: no network.
 @Suite struct SiteIconFetcherTests {
     // MARK: Redirects
 
@@ -27,7 +26,6 @@ import UniformTypeIdentifiers
     @Test func anHTTPSPageNeverRedirectsToPlainHTTP() {
         #expect(!allows("http://example.com/favicon.ico"))
         #expect(!allows("HTTP://cdn.example.net/favicon.ico"))
-        // A page that is plain HTTP already may stay on it.
         #expect(allows("http://cdn.example.net/favicon.ico", from: URL(string: "http://example.com/")!))
     }
 
@@ -109,7 +107,8 @@ import UniformTypeIdentifiers
     @Test func aBodyThatStreamsPastTheLimitIsDropped() async throws {
         let limit = FixedChoices.faviconMaxBytes
         let icon = try png(side: 64, color: .blue)
-        // No length declared: only the bytes read tell. Padding after the image's end keeps it an image.
+        // No length declared: only the bytes read tell. Padding after the image's end keeps it an
+        // image.
         let atLimit = icon + Data(count: limit - icon.count)
         let site = StubSite()
         site.answer("/apple-touch-icon.png", body: atLimit, length: .none)
@@ -131,7 +130,6 @@ import UniformTypeIdentifiers
     @Test func anImageTooSmallToBeAnIconIsDropped() throws {
         #expect(LiveSiteIconFetcher.normalized(try png(side: 7, color: .blue)) == nil)
         #expect(LiveSiteIconFetcher.normalized(try png(side: 8, color: .blue)) != nil)
-        // A strip is as small as its short side.
         #expect(LiveSiteIconFetcher.normalized(try png(width: 200, height: 6, color: .blue)) == nil)
     }
 
@@ -187,7 +185,7 @@ private func png(width: Int, height: Int, color: Ink) throws -> Data {
     return output as Data
 }
 
-/// An .ico file whose frames are PNGs (the format allows it since Windows Vista).
+/// The .ico format allows PNG frames.
 private func icoFile(_ frames: [Data]) throws -> Data {
     var data = Data()
     func le16(_ value: Int) { data.append(contentsOf: [UInt8(value & 0xff), UInt8(value >> 8 & 0xff)]) }
@@ -215,7 +213,6 @@ private func decoded(_ data: Data) throws -> CGImage {
     return image
 }
 
-/// The color at the image's center, as one of the test inks.
 private func centerColor(of data: Data) throws -> Ink {
     let image = try decoded(data)
     var pixel = [UInt8](repeating: 0, count: 4)
@@ -224,7 +221,6 @@ private func centerColor(of data: Data) throws -> Ink {
             data: buffer.baseAddress, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
             space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         ) else { return false }
-        // The image's center pixel lands on the one-pixel canvas.
         context.draw(image, in: CGRect(x: -image.width / 2, y: -image.height / 2, width: image.width, height: image.height))
         return true
     }
@@ -239,8 +235,7 @@ private func centerColor(of data: Data) throws -> Ink {
 
 // MARK: - The stub site
 
-/// One site's answers, under a host no other test uses, served by `StubProtocol`. Its answers,
-/// its request log and its session go with it.
+/// Under a host no other test uses, so its answers, its request log and its session go with it.
 private final class StubSite: Sendable {
     let host = "icons-\(UUID().uuidString.lowercased()).example"
     var page: URL { URL(string: "https://\(host)/a/page")! }
@@ -262,10 +257,8 @@ private final class StubSite: Sendable {
     }
 
     enum Length {
-        /// The body's own length.
         case actual
         case declared(Int)
-        /// No Content-Length: only the bytes read tell.
         case none
     }
 
@@ -308,7 +301,6 @@ private final class StubProtocol: URLProtocol, @unchecked Sendable {
         if let length = answer.length { headers["Content-Length"] = String(length) }
         let response = HTTPURLResponse(url: url, statusCode: answer.status, httpVersion: "HTTP/1.1", headerFields: headers)!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        // In pieces, as a body arrives from the network.
         var start = 0
         while start < answer.body.count {
             let end = min(start + 64 * 1024, answer.body.count)

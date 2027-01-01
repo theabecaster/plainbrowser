@@ -5,9 +5,8 @@ import LocalAuthentication
 import PerfSignposts
 
 /// The one way Plain asks for the device's owner: Face ID, Touch ID or Optic ID, falling back to
-/// the passcode (`.deviceOwnerAuthentication`). The private lock (`PrivateLock`) and hidden
-/// messages (`HiddenMessages`) both ask through it, each with its own reason line; neither ever
-/// shares an answer with the other (docs/decisions.md, "Hidden messages").
+/// the passcode. The private lock (`PrivateLock`) and hidden messages (`HiddenMessages`) both ask
+/// through it but never share an answer (docs/decisions.md, "Hidden messages").
 @MainActor
 public final class DeviceOwner {
     public enum Outcome: Sendable { case confirmed, cancelled, failed }
@@ -15,13 +14,11 @@ public final class DeviceOwner {
     public static let shared = DeviceOwner()
 
     #if DEBUG
-    /// `-PlainPrivateLock faceID|touchID|opticID|none` (test runs): Plain behaves as on a device
-    /// with that enrolled and a passcode (`system`: the device itself asks, in a test run too; `noPasscode`: on one without, whatever the simulator says),
-    /// and `-PlainPrivateLockAnswer fail|cancel|unlock` is what
-    /// the asks get, in turn, the last one for every later ask (`cancel,unlock`: the first ask is
-    /// cancelled, the next one confirms; none given: every ask confirms). The simulator has no
-    /// passcode. One queue of answers for the app: the private lock and hidden messages take
-    /// them in the order they ask.
+    /// `-PlainPrivateLock faceID|touchID|opticID|none|system|noPasscode` (test runs): Plain behaves as
+    /// on a device with that enrolled and a passcode (`system`: the device itself asks; `noPasscode`:
+    /// no passcode is set). `-PlainPrivateLockAnswer fail|cancel|unlock` lists the answers the asks
+    /// get, in turn, the last one repeating (`cancel,unlock`); with none given, every ask confirms.
+    /// The private lock and hidden messages take from the same queue, in the order they ask.
     private let debugBiometry: PrivateLockBiometry?
     private var debugAnswers: [Outcome]
     private let debugLacksPasscode: Bool
@@ -64,7 +61,6 @@ public final class DeviceOwner {
         if isTestRun { return (false, .none) }
         let context = LAContext()
         guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: nil) else { return (false, .none) }
-        // Enrolled and usable now; else the passcode asks.
         guard context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil) else { return (true, .none) }
         return switch context.biometryType {
         case .faceID: (true, .faceID)
@@ -74,9 +70,9 @@ public final class DeviceOwner {
         }
     }
 
-    /// The device has no passcode at all: nothing can ask, so a cover is only a cover (hidden
-    /// messages show on a tap). Any other reason the ask is unavailable is not that: hidden
-    /// messages then ask anyway and stay covered when it fails (fail closed, hidden-rework).
+    /// The device has no passcode at all, so a cover is only a cover (hidden messages show on a tap).
+    /// When asking is unavailable for any other reason, hidden messages ask anyway and stay covered
+    /// when it fails.
     public func lacksPasscode() -> Bool {
         #if DEBUG
         if debugBiometry != nil { return false }

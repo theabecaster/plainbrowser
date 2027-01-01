@@ -1,9 +1,6 @@
-/// Iterates a statement's rows as borrowed `Row`s.
-///
-/// Built on the backend's stepping contract (`Statement.start`, `step`, `reset`). The cursor
-/// resets its statement when iteration ends, when a step throws, and on deinit, so a cached
-/// statement is never left busy. Each row is valid only until the next call to `next()`; keep one
-/// with `copy()`.
+/// Iterates a statement's rows as borrowed `Row`s, each valid only until the next call to `next()`;
+/// keep one with `copy()`. The cursor resets its statement when iteration ends, when a step throws,
+/// and on deinit, so a cached statement is never left busy.
 package final class RowCursor {
     let statement: Statement
     @exclusivity(unchecked) private var isDone = false
@@ -11,7 +8,6 @@ package final class RowCursor {
     /// this iteration: one `sqlite3_column_count` per cursor, not per row.
     @exclusivity(unchecked) private var columnCount: Int32 = -1
 
-    /// Resets the statement and binds `arguments` (design section 5).
     init(statement: Statement, arguments: StatementArguments) throws {
         self.statement = statement
         try statement.start(arguments: arguments)

@@ -3,24 +3,21 @@ import BrowserCore
 import QuartzCore
 import UIKit
 
-/// A frame-by-frame record of the page moving between its frame and its card, for the motion
-/// measurements (docs/research/tab-gallery-feel.md): where the finger was, where the page and the
-/// card under it showed, and when. Off in a normal launch: with `-PlainGalleryTrace` in an
-/// isolated test run (or switched on by a package test) each run's table is the value of a hidden
-/// accessibility element (`plainGalleryTrace`) as it ends, which a UI test reads and attaches:
-/// nothing is written on the phone. One check of `isOn` per frame when off.
+/// A frame-by-frame record of the page moving between its frame and its card, for motion
+/// measurements. On only with `-PlainGalleryTrace` in an isolated test run (or by a package test):
+/// each run's table is the value of a hidden accessibility element (`plainGalleryTrace`), so
+/// nothing is written on the phone.
 @MainActor
 enum TransitionTrace {
     static let argument = "-PlainGalleryTrace"
     static var isOn = TestIsolation.isActive && ProcessInfo.processInfo.arguments.contains(argument)
     static let identifier = "plainGalleryTrace"
-    /// The finished runs' tables, newest last (package tests read them).
+    /// Newest last (package tests read them).
     private(set) static var finished: [String] = []
     private static weak var element: UIView?
 
     struct Frame {
         var time: CFTimeInterval
-        /// The display's frame length as the link reports it.
         var frameLength: CFTimeInterval
         var settling: Bool
         var touches: Int
@@ -43,14 +40,13 @@ enum TransitionTrace {
     private static var cost: Double = 0
     private static var runs = 0
 
-    /// Package tests switch it on and off.
+    /// For package tests.
     static func record(_ on: Bool) {
         isOn = on
         finished = []
         frames = []
     }
 
-    /// A gesture update: the finger's translation, and how long the update took.
     static func touch(_ translation: CGPoint, began: CFTimeInterval) {
         guard isOn else { return }
         let now = CACurrentMediaTime()
@@ -74,8 +70,7 @@ enum TransitionTrace {
         cost = 0
     }
 
-    /// The run ended: its table becomes the hidden element's value in `view`'s window, headed by
-    /// the run's number so a test can tell a new one from the last.
+    /// The table is headed by the run's number, so a test can tell a new one from the last.
     static func end(_ end: String, in view: UIView) {
         guard isOn, !frames.isEmpty else { return }
         var text = "t_ms,frame_ms,settling,touches,touch_age_ms,finger_x,finger_y,progress,"

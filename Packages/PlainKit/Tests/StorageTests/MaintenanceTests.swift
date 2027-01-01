@@ -20,10 +20,8 @@ import Testing
         let database = try AppDatabase.inMemory()
         let maxAge = FixedChoices.historyMaxAge
         try await database.apply([
-            // Only visited before the cutoff: the page goes.
             .visit(visit("https://old.example/", "Old", at: -maxAge - Self.day)),
             .pick(input: "o", url: URL(string: "https://old.example/")!, at: t0.addingTimeInterval(-maxAge - Self.day)),
-            // Visited before and after: the old visit goes, the page stays.
             .visit(visit("https://both.example/", "Both", at: -maxAge - Self.day)),
             .visit(visit("https://both.example/", "Both", at: -Self.day)),
             .visit(visit("https://new.example/", "New", at: 0)),
@@ -41,7 +39,6 @@ import Testing
         let database = try AppDatabase.inMemory()
         var changes: [HistoryChange] = []
         for index in 0..<6 {
-            // Higher index, more visits, higher frecency.
             for _ in 0...index { changes.append(.visit(visit("https://site\(index).example/", at: 0))) }
         }
         changes.append(.pick(input: "s", url: URL(string: "https://site0.example/")!, at: t0))
@@ -64,7 +61,6 @@ import Testing
         let use = try await database.writer.read { db in try Double.fetchOne(db, sql: "SELECT useCount FROM inputHistory") }
         #expect(abs(use! - pow(FixedChoices.inputHistoryDailyDecay, 10)) < 1e-9)
 
-        // About six months unused and it is forgotten.
         _ = try await database.runMaintenance(now: t0.addingTimeInterval(200 * Self.day), lastRun: t0.addingTimeInterval(10 * Self.day))
         #expect(try await counts(database).picks == 0)
     }
@@ -85,15 +81,12 @@ import Testing
         #expect(try await database.lastMaintenance() == t0)
         #expect(try await database.runDailyMaintenanceIfDue(clock: { t0.addingTimeInterval(FixedChoices.maintenanceInterval - 1) }) == nil)
         #expect(try await database.runDailyMaintenanceIfDue(clock: { t0.addingTimeInterval(FixedChoices.maintenanceInterval) }) != nil)
-        // A clock set back is not a reason to wait a long time.
         #expect(try await database.runDailyMaintenanceIfDue(clock: { t0 }) != nil)
-        // The marker is not a setting.
         #expect(try await database.settings() == BrowserSettings.defaults)
     }
 
     @Test func concurrentCallersRunItOnce() async throws {
         let database = try AppDatabase.inMemory()
-        // The second caller's clock reads later than the first's, as a real clock would.
         let ticks = Ticks()
         async let first = database.runDailyMaintenanceIfDue(clock: { ticks.next() })
         async let second = database.runDailyMaintenanceIfDue(clock: { ticks.next() })
@@ -105,7 +98,7 @@ import Testing
         let database = try AppDatabase.inMemory()
         let maxAge = FixedChoices.historyMaxAge
         try await database.record(visit("https://old.example/", "Old", at: -maxAge - Self.day))
-        // A revisit still in the recorder's buffer (the interval is two seconds).
+        // Still in the recorder's buffer (the interval is two seconds).
         await database.historyRecorder.record(visit("https://old.example/", "Old", at: 0))
         let report = try await database.runMaintenance(now: t0, lastRun: nil)
         #expect(report.expiredVisits == 1)
@@ -124,7 +117,6 @@ import Testing
         try await database.writer.writeWithoutTransaction { db in try db.checkpoint(.truncate) }
         let full = try size(file)
 
-        // Clear History and Data: history, then icons; one compaction afterwards.
         try await database.clearHistory(since: nil)
         try await database.clearFavicons()
         await database.waitForMaintenance()
@@ -144,7 +136,6 @@ import Testing
         #expect(try await counts(database).visits == 0)
     }
 
-    /// A clock that moves one second on each read.
     final class Ticks: @unchecked Sendable {
         private let lock = NSLock()
         private var count = 0

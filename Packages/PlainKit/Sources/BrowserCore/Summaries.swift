@@ -1,11 +1,10 @@
 import Foundation
 
-// On-device summaries (docs/plan.md, section 8): Browse for Me and Summarize Page. These are the
-// plain values the pipeline (Intelligence), the summary screen (FeatureUI) and the shell share,
-// and the rules that need no model, web view or UI, so they are tested on macOS.
+// On-device summaries: Browse for Me and Summarize Page. The values the pipeline (Intelligence),
+// the summary screen (FeatureUI) and the shell share.
 
-/// Whether the on-device model can run here, in the terms the rules need. Only `.available` shows
-/// the AI entries (docs/state-rules.md §4 and §6): the others leave them out, never dimmed.
+/// Whether the on-device model can run here. Only `.available` shows the AI entries
+/// (docs/state-rules.md §4 and §6): the others leave them out, never dimmed.
 public enum AIAvailability: Sendable, Equatable {
     case available
     /// The phone can't run Apple Intelligence.
@@ -21,7 +20,6 @@ public enum AIAvailability: Sendable, Equatable {
     public var isAvailable: Bool { self == .available }
 }
 
-/// What a summary is about.
 public enum SummarySubject: Sendable, Equatable {
     /// Browse for Me: the query, read from the top results.
     case search(String)
@@ -29,8 +27,8 @@ public enum SummarySubject: Sendable, Equatable {
     case page(title: String, url: URL)
 }
 
-/// A page a summary reads. Once the model starts writing, the pages read are numbered 1, 2, 3…
-/// in their results order, as the summary cites them; skipped ones get no number.
+/// A page a summary reads. Once the model starts writing, the pages read are numbered 1, 2, 3… in
+/// their results order, as the summary cites them.
 public struct SummarySource: Sendable, Equatable, Identifiable {
     public enum State: Sendable, Equatable {
         /// Picked, not loading yet.
@@ -50,7 +48,6 @@ public struct SummarySource: Sendable, Equatable, Identifiable {
 
     public var id: URL { url }
 
-    /// The site as the pill shows it: the host without `www.`.
     public var site: String { BrowseForMe.siteName(url) }
 
     public init(url: URL, title: String, state: State = .waiting, number: Int? = nil) {
@@ -61,8 +58,7 @@ public struct SummarySource: Sendable, Equatable, Identifiable {
     }
 }
 
-/// The summary as it streams: a title, then sections of points, each point citing sources by
-/// number. Every field may still be growing while the model writes.
+/// The summary as it streams. Every field may still be growing while the model writes.
 public struct SummaryDraft: Sendable, Equatable {
     public struct Point: Sendable, Equatable {
         public var text: String
@@ -98,14 +94,12 @@ public struct SummaryDraft: Sendable, Equatable {
         sections.contains { $0.points.contains { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } }
     }
 
-    /// Nothing written yet.
     public var isEmpty: Bool {
         title.isEmpty && sections.allSatisfy { $0.heading.isEmpty && $0.points.allSatisfy(\.text.isEmpty) }
     }
 
-    /// The draft with citations the sources can answer for: numbers outside `1...sourceCount`
-    /// dropped, each number once, and none at all when `cites` is false (a page's own summary
-    /// cites nothing). Whitespace trimmed; empty points and sections without points or heading
+    /// The draft without citations outside `1...sourceCount` or repeated, and with none at all when
+    /// `cites` is false (a page's own summary cites nothing). Empty points and sections are
     /// dropped.
     public func cleaned(sourceCount: Int, cites: Bool = true) -> SummaryDraft {
         func trim(_ text: String) -> String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -128,14 +122,12 @@ public struct SummaryDraft: Sendable, Equatable {
     }
 }
 
-/// Why a summary couldn't be written. Each has Plain's own sentence (docs/ui-reference.md,
-/// wording: never the model's or WebKit's text, and never the system feature's name: the user
-/// asked for a summary, and the line says what happened to it).
+/// Why a summary couldn't be written. Each has Plain's own sentence (docs/ui-reference.md): never
+/// the model's or WebKit's text, never the system feature's name.
 public enum SummaryFailure: Sendable, Equatable, CaseIterable {
     /// The results page gave no results to read.
     case noResults
-    /// The results page couldn't be read: the engine showed a challenge (a captcha) or took too
-    /// long. Searching by hand gets past it.
+    /// The engine showed a challenge (a captcha) or took too long. Searching by hand gets past it.
     case resultsUnreadable
     /// No result page could be read within the time budget.
     case nothingReadable
@@ -143,28 +135,26 @@ public enum SummaryFailure: Sendable, Equatable, CaseIterable {
     case pageUnreadable
     /// Summarize Page's read of the page ran out of time.
     case pageTooSlow
-    /// The page is too long for the model even cut down to the last fitting step
-    /// (`FixedChoices.summaryContextRetryScales`).
+    /// Too long for the model even cut down to the last step of
+    /// `FixedChoices.summaryContextRetryScales`.
     case tooLong
-    /// The phone is offline.
     case offline
     /// The model declined the topic (Apple's guardrails) or refused.
     case declined
     /// The pages or the question are in a language the model doesn't support.
     case unsupportedLanguage
-    /// The model became unavailable on the way (its assets went away, Apple Intelligence is off
-    /// or can't run here).
+    /// The model became unavailable on the way (its assets went away, or Apple Intelligence was
+    /// turned off).
     case unavailable
-    /// The system held the model back for now (rate limited, for example while Plain was in the
-    /// background, or another request still running).
+    /// The system held the model back for now (rate limited, as in the background, or another
+    /// request still running).
     case busy
     /// The model took longer than the system allows.
     case tookTooLong
-    /// Anything else.
     case failed
 
-    /// One sentence that says what happened to a summary of `subject`. The button under it
-    /// (Try Again, Search Instead) is the next step, so the line never repeats it.
+    /// One sentence that says what happened to a summary of `subject`. The button under it (Try
+    /// Again, Search Instead) is the next step, so the line never repeats it.
     public func message(for subject: SummarySubject) -> String {
         let isPage = if case .page = subject { true } else { false }
         return switch self {
@@ -187,8 +177,8 @@ public enum SummaryFailure: Sendable, Equatable, CaseIterable {
         }
     }
 
-    /// A second try can help: a slow network, a busy model or a passing failure. The model's own
-    /// answers (declined, unsupported, unavailable, too long) would come out the same.
+    /// A second try can help. The model's own answers (declined, unsupported, unavailable, too
+    /// long) would come out the same.
     public var canRetry: Bool {
         switch self {
         case .nothingReadable, .pageTooSlow, .offline, .busy, .tookTooLong, .failed: true
@@ -196,9 +186,8 @@ public enum SummaryFailure: Sendable, Equatable, CaseIterable {
         }
     }
 
-    /// Ended part way, the points already written are still worth reading: the answer's room ran
-    /// out, the model ran out of time or was held back. A declined or unsupported summary is
-    /// never shown.
+    /// Ended part way, the points already written are still worth reading. A declined or
+    /// unsupported summary is never shown.
     public var keepsWrittenPoints: Bool {
         self == .failed || self == .tookTooLong || self == .busy
     }
@@ -208,7 +197,6 @@ public enum SummaryFailure: Sendable, Equatable, CaseIterable {
 public enum SummaryStage: Sendable, Equatable {
     /// Loading and reading the results page of `engine` (its name).
     case searching(engine: String)
-    /// Reading the sources.
     case reading
     /// The model is writing; the draft grows.
     case writing
@@ -223,7 +211,7 @@ public enum SummaryStage: Sendable, Equatable {
     }
 }
 
-/// Everything the summary screen shows, as one value: the pipeline sends a new one at each step.
+/// Everything the summary screen shows: the pipeline sends a new one at each step.
 public struct SummaryProgress: Sendable, Equatable {
     public var subject: SummarySubject
     public var stage: SummaryStage
@@ -243,7 +231,6 @@ public struct SummaryProgress: Sendable, Equatable {
         sources.filter { $0.number != nil }.sorted { ($0.number ?? 0) < ($1.number ?? 0) }
     }
 
-    /// The source a citation number points to.
     public func source(numbered number: Int) -> SummarySource? {
         sources.first { $0.number == number }
     }

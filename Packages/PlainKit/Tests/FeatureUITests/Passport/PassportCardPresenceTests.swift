@@ -4,9 +4,8 @@ import Messages
 import Testing
 @testable import FeatureUI
 
-/// The Passport card is the account's (owner, 2026-12-08): it shows only while there is an
-/// account to print on it, never empty on a signed-out screen. Signed out, the sign-in page shows
-/// what Messages is (`PassportFlow.art`), in every state that has no account.
+/// Never empty on a signed-out screen: there the sign-in page shows what Messages is
+/// (`PassportFlow.art`).
 @MainActor
 @Suite struct PassportCardPresenceTests {
     private func flow(_ service: PassportFixtureService) -> PassportFlow {

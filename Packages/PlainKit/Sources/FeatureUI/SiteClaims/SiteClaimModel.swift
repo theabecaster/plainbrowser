@@ -6,9 +6,8 @@ import Messages
 import Observation
 import PerfSignposts
 
-/// What the claim screen says about a site's claim, in one line (docs/research/
-/// site-claim-design.md §4.3, §4.4). One rule, read by the screen, the Passport's Sites and the
-/// tests.
+/// What the claim screen says about a site's claim, in one line. The Passport's Sites reads the
+/// same rule.
 nonisolated enum SiteClaimStatus: Equatable, Sendable {
     case waiting, stillWaiting, yours
     case wrongValue, alias, unreadable
@@ -37,7 +36,6 @@ nonisolated enum SiteClaimStatus: Equatable, Sendable {
         }
     }
 
-    /// Plain looks for the record while the screen is open.
     var isLooking: Bool {
         switch self {
         case .yours, .expired, .ended: false
@@ -57,14 +55,10 @@ nonisolated enum SiteClaimStatus: Equatable, Sendable {
     private let startsNew: Bool
     private var didStart = false
 
-    /// Why there is no claim to show.
     private(set) var refusal: SiteClaimError?
-    /// The last look did not reach the server.
     private(set) var isOffline = false
     private(set) var isStarting = false
-    /// Stop Managing did not go through.
     var stopFailed = false
-    /// The time the lines are worked out for: moved on by each look.
     private(set) var now: Date
 
     /// Copy or Send to Someone was used: coming back to Plain looks at once.
@@ -99,7 +93,6 @@ nonisolated enum SiteClaimStatus: Equatable, Sendable {
 
     var status: SiteClaimStatus? { claim.map { SiteClaimStatus($0, now: now) } }
 
-    /// The screen is up: the claim it has, or a new one.
     func open() async {
         claims.onScreen = host
         await claims.prepare()
@@ -110,7 +103,6 @@ nonisolated enum SiteClaimStatus: Equatable, Sendable {
         if claims.onScreen == host { claims.onScreen = nil }
     }
 
-    /// A new claim: the screen's first, or Start Again.
     func start() async {
         guard !isStarting else { return }
         isStarting = true
@@ -129,9 +121,9 @@ nonisolated enum SiteClaimStatus: Equatable, Sendable {
         isStarting = false
     }
 
-    /// Looks for the record until it is found or the caller stops (the screen closed, or Plain
-    /// went to the back). A new claim waits first: a look before the record can exist makes DNS
-    /// services remember that there is none (`FixedChoices.siteClaimFirstLook`).
+    /// Looks for the record until it is found or the caller stops. A new claim waits first: a look
+    /// before the record can exist makes DNS services remember that there is none
+    /// (`FixedChoices.siteClaimFirstLook`).
     func watch() async {
         guard status?.isLooking == true else { return }
         var wait = didHandOver || looks > 0 ? .zero : firstWait
@@ -184,8 +176,6 @@ nonisolated enum SiteClaimStatus: Equatable, Sendable {
     }
 }
 
-/// Every sentence of the claim screen and the Passport's Sites (docs/research/
-/// site-claim-design.md §4.6; the words approved by the owner, 2026-12-22).
 nonisolated enum SiteClaimWording {
     static let title = String(localized: "Your Site")
     static let sites = String(localized: "Sites")
@@ -198,7 +188,6 @@ nonisolated enum SiteClaimWording {
     static let send = String(localized: "Send to Someone")
     static let stop = String(localized: "Stop Managing")
     static func stopQuestion(host: String) -> String { String(localized: "Stop Managing \(host)") }
-    /// A claim nobody proved yet is not managed: it is put away.
     static let remove = String(localized: "Remove Site")
     static func removeQuestion(host: String) -> String { String(localized: "Remove \(host)") }
     static let startAgain = String(localized: "Start Again")
@@ -222,7 +211,6 @@ nonisolated enum SiteClaimWording {
         }
     }
 
-    /// The state alone, for a row of Sites, which already says the site's name.
     static func rowLine(_ status: SiteClaimStatus, host: String) -> String {
         switch status {
         case .yours: String(localized: "Yours to manage.")

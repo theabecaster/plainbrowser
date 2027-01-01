@@ -4,15 +4,13 @@ import BrowserCore
 import Testing
 import UIKit
 
-/// A command from outside while something covers the browser: it closes, and the command goes when
-/// it is gone, once and in order (`BrowserViewController.clearScreen`). The package test host never
-/// ends a real dismissal, so a root says what is up; real sheets and full screens are in
-/// `CommandOverCoverTests`.
+/// The package test host never ends a real dismissal, so a root says what is up; real sheets and
+/// full screens are in `CommandOverCoverTests`.
 @MainActor
 @Suite(.serialized, .ownMessages, .timeLimit(.minutes(2))) struct ClearScreenTests {
     private typealias World = SwitcherNoPaneTests.World
 
-    /// `refusals`: how many times the sheet does not close when asked (it is still opening).
+    /// How many times the sheet does not close when asked (it is still opening).
     private func covered(refusals: Int) async throws -> (World, CoveredRoot) {
         let world = try await World.make()
         let root = CoveredRoot()
@@ -53,8 +51,8 @@ import UIKit
         #expect(done.last == "at once", "nothing covers it: no wait")
     }
 
-    /// New Private Tab, then a page, both while a sheet is up: the page opens in the private mode the
-    /// first command asked for, never in the regular one before it.
+    /// The page opens in the private mode the first command asked for, never in the regular one
+    /// before it.
     @Test func aPageAskedForAfterAPrivateTabIsPrivate() async throws {
         let (world, _) = try await covered(refusals: 3)
         defer { world.end() }
@@ -67,7 +65,7 @@ import UIKit
         #expect(browser.currentTab?.url == url && browser.currentTab?.isPrivate == true)
     }
 
-    /// Under a full screen the browser's view is out of its window: what waits goes as it is back.
+    /// Under a full screen the browser's view is out of its window.
     @Test func itWaitsForTheWindowToo() async throws {
         let (world, root) = try await covered(refusals: 0)
         defer { world.end() }

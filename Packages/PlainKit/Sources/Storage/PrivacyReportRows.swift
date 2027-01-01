@@ -21,7 +21,6 @@ enum PrivacyReportRows {
         try db.execute(sql: "DELETE FROM \(Schema.trackerBlock) WHERE site = ?", arguments: [site])
     }
 
-    /// Days older than the report keeps.
     static func prune(now: Date, in db: Database) throws {
         try db.execute(
             sql: "DELETE FROM \(Schema.trackerBlock) WHERE day < ?", arguments: [PrivacyReportDay.firstKept(on: now)]
@@ -50,7 +49,6 @@ extension AppDatabase {
         return try await writer.read { db in try PrivacyReportRows.summary(now: now, in: db) }
     }
 
-    /// Records trackers blocked on a page of `host`, through the one history writer.
     public func recordBlockedTrackers(_ trackers: [String], onHost host: String, at date: Date = Date()) async {
         await historyRecorder.recordTrackers(trackers, site: PrivacyReportSite.name(forHost: host), at: date)
     }

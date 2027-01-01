@@ -2,14 +2,13 @@ import Foundation
 @testable import ShellUI
 import Testing
 
-/// ⇧⌘Z and a shake redo an undone split while a page holds the keys: the page's own empty undo
-/// manager never hides the browser's, and a form's typing always comes first (`TabUndoOffer`).
+/// The page's own empty undo manager never hides the browser's, and a form's typing always comes
+/// first (`TabUndoOffer`).
 @MainActor
 struct TabUndoOfferTests {
     final class Target {}
     private let target = Target()
 
-    /// A manager with a split change to undo.
     private func split() -> UndoManager {
         let undo = UndoManager()
         undo.levelsOfUndo = 1
@@ -43,7 +42,7 @@ struct TabUndoOfferTests {
         #expect(TabUndoOffer.onShake(own: own, focused: form) == nil)
     }
 
-    /// The shake's words: the system's, with and without the change's name.
+    /// The system's, with and without the change's name.
     @Test func theRedoIsNamedInTheSystemsWords() {
         let own = split()
         own.undo()

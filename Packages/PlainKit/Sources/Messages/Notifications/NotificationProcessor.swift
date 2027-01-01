@@ -1,28 +1,24 @@
 import Foundation
 import MessagesCore
 
-/// What the Notification Service Extension does with one push.
 public enum NotificationDecision: Equatable, Sendable {
     /// Not a Messages push this build knows (the owner's report push, a future kind): shown as sent.
     case untouched
-    /// A message push: show this.
     case show(NotificationPlan)
     /// A filtered clear push (entitlement only): remove the thread's rows with `s` ≤ `through`,
     /// apply the badge, show nothing.
     case clear(thread: String, through: UInt64)
-    /// A filtered unsend push: remove the thread's rows that show `seq`; when `rebuild` is given,
-    /// put it in their place, passive and silent. Show nothing else.
+    /// A filtered unsend push: remove the thread's rows that show `seq`; `rebuild` takes their
+    /// place, passive and silent.
     case unsend(thread: String, seq: UInt64, rebuild: NotificationPlan?)
     /// A filtered push that fails a step: change nothing, show nothing.
     case nothing
-    /// A friend request: one row with this text, as loud as its push, which opens Add Friends.
     case request(RequestRow)
-    /// This device signed out (the session file says so): a push the server sent before it
-    /// learned of the sign-out. Badge 0, quiet, nothing of the account shown.
+    /// This device signed out: a push the server sent before it learned of it. Badge 0, quiet,
+    /// nothing of the account shown.
     case signedOut
 }
 
-/// A friend request's row, as plain values (kind `r`).
 public struct RequestRow: Equatable, Sendable {
     public var body: String
     public var requester: ID16
@@ -39,7 +35,7 @@ public struct RequestRow: Equatable, Sendable {
 /// reads the shared Keychain and the trust snapshot, opens the envelope and composes the plan. It
 /// writes nothing, anywhere.
 public struct NotificationProcessor: Sendable {
-    /// Fetches one row of this device's own queue (`GET /v1/queue/rows/{q}`); nil on any failure.
+    /// One row of this device's own queue; nil on any failure.
     public typealias Fetch = @Sendable (_ q: UInt64) async -> Wire.EnvelopeRow?
 
     let secrets: any SecretStore
@@ -74,10 +70,9 @@ public struct NotificationProcessor: Sendable {
         case refused
     }
 
-    /// Three-way shared-session admission gate for notification processing (round 16, item 4;
-    /// round 17, items 1, 2 & 4): routes unreadable/exhausted `Messages/session` and applicable or
-    /// unreadable `Messages/sign-out` to `.signedOut` (badge 0, generic words, no fetch), and
-    /// evaluates `Messages/sign-out` before the ended-session shortcut.
+    /// Unreadable or exhausted `Messages/session`, and an applicable or unreadable
+    /// `Messages/sign-out`, count as signed out. `Messages/sign-out` is read before the
+    /// ended-session shortcut.
     func activeSessionGate() -> SharedSessionGate {
         let session: MessagesSessionFile
         switch MessagesSessionFile.readThreeWay(files.session) {
@@ -143,9 +138,8 @@ public struct NotificationProcessor: Sendable {
         let filtered = info.k == .clear || info.k == .unsend
         let failure: NotificationDecision = filtered ? .nothing : .show(.generic)
 
-        // Check the shared session file and end mark before touching friend requests or fetching
-        // any queue row: a signed-out session, active end mark, or unreadable session file never
-        // fetches or reveals account content (round 16, item 4).
+        // Before touching friend requests or fetching any queue row: a session that is signed out,
+        // ended or unreadable never fetches or reveals account content.
         switch activeSessionGate() {
         case .signedOut:
             return .signedOut
@@ -156,9 +150,8 @@ public struct NotificationProcessor: Sendable {
         }
         if info.k == .request { return request(info) }
 
-        // The envelope first: in the push, or one fetch of its own queue row. The trust state is
-        // read after the fetch, so a block, a revocation or a mute published while the network
-        // was slow is what the push is judged by.
+        // The envelope first. The trust state is read after the fetch, so a block, a revocation or
+        // a mute published while the network was slow is what the push is judged by.
         var envelope: (prekeyID: ID16, sealed: SealedEnvelope)?
         if info.k != .clear {
             if let inline = try? info.envelope() {
@@ -184,8 +177,8 @@ public struct NotificationProcessor: Sendable {
         else { return failure }
 
         guard let (prekeyID, sealed) = envelope else {
-            // A clear push has no envelope: the conversation is the one whose ref, recomputed
-            // here, equals `r`.
+            // A clear push has no envelope: the conversation is the one whose ref, recomputed here,
+            // equals `r`.
             guard NSEOpening.conversation(forRef: info.r, snapshot: snapshot, pushSecret: pushSecret) != nil else { return .nothing }
             return .clear(thread: info.r, through: info.rs)
         }
@@ -203,8 +196,8 @@ public struct NotificationProcessor: Sendable {
         case .nothing:
             return .nothing
         case .unsend(let conversation, _, let targetSeq, let rebuild):
-            // The rows to remove are found by the decrypted target's place, not the push's plain
-            // `s`: a server that names another seq never takes a different message's row away.
+            // Found by the decrypted target's place, not the push's plain `s`: a server that names
+            // another seq never takes a different message's row away.
             return .unsend(
                 thread: info.r, seq: targetSeq,
                 rebuild: rebuild.flatMap { NotificationComposer.rebuilt(previous: $0, conversation: conversation, snapshot: snapshot) }
@@ -216,10 +209,9 @@ public struct NotificationProcessor: Sendable {
 }
 
 extension NotificationProcessor {
-    /// A friend request (kind `r`): who asks, opened with this device's push secret. A name only
-    /// when the snapshot already knows the person; nothing when they are blocked here; the
-    /// server's own words ("New friend request") when the push cannot be opened. The request's
-    /// message is never read.
+    /// A friend request (kind `r`), opened with this device's push secret. A name only when the
+    /// snapshot already knows the person; nothing when they are blocked here; the generic words
+    /// when the push cannot be opened. The request's message is never read.
     func request(_ info: Wire.PushPayload.Info) -> NotificationDecision {
         guard let sealed = info.h?.data, let pushSecret = try? secrets.read(.pushSecret),
               let opened = RequestPushSeal.open(sealed, pushSecret: pushSecret)
@@ -233,9 +225,7 @@ extension NotificationProcessor {
         ))
     }
 
-    /// Re-validates that `before` is still the active signed-in session (not signed out, no
-    /// applicable or unreadable sign-out/end mark, session file readable and unchanged) and returns
-    /// the current session token for a session-bound extension fetch (round 17, item 3).
+    /// The current session token, only while `before` is still the active signed-in session.
     func validatedSessionToken(for before: MessagesSessionFile?) -> Data? {
         guard let before, !before.isGenerationExhausted,
               case .active(let current) = activeSessionGate(),
@@ -245,29 +235,26 @@ extension NotificationProcessor {
         return raw
     }
 
-    /// The plan still stands after a wait (the picture's fetch, the rows' read before an unsend's
-    /// rebuild), checked again just before any row shows: the same session as when the push was
-    /// opened (`before`: account, device and generation) is signed in, the chat is still in its
-    /// snapshot, its sender is a contact who is not blocked, and nothing hidden there since would
-    /// show (a media row made before Hide Media, a row rebuilt from a message that may be hidden).
-    /// Read fresh from the shared files, as `decide` read them.
+    /// The plan still stands after a wait, checked again just before any row shows: the same
+    /// session (account, device and generation) is signed in, the chat is still in its snapshot,
+    /// its sender is a contact who is not blocked, and nothing hidden there since would show. Read
+    /// fresh from the shared files.
     public func stillShows(_ plan: NotificationPlan, session before: MessagesSessionFile?) -> Bool {
         guard let conversation = plan.conversation, let sender = plan.sender,
               case .active(let session) = activeSessionGate(),
               let before, session == before, let snapshot = files.snapshot(secrets: secrets, session: session, cache: snapshotCache),
               let chat = snapshot.conversation(conversation), let contact = snapshot.contact(sender.accountID), !contact.blocked
         else { return false }
-        // Hide Media turned on meanwhile, this message hidden meanwhile, or a rebuilt row whose
-        // message may be a hidden one: the row falls back to "New message" (the sweeps' rule).
+        // The sweeps' rule.
         return !NotificationRows.reveals(NotificationRows.Made(plan), under: NotificationRows.Hiding(chat))
     }
 }
 
-/// The extension's one network call: `GET /v1/queue/rows/{q}` with the shared session token
-/// (wire §6). It never acknowledges and never retries.
+/// The extension's one network call for a push's envelope, with the shared session token (wire §6).
+/// It never acknowledges and never retries.
 public enum QueueRowFetch {
-    /// `Plain-Client` (wire §3): `ios/<CFBundleVersion>/<protocol version>`. The extension's
-    /// build number is the app's (project.yml sets it for every target).
+    /// `Plain-Client` (wire §3): `ios/<CFBundleVersion>/<protocol version>`. The extension's build
+    /// number is the app's.
     public static func clientHeader(bundle: Bundle = .main) -> String {
         let build = bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "0"
         return "ios/\(build)/\(MessagesRules.protocolVersion)"
@@ -290,7 +277,6 @@ public enum QueueRowFetch {
     }
 }
 
-/// Which delivered rows a read or an unsend removes (notifications spec §5 "Clearing"). Pure.
 public struct DeliveredRow: Equatable, Sendable {
     public var identifier: String
     public var thread: String
@@ -305,16 +291,16 @@ public struct DeliveredRow: Equatable, Sendable {
 }
 
 public enum NotificationRows {
-    /// Rows of `thread` with `s` ≤ `through`. A row without a readable `s` stays: removing what
-    /// cannot be judged could hide a newer message.
+    /// Rows of `thread` with `s` ≤ `through`. A row without a readable `s` stays: it may be a newer
+    /// message.
     public static func read(_ rows: [DeliveredRow], thread: String, through: UInt64) -> [String] {
         rows.filter { $0.thread == thread && ($0.seq.map { $0 <= through } ?? false) }.map(\.identifier)
     }
 
     /// Which chats' delivered rows go now, of those whose unread count just went to zero (`read`).
-    /// One read with its chat out of sight and the engine not caught up (a reply from a
-    /// notification, in the background) waits in `owed`: a newer message may have its row there and
-    /// not be in the count yet. Caught up, it goes if nothing in it is unread.
+    /// One read with its chat out of sight and the engine not caught up waits in `owed`: a newer
+    /// message may have its row there and not be in the count yet. Caught up, it goes if nothing in
+    /// it is unread.
     static func cleared(read: [String], owed: inout Set<String>, unread: [String: Int], connected: Bool, isVisible: (String) -> Bool) -> [String] {
         owed.formUnion(read)
         let now = owed.filter { connected || isVisible($0) }
@@ -322,8 +308,8 @@ public enum NotificationRows {
         return now.filter { unread[$0] == 0 }
     }
 
-    /// A request row whose asker no longer waits. A row without an asker (the extension could
-    /// not open it) goes only once no request waits at all.
+    /// A row without an asker (the extension could not open it) goes only once no request waits at
+    /// all.
     public static func requestAnswered(requester: String?, asking: Set<String>) -> Bool {
         guard let requester else { return asking.isEmpty }
         return !asking.contains(requester.lowercased())
@@ -344,17 +330,16 @@ public enum NotificationRows {
         public init(_ chat: TrustSnapshot.Conversation) {
             self.init(media: chat.hidesMedia, marks: chat.hiddenMessages, marked: chat.hasHidden)
         }
-        /// Anything at all: a row that cannot say what it shows goes only from such a chat.
         public var any: Bool { media || marked }
     }
 
-    /// What a shown row was made with, kept in its `userInfo` under `key`: enough to judge again,
-    /// with no clock and nothing stored elsewhere, whether it shows what its chat hides now
-    /// (docs/decisions.md, "Hidden messages: delivered notifications").
+    /// What a shown row was made with, kept in its `userInfo` under `key`: enough to judge again
+    /// whether it shows what its chat hides now (docs/decisions.md, "Hidden messages: delivered
+    /// notifications").
     public struct Made: Equatable, Sendable {
         public static let key = "h"
         public var messageID: ID16?
-        /// Who sent that message. Nil on a row from before this build, and on one that shows no
+        /// Who sent that message. Nil on a row from an older build, and on one that shows no
         /// message of its own (`NotificationPlan.isMessage`).
         public var sender: ID16?
         public var carriesMedia = false
@@ -390,7 +375,7 @@ public enum NotificationRows {
             return d
         }
 
-        /// Nil when the row carries none (a row from before this build) or it does not parse.
+        /// Nil when the row carries none (a row from an older build) or it does not parse.
         public init?(userInfo: [AnyHashable: Any]) {
             guard let d = userInfo[Self.key] as? [String: Any], let c = d["c"] as? Bool, let hm = d["hm"] as? Bool,
                   let hd = d["hd"] as? Bool, let rb = d["rb"] as? Bool
@@ -407,10 +392,9 @@ public enum NotificationRows {
         }
     }
 
-    /// The row shows something its chat hides now: media made before Hide Media went on, a
-    /// message made before its Hide, a row rebuilt from a message that may be a hidden one. A row
-    /// that cannot say what it shows (`made` nil) counts as showing it in a chat that hides
-    /// anything. One rule for the extension's last check and for every sweep.
+    /// The row shows something its chat hides now: media made before Hide Media went on, a message
+    /// made before its Hide, a row rebuilt from a message that may be a hidden one. A row that
+    /// cannot say what it shows (`made` nil) counts in a chat that hides anything.
     public static func reveals(_ made: Made?, under hiding: Hiding) -> Bool {
         guard let made else { return hiding.any }
         if hiding.media, made.carriesMedia, !made.hidingMedia { return true }
@@ -419,8 +403,7 @@ public enum NotificationRows {
         return false
     }
 
-    /// A delivered message row, read for a sweep: its chat (`userInfo`, set by the extension)
-    /// and what it was made with.
+    /// A delivered message row, read for a sweep.
     public struct Shown: Sendable {
         public var identifier: String
         public var conversation: ID16?
@@ -432,17 +415,14 @@ public enum NotificationRows {
         }
     }
 
-    /// What the extension's sweep judges by: each chat of its snapshot. No snapshot: no chat, so
-    /// with `complete` every row that shows a message goes (Codex code round 10).
+    /// No snapshot: no chat, so with `complete` every row that shows a message goes.
     public static func chats(in snapshot: TrustSnapshot?) -> [ID16: Hiding] {
         Dictionary((snapshot?.conversations ?? []).map { ($0.id, Hiding($0)) }, uniquingKeysWith: { a, _ in a })
     }
 
-    /// The rows to remove: each row of a chat in `chats` that shows what the chat hides now. A
-    /// chat missing from `chats` is left alone when `complete` is false (the app's list may still
-    /// be loading); when `chats` is the whole truth (`complete`: the extension's snapshot, which
-    /// leaves out chats past its size limit and shows nothing of them), a row of a missing chat
-    /// that shows a message goes too (Codex code round 9).
+    /// The rows to remove. `complete`: `chats` is the whole truth (the extension's snapshot, which
+    /// leaves out chats past its size limit), so a message row of a missing chat goes too.
+    /// Otherwise (the app's list, which may still be loading) a missing chat is left alone.
     public static func revealing(_ rows: [Shown], chats: [ID16: Hiding], complete: Bool = false) -> [String] {
         rows.compactMap { row in
             guard let c = row.conversation else { return nil }
@@ -451,14 +431,13 @@ public enum NotificationRows {
         }
     }
 
-    /// Rows of `thread` that show exactly `seq`.
     public static func showing(_ rows: [DeliveredRow], thread: String, seq: UInt64) -> [String] {
         rows.filter { $0.thread == thread && $0.seq == seq }.map(\.identifier)
     }
 }
 
 /// The push secret (protocol §4): 32 random bytes in the shared Keychain group, made at the first
-/// registration and sent with the token (`PUT /v1/devices/me/push`). Sign Out deletes it.
+/// registration and sent with the token. Sign Out deletes it.
 public enum PushSecret {
     public static func ensure(in secrets: any SecretStore) throws -> Data {
         if let existing = try secrets.read(.pushSecret), existing.count == 32 { return existing }

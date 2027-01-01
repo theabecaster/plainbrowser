@@ -2,11 +2,10 @@ import PerfSignposts
 import XCTest
 
 /// The More menu (the page sheet) in every state that changes it, for the device matrix's contact
-/// sheets (docs/device-matrix.md) and the More menu audit (2026-12-09). Each shot is
-/// `mm<nn>-<state>`; for each one the log gets a line per control in the sheet, in the order
-/// VoiceOver meets them (`MM|<state>|…`), and one line saying whether the sheet scrolls
-/// (`MM|<state>|fit|…`). Not a test of behavior: it skips itself unless `PLAIN_CAPTURE=1`
-/// reaches the runner, as the other capture tests do.
+/// sheets (docs/device-matrix.md). Each shot is `mm<nn>-<state>`; for each one the log gets a line
+/// per control in the sheet, in the order VoiceOver meets them (`MM|<state>|…`), and one line
+/// saying whether the sheet scrolls (`MM|<state>|fit|…`). Not a test of behavior: it skips itself
+/// unless `PLAIN_CAPTURE=1` reaches the runner.
 @MainActor
 final class MoreMenuCaptureTests: XCTestCase {
     private var server: TestServer!
@@ -16,8 +15,6 @@ final class MoreMenuCaptureTests: XCTestCase {
         server = try startTestServer()
     }
 
-    /// The start screen, an ordinary page, an article (Reader and Summarize), the reader open, a
-    /// foreign article (Translate).
     func testCaptureMoreMenu1Pages() throws {
         let app = launch(["-PlainSeedArchive", "-PlainTestSummaries", "-PlainTestTranslator"])
         app.closeSearchSheet()
@@ -66,8 +63,6 @@ final class MoreMenuCaptureTests: XCTestCase {
         capture(app, "mm05-foreign")
     }
 
-    /// Loading, a failed load, a page Plain's blocking stopped, a PDF, with a download in the
-    /// list, with a closed tab to reopen, and a private tab.
     func testCaptureMoreMenu2States() throws {
         let app = launch(["-PlainSeedArchive"])
         app.go(to: server.address("/a"), heading: "Page A")
@@ -118,8 +113,7 @@ final class MoreMenuCaptureTests: XCTestCase {
         capture(app, "mm12-private")
     }
 
-    /// Signed in to Messages with conversations, on a site with Site Comments, an article: the
-    /// tallest everyday sheet (Send in Plain, Site Comments, Reader and Summarize, the archive).
+    /// The tallest everyday sheet.
     func testCaptureMoreMenu3SignedIn() throws {
         let app = launch(["-PlainMessagesFixtures", "-PlainTestComments", "loaded", "-PlainSeedArchive", "-PlainTestSummaries"])
         app.go(to: server.address("/article"), heading: "The Quiet Page")
@@ -127,8 +121,8 @@ final class MoreMenuCaptureTests: XCTestCase {
         capture(app, "mm13-signed-in")
     }
 
-    /// Listen to Page on an article: idle (its row, above Site Settings), then playing (the same
-    /// row as its controls, "Playing" under it), then the controls' menu open over the sheet.
+    /// Idle, then playing (the same row as its controls), then the controls' menu open over the
+    /// sheet.
     func testCaptureMoreMenu6Listen() throws {
         let app = launch(["-PlainTestSummaries"])
         app.go(to: server.address("/article"), heading: "The Quiet Page")
@@ -157,7 +151,7 @@ final class MoreMenuCaptureTests: XCTestCase {
         closeSheet(app)
     }
 
-    /// Right to left (Arabic layout direction, English words): the sheet mirrors, chevrons turn.
+    /// Arabic layout direction, English words: the sheet mirrors, chevrons turn.
     func testCaptureMoreMenu5RightToLeft() throws {
         let app = launch(["-AppleTextDirection", "YES", "-NSForceRightToLeftWritingDirection", "YES", "-PlainTestSummaries"])
         app.go(to: server.address("/article"), heading: "The Quiet Page")
@@ -165,7 +159,6 @@ final class MoreMenuCaptureTests: XCTestCase {
         capture(app, "mm16-rtl")
     }
 
-    /// The Duo's inner screen and other wide windows: a split, and the side pane open.
     func testCaptureMoreMenu4Wide() throws {
         try skipUnlessAWideWindowIsPossible()
         let pages = [server.address("/article"), server.address("/b")].joined(separator: ",")
@@ -180,8 +173,8 @@ final class MoreMenuCaptureTests: XCTestCase {
         capture(side, "mm15-side-pane")
     }
 
-    /// The tabs menu at the row's text size (the matrix's se-ax3 row: the largest), held as long as
-    /// a person would: New Private Tab is in it. Logs every item (`MM|mm17-tabs-menu|…`).
+    /// At the row's text size (the matrix's se-ax3 row: the largest), held as long as a person
+    /// would. Logs every item (`MM|mm17-tabs-menu|…`).
     func testCaptureTabsMenuHeld() throws {
         let app = launch([])
         app.go(to: server.address("/a"), heading: "Page A")
@@ -204,9 +197,8 @@ final class MoreMenuCaptureTests: XCTestCase {
         XCTAssertTrue(pill.label.hasPrefix(L("Private Address")), "a private tab opened: \(pill.label)")
     }
 
-    /// More's open, ten times on an ordinary page: `pageSheet.show` (the tap to the sheet at rest)
-    /// and the clock, for the before/after numbers of the redesign. Run alone, on one simulator,
-    /// for the base and the branch in turn.
+    /// Ten times: `pageSheet.show` (the tap to the sheet at rest) and the clock. For a before and
+    /// after, run it alone on one simulator, for the base and the branch in turn.
     func testMeasureMoreMenuOpen() throws {
         let app = launch(["-PlainSeedArchive"])
         app.go(to: server.address("/long"), heading: "Long Read")
@@ -237,8 +229,7 @@ final class MoreMenuCaptureTests: XCTestCase {
         return app
     }
 
-    /// Picks `identifier` in the tabs menu, or closes the menu when it isn't there (a capture
-    /// walk goes on).
+    /// Or closes the menu when it isn't there, so the walk goes on.
     private func tabsMenu(_ app: XCUIApplication, _ identifier: String) {
         // At the accessibility sizes the large content viewer shows first, then the menu.
         app.openTabsMenu(holdFor: 2.5)
@@ -266,7 +257,7 @@ final class MoreMenuCaptureTests: XCTestCase {
         pause(0.6)
     }
 
-    /// Opens More, takes the shot, logs the sheet's controls and whether it scrolls, closes it.
+    /// Logs the sheet's controls and whether it scrolls.
     private func capture(_ app: XCUIApplication, _ name: String) {
         openSheet(app)
         attachEveryScreen(name)

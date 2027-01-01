@@ -10,12 +10,11 @@ import (
 	"plainbrowser.com/plain-friends/proto"
 )
 
-// Behaviour (decisions.md, "Messages: test friends"): a friend accepts
-// every request, reads and answers people within a few seconds, reacts
-// now and then, shares post links as cards, edits one message and unsends
-// one per conversation, and the host friend starts one group with the
-// person and the other friends. Friends answer each other only once, to a
-// group's first message, so they never loop.
+// Behaviour: a friend accepts every request, reads and answers people within a
+// few seconds, reacts now and then, shares post links as cards, edits one
+// message and unsends one per conversation, and the host friend starts one
+// group with the person and the other friends. Friends answer each other only
+// once, to a group's first message, so they never loop.
 
 type job struct {
 	at time.Time

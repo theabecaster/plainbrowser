@@ -8,9 +8,6 @@ import Testing
 import UIKit
 @testable import WebEngine
 
-/// The start screen keeps clear of the bar, on every screen (2026-12-21: on the Duo's inner screen
-/// the private one's mark was cut off by the tab strip, and on a phone on its side its last
-/// shortcut ran under the bottom bar).
 @MainActor
 @Suite(.serialized)
 struct StartScreenPlacementTests {
@@ -60,8 +57,7 @@ struct StartScreenPlacementTests {
         }
     }
 
-    /// The default-browser card with a shortcut under it: whole above the bar at every text size,
-    /// on the smallest phone and the Duo's outer screen.
+    /// The default-browser card with a shortcut under it.
     @Test(arguments: [CGSize(width: 375, height: 667), CGSize(width: 466, height: 678)],
           [UIContentSizeCategory.large, .extraExtraExtraLarge, .accessibilityMedium, .accessibilityExtraLarge, .accessibilityExtraExtraExtraLarge])
     func theDefaultBrowserCardClearsTheBar(size: CGSize, text: UIContentSizeCategory) throws {
@@ -107,7 +103,7 @@ struct StartScreenPlacementTests {
         window.rootViewController = browser
         window.makeKeyAndVisible()
         // The simulator is upright and gives any window its status bar's inset; a phone on its side
-        // has none at its top, so the window grows by it and the room under it is the phone's.
+        // has none at its top, so the window grows by it.
         if screen.isShort { window.frame.size.height += window.safeAreaInsets.top }
         window.updateTraitsIfNeeded()
         browser.updateTraitsIfNeeded()

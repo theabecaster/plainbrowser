@@ -1,11 +1,10 @@
 import XCTest
 
-/// Frameless mode (docs/research/frameless-plan.md): the push of the address off its edge, the page
-/// alone on screen, and the tap on the bottom edge that brings the bars back.
+/// Frameless mode: the push of the address off its edge, the page alone on screen, and the tap on
+/// the bottom edge that brings the bars back.
 @MainActor
 final class FramelessTests: XCTestCase {
     private var server: TestServer!
-    /// The finished watches `staysAlone` has seen.
     private var watches = 0
     /// Across the class: the job knows a fold by its number.
     private static var folds = 0
@@ -51,13 +50,13 @@ final class FramelessTests: XCTestCase {
         }
     }
 
-    /// The first paragraph with its top on screen, and where.
+    /// With its top on screen, and where.
     private func readingLine(_ app: XCUIApplication, below top: CGFloat = 200) -> (label: String, y: CGFloat)? {
         app.webViews.firstMatch.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Paragraph'"))
             .allElementsBoundByIndex.prefix(60).map { (label: $0.label, y: $0.frame.minY) }.first { $0.y > top }
     }
 
-    /// The paragraph by its start: a query takes no more than 128 characters.
+    /// By its start: a query takes no more than 128 characters.
     private func line(_ label: String, in app: XCUIApplication) -> XCUIElement {
         app.webViews.firstMatch.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", String(label.prefix(16)))).firstMatch
     }
@@ -78,7 +77,6 @@ final class FramelessTests: XCTestCase {
         XCTAssertTrue(waitUntil(timeout: 3) { !self.barShows(app) }, "nothing of the bar shows")
     }
 
-    /// In, both ends of the page, and back by the bottom edge.
     func testInBothEndsAndBack() throws {
         let app = try launch()
         enter(app)
@@ -95,7 +93,8 @@ final class FramelessTests: XCTestCase {
         shot("top")
         page.swipeUp(velocity: .slow)
         pause(1.5)
-        // The topmost one: each paragraph above another adds its own new lines to that one's way.
+        // The topmost one: each paragraph above another adds its own wrapped lines to that one's
+        // way.
         let before = try XCTUnwrap(readingLine(app, below: 40))
         let width = page.frame.width
         tapEdge(app)
@@ -109,8 +108,8 @@ final class FramelessTests: XCTestCase {
         XCTAssertEqual(after, before.y, accuracy: accuracy, "the lines being read stay where they were")
     }
 
-    /// The first push after a launch folds its paper in, however quick the finger is, and so do the next ones. Its
-    /// shader was never compiled before, as after an update.
+    /// However quick the finger is, and so do the next ones. The shader was never compiled before,
+    /// as after an update.
     func testTheFirstPushHasItsPaper() throws {
         for isPrivate in [false, true] {
             let kind = isPrivate ? "private" : "regular"
@@ -135,8 +134,8 @@ final class FramelessTests: XCTestCase {
         }
     }
 
-    /// A push that ends before its paper is made: the bars leave alone and the paper joins them on that same way.
-    /// It prints when each flick came, for the films.
+    /// The bars leave alone and the paper joins them on that same way. It prints when each flick
+    /// came, for the films.
     func testAPushThatBeatsThePaperGetsItOnItsWay() throws {
         for isPrivate in [false, true] {
             let kind = isPrivate ? "private" : "regular"
@@ -155,7 +154,7 @@ final class FramelessTests: XCTestCase {
         }
     }
 
-    /// Which ways in and back had their paper, launch by launch and after all that throws it away. For
+    /// Launch by launch, and after all that throws the paper away. For
     /// `scripts/matrix.sh --record`: it prints when each flick came, to find it in the film.
     func testCaptureThePaperOfEveryPush() throws { try captureThePaperOfEveryPush(isPrivate: false) }
     func testCaptureThePaperOfEveryPrivatePush() throws { try captureThePaperOfEveryPush(isPrivate: true) }
@@ -209,8 +208,7 @@ final class FramelessTests: XCTestCase {
         menu.terminate()
     }
 
-    /// The way in and back on a private page, for `scripts/matrix.sh --record`: the paper that folds
-    /// is coal.
+    /// For `scripts/matrix.sh --record`: the paper that folds is coal.
     func testCaptureInAndBackInPrivate() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         let app = try launch(isPrivate: true)
@@ -225,8 +223,7 @@ final class FramelessTests: XCTestCase {
         shot("private-back")
     }
 
-    /// Only a clean tap on the bottom edge is the way back: a scroll that begins there, a long press
-    /// and a swipe along it leave Plain frameless, and one tap after them brings the bar back.
+    /// A scroll that begins there, a long press and a swipe along it leave Plain frameless.
     func testOnlyATapOnTheEdgeComesBack() throws {
         let app = try launch()
         enter(app)
@@ -269,8 +266,8 @@ final class FramelessTests: XCTestCase {
         shot("from-more")
     }
 
-    /// The address pushed off its own edge hides the controls: down at the bottom, up at the top. A push that
-    /// stops short or is cut off as the window turns leaves everything where it was.
+    /// Down at the bottom, up at the top. A push that stops short or is cut off as the window turns
+    /// leaves everything where it was.
     func testPushingTheAddressOffItsEdge() throws {
         let app = try launch()
         addTeardownBlock { await MainActor.run { XCUIDevice.shared.orientation = .portrait } }
@@ -308,7 +305,6 @@ final class FramelessTests: XCTestCase {
         pause(0.5)
         XCTAssertEqual(pagePlace(app), rest, "back: the page is where it was")
         shot("push-back")
-        // The same page, as often as it is wanted.
         for round in 2...3 {
             push(app, reach(app))
             XCTAssertTrue(waitUntil(timeout: 4) { !self.barShows(app) }, "push \(round)")
@@ -319,8 +315,8 @@ final class FramelessTests: XCTestCase {
         }
     }
 
-    /// The small pill and a top bar's slim band take the push too: short, they are back as they were; past its
-    /// line the page is alone. Their tap still brings the whole bar.
+    /// A top bar's slim band too: pushed short, they are back as they were; past its line the page
+    /// is alone. Their tap still brings the whole bar.
     func testPushingTheSmallBarOffItsEdge() throws {
         let app = try launch()
         pause(0.7)
@@ -365,8 +361,9 @@ final class FramelessTests: XCTestCase {
         XCTAssertFalse(app.textFields["searchField"].exists)
     }
 
-    /// The lesson of the push comes once the bar and the page are still, with its words where a tap on them is the
-    /// page's. The dips leave the address and the page where they were. A push ends the lesson for good.
+    /// The lesson comes once the bar and the page are still, with its words where a tap on them is
+    /// the page's. The dips leave the address and the page where they were. A push ends it for
+    /// good.
     func testTheTipComesAndAPushEndsIt() throws {
         let app = try launch("/frameless", heading: "Frameless Page", ["-PlainFramelessTip"])
         let onTop = isBarOnTop(app), place = pill(app).frame, rest = pagePlace(app)
@@ -390,8 +387,8 @@ final class FramelessTests: XCTestCase {
         XCTAssertTrue(waitUntil(timeout: 3) { !self.barShows(app) })
     }
 
-    /// The words of the lesson and the hint about the way back share one place. A push as the lesson has just come, and
-    /// one with its words read and still up, both bring the hint.
+    /// They share one place: a push as the lesson has just come, and one with its words read and
+    /// still up, both bring the hint.
     func testAPushUnderTheLessonsWordsBringsTheHint() throws {
         for isRead in [false, true] {
             let app = try launch("/frameless", heading: "Frameless Page", ["-PlainFramelessTip"])
@@ -416,7 +413,8 @@ final class FramelessTests: XCTestCase {
         }
     }
 
-    /// Its × ends it for this launch, however quick; a scroll that takes the bar away ends it too, and then it comes again.
+    /// Its × ends it for this launch, however quick; after a scroll that takes the bar away it
+    /// comes again.
     func testTheTipGoesWithItsCloseAndWithTheBar() throws {
         let app = try launch("/long", heading: "Long Read", ["-PlainFramelessTip"])
         let close = app.buttons["framelessTip.close"].firstMatch
@@ -433,8 +431,7 @@ final class FramelessTests: XCTestCase {
         }
     }
 
-    /// A push belongs to the page it began on: the page goes to another site under the finger, held past the
-    /// line, and letting go does nothing.
+    /// The page goes to another site under the finger, held past the line: letting go does nothing.
     func testAPushEndsWithItsPage() throws {
         let app = try launch("/frameless", heading: "Frameless Page")
         pause(0.7)
@@ -446,8 +443,9 @@ final class FramelessTests: XCTestCase {
         XCTAssertFalse(app.staticTexts["Tap the bottom edge to show controls"].waitFor(timeout: 1), "and not frameless")
     }
 
-    /// The axis is decided first: a tap that slips a little opens the field, a sideways swipe that begins
-    /// aslant changes the tab, and up from a bottom bar is All Tabs. The page gets none of it.
+    /// The axis is decided first: a tap that slips a little opens the field, a sideways swipe that
+    /// begins aslant changes the tab, and up from a bottom bar is All Tabs. The page gets none of
+    /// it.
     func testTheAddressKeepsItsTapAndItsSwipes() throws {
         let app = try launch("/frameless", heading: "Frameless Page", behind: "/long")
         pause(0.7)
@@ -507,8 +505,7 @@ final class FramelessTests: XCTestCase {
         return value.split(whereSeparator: { ",;:".contains($0) }).filter { $0.hasPrefix("y=") || $0.hasPrefix("top=") || $0.hasPrefix("start=") }.map(String.init)
     }
 
-    /// The hint about the way back is there on the first way in, whatever an early tap on the edge did,
-    /// keeps its time while the page still coasts, and is done once it was read and the edge used.
+    /// Whatever an early tap on the edge did, it keeps its time while the page still coasts.
     func testTheHintStaysUntilItWasReadAndTheEdgeUsed() throws {
         let app = try launch()
         let hint = app.staticTexts["Tap the bottom edge to show controls"].firstMatch
@@ -537,8 +534,8 @@ final class FramelessTests: XCTestCase {
         shot("hint-done")
     }
 
-    /// The pinch's summary comes and goes over a frameless page: the bars never show, not for a frame,
-    /// the lines stay, and one tap on the edge still brings the bars back.
+    /// The bars never show, not for a frame, the lines stay, and one tap on the edge still brings
+    /// the bars back.
     func testTheSummaryLeavesItFrameless() throws {
         let app = try launch("/frameless-article", heading: "Frameless Article", ["-PlainTestSummaries", "-PlainFramelessWatch"])
         enter(app)
@@ -586,8 +583,7 @@ final class FramelessTests: XCTestCase {
         XCTAssertFalse(barShows(app), "still frameless")
     }
 
-    /// The page goes to another site by itself under the summary: it is alone there too as the sheet closes, and the
-    /// edge brings back that site's bars.
+    /// The page goes there by itself; the edge brings back that site's bars.
     func testAnotherSiteUnderTheSummaryIsAloneToo() throws {
         // On a wide screen with the sidebar docked, which two tabs show.
         let app = try launch(
@@ -622,8 +618,8 @@ final class FramelessTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Summary"].waitFor(timeout: 4), "the pinch summarizes the page")
     }
 
-    /// Its own test: a simulator that delivers no keys skips it, and not the edge's checks above. A new tab has the bars
-    /// until a page is in it.
+    /// Its own test: a simulator that delivers no keys skips it, and not the edge's checks above. A
+    /// new tab has the bars until a page is in it.
     func testEscapeEndsItAndANewTabDoesNot() throws {
         let app = try launch("/long", heading: "Long Read", ["-PlainTestHardwareKeyboard"])
         enter(app)
@@ -641,8 +637,8 @@ final class FramelessTests: XCTestCase {
         shot("new-tab-page")
     }
 
-    /// Another site by a link and by a redirect, back, and a link's new tab: the page is alone all the way, and the
-    /// bars are not seen for a frame. Wherever it went, the edge brings them back and a push hides them again.
+    /// By a link and by a redirect, back, and a link's new tab: the bars are not seen for a frame.
+    /// Wherever it went, the edge brings them back and a push hides them again.
     func testItGoesAlongToOtherSitesAndTabs() throws {
         let app = try launchWay(to: "/frameless-hop?+", then: "/frameless-inner", ["-PlainFramelessWatch"])
         push(app, reach(app))
@@ -676,8 +672,8 @@ final class FramelessTests: XCTestCase {
         XCTAssertTrue(waitUntil(timeout: 3) { !self.barShows(app) }, "a push hides the bar of a page that scrolls inside itself")
     }
 
-    /// A page that puts the focus in its own search field: where that shows no keyboard it stays alone, and with the
-    /// bars back both ways in work. Where the keyboard comes, so do the bars, until it is gone.
+    /// Where the focus shows no keyboard the page stays alone, and with the bars back both ways in
+    /// work. Where the keyboard comes, so do the bars, until it is gone.
     func testAPageThatFocusesItsOwnField() throws {
         let app = try launchWay(to: "/frameless-focus")
         push(app, reach(app))
@@ -713,8 +709,8 @@ final class FramelessTests: XCTestCase {
         XCTAssertTrue(waitUntil(timeout: 4) { !self.barShows(app) }, "and More's Hide Controls")
     }
 
-    /// A menu that took the focus and was taken out of its page never says that it lost it: the bars it brought go
-    /// again once it is closed.
+    /// Taken out of its page, it never says that it lost the focus: the bars it brought go again
+    /// once it is closed.
     func testAMenuThatTookTheFocusIsLeft() throws {
         let app = try launch("/frameless-menu", heading: "Menu Page")
         push(app, reach(app))
@@ -729,8 +725,8 @@ final class FramelessTests: XCTestCase {
         XCTAssertTrue(waitUntil(timeout: 2) { !self.barShows(app) })
     }
 
-    /// A page that fails has the bars, whose Back is the way on, and the page that leads to is alone again. So is the page
-    /// typed into a new tab, which has the bars until then.
+    /// A failed page's Back is the way on, and the page that leads to is alone again. So is the
+    /// page typed into a new tab.
     func testAFailedPageAndStartHaveTheBarsForAWhile() throws {
         let app = try launchWay(to: "/frameless-short?")
         push(app, reach(app))
@@ -761,7 +757,7 @@ final class FramelessTests: XCTestCase {
         shot("start-and-on")
     }
 
-    /// A page whose load does not end, on another site: a push and More's Hide Controls work while it is under way.
+    /// On another site: a push and More's Hide Controls work while the load is under way.
     func testAPageThatNeverEndsItsLoad() throws {
         let app = try launchWay(to: "/frameless-endless")
         pause(1)
@@ -786,8 +782,7 @@ final class FramelessTests: XCTestCase {
         XCTAssertEqual(app.noted("pageLoaded"), loads, "it still loads")
     }
 
-    /// A page has the focus in its own field, and a keyboard is connected: somebody may type now, so the bars come. They
-    /// go again as it is taken away.
+    /// Somebody may type now, so the bars come. They go again as the keyboard is taken away.
     func testAKeyboardForAPageThatHasTheFocus() throws {
         let app = try launch("/frameless-focus", heading: "Focus Page", ["-PlainTestKeyboardConnects"])
         try XCTSkipIf(app.keyboards.firstMatch.waitFor(timeout: 2), "here the page's focus brings the keyboard on screen")
@@ -812,8 +807,8 @@ final class FramelessTests: XCTestCase {
         XCTAssertTrue(waitUntil(timeout: 2) { !self.barShows(app) })
     }
 
-    /// A page with a link to `path` on another site. One that ends in a question for an address gets that of `next`
-    /// back on this one, or one where nobody answers.
+    /// On another site. A `path` that ends in a question for an address gets that of `next` back on
+    /// this one, or one where nobody answers.
     private func launchWay(to path: String, then next: String? = nil, _ extra: [String] = []) throws -> XCUIApplication {
         let escaped = { (text: String) in text.addingPercentEncoding(withAllowedCharacters: .alphanumerics)! }
         return try launch(heading: "Link Page", extra) { server in
@@ -823,8 +818,8 @@ final class FramelessTests: XCTestCase {
         }
     }
 
-    /// No bar, now and a moment later. `watched`: nor in any frame of this change of page (`-PlainFramelessWatch`), whose
-    /// own watch has ended.
+    /// No bar, now and a moment later. `watched`: nor in any frame of this change of page
+    /// (`-PlainFramelessWatch`), whose own watch has ended.
     private func staysAlone(_ app: XCUIApplication, _ name: String, watched: Bool = true) {
         if watched { XCTAssertTrue(app.waitForNote("framelessWatched", after: watches, timeout: 8), "\(name): every frame was looked at") }
         pause(1.5)
@@ -855,8 +850,9 @@ final class FramelessTests: XCTestCase {
         XCTAssertTrue(waitUntil(timeout: 3) { self.barShows(app) }, "the bar is there once it is asked for")
     }
 
-    /// A question that says whose it is leaves the page alone, under a summary too. The bars are back, with the
-    /// site's own address, for one that does not and for a field in a frame of the page, and go again after it.
+    /// A question that says whose it is leaves the page alone, under a summary too. The bars come,
+    /// with the site's own address, for one that does not and for a field in a frame of the page,
+    /// and go again after it.
     func testWhatThePageAsksForBringsTheBarsBack() throws {
         let app = try launch("/frameless", heading: "Frameless Page")
         let page = app.webViews.firstMatch
@@ -907,7 +903,7 @@ final class FramelessTests: XCTestCase {
         shot("elsewhere")
     }
 
-    /// The bars are here while a field has the keys, and go again after it; not once the person has used them.
+    /// Not once the person has used the bars.
     func testItComesBackAfterAField() throws {
         let app = try launch("/frameless", heading: "Frameless Page")
         let page = app.webViews.firstMatch
@@ -941,7 +937,6 @@ final class FramelessTests: XCTestCase {
         XCTAssertTrue(barShows(app))
     }
 
-    /// The reader has the bars, and the page is alone again after it.
     func testItComesBackAfterTheReader() throws {
         let app = try launch(
             "/frameless-article", heading: "Frameless Article", ["-PlainTopWalk", "wait,wait,reader,readerclose", "-PlainTopWalkStep", "5"]
@@ -954,7 +949,7 @@ final class FramelessTests: XCTestCase {
         XCTAssertTrue(waitUntil(timeout: 2) { !self.barShows(app) })
     }
 
-    /// A question that names no site, with the bars here for a field and Find over them: the address is there.
+    /// The question names no site; the bars are here for a field, with Find over them.
     func testAQuestionHasItsAddressAlsoWithFindOpen() throws {
         let app = try launch(
             "/frameless-asks-late", heading: "Frameless Page", ["-PlainTopWalk", "wait,wait,find", "-PlainTopWalkStep", "5"]
@@ -971,8 +966,8 @@ final class FramelessTests: XCTestCase {
         app.alerts.buttons["Cancel"].firstMatch.tap()
     }
 
-    /// A page a few points below its top goes up with the bars too. Left behind, it jumped 0.9 s later, under a
-    /// tap on its way to a link.
+    /// A page a few points below its top. Left behind, it would jump later, under a tap on its way
+    /// to a link.
     func testAPageNearItsTopGoesUpWithTheBar() throws {
         let app = try launch("/frameless", heading: "Frameless Page")
         try XCTSkipUnless(isBarOnTop(app), "a bottom bar takes nothing from the page's top")
@@ -985,8 +980,8 @@ final class FramelessTests: XCTestCase {
         XCTAssertEqual(link.frame.minY, y, accuracy: 20, "in its place as the hint shows")
     }
 
-    /// The way back is Plain's own: a page that takes every touch cannot hold it, and no page gets the
-    /// tap. The one after it finds the bar scrolling as ever.
+    /// A page that takes every touch cannot hold it. The tap after it finds the bar scrolling as
+    /// ever.
     func testThePageNeverGetsTheWayBack() throws {
         let app = try launch("/frameless", heading: "Frameless Page")
         for path in ["/frameless", "/frameless-greedy"] {
@@ -1020,11 +1015,11 @@ final class FramelessTests: XCTestCase {
         XCTAssertFalse(app.textFields["searchField"].waitFor(timeout: 1), "a double tap brings the bar back and no more")
     }
 
-    /// A way in or back that is cut off (turned round at once, the window turned, the app left) leaves no paper
-    /// and no picture on screen and never holds the bar, and an ordinary scroll still moves the bar.
+    /// Turned round at once, the window turned, the app left: no paper and no picture stays on
+    /// screen, and an ordinary scroll still moves the bar.
     func testCutOffFoldsNeverHoldTheBar() throws { try cutOff([]) }
 
-    /// The same under Reduce Motion.
+    /// Under Reduce Motion.
     func testCutOffCrossfadesNeverHoldTheBar() throws { try cutOff(["-PlainReduceMotion"]) }
 
     private func cutOff(_ motion: [String]) throws {
@@ -1041,7 +1036,7 @@ final class FramelessTests: XCTestCase {
         XCTAssertTrue(waitUntil(timeout: 3) { self.barShows(app) }, "and brings it back")
     }
 
-    /// The same for a private page that is locked meanwhile.
+    /// A private page that is locked meanwhile.
     func testACutUnderThePrivateShieldLeavesNothing() throws {
         let locked = try launch("/long", heading: "Long Read", isPrivate: true, ["-PlainPrivateLock", "faceID", "-PlainPrivateLockAnswer", "unlock"])
         enterAndCut(locked, "away", "under the private shield")
@@ -1071,8 +1066,8 @@ final class FramelessTests: XCTestCase {
         (app.descendants(matching: .any)["duo.paneProbe"].firstMatch.value as? String)?.contains("paper=false") == true
     }
 
-    /// Turned both ways while frameless, on a screen whose bar stays the same kind: still frameless,
-    /// the same lines on screen, and the bottom edge still brings the bars back.
+    /// Both ways, on a screen whose bar stays the same kind: the same lines on screen, and the
+    /// bottom edge still brings the bars back.
     func testTurningStaysFrameless() throws {
         let app = try launch()
         addTeardownBlock { await MainActor.run { XCUIDevice.shared.orientation = .portrait } }
@@ -1095,16 +1090,16 @@ final class FramelessTests: XCTestCase {
         shot("turned-out")
     }
 
-    /// Folded and unfolded, the page stays alone on the new screen, at the same paragraph and with the hint in
-    /// its place, and the bottom edge brings back that screen's own bars. The job folds the Duo through Device
-    /// Hub (`TEST_RUNNER_PLAIN_DUO_STEPS=1`, as for `DuoReturnLayoutTests`); elsewhere it skips.
+    /// On the new screen, at the same paragraph and with the hint in its place, and the bottom edge
+    /// brings back that screen's own bars. The job folds the Duo through Device Hub
+    /// (`TEST_RUNNER_PLAIN_DUO_STEPS=1`, as for `DuoReturnLayoutTests`); elsewhere it skips.
     func testFoldingStaysFrameless() throws {
         try skipUnlessFolded()
         let app = try launch("/frameless", heading: "Frameless Page")
         try staysThroughAnotherBar(app, toCompact: { self.fold(app, "Closed") }, toWide: { self.fold(app, "Open") })
     }
 
-    /// The same for an iPad window made narrow and wide again.
+    /// And wide again.
     func testAnIPadWindowMadeNarrowStaysFrameless() throws {
         try skipUnlessIPad()
         try XCTSkipIf(isMatrixWindowRow, "the row holds its window's size")
@@ -1114,8 +1109,9 @@ final class FramelessTests: XCTestCase {
         try staysThroughAnotherBar(app, within: 300, toCompact: { self.narrowWindow(of: app) }, toWide: { self.widenWindow(of: app) })
     }
 
-    /// A page that changes between its desktop and its mobile site reloads under its own picture: until that is
-    /// done its lines are nowhere yet. Still for a second, as the page is asked before its reload begins.
+    /// A page that changes between its desktop and its mobile site reloads under its own picture:
+    /// until that is done its lines are nowhere yet. Still for a second, as the page is asked
+    /// before its reload begins.
     private func waitForTheSwitch(_ app: XCUIApplication) {
         let probe = app.descendants(matching: .any)["duo.paneProbe"].firstMatch
         var since = Date()
@@ -1173,9 +1169,9 @@ final class FramelessTests: XCTestCase {
         }
     }
 
-    /// A field with the keys keeps the bars through a fold, the new screen's, until it is left, with or without
-    /// a keyboard on screen. An alert or a sheet stays over a page that is alone when it closes. A held push is
-    /// taken back, and a running motion lands where it was going.
+    /// A field with the keys keeps the new screen's bars until it is left, with or without a
+    /// keyboard on screen. An alert or a sheet stays over a page that is alone when it closes. A
+    /// held push is taken back, and a running motion lands where it was going.
     func testAFoldInTheMiddleOfSomething() throws {
         try skipUnlessFolded()
         var app = try launch("/frameless-fields", heading: "Frameless Page")
@@ -1259,7 +1255,6 @@ final class FramelessTests: XCTestCase {
         print("DUOSTEP \(Self.folds) \(state)")
     }
 
-    /// Asks the job for the fold and waits for it.
     private func fold(_ app: XCUIApplication, _ state: String) {
         requestFold(state)
         XCTAssertTrue(waitUntil(timeout: 90) { (app.windows.firstMatch.frame.width >= 600) == (state == "Open") }, "\(state)")

@@ -1,8 +1,7 @@
 import XCTest
 
-/// Add to Home Screen in the share sheet (docs/decisions.md, "Add to Home Screen"): offered for a
-/// web page with its title as the name, never in a private tab. Simulator only: it changes the
-/// Home Screen.
+/// docs/decisions.md, "Add to Home Screen": offered for a web page with its title as the name,
+/// never in a private tab. Simulator only: it changes the Home Screen.
 @MainActor
 final class HomeScreenTests: XCTestCase {
     private var server: TestServer!
@@ -35,7 +34,7 @@ final class HomeScreenTests: XCTestCase {
         app.cells.matching(NSPredicate(format: "label == 'Add to Home Screen'")).firstMatch
     }
 
-    /// Where the sheet's own actions are listed (Copy always is): the sheet is up and read.
+    /// Copy is always listed: the sheet is up and read.
     private func waitForSheet(_ app: XCUIApplication) {
         let copy = app.cells.matching(NSPredicate(format: "label == 'Copy'")).firstMatch
         XCTAssertTrue(copy.waitFor(timeout: 5), "the share sheet shows its actions")
@@ -79,17 +78,14 @@ final class HomeScreenTests: XCTestCase {
         XCUIDevice.shared.press(.home)
         let icons = springboard.icons.matching(identifier: unique)
         XCTAssertTrue(icons.firstMatch.waitFor(timeout: 8), "the icon is on the Home Screen")
-        // What the icon opens is the system's (a web app of its own, with the default on): shown,
-        // not asserted. A new icon lands on the last Home Screen page, and SpringBoard zooms home,
-        // scrolls to that page and bounces the icon in. During that it gives the icon a zero frame,
-        // or one growing half off the screen's edge, and `isHittable` then records "Activation
-        // point invalid" instead of answering (both failures of 2026-12-10). So `isHittable` is
-        // never asked: the icon is waited for on the screen, and the tap itself waits for
-        // SpringBoard to idle (those animations end) and finds the icon again before it touches.
-        // Only when the icon never comes (SpringBoard stayed on an earlier page) does a swipe left
-        // move toward it; a swipe waits for SpringBoard to idle too, so the check after it reads
-        // the page it stopped on. No swipe first: on the last page a swipe left opens the App
-        // Library.
+        // What the icon opens is the system's: shown, not asserted. A new icon lands on the last
+        // Home Screen page, and SpringBoard zooms home, scrolls to that page and bounces the icon
+        // in. During that it gives the icon a zero frame, or one half off the screen's edge, and
+        // `isHittable` then records "Activation point invalid" instead of answering: so it is never
+        // asked. The icon is waited for on the screen, and the tap waits for SpringBoard to idle
+        // and finds the icon again before it touches. Only when the icon never comes (SpringBoard
+        // stayed on an earlier page) does a swipe left move toward it: on the last page a swipe
+        // left opens the App Library.
         let icon = icons.firstMatch
         var onScreen = waitUntil(timeout: 30) { isWholeOnScreen(icon) }
         for _ in 0..<3 where !onScreen {
@@ -104,7 +100,7 @@ final class HomeScreenTests: XCTestCase {
         attachMainScreen("after-icon")
     }
 
-    /// Whether `icon` is there with a frame that is not empty and lies wholly on the screen.
+    /// With a frame that is not empty and lies wholly on the screen.
     private func isWholeOnScreen(_ icon: XCUIElement) -> Bool {
         guard icon.exists else { return false }
         let frame = icon.frame

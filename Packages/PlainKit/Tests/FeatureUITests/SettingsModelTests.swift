@@ -60,8 +60,8 @@ import Testing
         #expect(try await database.settings().pageAppearance == .light, "Use for All Sites and the card's way in")
     }
 
-    /// Two windows' Settings (or Settings and the Dark Pages suggestion): each change is saved over
-    /// what is stored, so neither writes the other's old value back.
+    /// Or Settings and the Dark Pages suggestion: each change is saved over what is stored, so
+    /// neither writes the other's old value back.
     @Test func twoModelsNeverUndoEachOther() async throws {
         let first = makeModel(), second = makeModel()
         await first.load()
@@ -139,8 +139,6 @@ import Testing
         #expect(model.settings.tabLayout == FixedChoices.defaultTabLayout, "back to the stored value, so choosing again saves again")
     }
 
-    /// Bug audit W11: a custom engine whose save failed stayed in the choices, and the saved one
-    /// was gone from them.
     @Test func aFailedCustomEngineSaveBringsBackTheSavedOne() async throws {
         let saved = try SettingsModel.customEngine(from: "https://saved.example/?q=%s")
         var stored = BrowserSettings.defaults
@@ -185,8 +183,7 @@ import Testing
         #expect(model.isClearing == false)
     }
 
-    /// docs/ui-reference.md: option titles are Title Case. The rule, not the strings, so a
-    /// rewording doesn't fail it. (Settings has no footers that explain a value: the titles say it.)
+    /// docs/ui-reference.md. The rule, not the strings, so a rewording doesn't fail it.
     @Test func wordingIsTitleCase() {
         for title in TabLayout.allCases.map(\.title) + ArchiveAfter.allCases.map(\.title) {
             let words = title.split(separator: " ")
@@ -197,7 +194,6 @@ import Testing
 
 let testAbout = AboutInfo(name: "Plain", version: "1.0", build: "1", documents: [])
 
-/// Settings in a real database, with saves that fail on demand.
 final class FlakySettings: SettingsStoring {
     let database: AppDatabase
     let failSaves: Bool
@@ -228,8 +224,7 @@ struct FailingClearer: BrowsingDataClearing {
     func clearHistoryAndData() async throws { throw Failure() }
 }
 
-/// The intro music's credits: each has its license and a page, and the text that ships with the
-/// clips names the same pages, so the two lists cannot drift apart.
+/// The text that ships with the clips names the same pages, so the two lists cannot drift apart.
 @Test func introMusicCreditsMatchTheNotice() throws {
     let credits = AboutInfo.introMusicCredits
     #expect(credits.count == 8)

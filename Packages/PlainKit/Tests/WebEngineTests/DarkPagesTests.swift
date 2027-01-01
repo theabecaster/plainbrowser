@@ -7,14 +7,10 @@ import UIKit
 import WebKit
 @testable import WebEngine
 
-/// Appearance and page appearance: web views follow the app's colors, light-only pages are
-/// darkened per color under Dark (dark sections kept, text readable, pictures untouched),
-/// dark-only pages are lightened the same way under Light, pages with a design of their own that
-/// way are never touched, and the per-site choice sticks.
+/// docs/decisions.md, "Page appearance".
 @Suite(.serialized) @MainActor
 struct DarkPagesTests {
-    /// Records the root's background while the body starts parsing: before the page has painted,
-    /// so whatever shows first.
+    /// While the body starts parsing: before the page has painted, so whatever shows first.
     nonisolated static let early = """
         <script>window.__early = { bg: getComputedStyle(document.documentElement).backgroundColor,
           body: document.body ? getComputedStyle(document.body).backgroundColor : '' };</script>
@@ -40,7 +36,6 @@ struct DarkPagesTests {
         <stop offset=1 stop-color="#2060ff"/></linearGradient></defs><rect id=gradrect width=10 height=10 fill="url(#g1)"/></svg>
         """
 
-    /// A large light-only page: 3,000 paragraphs, 4,000 style rules and 300 background pictures.
     nonisolated static let bigPage: String = {
         var rules = ""
         for i in 0..<4_000 { rules += ".c\(i){color:#\(String(format: "%03x", i % 4096));margin:\(i % 7)px}\n" }
@@ -58,8 +53,8 @@ struct DarkPagesTests {
         return text
     }
 
-    /// The apple.com-like page at the size of a real store page: 4,000 more rules (variables,
-    /// gradients, borders, states, media queries) and its sections repeated 25 times.
+    /// The apple.com-like page at the size of a real store page: 4,000 more rules and its sections
+    /// repeated 25 times.
     nonisolated static let bigApplePage: String = {
         var rules = ":root{"
         for i in 0..<200 { rules += "--token-\(i):#\(String(format: "%02x%02x%02x", 200 + i % 56, 210 + i % 46, 220 + i % 36));" }
@@ -85,7 +80,7 @@ struct DarkPagesTests {
         return html.replacingOccurrences(of: "</head>", with: "<style>\(rules)</style></head>")
     }()
 
-    /// A black wordmark on a transparent ground, as a PNG (the kind Safari inverts).
+    /// The kind Safari inverts.
     nonisolated static let wordmarkPNG: Data = picture(size: CGSize(width: 200, height: 50), opaque: false) { _ in
         let text = NSAttributedString(string: "Plain", attributes: [
             .font: UIFont.systemFont(ofSize: 40, weight: .heavy), .foregroundColor: UIColor(white: 0.07, alpha: 1),
@@ -93,7 +88,7 @@ struct DarkPagesTests {
         text.draw(at: CGPoint(x: 10, y: 0))
     }
 
-    /// A grey photograph-like picture: opaque, no transparent ground, many greys.
+    /// Opaque, many greys.
     nonisolated static let greyPhotoPNG: Data = picture(size: CGSize(width: 200, height: 50), opaque: true) { context in
         for x in 0..<200 {
             UIColor(white: CGFloat(x) / 200, alpha: 1).setFill()
@@ -101,7 +96,7 @@ struct DarkPagesTests {
         }
     }
 
-    /// A red mark on a transparent ground: a colored logo, kept.
+    /// A colored logo, kept.
     nonisolated static let redMarkPNG: Data = picture(size: CGSize(width: 200, height: 50), opaque: false) { context in
         UIColor(red: 0.85, green: 0.1, blue: 0.15, alpha: 1).setFill()
         context.fill(CGRect(x: 10, y: 10, width: 180, height: 30))
@@ -114,7 +109,7 @@ struct DarkPagesTests {
         return UIGraphicsImageRenderer(size: size, format: format).pngData(actions: draw)
     }
 
-    /// A white wordmark on a transparent ground: the kind that vanishes on a lightened page.
+    /// It vanishes on a lightened page.
     nonisolated static let whiteWordmarkPNG: Data = picture(size: CGSize(width: 200, height: 50), opaque: false) { _ in
         let text = NSAttributedString(string: "Plain", attributes: [
             .font: UIFont.systemFont(ofSize: 40, weight: .heavy), .foregroundColor: UIColor(white: 0.96, alpha: 1),
@@ -122,8 +117,7 @@ struct DarkPagesTests {
         text.draw(at: CGPoint(x: 10, y: 0))
     }
 
-    /// A large dark-only page, the mirror of `bigPage`: 3,000 paragraphs, 4,000 style rules and
-    /// 300 background pictures.
+    /// The mirror of `bigPage`.
     nonisolated static let bigDarkPage: String = {
         var rules = ""
         for i in 0..<4_000 { rules += ".c\(i){color:#\(String(format: "%03x", 4095 - i % 4096));margin:\(i % 7)px}\n" }
@@ -135,7 +129,7 @@ struct DarkPagesTests {
         return page(style: "body{background:#111;color:#ddd} .hero{background-image:url(\"\(svg)\")}\n" + rules, body: body)
     }()
 
-    /// A dark page around `body`, for the pages that are dark for what they show.
+    /// For the pages that are dark for what they show.
     nonisolated static func darkPage(head: String = "", _ body: String) -> String {
         page(head: head, style: "body{margin:0;background:#111;color:#eee} .panel{background:#1c1c1e;padding:8px}", body: body)
     }
@@ -149,13 +143,13 @@ struct DarkPagesTests {
     @Sendable nonisolated static func route(_ request: TestServer.Request) -> TestServer.Response {
         let base = "body{background:#fff;color:#111} .hero{background-image:url(\"\(svg)\");height:20px}"
         let path = request.path.split(separator: "?").first.map(String.init) ?? request.path
-        // Another origin: the same routes on a second server's port (`?port=`).
+        // The same routes on a second server's port (`?port=`).
         let port = request.path.split(separator: "port=").last.map(String.init) ?? ""
         let other = "127.0.0.1:\(port)"
         switch path {
         case "/light": return .html(page(style: base, body: lightBody))
-        // A picture across the width over the center and the top quarter points, as a hero shows
-        // on a wide screen (the Duo's inner screen); white below it.
+        // Across the width over the center and the top quarter points, as a hero shows on the Duo's
+        // inner screen.
         case "/light-hero":
             return .html(page(style: base, body: "<img src=\"/grey-photo.png\" style=\"display:block;width:100%;height:45vh;margin-top:15vh\">"
                 + (1...20).map { "<p>Paragraph \($0) of a light page.</p>" }.joined()))
@@ -166,18 +160,16 @@ struct DarkPagesTests {
         case "/all-pictures":
             return .html(page(style: base, body: "<img src=\"/grey-photo.png\" style=\"position:fixed;inset:0;width:100%;height:100%\">"))
         case "/unstyled": return .html(page(style: "", body: "<p id=text>No colors at all</p>"))
-        // Made only in dark (docs/research/notes.md, "Page appearance, both ways").
         case "/dark-only": return .html(fixture("dark-only"))
         case "/big-dark": return .html(bigDarkPage)
         case "/white-wordmark.png": return .data(whiteWordmarkPNG, type: "image/png")
-        // A dark scheme and nothing else: the browser's own dark canvas and light text.
+        // The browser's own dark canvas and light text.
         case "/dark-scheme":
             return .html(page(head: "<meta name=color-scheme content='dark'>", style: "", body: "<p id=text>Only a scheme</p>"))
         // A site's way of saying "never lighten me".
         case "/only-dark":
             return .html(darkPage(head: "<meta name=color-scheme content='only dark'>", "<p id=text>only dark</p>"))
-        // Dark for what they show, not by design: a photo gallery, a video page, a map on a
-        // canvas, a code editor with its own theme.
+        // Dark for what they show, not by design.
         case "/dark-gallery":
             return .html(darkPage("<h1 id=text>Gallery</h1>" + (1...12).map {
                 "<img id=p\($0) src=\"/grey-photo.png\" style=\"width:47vw;height:30vh;margin:1vw;object-fit:cover\">"
@@ -204,38 +196,35 @@ struct DarkPagesTests {
             return .html(darkPage((1...8).map {
                 "<img id=p\($0) src=\"/grey-photo.png\" style=\"width:47vw;height:90vh;margin:1vw;object-fit:cover\">"
             }.joined()))
-        // The same gallery with a caption under each picture, and words before and after.
         case "/dark-captioned-gallery":
             return .html(darkPage("<p style=\"margin:0\">Photos from the trip.</p>" + (1...8).map {
                 "<figure style=\"display:inline-block;width:47vw;margin:1vw\"><img src=\"/grey-photo.png\" style=\"width:100%;height:90vh;object-fit:cover\"><p style=\"margin:0\">Photo \($0)</p></figure>"
             }.joined() + "<p>All rights reserved.</p><p>Contact</p>"))
-        // An article that opens on two illustrations filling the screen: its prose makes it one.
+        // Its prose makes it an article.
         case "/dark-illustrated":
             return .html(darkPage("<h1 id=text style=\"margin:0;height:10vh\">An article</h1>"
                 + "<img src=\"/grey-photo.png\" style=\"display:block;width:100%;height:45vh\">"
                 + "<img src=\"/grey-photo.png\" style=\"display:block;width:100%;height:45vh\">"
                 + (1...40).map { "<p>Paragraph \($0) of a dark page.</p>" }.joined()))
-        // A photo viewer: one picture over the whole screen, nothing to scroll to.
+        // Nothing to scroll to.
         case "/dark-viewer":
             return .html(darkPage("<img id=photo src=\"/grey-photo.png\" style=\"position:fixed;inset:0;width:100%;height:100%;object-fit:contain\">"))
-        // An article whose hero fills the screen (a short, wide one): still an article.
         case "/dark-tall-hero":
             return .html(darkPage("<img src=\"/grey-photo.png\" style=\"display:block;width:100%;height:95vh\"><h1 id=text>An article</h1>"
                 + (1...40).map { "<p>Paragraph \($0) of a dark page.</p>" }.joined()))
-        // The mirrors of `/light-hero`, `/dark-shell` and `/all-pictures` for the dark check. The
-        // hero covers the center and the top two points, as one does on the Duo's inner screen.
+        // The mirrors of `/light-hero`, `/dark-shell` and `/all-pictures` for the dark check.
         case "/dark-hero":
             return .html(darkPage("<img src=\"/grey-photo.png\" style=\"display:block;width:100%;height:45vh;margin-top:15vh\">"
                 + (1...20).map { "<p>Paragraph \($0) of a dark page.</p>" }.joined()))
         case "/light-shell":
             return .html(darkPage("<div style=\"position:fixed;inset:0;background:#fafafa;color:#111\"><p id=text>app</p></div>"))
-        // An ordinary dark article with a closed overlay's player: in the layout, showing nothing.
+        // In the layout, showing nothing.
         case "/dark-hidden-player":
             return .html(darkPage("""
                 <video style="position:fixed;inset:0;width:100%;height:100%;visibility:hidden"></video>
                 <h1 id=text>An article</h1><p>Its player is closed.</p>
                 """))
-        // The same player faded out: it still takes taps, so it is what a point of the screen finds.
+        // It still takes taps, so it is what a point of the screen finds.
         case "/dark-faded-player":
             return .html(darkPage("""
                 <video style="position:fixed;inset:0;width:100%;height:100%;opacity:0"></video>
@@ -256,7 +245,6 @@ struct DarkPagesTests {
                 <a id=last style="background:#2973ff;display:block;padding:8px;color:white">Color last</a>
                 <div id=low style="color:#444;background:#1a1a1a;padding:8px">Low contrast, color first</div>
                 """))
-        // A single-page app: an article, then a player over the whole screen, then the article.
         case "/dark-spa":
             return .html(darkPage("""
                 <h1 id=text>An article</h1><p>Words.</p>
@@ -267,8 +255,7 @@ struct DarkPagesTests {
                 window.showArticle = () => { document.getElementById('player').remove(); history.pushState({}, '', '/dark-spa?read'); };
                 </script>
                 """))
-        // An article with a third illustration of the same size further down, after its prose,
-        // and one whose third (right after the two) is hidden: neither is a gallery.
+        // Neither is a gallery.
         case "/dark-article-third":
             return .html(darkPage("<h1 id=text style=\"margin:0;height:10vh\">An article</h1>"
                 + "<img src=\"/grey-photo.png\" style=\"display:block;width:100%;height:45vh\">"
@@ -296,8 +283,8 @@ struct DarkPagesTests {
                 <p id=text>Shadows</p><div id=space>a</div><div id=comma>b</div><div id=glow>c</div>
                 <div id=alias>d</div><div id=held>e</div><div id=plain>f</div>
                 """))
-        // A light page's buttons on surfaces the site made mid-toned or dark: a white label on a
-        // brand blue (4.2:1), a black one on a burnt orange (4.1:1), and a pair that doesn't read.
+        // A white label on a brand blue (4.2:1), a black one on a burnt orange (4.1:1), and a pair
+        // that doesn't read.
         case "/light-buttons":
             return .html(page(style: base + """
                  .brand{background:#2973ff;color:#fff;padding:8px} .warm{background:#c2410c;color:#000;padding:8px}
@@ -307,8 +294,7 @@ struct DarkPagesTests {
                 <a id=inline style="display:block;background:#2973ff;color:white">Inline</a><div id=bad class=bad>Low</div>
                 <div id=faint class=brand style="-webkit-text-fill-color:rgba(255,255,255,.1)">Faint fill</div>
                 """))
-        // A single-page app with no background of its own (light, and with a dark scheme alone)
-        // whose later view brings one: a new sheet, or a class on the body.
+        // The later view brings a background: a new sheet, or a class on the body.
         case "/bare-spa", "/dark-bare-spa":
             return .html(page(head: path == "/dark-bare-spa" ? "<meta name=color-scheme content='dark'>" : "",
                               style: ".tinted{background:\(path == "/dark-bare-spa" ? "#3a1d10" : "#ffe8d6")}", body: """
@@ -361,7 +347,6 @@ struct DarkPagesTests {
             return .data(Data("@media (prefers-color-scheme: dark){body{background:#000;color:#fff}}".utf8), type: "text/css")
         case "/big": return .html(bigPage)
         case "/late-dark":
-            // Light while the head loads, dark once a sheet at the end of the body arrives.
             return .html(page(style: "", body: "<p>late</p><link rel=stylesheet href='/late.css'>"))
         case "/late.css":
             return .data(Data("body{background:#111;color:#eee}".utf8), type: "text/css")
@@ -376,7 +361,6 @@ struct DarkPagesTests {
         case "/imported-dark":
             return .html(page(style: "@import url('/dark.css'); " + base, body: "<p>imported</p>"))
         case "/cross-origin":
-            // Style sheets from another origin: one shared with CORS, one not.
             return .html(page(
                 head: "<link rel=stylesheet href='http://\(other)/shared.css'><link rel=stylesheet href='http://\(other)/private.css'>",
                 style: "body{margin:0}",
@@ -390,7 +374,6 @@ struct DarkPagesTests {
         case "/dynamic":
             return .html(page(style: base + " .card{background:#f5f5f7;color:#1d1d1f;padding:8px}", body: "<p id=text>Dynamic</p>"))
         case "/svg-and-variables":
-            // SVG paints set by style sheets, and a gradient held in a variable used by a shorthand.
             return .html(page(style: base + """
                  :root{--panel:linear-gradient(#ffffff,#eeeeee)}
                 .css-logo path{fill:#e33} .css-icon path{fill:#333} .panel{background:var(--panel);height:40px}
@@ -425,9 +408,8 @@ struct DarkPagesTests {
                 <div class=band><img id=on-dark src="/wordmark.png" width=200 height=50></div>
                 """))
         case "/logo-swap":
-            // One black-and-white mark and three colored ones, whose pictures the test swaps, and
-            // the grey photo too large to be a logo (never read), so it stays loaded and shows at
-            // once wherever it is swapped in.
+            // The grey photo is too large to be a logo and so never read: it stays loaded and shows
+            // at once wherever it is swapped in.
             return .html(page(style: base + " img{display:block;margin:8px 0}", body: """
                 <p id=text>Logos</p>
                 <img id=w src="/wordmark.png" width=200 height=50>
@@ -437,8 +419,6 @@ struct DarkPagesTests {
                 <img id=keep src="/grey-photo.png" width=800 height=200>
                 """))
         case "/shadow":
-            // Web components: an open shadow root with its own <style>, one with an adopted sheet
-            // shared by two instances, and one defined after the page loaded.
             return .html(page(style: base, body: """
                 <p id=text>Components</p>
                 <x-card id=card><span id=slotted>Slotted text</span></x-card>
@@ -461,8 +441,6 @@ struct DarkPagesTests {
                 </script>
                 """))
         case "/frames":
-            // A same-origin frame (darkened with the page), another origin's frame (kept), and a
-            // same-origin frame added after the page turned dark.
             return .html(page(style: base, body: """
                 <p id=text>Frames</p>
                 <iframe id=same src="/frame-light" width=300 height=120></iframe>
@@ -490,16 +468,14 @@ struct DarkPagesTests {
         paneSize: CGSize = CGSize(width: 390, height: 780)
     ) async throws -> Harness {
         let harness = try await Harness(paneSize: paneSize, darkPages: darkPages, pageScripts: HandlerPageScripts(), route: Self.route)
-        // A pane larger than the harness's window (an iPad's) still lies wholly in it.
         harness.window.frame.size = CGSize(width: max(1000, paneSize.width), height: max(1000, paneSize.height))
         harness.window.overrideUserInterfaceStyle = style
         harness.pool.interfaceStyle = style
         return harness
     }
 
-    /// Plain's colors changing, with the page appearance a user who wants dark pages has: Dark
-    /// while Plain is dark, Off (each site as made, in Plain's colors) while light. Dark alone
-    /// keeps pages dark in a light Plain (docs/decisions.md, "Page appearance").
+    /// Dark while Plain is dark, Off (each site as made, in Plain's colors) while light: Dark alone
+    /// keeps pages dark in a light Plain.
     private func appColors(_ style: UIUserInterfaceStyle, _ store: InMemoryPageAppearanceStore, _ harness: Harness) async {
         await appColors(style, style == .dark ? .dark : .off, store, harness)
     }
@@ -519,7 +495,7 @@ struct DarkPagesTests {
         ) as? String)
     }
 
-    /// Relative luminance (0 black, 1 white) of a computed color property.
+    /// 0 black, 1 white.
     private func luminance(_ property: String, of selector: String, in tab: Tab, harness: Harness) async throws -> Double {
         let value = try await harness.evaluate("""
             (() => { const s = getComputedStyle(document.querySelector('\(selector)')).\(property);
@@ -535,7 +511,7 @@ struct DarkPagesTests {
         return try await webView.evaluateJavaScript(script, in: nil, contentWorld: UserScripts.world)
     }
 
-    /// Every visible text element's contrast with what is behind it, as the engine measures it.
+    /// As the engine measures it.
     private func audit(_ tab: Tab, harness: Harness) async throws -> [(id: String, ratio: Double, color: String, bg: String)] {
         let rows = try #require(try await engine("globalThis.__plainDarkPages.audit()", in: tab, harness: harness) as? [[String: Any]])
         return rows.map {
@@ -544,7 +520,7 @@ struct DarkPagesTests {
         }
     }
 
-    /// Waits for the idle slices to finish the elements below the first screen.
+    /// The idle slices do the elements below the first screen.
     private func settle(_ tab: Tab, harness: Harness) async throws {
         let deadline = ContinuousClock.now + .seconds(5)
         while ContinuousClock.now < deadline {
@@ -574,14 +550,13 @@ struct DarkPagesTests {
             #expect(mark is NSNull || mark == nil, "\(picture): \(String(describing: mark))")
         }
         #expect(try await style("backgroundImage", of: "#bg", in: tab, harness: harness).contains("url("))
-        // Text on a background picture keeps the site's color: the picture isn't darkened.
+        // The picture isn't darkened.
         #expect(try await style("color", of: "#bg", in: tab, harness: harness) == "rgb(17, 17, 17)")
-        // A black icon flips so it shows on the dark page; colored logos keep their colors.
         #expect(try await luminance("fill", of: "#iconrect", in: tab, harness: harness) > 0.4)
         #expect(try await style("fill", of: "#logocircle", in: tab, harness: harness) == "rgb(238, 51, 51)")
         #expect(try await style("fill", of: "#gradrect", in: tab, harness: harness).contains("url("))
         #expect(try await style("filter", of: "html", in: tab, harness: harness) == "none")
-        // Before the first paint the page was already dark: the guard, or the darkening itself.
+        // The guard, or the darkening itself.
         let early = try #require(try await harness.evaluate("window.__early", in: tab) as? [String: String])
         report("dark pages early root: \(early)")
         #expect(early["bg"] == "rgb(24, 24, 24)" || early["body"] == "rgb(24, 24, 24)")
@@ -601,14 +576,12 @@ struct DarkPagesTests {
         try await settle(tab, harness: harness)
         #expect(try await luminance("backgroundColor", of: "html", in: tab, harness: harness) < 0.02)
         #expect(try await luminance("color", of: "#text", in: tab, harness: harness) > 0.6)
-        // Plain's own background on the root is the ground past the page's edges, not a card
-        // lifted off it.
+        // The ground is what shows past the page's edges, not a card lifted off it.
         #expect(try await style("backgroundColor", of: "html", in: tab, harness: harness) == "rgb(24, 24, 24)")
     }
 
-    /// The owner's case: a page like apple.com, light by design with black heroes and dark cards.
-    /// The dark parts stay exactly as made, the light parts turn dark, every text passes 4.5:1,
-    /// brand colors, pictures, logos and emoji keep their colors.
+    /// A page like apple.com, light by design with black heroes and dark cards: the dark parts stay
+    /// exactly as made.
     @Test func mixedLightAndDarkSectionsKeepTheirDesign() async throws {
         let harness = try await makeHarness(style: .dark)
         defer { harness.cleanUp() }
@@ -629,14 +602,12 @@ struct DarkPagesTests {
         #expect(try await css("color", "#hero-title") == "rgb(245, 245, 247)")
         #expect(try await css("backgroundColor", "#hero-2") == "rgb(0, 0, 0)")
         #expect(try await css("color", "#tile-dark-title") == "rgb(245, 245, 247)")
-        // The dark card on the light section stays dark, lifted just enough to stand off the
-        // section, which is dark now too.
+        // Lifted just enough to stand off the section, which is dark now too.
         let card = try await lum("backgroundColor", "#tile-dark")
         let section = try await lum("backgroundColor", "#light")
         #expect(card < 0.05 && (card + 0.05) / (section + 0.05) > 1.1, "card \(card), section \(section)")
         #expect(try await css("backgroundColor", "#vars-dark") == "rgb(0, 0, 0)")
         #expect(try await css("color", "#vars-dark-title") == "rgb(245, 245, 247)")
-        // Brand colors stay: the blue button, the gradient headline.
         #expect(try await css("backgroundColor", "#hero-buy") == "rgb(0, 113, 227)")
         #expect(try await css("backgroundImage", "#hero-glow").contains("rgb(255, 95, 109)"))
         // Light sections turn dark with light text.
@@ -653,16 +624,13 @@ struct DarkPagesTests {
               .map((s) => s.match(/[\\d.]+/g).slice(0, 3).map(Number)).map(([r, g, b]) => (r + g + b) / 3)
             """, in: tab) as? [Double])
         #expect(!stops.isEmpty && stops.allSatisfy { $0 < 70 }, "promo gradient: \(promo)")
-        // Icons drawn in black flip to show; the colored logo keeps its gradient.
         #expect(try await lum("fill", "#icon-truck path") > 0.4)
         #expect(try await lum("stroke", "#search-icon circle") > 0.4)
         #expect(try await lum("fill", "#logo-mark path") > 0.4)
         #expect(try await css("fill", "#logo-color circle").contains("url("))
         #expect(try await harness.evaluate("getComputedStyle(document.querySelector('#lg stop')).stopColor", in: tab) as? String == "rgb(255, 45, 85)")
-        // Text over a light photograph keeps the site's dark color, so it stays readable on it.
         #expect(try await css("color", "#photo-tile-title") == "rgb(29, 29, 31)")
         #expect(try await css("color", "#photo-tile-text") == "rgb(29, 29, 31)")
-        // A picture that loads late rechecks the text around it; the icons there stay fixed.
         _ = try await harness.evaluate("document.querySelector('#photo').dispatchEvent(new Event('load')); 1", in: tab)
         try await Task.sleep(for: .milliseconds(400))
         #expect(try await lum("fill", "#icon-truck path") > 0.4)
@@ -670,7 +638,6 @@ struct DarkPagesTests {
         #expect(try await css("filter", "#photo") == "none")
         #expect(try await css("filter", "#emoji") == "none")
         #expect(try await harness.evaluate("document.querySelector('#photo').hasAttribute('data-plain-dark')", in: tab) as? Bool == false)
-        // Every visible text: at least 4.5:1 against what is behind it.
         let rows = try await audit(tab, harness: harness)
         #expect(rows.count > 25)
         let failing = rows.filter { $0.ratio < 4.5 }
@@ -770,23 +737,18 @@ struct DarkPagesTests {
         try await harness.load("/svg-and-variables", in: tab)
         try await waitUntil("darkened") { tab.darkPages == .converted }
         try await settle(tab, harness: harness)
-        // A colored fill from a style sheet is a logo: kept. A grey one is an icon: flipped.
+        // A colored fill is a logo, a grey one an icon.
         #expect(try await style("fill", of: "#css-logo", in: tab, harness: harness) == "rgb(238, 51, 51)")
         #expect(try await luminance("fill", of: "#css-icon", in: tab, harness: harness) > 0.4)
-        // A light gradient in a variable, used through the background shorthand: darkened.
         let panel = try await style("backgroundImage", of: "#panel", in: tab, harness: harness)
         let stops = panel.matches(of: /rgb\((\d+), (\d+), (\d+)\)/).map { (Int($0.1)! + Int($0.2)! + Int($0.3)!) / 3 }
         #expect(!stops.isEmpty && stops.allSatisfy { $0 < 80 }, "\(panel)")
     }
 
-    /// A picture of the tab's page for review, when `PLAIN_CAPTURE_DIR` is set
-    /// (`TEST_RUNNER_PLAIN_CAPTURE_DIR` through xcodebuild).
-    ///
-    /// The page draws itself into a PDF of its visible part (`WKWebView.pdf`), drawn into a
-    /// picture at 2x. `takeSnapshot` and `drawHierarchy` both came back empty in the package's
-    /// test host (2026-11-29, a red test page gave no red pixel): they read the composited layers,
-    /// which the test host's window never shows, while the PDF is painted by the web process
-    /// itself (the page's own colors, filters and pictures, without Plain's chrome).
+    /// For review, when `PLAIN_CAPTURE_DIR` is set (`TEST_RUNNER_PLAIN_CAPTURE_DIR` through
+    /// xcodebuild). The page draws itself into a PDF of its visible part: `takeSnapshot` and
+    /// `drawHierarchy` read the composited layers, which the test host's window never shows, and
+    /// come back empty.
     private func capture(_ name: String, _ tab: Tab, harness: Harness) async {
         guard let directory = ProcessInfo.processInfo.environment["PLAIN_CAPTURE_DIR"],
               let webView = harness.pool.existingWebView(for: tab) else { return }
@@ -807,12 +769,9 @@ struct DarkPagesTests {
         try? image.pngData()?.write(to: URL(fileURLWithPath: directory).appending(path: "\(name).png"))
     }
 
-    /// Waits until `condition` (a script in the page's world) is true, or 5 s.
+    /// `condition` is a script in the page's world.
     private func waitFor(_ condition: String, in tab: Tab, harness: Harness) async throws -> Bool {
-        // A guard against a hang, never a measurement: the condition waits on WebKit's processes
-        // (a swapped picture loads and is read again), so `webKitWait` as every WebEngine wait. A
-        // 5 s deadline ran out on a loaded test Mac (blackAndWhiteLogosAreInverted's swap, 1 of 4
-        // full package runs on test Mac 1, ci-green-3, 2026-12-16).
+        // A guard against a hang, never a measurement: the condition waits on WebKit's processes.
         let deadline = ContinuousClock.now + webKitWait
         while ContinuousClock.now < deadline {
             let check = "(() => { try { return !!(\(condition)); } catch (e) { return false; } })()"
@@ -822,10 +781,7 @@ struct DarkPagesTests {
         return false
     }
 
-    /// Black-and-white logos (a dark mark on a transparent ground) are inverted, as Safari does:
-    /// PNG and SVG, the page's own and another origin's that allows it, and a CSS background
-    /// logo. Colored marks, photos, large pictures, unreadable pictures and marks on the site's
-    /// own dark band keep their colors.
+    /// As Safari does.
     @Test func blackAndWhiteLogosAreInverted() async throws {
         let harness = try await makeHarness(style: .dark)
         defer { harness.cleanUp() }
@@ -849,8 +805,7 @@ struct DarkPagesTests {
         for id in ["#red", "#photo", "#big", "#private", "#on-dark"] {
             #expect(try await style("filter", of: id, in: tab, harness: harness) == "none", "\(id) keeps its colors")
         }
-        // A picture that shows something else now is judged again: a photo swapped into an
-        // inverted logo's place loses the inversion, a wordmark swapped into a photo's gets it.
+        // A picture that shows something else now is judged again.
         _ = try await harness.evaluate("""
             document.querySelector('#png').src = '/grey-photo.png'; document.querySelector('#photo').src = '/wordmark.png'; 1
             """, in: tab)
@@ -858,17 +813,14 @@ struct DarkPagesTests {
             getComputedStyle(document.querySelector('#png')).filter === 'none'
               && getComputedStyle(document.querySelector('#photo')).filter.includes('invert')
             """, in: tab, harness: harness), "swapped pictures are judged again")
-        // Off for the site: the pictures are as made again.
         await tab.setPageAppearance(.off)
         try await waitUntil("off") { tab.darkPages == .offForSite }
         await capture("dark-logos-off", tab, harness: harness)
         #expect(try await style("filter", of: "#png", in: tab, harness: harness) == "none")
     }
 
-    /// A picture swapped while it is read (to one already loaded, which shows at once) never
-    /// gives its verdict to the address it had: the grey photo read while the wordmark took its
-    /// place stays a photo for every picture that shows it (flakes-6: blackAndWhiteLogosAreInverted
-    /// kept its swapped-in photo inverted for 60 s on a loaded Mac).
+    /// The swapped picture is already loaded, so it shows at once; the grey photo must not take the
+    /// wordmark's verdict.
     @Test func aPictureSwappedWhileReadKeepsItsOwnVerdict() async throws {
         let harness = try await makeHarness(style: .dark)
         defer { harness.cleanUp() }
@@ -878,16 +830,15 @@ struct DarkPagesTests {
         try await waitUntil("darkened") { tab.darkPages == .converted }
         try await settle(tab, harness: harness)
         #expect(try await waitFor("getComputedStyle(document.querySelector('#w')).filter.includes('invert')", in: tab, harness: harness))
-        // Both pictures read (the mark and the colored one) before the hook goes in.
+        // Before the hook goes in.
         try await waitUntilAsync("both pictures read", timeout: webKitWait) {
             let read = try await engine("globalThis.__plainDarkPages.stats.logosRead", in: tab, harness: harness) as? Int
             return (read ?? 0) >= 2
         }
         let reads = try #require(try await engine("globalThis.__plainDarkPages.stats.logosRead", in: tab, harness: harness) as? Int)
-        // The next read (the grey photo's) waits for idle time before it draws (an idle callback,
-        // or a 16 ms timer where WebKit has none): the first such callback after the read began
-        // swaps the picture for the loaded wordmark, inside the read. Both are wrapped, as the
-        // engine looks them up when it waits.
+        // The next read waits for idle time before it draws (an idle callback, or a 16 ms timer
+        // where WebKit has none): the first such callback swaps the picture inside the read. Both
+        // are wrapped, as the engine looks them up when it waits.
         _ = try await engine("""
             (() => { let done = false; globalThis.__hookCalls = 0; globalThis.__swappedInRead = false;
               const swap = () => {
@@ -913,9 +864,8 @@ struct DarkPagesTests {
         ) as? String
         try #require(hook?.contains("\"swapped\":true") == true, "the photo was swapped inside its read, to a picture shown at once: \(hook ?? "nil")")
         #expect(inverted)
-        // The photo and a wordmark again, both loaded already, so judged at once. Set in this
-        // order, the photo is judged first (changed pictures are looked at again last-changed
-        // first): once the wordmark is inverted, the photo has its verdict.
+        // Both loaded already, so judged at once. Changed pictures are looked at last-changed
+        // first: once the wordmark is inverted, the photo has its verdict.
         let complete = try await harness.evaluate("""
             (() => { const q = document.querySelector('#q'), r = document.querySelector('#r');
               r.src = '/wordmark.png'; q.src = '/grey-photo.png';
@@ -926,9 +876,6 @@ struct DarkPagesTests {
         #expect(try await style("filter", of: "#q", in: tab, harness: harness) == "none", "the photo keeps its colors")
     }
 
-    /// Web components: light boxes in open shadow roots are darkened (their own sheets, a sheet
-    /// shared by several roots, inline styles inside, a component defined after load), and text in
-    /// them stays readable.
     @Test func openShadowRootsAreDarkened() async throws {
         let harness = try await makeHarness(style: .dark)
         defer { harness.cleanUp() }
@@ -962,7 +909,6 @@ struct DarkPagesTests {
         let stats = try await engine("globalThis.__plainDarkPages.stats", in: tab, harness: harness) as? [String: Any]
         #expect((stats?["shadowRoots"] as? Int ?? 0) >= 4)
         await capture("dark-shadow-darkened", tab, harness: harness)
-        // Off and on again: the components are as made, then darkened again.
         await tab.setPageAppearance(.off)
         try await waitUntil("off") { tab.darkPages == .offForSite }
         #expect(try await harness.evaluate(inner("#card", "#inner", "backgroundColor"), in: tab) as? String == "rgb(255, 255, 255)")
@@ -972,8 +918,6 @@ struct DarkPagesTests {
         #expect(try await waitFor(condition.joined(separator: " && "), in: tab, harness: harness))
     }
 
-    /// Same-origin frames are darkened with the page (one there from the start, one added later,
-    /// and one there before the app turned dark); another origin's frame is left as made.
     @Test func sameOriginFramesAreDarkened() async throws {
         let store = InMemoryPageAppearanceStore(defaultAppearance: .dark)
         let harness = try await makeHarness(style: .dark, darkPages: store)
@@ -995,15 +939,12 @@ struct DarkPagesTests {
         report("frames: same text \(text), box \(try await harness.evaluate(frame("same", "#box", "backgroundColor"), in: tab) ?? "")")
         #expect(text != "rgb(34, 34, 34)", "the frame's text turned light: \(text)")
         await capture("dark-frames-darkened", tab, harness: harness)
-        // The other origin's frame reports its own background: white, as made.
         #expect(try await waitFor("window.__otherBg", in: tab, harness: harness))
         #expect(try await harness.evaluate("window.__otherBg", in: tab) as? String == "rgb(255, 255, 255)")
-        // Off for the site: the frames follow the page.
         await tab.setPageAppearance(.off)
         try await waitUntil("off") { tab.darkPages == .offForSite }
         #expect(try await waitFor("\(frame("same", "body", "backgroundColor")) === 'rgb(255, 255, 255)'", in: tab, harness: harness))
 
-        // A frame that was there while the app was light is darkened when the app turns dark.
         await tab.setPageAppearance(nil)
         await appColors(.light, store, harness)
         try await harness.load("/frames?port=\(other.port)&light", in: tab)
@@ -1025,7 +966,6 @@ struct DarkPagesTests {
         harness.pool.attach(tab, to: harness.container)
         try await harness.load(path, in: tab)
         try await waitUntil("judged \(path)") { tab.darkPages == .native }
-        // The guard is gone: the root shows the site's own background again.
         #expect(try await style("backgroundColor", of: "html", in: tab, harness: harness) == "rgba(0, 0, 0, 0)")
         #expect(try await harness.evaluate("document.querySelectorAll('[data-plain-dark]').length", in: tab) as? Int == 0)
         if path == "/own-dark" {
@@ -1034,7 +974,7 @@ struct DarkPagesTests {
         }
     }
 
-    /// A link preview shows a light-only page dark in a dark app, as the page will open.
+    /// As the page will open.
     @Test func linkPreviewsAreDarkenedToo() async throws {
         let harness = try await makeHarness(style: .dark)
         defer { harness.cleanUp() }
@@ -1062,9 +1002,8 @@ struct DarkPagesTests {
         harness.pool.attach(tab, to: harness.container)
         try await harness.load("/light", in: tab)
         // Off in a light app: `.inactive` until the engine's check has looked at the page
-        // (`darkPagesCheckDelay` after its load event), then `.native` for good, since a light
-        // page can't be lightened. The test waits for that answer; `.inactive` is only the time
-        // before it, and a busy simulator makes that time shorter than any fixed wait.
+        // (`darkPagesCheckDelay` after its load event), then `.native`, since a light page can't be
+        // lightened.
         try await waitUntil("checked, left alone") { tab.darkPages == .native }
         #expect(try await style("backgroundColor", of: "body", in: tab, harness: harness) == "rgb(255, 255, 255)")
         // A light app adds nothing to the page.
@@ -1077,7 +1016,6 @@ struct DarkPagesTests {
         #expect(try await luminance("backgroundColor", of: "body", in: tab, harness: harness) < 0.02)
 
         await appColors(.light, store, harness)
-        // The same answer again once the check has run in light colors.
         try await waitUntil("light again") { tab.darkPages == .native }
         #expect(try await style("backgroundColor", of: "body", in: tab, harness: harness) == "rgb(255, 255, 255)")
         #expect(try await style("color", of: "#title", in: tab, harness: harness) == "rgb(17, 17, 17)")
@@ -1092,9 +1030,8 @@ struct DarkPagesTests {
         try await harness.load("/light", in: tab)
         try await waitUntil("darkened, now \(tab.darkPages)") { tab.darkPages == .converted }
         await appColors(.light, store, harness)
-        // The switch landed: the page is no longer converted. It reports `inactive` only until
-        // its check of the light page ends (then `native` or `available`); on a loaded Mac both
-        // reports can arrive before a poll sees the first, so waiting for `inactive` timed out.
+        // The page reports `inactive` only until its check ends, and on a loaded Mac both reports
+        // can arrive before a poll sees the first: wait for "no longer converted".
         try await waitUntil("light, now \(tab.darkPages)") { tab.darkPages != .converted }
         _ = try await harness.evaluate("document.body.style.background = '#101010'; 1", in: tab)
         await appColors(.dark, store, harness)
@@ -1133,18 +1070,16 @@ struct DarkPagesTests {
         harness.pool.attach(tab, to: harness.container)
         try await harness.load("/light", in: tab)
         try await waitUntil("darkened") { tab.darkPages == .converted }
-        // As if the site were turned off in another tab while this page waited in the
-        // back-forward cache: its next report brings it in line.
+        // As if the site were turned off in another tab while this page waited in the back-forward
+        // cache.
         store.setAppearance(.off, forSite: "127.0.0.1")
         let webView = try #require(harness.pool.existingWebView(for: tab))
         _ = try await webView.evaluateJavaScript(DarkPages.setChoiceSource(.dark, isOwn: false), in: nil, contentWorld: UserScripts.world)
         try await waitUntil("corrected") { tab.darkPages == .offForSite }
     }
 
-    /// A light page left in the back-forward cache while its site was set to Dark comes back
-    /// with its old choice and is darkened in place as it reports: WebKit's status fill is from
-    /// the page as it first showed (white), so the page is marked changed in place once its load
-    /// ends (`Tab.statusGround`), as a page darkened while it shows is.
+    /// WebKit's status fill is from the page as it first showed (white), so the page is marked
+    /// changed in place once its load ends (`Tab.statusGround`).
     @Test func aPageBackFromTheCacheDarkenedOnItsReportGetsTheStatusGround() async throws {
         let store = InMemoryPageAppearanceStore(defaultAppearance: .off)
         let harness = try await makeHarness(style: .light, darkPages: store)
@@ -1186,7 +1121,7 @@ struct DarkPagesTests {
         #expect(try await style("backgroundColor", of: "body", in: tab, harness: harness) == "rgb(255, 255, 255)")
         #expect(try await harness.evaluate("window.__marker", in: tab) as? Int == 3)
 
-        // Another tab on the site, and a reload, stay off. Off screen it is not even checked.
+        // Off screen it is not even checked.
         let other = harness.pool.makeTab()
         try await harness.load("/unstyled", in: other)
         #expect(try await style("backgroundColor", of: "html", in: other, harness: harness) != "rgb(24, 24, 24)")
@@ -1230,7 +1165,7 @@ struct DarkPagesTests {
         try await waitUntil("regular still darkened") { regular.darkPages == .converted }
     }
 
-    // MARK: Off by default (docs/research/dark-pages-optin.md)
+    // MARK: Off by default
 
     @Test func offByDefaultAPageThatCouldUseItIsOnlyReported() async throws {
         let store = InMemoryPageAppearanceStore()
@@ -1241,11 +1176,10 @@ struct DarkPagesTests {
         try await harness.load("/light", in: tab)
         try await waitUntil("checked") { tab.darkPages == .available }
         #expect(tab.darkPagesDocument != nil)
-        // Nothing of Plain's touched it: the page as the site made it.
         #expect(try await style("backgroundColor", of: "body", in: tab, harness: harness) == "rgb(255, 255, 255)")
         #expect(try await harness.evaluate("document.adoptedStyleSheets.length", in: tab) as? Int == 0)
 
-        // The switch turned on: darkened at once, no reload.
+        // No reload.
         _ = try await harness.evaluate("window.__marker = 7", in: tab)
         store.choices.defaultAppearance = .dark
         #expect(await harness.pool.darkPagesChoicesDidChange())
@@ -1262,11 +1196,10 @@ struct DarkPagesTests {
         harness.pool.attach(tab, to: harness.container)
         try await harness.load("/light", in: tab)
         try await waitUntil("checked") { tab.darkPages == .available }
-        // Dark for this site while there is no default.
         #expect(await tab.setPageAppearance(.dark))
         #expect(store.choices.sites == ["127.0.0.1": .dark])
         try await waitUntil("darkened") { tab.darkPages == .converted }
-        // Off for it: the page as made, and it still says it could use dark.
+        // It still says it could use dark.
         await tab.setPageAppearance(.off)
         #expect(store.choices.sites == ["127.0.0.1": .off])
         try await waitUntil("off") { tab.darkPages == .offForSite }
@@ -1286,8 +1219,7 @@ struct DarkPagesTests {
         }
     }
 
-    /// Pictures leave the light check's vote: a light page whose hero covers most sample points is
-    /// still offered (the Duo's inner screen), a dark shell or a screen of pictures is not.
+    /// On the Duo's inner screen a light page's hero covers most sample points.
     @Test func offByDefaultPicturesLeaveTheLightCheck() async throws {
         let harness = try await makeHarness(style: .dark, darkPages: InMemoryPageAppearanceStore())
         defer { harness.cleanUp() }
@@ -1310,7 +1242,7 @@ struct DarkPagesTests {
         try await waitUntil("checked: a light page in light colors has nothing to offer") { tab.darkPages == .native }
         #expect(tab.pageTheme == .light)
         #expect(try await harness.evaluate("document.adoptedStyleSheets.length", in: tab) as? Int == 0, "and nothing of Plain's on it")
-        // Dark, light before the check ran, dark again: the check is not lost.
+        // The check is not lost.
         harness.window.overrideUserInterfaceStyle = .dark
         harness.pool.interfaceStyle = .dark
         harness.window.overrideUserInterfaceStyle = .light
@@ -1377,8 +1309,8 @@ struct DarkPagesTests {
         func css(_ property: String, _ selector: String) async throws -> String {
             try await style(property, of: selector, in: tab, harness: harness)
         }
-        // Dark surfaces turn light and keep their order: the page a soft paper, the card and the
-        // raised surface whiter on it, as the site raised them; light text turns dark.
+        // The page a soft paper, the card and the raised surface whiter on it, as the site raised
+        // them.
         let page = try await lum("backgroundColor", "body")
         let card = try await lum("backgroundColor", "#card")
         let raised = try await lum("backgroundColor", "#raised")
@@ -1395,18 +1327,14 @@ struct DarkPagesTests {
         #expect(try await lum("color", "#legacy") < 0.05, "a legacy color attribute")
         #expect(try await lum("borderTopColor", "#card") > 0.5, "a dark hairline turns into a light grey")
         #expect(try await css("colorScheme", "html") == "light", "form controls and scroll bars follow")
-        // What the site made light or colored stays exactly as made.
         #expect(try await css("backgroundColor", "#lightcard") == "rgb(255, 255, 255)")
         #expect(try await css("color", "#lightcard") == "rgb(34, 34, 34)")
         #expect(try await css("backgroundColor", "#brand") == "rgb(41, 115, 255)")
         #expect(try await css("color", "#brand") == "rgb(255, 255, 255)")
-        // A shadow stays dark, only softer; a scrim over a picture and a see-through dimmer keep
-        // their dark.
+        // A shadow is only softer.
         #expect(try await css("boxShadow", "#card").contains("rgba(0, 0, 0, 0.15)"))
         #expect(try await css("backgroundImage", "#scrim").contains("rgba(0, 0, 0, 0.6)"))
         #expect(try await css("backgroundColor", "#dim") == "rgba(0, 0, 0, 0.5)")
-        // Pictures, video, canvases, background pictures and emoji are never touched: no filter,
-        // no mark.
         for picture in ["#img", "#pic", "#inner", "#cv", "#vid", "#hero", "#redlogo", "#emoji", "html", "body"] {
             #expect(try await css("filter", picture) == "none", "\(picture)")
         }
@@ -1415,10 +1343,9 @@ struct DarkPagesTests {
             #expect(mark is NSNull || mark == nil, "\(picture): \(String(describing: mark))")
         }
         #expect(try await css("backgroundImage", "#hero").contains("url("))
-        // Text on a picture keeps the site's color: the picture isn't lightened.
+        // The picture isn't lightened.
         #expect(try await css("color", "#caption") == "rgb(255, 255, 255)")
-        // A white wordmark would vanish: inverted, as a black one is the other way. A white icon
-        // flips with the text; colored logos keep their colors.
+        // A white wordmark would vanish: inverted, as a black one is the other way.
         #expect(try await css("filter", "#logo").contains("invert"))
         #expect(try await lum("fill", "#iconpath") < 0.2)
         #expect(try await css("fill", "#clogocircle") == "rgb(238, 51, 51)")
@@ -1426,7 +1353,7 @@ struct DarkPagesTests {
         let rows = try await audit(tab, harness: harness)
         #expect(rows.count >= 12, "\(rows.count) texts")
         for row in rows { #expect(row.ratio >= 4.5, "\(row.id): \(row.ratio) (\(row.color) on \(row.bg))") }
-        // Before the first paint the page was already light: the guard, or the lightening itself.
+        // The guard, or the lightening itself.
         let early = try #require(try await harness.evaluate("window.__early", in: tab) as? [String: String])
         report("page appearance light, early root: \(early)")
         func light(_ color: String?) -> Bool {
@@ -1440,8 +1367,6 @@ struct DarkPagesTests {
         #expect(white > 0.9, "overscroll matches the lightened page")
     }
 
-    /// Light never converts a page that is light already, one with a light design of its own
-    /// (it shows it), one that asks to stay dark, or one that is dark for what it shows.
     @Test(arguments: [
         "/light", "/own-dark", "/dark-media", "/only-dark", "/dark-gallery", "/dark-video", "/dark-map", "/dark-editor",
         "/dark-viewer", "/dark-large-gallery", "/dark-captioned-gallery",
@@ -1464,9 +1389,8 @@ struct DarkPagesTests {
                 "a site with both designs is asked for its light one")
     }
 
-    /// Still lightened: a player that takes its place but shows nothing, a dark scheme named
-    /// only in a rule that doesn't apply, and buttons with inline styles in either order (the
-    /// site's blue and its white label stay; the rest of the inline style is converted).
+    /// A player that takes its place but shows nothing, a dark scheme named only in a rule that
+    /// doesn't apply, and buttons with inline styles in either order.
     @Test func lightStillConvertsThesePages() async throws {
         let harness = try await makeHarness(style: .light, darkPages: InMemoryPageAppearanceStore(defaultAppearance: .light))
         defer { harness.cleanUp() }
@@ -1483,13 +1407,11 @@ struct DarkPagesTests {
             #expect(try await style("backgroundColor", of: id, in: tab, harness: harness) == "rgb(41, 115, 255)", "\(id)")
             #expect(try await style("color", of: id, in: tab, harness: harness) == "rgb(255, 255, 255)", "\(id)")
         }
-        // The rest of an inline style whose color comes first is converted with it.
         #expect(try await luminance("backgroundColor", of: "#low", in: tab, harness: harness) > 0.8)
         for row in try await audit(tab, harness: harness) { #expect(row.ratio >= 4.5, "\(row.id): \(row.ratio)") }
     }
 
-    /// A single-page app under Light: its article is lightened, the player it routes to is left
-    /// as made, and the article is lightened again, with no reload.
+    /// No reload on the way.
     @Test func aLightenedPageFollowsWhatASinglePageAppShows() async throws {
         let harness = try await makeHarness(style: .light, darkPages: InMemoryPageAppearanceStore(defaultAppearance: .light))
         defer { harness.cleanUp() }
@@ -1505,9 +1427,7 @@ struct DarkPagesTests {
         #expect(try await luminance("backgroundColor", of: "body", in: tab, harness: harness) > 0.85)
     }
 
-    /// The galleries stay as made and the illustrated articles are lightened at every pane size:
-    /// a phone, the Duo's inner screen and the largest iPad. An article's third illustration of
-    /// the same size, after its prose, doesn't make it a gallery; nor does a hidden one.
+    /// A phone, the Duo's inner screen and the largest iPad.
     @Test(arguments: [[390.0, 780.0], [950.0, 668.0], [1032.0, 1376.0]])
     func galleriesAndIllustratedArticlesAtEveryPaneSize(size: [Double]) async throws {
         let harness = try await makeHarness(
@@ -1537,7 +1457,6 @@ struct DarkPagesTests {
         }
     }
 
-    /// Off (as made) never offers Light on the galleries, at each size.
     @Test(arguments: [[390.0, 780.0], [950.0, 668.0], [1032.0, 1376.0]])
     func theDarkCheckLeavesGalleriesAtEveryPaneSize(size: [Double]) async throws {
         let harness = try await makeHarness(style: .light, darkPages: InMemoryPageAppearanceStore(), paneSize: CGSize(width: size[0], height: size[1]))
@@ -1552,7 +1471,6 @@ struct DarkPagesTests {
         }
     }
 
-    /// The opacity of the first color in a computed shadow.
     private func shadowAlpha(_ selector: String, in tab: Tab, harness: Harness) async throws -> Double {
         let value = try await harness.evaluate("""
             (() => { const s = getComputedStyle(document.querySelector('\(selector)')).boxShadow;
@@ -1563,9 +1481,8 @@ struct DarkPagesTests {
         return try #require(value as? Double ?? (value as? Int).map(Double.init))
     }
 
-    /// Toward light a dark shadow keeps 30% of its opacity, also when its channels come from a
-    /// variable (`rgb(var(--rgb) / .8)`, either syntax, an alias, a shadow held in a variable);
-    /// a light glow keeps all of it.
+    /// Its channels may come from a variable (`rgb(var(--rgb) / .8)`, either syntax, an alias, a
+    /// shadow held in a variable). A light glow keeps all of its opacity.
     @Test func shadowsThroughChannelVariablesAreSoftenedTowardLight() async throws {
         let harness = try await makeHarness(style: .light, darkPages: InMemoryPageAppearanceStore(defaultAppearance: .light))
         defer { harness.cleanUp() }
@@ -1582,17 +1499,14 @@ struct DarkPagesTests {
         }
         let glow = try await shadowAlpha("#glow", in: tab, harness: harness)
         #expect(abs(glow - 0.8) < 0.011, "a light glow stays: \(glow)")
-        // As made again under Off: nothing of the mix stays.
         await tab.setPageAppearance(.off)
         try await waitUntil("off") { tab.darkPages == .offForSite }
         let made = try await shadowAlpha("#space", in: tab, harness: harness)
         #expect(abs(made - 0.8) < 0.011, "as made again: \(made)")
     }
 
-    /// A converted page that had no background of its own follows a later view that brings one
-    /// (a new sheet, a class on the body) and one that drops it again: the area past its edges
-    /// takes the view's converted background, and Plain's own leaves the root while the site has
-    /// one. Both ways.
+    /// A new sheet or a class on the body brings the background. The area past the page's edges
+    /// takes it, converted, and Plain's own leaves the root while the site has one.
     @Test(arguments: [UIUserInterfaceStyle.dark, .light])
     func aConvertedPageWithNoBackgroundFollowsALaterViews(style appStyle: UIUserInterfaceStyle) async throws {
         let toLight = appStyle == .light
@@ -1615,11 +1529,10 @@ struct DarkPagesTests {
         func near(_ a: [Int], _ b: [Int]) -> Bool { a.count >= 3 && b.count >= 3 && zip(a, b.prefix(3)).allSatisfy { abs($0 - $1) <= 2 } }
         let plain = toLight ? [240, 240, 240] : [24, 24, 24]
         #expect(near(ground(), plain), "no background of its own: Plain's ground, \(ground())")
-        // A new sheet gives the body a tinted background.
         _ = try await harness.evaluate("showView('\(toLight ? "#102a43" : "#dbe8ff")'); 1", in: tab)
         try await waitUntil("the ground follows the view") { !near(ground(), plain) }
-        // The ground is reported as the view is judged; the body's converted rule can land a
-        // slice later (sheets are rewritten in time slices), so read the body once it has.
+        // The ground is reported as the view is judged; the body's converted rule can land a slice
+        // later, so read the body once it has.
         var view = try await background("body")
         let deadline = ContinuousClock.now + .seconds(15)
         while !near(ground(), view), ContinuousClock.now < deadline {
@@ -1643,9 +1556,8 @@ struct DarkPagesTests {
         #expect(tab.darkPages == .converted)
     }
 
-    /// Toward dark, the site's own text on a surface it made mid-toned or dark stands where the
-    /// pair reads (3:1): a white label on a brand blue stays white (it was pushed dark), a black
-    /// one on a burnt orange stays black. A pair that doesn't read is fixed as before.
+    /// The site's own text on a surface it made mid-toned or dark stands where the pair reads
+    /// (3:1).
     @Test func aBrandButtonKeepsItsLabelTowardDark() async throws {
         let harness = try await makeHarness(style: .dark)
         defer { harness.cleanUp() }
@@ -1668,8 +1580,7 @@ struct DarkPagesTests {
                 "a text fill of its own goes through the contrast pass")
     }
 
-    /// A whole border held in one variable (`--line: 1px solid #ddd; border: var(--line)`) is
-    /// darkened through the variable's color alone: widths a later rule sets stay.
+    /// Darkened through the variable's color alone: widths a later rule sets stay.
     @Test func aBorderShorthandFromOneVariableIsConverted() async throws {
         let harness = try await makeHarness(style: .dark)
         defer { harness.cleanUp() }
@@ -1688,12 +1599,11 @@ struct DarkPagesTests {
         }
         #expect(try await style("borderTopWidth", of: "#thick", in: tab, harness: harness) == "4px")
         #expect(try await style("borderTopWidth", of: "#box", in: tab, harness: harness) == "1px")
-        // An override with no color of its own is a border in the text's color, not the grey of
-        // the value it replaces; where the variable isn't set, the shorthand's fallback colors it.
+        // An override with no color of its own is a border in the text's color; where the variable
+        // isn't set, the shorthand's fallback colors it.
         let ownBorder = try await style("borderTopColor", of: "#own", in: tab, harness: harness)
         let ownText = try await style("color", of: "#own", in: tab, harness: harness)
         #expect(ownBorder == ownText, "border \(ownBorder), text \(ownText)")
-        // A color function over channel variables, an alias with a fallback, a border in parts.
         for id in ["#outside", "#channels", "#fallback", "#parts", "#nested"] {
             let border = try await style("borderTopColor", of: id, in: tab, harness: harness)
             let parts = border.matches(of: /[\d.]+/).compactMap { Double($0.0) }
@@ -1742,8 +1652,7 @@ struct DarkPagesTests {
         #expect(values.allSatisfy { $0 > 0.7 }, "\(values)")
         #expect(try await luminance("color", of: "#inline-added", in: tab, harness: harness) < 0.1)
 
-        // A same-origin frame with no background of its own shows the page's, now light: its
-        // light text turns dark with it.
+        // It shows the page's background, now light.
         try await harness.load("/dark-frames", in: tab)
         try await waitUntil("lightened") { tab.darkPages == .converted }
         let frame = "document.getElementById('same').contentDocument"
@@ -1760,9 +1669,8 @@ struct DarkPagesTests {
             """, in: tab, harness: harness), "the frame's text is dark")
     }
 
-    /// Off by default in light colors: a dark-only page is only reported (the suggestion's
-    /// `.available`, toward light), nothing of Plain's touches it, and choosing Light lightens it
-    /// at once.
+    /// Off by default in light colors: a dark-only page is only reported (`.available`, toward
+    /// light).
     @Test func offByDefaultADarkPageInLightColorsIsOnlyReported() async throws {
         let store = InMemoryPageAppearanceStore()
         let harness = try await makeHarness(style: .light, darkPages: store)
@@ -1781,16 +1689,13 @@ struct DarkPagesTests {
         try await waitUntil("lightened") { tab.darkPages == .converted }
         #expect(try await harness.evaluate("window.__marker", in: tab) as? Int == 7, "no reload")
         #expect(try await luminance("backgroundColor", of: "body", in: tab, harness: harness) > 0.85)
-        // Off for this site: as made again, and it still says it could use Light.
         await tab.setPageAppearance(.off)
         try await waitUntil("off") { tab.darkPages == .offForSite }
         #expect(try await style("backgroundColor", of: "body", in: tab, harness: harness) == "rgb(13, 17, 23)")
         #expect(try await style("color", of: "#title", in: tab, harness: harness) == "rgb(230, 237, 243)")
     }
 
-    /// The dark check, the light check's mirror: pictures leave the vote (a dark page behind its
-    /// hero is offered), and a page that is dark for what it shows, has a light design, asks to
-    /// stay dark, or is light under a dark root is not.
+    /// The light check's mirror: pictures leave the vote.
     @Test func offByDefaultTheDarkCheckOffersOnlyPagesMadeDark() async throws {
         let harness = try await makeHarness(style: .light, darkPages: InMemoryPageAppearanceStore())
         defer { harness.cleanUp() }
@@ -1808,8 +1713,7 @@ struct DarkPagesTests {
         }
     }
 
-    /// One site switched between the three choices, in a dark app: each is the page's theme, with
-    /// nothing left of the one before.
+    /// Nothing is left of the choice before.
     @Test func switchingASiteBetweenDarkLightAndOffConvertsEachWay() async throws {
         let store = InMemoryPageAppearanceStore()
         let harness = try await makeHarness(style: .dark, darkPages: store)
@@ -1820,7 +1724,6 @@ struct DarkPagesTests {
         func marks() async throws -> Int? {
             try await harness.evaluate("document.querySelectorAll('[data-plain-dark]').length", in: tab) as? Int
         }
-        // A light-only site: Dark darkens it, Light and Off show it as made.
         try await harness.load("/light", in: tab)
         await tab.setPageAppearance(.dark)
         try await waitUntil("darkened") { tab.darkPages == .converted && tab.pageTheme == .dark }
@@ -1830,7 +1733,6 @@ struct DarkPagesTests {
         #expect(try await style("backgroundColor", of: "body", in: tab, harness: harness) == "rgb(255, 255, 255)")
         #expect(try await marks() == 0)
         #expect(harness.window.traitCollection.userInterfaceStyle == .dark, "Plain's own colors never change")
-        // A dark-only site: Light lightens it, Dark and Off show it as made.
         try await harness.load("/dark-only", in: tab)
         try await waitUntil("lightened") { tab.darkPages == .converted && tab.pageTheme == .light }
         #expect(try await background() > 0.85)
@@ -1862,15 +1764,11 @@ struct DarkPagesTests {
         #expect(try await harness.evaluate("matchMedia('(prefers-color-scheme: dark)').matches", in: tab) as? Bool == false)
     }
 
-    /// Main-frame load time of large light-only pages (the 6,600-element page and the apple.com-like
-    /// page at store size) darkened, with dark pages off for the site, and in a light app; the
-    /// script's own time on each page, when the first darkened frame came relative to
-    /// DOMContentLoaded, and the engine's work from scratch. Medians of several loads; the
-    /// machine's load is printed with them. A measurement (several loads of each page), so it runs
-    /// only with PLAIN_SLOW_TESTS=1.
+    /// Darkened, with dark pages off for the site, and in a light app. A measurement with several
+    /// loads of each page, so it runs only with PLAIN_SLOW_TESTS=1.
     @Test(.enabled(if: SlowTests.enabled, "slow; runs with PLAIN_SLOW_TESTS=1"), arguments: ["/big", "/apple-big", "/big-dark"])
     func largePageCost(path: String) async throws {
-        // `/big-dark` is the mirror: a dark-only page lightened under Light in a light app.
+        // `/big-dark` is the mirror.
         let theme: PageAppearance = path == "/big-dark" ? .light : .dark
         let converting: UIUserInterfaceStyle = theme == .light ? .light : .dark
         let other: UIUserInterfaceStyle = theme == .light ? .dark : .light
@@ -1895,8 +1793,8 @@ struct DarkPagesTests {
                 let start = clock.now
                 try await harness.load("\(path)?\(UUID().uuidString)", in: tab)
                 loads.append(clock.now - start)
-                // Off for the site, a page reports `off` only when its light check says it could
-                // use dark pages; one with a dark first screen (the apple-like hero) is `native`.
+                // A page reports `off` only when its light check says it could use dark pages; one
+                // with a dark first screen is `native`.
                 try await waitUntil("\(label) state") {
                     tab.darkPages == state || (state == .offForSite && tab.darkPages == .native)
                 }
@@ -1929,8 +1827,7 @@ struct DarkPagesTests {
             report(line)
         }
         report("load average: \(ProcessInfo.processInfo.loadAverage)")
-        // A warm-up round first, so the first mode measured doesn't pay for JIT and caches; then
-        // the modes interleaved twice.
+        // A warm-up round first, so the first mode measured doesn't pay for JIT and caches.
         for round in 0..<3 {
             let tag = round == 0 ? " (warm-up)" : ""
             try await measure("darkened\(tag)", expect: .converted)
@@ -1939,16 +1836,15 @@ struct DarkPagesTests {
             try await measure("off for site\(tag)", expect: .offForSite)
             store.setAppearance(nil, forSite: "127.0.0.1")
             await harness.pool.darkPagesChoicesDidChange()
-            // The app's other colors, nothing chosen: the page as made, checked and found native.
+            // The page as made, checked and found native.
             await appColors(other, .off, store, harness)
             try await measure("other colors, off\(tag)", expect: .native)
             await appColors(converting, theme, store, harness)
         }
     }
 
-    /// Real sites, on request (`TEST_RUNNER_PLAIN_DARK_REAL=1`, needs the network): the engine's
-    /// time, when the first darkened frame came, and the contrast of every visible text.
-    /// Skipped (not passed) without the variable.
+    /// On request (`TEST_RUNNER_PLAIN_DARK_REAL=1`, needs the network). Skipped (not passed)
+    /// without the variable.
     @Test(.enabled(if: ProcessInfo.processInfo.environment["PLAIN_DARK_REAL"] == "1", "needs the network; set PLAIN_DARK_REAL=1"),
           arguments: ["https://www.apple.com/", "https://www.wikipedia.org/", "https://apnews.com/", "https://news.ycombinator.com/"])
     func realSites(address: String) async throws {
@@ -1970,8 +1866,8 @@ struct DarkPagesTests {
     }
 }
 
-/// Page scripts like the reader's: a script and a message handler, which WebKit refuses to have
-/// added twice, so a list change must not install them again.
+/// Like the reader's: WebKit refuses to have a message handler added twice, so a list change must
+/// not install them again.
 private final class HandlerPageScripts: PageScripts {
     private final class Handler: NSObject, WKScriptMessageHandler {
         func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {}

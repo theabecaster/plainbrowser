@@ -4,9 +4,8 @@ import Testing
 import UIKit
 @testable import ShellUI
 
-/// The arrival signal a UI test waits for (`arriving`, `settled` on Messages' view) is set only
-/// in a UI test's launch: anywhere else VoiceOver would read it (lead, 2026-12-16). This process is
-/// not one (no isolation argument), as no person's app is.
+/// The signal a UI test waits for (`arriving`, `settled` on Messages' view): anywhere else
+/// VoiceOver would read it. This process has no isolation argument, as no person's app has.
 @MainActor
 struct SurfaceShieldSignalTests {
     @Test func outsideAUITestNothingIsSaid() {
@@ -17,7 +16,7 @@ struct SurfaceShieldSignalTests {
         surface.addSubview(shield)
         #expect(surface.accessibilityValue == nil, "arriving: nothing said")
         // The arrival's first frame never lets it go, however near (a reopen keeps the close's
-        // outward speed); moving out never does; within 1 pt and coming in, it goes.
+        // outward speed), and moving out never does.
         shield.drawn(away: 0.5)
         #expect(shield.superview != nil, "the first frame: it stays")
         shield.drawn(away: 2)

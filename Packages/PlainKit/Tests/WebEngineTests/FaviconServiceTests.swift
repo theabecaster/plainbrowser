@@ -8,14 +8,12 @@ import UIKit
 import WebKit
 @testable import WebEngine
 
-/// Site icons end to end against the local server: asked once per site, stored per profile,
-/// private ones in memory only, decoded at the size asked for.
+/// Against the local server.
 @Suite(.serialized) @MainActor
 struct FaviconServiceTests {
     static let site = "127.0.0.1"
     static let personal = SiteIconScope.profile(Profile.defaultID)
 
-    /// A colored square with a clear border, a black mark on a clear ground, or an opaque square.
     enum Art: Sendable { case color, darkMark, opaque }
 
     nonisolated static func png(_ art: Art, side: Int = 128) -> Data {
@@ -76,7 +74,7 @@ struct FaviconServiceTests {
         try await harness.load("/linked", in: tab)
         try await waitUntil("icon stored") { favicons.revision(site: Self.site, scope: Self.personal) > 0 }
         #expect(changes == [Self.site])
-        // The 128 px icon (the smallest at least 60 px), not the 16 px one or the vector.
+        // The smallest at least 60 px.
         #expect(requests(harness, for: "/icon.png") == 1)
         #expect(requests(harness, for: "/small.png") == 0)
         #expect(requests(harness, for: "/icon.svg") == 0)
@@ -109,7 +107,7 @@ struct FaviconServiceTests {
         #expect(icon.style == .darkGlyph, "a black mark on a clear ground asks for a light plate at night")
     }
 
-    /// A valid PNG whose size is padded past `minBytes` via an RFC 2083 `tEXt` chunk before `IEND`.
+    /// Padded past `minBytes` via an RFC 2083 `tEXt` chunk before `IEND`.
     nonisolated static func paddedPNG(_ art: Art, minBytes: Int) -> Data {
         let base = Self.png(art)
         guard base.count < minBytes, base.count >= 12 else { return base }
@@ -136,8 +134,7 @@ struct FaviconServiceTests {
     }
 
     @Test func anOversizedIconIsSkippedForTheNextCandidate() async throws {
-        // A valid, decodable PNG padded past `faviconMaxBytes` and served without Content-Length
-        // (-1) so only the incremental chunk byte cap rejects `/huge.png` in favor of `/favicon.ico`.
+        // Served without Content-Length, so only the incremental chunk byte cap can reject it.
         let oversized = Self.paddedPNG(.opaque, minBytes: FixedChoices.faviconMaxBytes + 1)
         #expect(oversized.count > FixedChoices.faviconMaxBytes)
         #expect(FaviconService.normalized(oversized) != nil, "padded PNG must decode so only the byte cap rejects it")
@@ -217,7 +214,6 @@ struct FaviconServiceTests {
         #expect(try await database.favicon(forHost: Self.site) == nil, "nothing of a private tab reaches the database")
         #expect(await favicons.icon(site: Self.site, scope: Self.personal, pixelSize: 60) == nil, "nor a regular tab's row")
 
-        // A decode still running when the session ends gives nothing and leaves nothing behind.
         async let late = favicons.icon(site: Self.site, scope: .privateTabs, pixelSize: 44)
         async let joined = favicons.icon(site: Self.site, scope: .privateTabs, pixelSize: 44)
         pool.close(secret)
@@ -228,7 +224,6 @@ struct FaviconServiceTests {
         #expect(await favicons.icon(site: Self.site, scope: .privateTabs, pixelSize: 60) == nil)
         #expect(favicons.cachedIcon(site: Self.site, scope: .privateTabs, pixelSize: 60) == nil)
 
-        // A regular tab's icon is stored in its profile's database, as a small PNG.
         let tab = pool.makeTab()
         pool.attach(tab, to: window)
         tab.load(server.url("/linked"))
@@ -241,7 +236,7 @@ struct FaviconServiceTests {
 
         // Clear History and Data: memory follows the database.
         notices.post(name: FaviconService.storedIconsWillClear, object: nil)
-        // While the clear runs no icon is fetched, so none can be written after it.
+        // So none can be written after the clear.
         tab.load(server.url("/linked2"))
         try await Task.sleep(for: .milliseconds(600))
         try await database.clearFavicons()
@@ -258,7 +253,6 @@ struct FaviconServiceTests {
         #expect(FaviconService.decodeNow(dark, pixelSize: 60)?.style == .darkGlyph)
         let color = try #require(FaviconService.normalized(Self.png(.color)))
         #expect(FaviconService.decodeNow(color, pixelSize: 60)?.style == .glyph)
-        // A tracking pixel, or anything that is no image, is no icon.
         #expect(FaviconService.normalized(Self.png(.opaque, side: 1)) == nil)
         #expect(FaviconService.normalized(Data("<html>".utf8)) == nil)
     }

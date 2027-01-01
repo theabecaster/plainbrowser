@@ -29,9 +29,8 @@ import (
 	"plainbrowser.com/server/internal/wordlist"
 )
 
-// The edge-case rows of design §9.3 (S and L) against the real app, routes
-// and database, with a fake clock and fake resolvers. Live DNS is never
-// asked here.
+// Claims against the real app, routes and database, with a fake clock and fake
+// resolvers. Live DNS is never asked here.
 
 var t0 = time.Date(2026, 12, 10, 12, 0, 30, 0, time.UTC)
 
@@ -40,9 +39,9 @@ const (
 	host = "example.com"
 )
 
-// zone is what the three fake resolvers say. records maps a record name to
-// its TXT values; down marks resolvers that answer SERVFAIL; liar marks
-// resolvers that answer as if every value asked about were there.
+// zone is what the three fake resolvers say: records maps a record name to its
+// TXT values; down marks resolvers that answer SERVFAIL; liar ones that find
+// every value asked about.
 type zone struct {
 	mu      sync.Mutex
 	records map[string][]string
@@ -320,8 +319,8 @@ func (e *env) prove(u *user, h string) started {
 	return c
 }
 
-// S1, S2: a claim starts pending with its record; the same start again
-// answers the same claim; the first look is 5 minutes later.
+// The same start again answers the same claim; the first look is 5 minutes
+// later.
 func TestStart(t *testing.T) {
 	e := newEnv(t)
 	u := e.old("ana")
@@ -390,8 +389,8 @@ func TestHolderAndRival(t *testing.T) {
 	}
 }
 
-// S10: settings ran out with the job stopped; a later check finding the
-// record ends the claim instead of renewing it.
+// Settings ran out with the job stopped: a later check that finds the record
+// ends the claim instead of renewing it.
 func TestLapsedNotRenewed(t *testing.T) {
 	e := newEnv(t)
 	u := e.old("ana")
@@ -511,8 +510,8 @@ func TestRevoke(t *testing.T) {
 	e.want(e.call("POST", "/v1/sites/claims", ben, map[string]any{"host": "ben.com"}), 403, "not_claimable")
 }
 
-// S26: deny. A name that is no host key (com, a typo) is refused: it would
-// cover every site under it.
+// A name that is no host key (com, a typo) is refused: it would cover every
+// site under it.
 func TestDeny(t *testing.T) {
 	e := newEnv(t)
 	ana := e.old("ana")
@@ -663,8 +662,8 @@ func TestLookNow(t *testing.T) {
 	if e.zone.asked != asked {
 		t.Fatal("S32: looked under the job's lease")
 	}
-	// L9: 20 an hour per account and host, then L8: 30 a day per claim.
-	// A refused look asks nothing and counts nothing.
+	// 20 an hour per account and host, then 30 a day per claim. A refused look
+	// asks nothing and counts nothing.
 	e.exec(`UPDATE site_claim_hosts SET leased_until = NULL`)
 	e.clock.Set(e.clock.Now().Truncate(day).Add(day)) // a fresh UTC day and hour
 	looks := func(n int, step time.Duration) int {
@@ -712,8 +711,8 @@ func TestList(t *testing.T) {
 	}
 }
 
-// S36: no Site Comments answer changes by one byte when a host is claimed,
-// paused or released, whoever asks: a stranger, the holder, an old build.
+// No Site Comments answer changes by one byte when a host is claimed, paused or
+// released, whoever asks.
 func TestReadUnchanged(t *testing.T) {
 	e := newEnv(t)
 	ana, ben := e.old("ana"), e.old("ben")
@@ -782,9 +781,9 @@ func (e *env) pushes(d ids.ID) string {
 	return e.text(`SELECT coalesce(string_agg(replace(body, '%@', coalesce(site, '')), '|' ORDER BY id), '') FROM push_jobs WHERE device_id = $1 AND kind = 'o' AND seq = 1`, d)
 }
 
-// §3.5, §5.4: a claim's pushes go to the claimant's own devices and name
-// the site only; Plain's owner gets "New site claim", which names nothing.
-// A rival is told nothing. Each has a collapse id of its own (seq 1).
+// A claim's pushes go to the claimant's own devices and name the site only;
+// Plain's owner gets "New site claim", which names nothing. A rival is told
+// nothing. Each has a collapse id of its own.
 func TestPushes(t *testing.T) {
 	e := newEnv(t)
 	ana, ben, staff := e.old("ana"), e.old("ben"), e.old("staff")
@@ -811,9 +810,9 @@ func TestPushes(t *testing.T) {
 	}
 }
 
-// A ban or a deletion that ran without this service's step (a restore's
-// ApplyBanObject, a build from before site claims) still ends the claims at
-// the next hourly reconcile, which also takes a gone account's name away.
+// A ban or a deletion that ran without this service's step still ends the
+// claims at the next hourly reconcile, which also takes a gone account's name
+// away.
 func TestBannedOrGoneElsewhere(t *testing.T) {
 	e := newEnv(t)
 	ana, ben := e.old("ana"), e.old("ben")
@@ -1079,7 +1078,6 @@ func TestConcurrentActivation(t *testing.T) {
 	}
 }
 
-// S40: the owner's "New site claim" push at most once an hour.
 func TestOwnerPushCap(t *testing.T) {
 	e := newEnv(t)
 	ana, ben := e.old("ana"), e.old("ben")
@@ -1116,8 +1114,7 @@ func TestRetryCap(t *testing.T) {
 	}
 }
 
-// S12 in both id orders: the replaced holder ends before its successor
-// activates, whichever row comes first.
+// In both id orders the replaced holder ends before its successor activates.
 func TestReplacementIDOrder(t *testing.T) {
 	for _, holderFirst := range []bool{true, false} {
 		e := newEnv(t)
@@ -1159,8 +1156,7 @@ func TestPendingSchedule(t *testing.T) {
 	}
 }
 
-// L19: a spent lane waits for the next UTC day and never crowds out the
-// other lane.
+// A spent lane waits for the next UTC day and never crowds out the other lane.
 func TestBudgetLanes(t *testing.T) {
 	e := newEnv(t)
 	ana, ben := e.old("ana"), e.old("ben")

@@ -1,11 +1,5 @@
 # Messages: deletion, restore and operations
 
-Status: spec, draft 3 (2026-12-04). Plan section 13, item 6. Drafts 1 and 2 failed three
-review rounds by adding machinery (a replayed ledger of eight entry kinds, epochs, a manifest
-chain, a retention gate, an alert engine). This draft keeps one small deletion list, makes a
-restore a blunt and safe reset, and moves the rest to section 13, gated on the first public
-build.
-
 ## 1. Purpose
 
 Say exactly what the server deletes and when; how a deleted account and a ban stay true after
@@ -25,7 +19,7 @@ delivered) and accepts that it is **lossy** (section 7.7).
 | Wire (`messages-api.md`) | Its lock order (§5), queue rows and `void` rows (§6), conversation `last_seq`, the attachment states and finalize (§9), `401 session_invalid` ("Sign in again to get messages."), device enrollment (§4), `PUT /v1/devices/me/push`, blocks (§8). A device whose session is gone comes back the way those specs define: it signs in (auth), gets an unbound session and enrolls as a **new** device id (wire §4), with storage's rebind (S11.1: new device keys, queue cursors reset to 0, history and blocks kept); its old device id never binds again, and its enrollment list drops the old entry, so the 5-device cap cannot block a return (protocol §5 "Returning"). The wire states what this spec relies on: (a) a conversation's `seq` only grows and may jump, below 2^53 (wire §6; 7.4 jumps it); (b) after any sign-in, before it registers its push token or reads its queue, the app re-sends the blocks its database holds (wire §8; 7.5); (c) a row this spec withdraws from a surviving device's queue becomes `void` (wire §6), never a gap; (d) the "device signed out" operation (wire §4), which the restore step runs for every device |
 | Protocol (`messages-protocol.md`) | §2: the server keeps every device list an account published while the account exists, and after deletion while any commit it signed exists or for 90 days, whichever is longer (4, 5.4). §10 "Deleted accounts": a deleted account stays in member lists; `account_deleted` rows go to devices that shared a conversation. §5: a client refuses a device list with a lower version than it pinned, and a returning phone signs on top of the server's chain while carrying over the removals it knows; contacts whose chain that leaves accept once ("Ana's devices changed."). §10 rule 9: a DM is created again; a group whose chain the server lost stops, visibly. What that costs is in 7.7 |
 | Moderation (`messages-moderation.md`) | Reports, bans, tombstones, pending cases, the `moderators` table and the owner push. A ban writes a `banned/` object here (6) |
-| Notifications (`messages-notifications.md` §10) | Tables `read_positions`, `push_rows`, `push_jobs`, `mutes`, `visible`, `push_tokens` |
+| Notifications (`messages-api.md` §13) | Tables `read_positions`, `push_rows`, `push_jobs`, `mutes`, `visible`, `push_tokens` |
 
 ## 3. What the app may promise
 
@@ -38,7 +32,7 @@ the app's strings promise this much and no more.
 | What stays after Delete Account, said in the privacy text: the account's public keys, for at least 90 days and for as long as a group it changed, or a report that names it, still exists; its entry in group member lists while those groups exist; reports it filed or that name it, 90 days, longer only while Plain holds one for a safety or legal reason; a ban record; if the account was reported and deleted itself before the owner decided, keyed hashes of its sign-in identifiers and its handle, kept only while such a report is open (moderation 7.5); the bare account id in the deletion list for 35 days | Protocol §2 and §10; moderation 7.5 and 9; section 6 | Same |
 | "Unsend removes the message on devices that receive the unsend. It cannot remove copies others kept." | The server has no part in it: an unsend is a sealed envelope like any other (plan section 9). The server never holds message text | A restore deletes every queued envelope (7.4), so a message unsent before the restore is never delivered from the restored queue to a device that had not received it |
 | "An unsent or deleted photo's encrypted file may stay on the server until its 30 days end. The server cannot open it." | The server cannot tell which file belongs to which message. Files of a deleted account go with the account | Same |
-| "Messages wait on the server at most 30 days; attachments are kept 30 days." | 5.4, section 8. The file itself is gone at most 2 days later | A file whose record the restore lost is removed by age, at most 32 days after upload (8.2) |
+| "Messages wait on the server at most 6 months; attachments are kept 30 days." | 5.4 (30 days, or 182 for a device that keeps long), section 8. The file itself is gone at most 2 days later | A file whose record the restore lost is removed by age, at most 32 days after upload (8.2) |
 | "Database backups may hold deleted data for about 4 weeks." | 7.1 | Same |
 | "Blocking someone stops their messages." | Wire §8 | Each device re-sends the blocks it holds at sign-in, and nothing reaches a device before it signs in again (7.5). A block made on another device, after the restore point, that this device never received returns only when that other device signs in (accepted, 7.5) |
 
@@ -49,10 +43,10 @@ loses nothing (7.7).
 
 | Kind | Place | Deleted by |
 |---|---|---|
-| Account row, handle, Apple identity, passkeys, sessions | Postgres | Delete Account (auth §8); a sign-in method also by its removal (auth §5.5), which a restore repeats (7.4); sessions also by sign-out, 90-day expiry, and every restore (7.4) |
+| Account row, handle, Apple identity, passkeys, sessions | Postgres | Delete Account (auth §8); a sign-in method also by its removal (auth §5.5), which a restore repeats (7.4); sessions also by sign-out, expiry (90 days, 365 for a device that keeps long), and every restore (7.4) |
 | Account key and device-list history (public keys) | Postgres | `expire_history`: when the account is deleted, no commit it signed exists, no report names it in `reported_account_ids`, and 90 days have passed since the deletion (protocol §2; moderation 6.3) |
 | Devices, prekeys, push tokens, `device_queues`, read positions (per device, and the per-account `account_read`), `unread_items`, mutes, `visible`, `push_rows`, `push_jobs` | Postgres | Delete Account (5.1); device revocation and sign-out (wire §4); every restore for the push and queue state (7.4) |
-| Queue rows (sealed envelopes and structural rows), per recipient device | Postgres | Acknowledgement; 30 days (wire §6); Delete Account; every restore |
+| Queue rows (sealed envelopes and structural rows), per recipient device | Postgres | Acknowledgement; 30 days, or 182 within limits for a device that keeps long (wire §6); Delete Account; every restore |
 | Dedup keys, idempotency keys, `unread_items` | Postgres | 37 days; 24 hours; 30 days (wire §7) |
 | Conversations, member lists, commits | Postgres | `expire_history`: when no account that was ever a member (named in any of its commits) exists any more, so a former member can still read its queue's commits and download what was shared before it left |
 | Blocks, `accepted` pairs, requests | Postgres | Unblock; Delete Account of either side |
@@ -65,7 +59,7 @@ loses nothing (7.7).
 | `comments`, `comment_likes` (Site Comments) | Postgres | Until the thread expires (`expire_comments`), the author deletes it, or the account is deleted |
 | `comment_reports`, with a copy of the reported text | Postgres | 90 days, as reports (moderation 9) |
 | `comment_hosts`, `comment_optouts` (the owner's switches) | Postgres | Until changed |
-| `site_claims`, `site_claim_log`, `site_claim_hosts` (`research/site-claim-design.md` §5.1) | Postgres | `sweep_site_claims`: a claim that never held a site 30 days after it ended, any other 400 days after, log rows after 400 days. Delete Account ends the claims and clears the account and the record |
+| `site_claims`, `site_claim_log`, `site_claim_hosts` | Postgres | `sweep_site_claims`: a claim that never held a site 30 days after it ended, any other 400 days after, log rows after 400 days. Delete Account ends the claims and clears the account and the record |
 | `site_claim_hides`, and `owner_mode`, `pinned` in `site_claims` (what a site's owner set) | Postgres | They count only while the claim holds the site; `sweep_site_claims` deletes the hides of an ended one. A deleted comment takes its row with it |
 | `site_claim_denied` (hosts nobody, or one account, may claim) | Postgres | Until changed; an account's own rows go with it |
 
@@ -99,13 +93,13 @@ it:
      its `account_read` rows and its `unread_items`; its mutes, `visible`, `push_rows`,
      `push_jobs`; blocks and `accepted` pairs in both directions; its requests (with their
      `request_messages` and `request_controls` rows); Plain Team's `team_dms` row for its DM with
-     the account (App Review 5.1.1(v), audit A12, 2026-12-20); its `rate_counters` and upload
+     the account; its `rate_counters` and upload
      counters; its `account_guard` row.
    - Site Comments, after those locks: lock, top-level rows then replies, each in ascending id,
      the comments it wrote, the roots of its replies and the comments it liked. Delete its
      likes and its replies (each count follows). A root it wrote goes when it has no replies;
      with replies it loses its author, tag and text and becomes `deleted`, or `removed` when it
-     was `held` or `removed` or the account is banned (`research/site-comments.md` §11).
+     was `held` or `removed` or the account is banned.
    - Site claims, after the comments: its live claims end (`account_deleted`); the account and the
      record's value leave its claims, the account leaves the claim log, and its bars go.
    - Withdraw what it sent: every `envelope` row it sent that still sits in another device's
@@ -142,7 +136,7 @@ even if the client never retries. Reports that the account filed or that name it
 
 ### 5.2 Unsend
 
-The server does nothing special. An unsend is a `control` envelope with the 30-day life of any
+The server does nothing special. An unsend is a `control` envelope with the life of any
 other (plan section 9); queued copies of the original are delivered with it and the device
 applies both (storage). The wire's `retract_seq` only recounts unread.
 
@@ -166,20 +160,21 @@ last_error)`. The rules marked with a spec are that spec's; this table is the ru
 | `assemble` | 60 s, and at once after an upload's last part | Nothing. Writes each whole upload in parts as its final object (8.1, "Parts"). Beside the other jobs (`Job.Leased`), 2 uploads at once; a run takes new ones for 5 minutes and ends within 6 |
 | `attachment_parts` | 60 s | Section 8.1, "Parts". Beside the other jobs (`Job.Leased`): one upload can hold 2,048 objects |
 | `retire_prekeys` | 60 s | Nothing. Retires each prekey whose `not_after` + 10 minutes has passed, recording its watermark (protocol §7 rule 4; wire §5 lock order) |
-| `finish_deletes` | 10 min, and at once after a Delete Account | 5.1: the reconcile, then the fan-out, which sets `notified_at` (until 2026-12-05 the fan-out ran inside the delete transaction and `notified_at` stayed null) |
+| `finish_deletes` | 10 min, and at once after a Delete Account | 5.1: the reconcile, then the fan-out, which sets `notified_at` |
 | `reconcile_bans` | 1 h | Writes a banned account's missing tombstone rows (every tag of its sign-in methods, what its ban wrote), never removes one; it brings back rows the tag-only key lost before migration 0044 (moderation 7.5). A deleted account's rows are left: its object may be a stale one of an earlier ban. Makes each `banned/` object agree with the database (the truth outside a restore) where it records the ban: a live account's missing or stale object is written again (its time, rule, and its tombstones' and methods' tags), the object of a live account that is not banned is removed, and a deleted account with tombstones gets a lost object written again, or the tombstone tags an object lacks added to it (a restore rebuilds tombstones from the objects). A deleted account with no tombstones is never touched: its object may be the ban's only record (`auth/banreconcile.go`; moderation-cli "Known residual") |
-| `expire_queue` | 10 min | Unacknowledged queue rows after 30 days, by the wire's contiguous-prefix rule (wire §6) |
+| `expire_queue` | 10 min | Unacknowledged queue rows after 30 days, 182 for a device that keeps long, by the wire's contiguous-prefix rule (wire §6). It reads the first row of each queue, so its cost follows the queues, not the rows that wait |
+| `trim_long_queues` | 1 day | For devices that keep long, among rows past 30 days: envelopes that came from a group held as a request, still not accepted, become `void`, then the oldest rows past the limits go (wire §6 "Long keeping") |
 | `expire_push` | 1 h | `push_jobs` done more than 24 hours ago; `visible` past `expires_at` |
 | `expire_auth` | 1 h | Auth's expired sessions, challenges, nonces, signup tickets, held handles, 30-day `pending_handle` accounts (auth) |
 | `expire_keys` | 1 day | Dedup keys after 37 days; idempotency keys after 24 hours; `unread_items` after 30 days (wire §7); `rate_counters` after 2 days; upload counters after 7 days; `deletion_list` rows after 35 days |
-| `expire_ended_sessions` | 1 day | `ended_sessions` rows (why a session ended, auth §7.7) after 90 days, the longest a session lives; a deleted account's rows count from the deletion |
+| `expire_ended_sessions` | 1 day | `ended_sessions` rows (why a session ended, auth §7.7) after 90 days; a deleted account's rows count from the deletion |
 | `expire_reports` | 1 day | Moderation 9, comment reports too |
 | `expire_comments` | 1 day | Site Comments threads past `expires_at`, in batches of 1,000; replies and likes go with their root. A thread stops being readable at `expires_at`, before the job |
 | `check_site_claims` | 60 s | Nothing. Ends claims whose clock ran out, then asks the three public DNS services about at most 120 due hosts (16 at once, none started after 20 s). It runs beside the other jobs (`Job.Leased`) with no connection, advisory lock or transaction held during a lookup, and never locks a comment row |
 | `reconcile_site_claims` | 1 h | Nothing. Ends the live claims of accounts that are banned or gone without the claims step having run (a restore, an older build) and of denied hosts, and clears a gone account from what is left |
 | `sweep_site_claims` | 1 day | Ended claims, log rows and unused host rows (4.) |
 | `report_reminder` | 1 h | Nothing. Moderation 6.1's one "Report waiting" push per report |
-| `expire_history` | 1 day | Conversations (with their commits and counting rows) for which no account that was ever a member exists (every account in its member list, where deleted accounts stay, and every former member); then the list history, device rows and identity row of a deleted account that signed no remaining commit, is named in no remaining report, and was deleted more than 90 days ago. Built 2026-12-05 (M19, `devices/history.go`); attachment rows stay for section 8 |
+| `expire_history` | 1 day | Conversations (with their commits and counting rows) for which no account that was ever a member exists (every account in its member list, where deleted accounts stay, and every former member); then the list history, device rows and identity row of a deleted account that signed no remaining commit, is named in no remaining report, and was deleted more than 90 days ago. Code: `devices/history.go`; attachment rows stay for section 8 |
 | `sweep` | 1 day | Bucket objects by age (8.2) |
 | `team_greetings` | 10 min | Nothing. A Plain Team greeting still pending an hour after its last `team_greet` row gets another, at most 3 times, and expires an hour after the third; one whose account is gone, banned or has every device signed out is cancelled (9.7) |
 | `team_watch` | 5 min | Nothing. Plain Team's watchdog (9.7) |
@@ -518,7 +513,7 @@ written by a finalize that lost its race with the cleanup.
 - A presigned download URL lives 5 minutes (wire). One issued just before a deletion may work
   until the object is removed, at most 5 minutes (accepted).
 - "Not found" on delete is success.
-- The plan's bucket proof gains one line: the bucket's list answer carries `LastModified`.
+- The cleanup needs `LastModified` in the bucket's list answer.
 
 ## 9. Monitoring
 
@@ -542,13 +537,13 @@ Both are served by a small listener that starts first and answers in every state
 | Path | Answers |
 |---|---|
 | `/healthz` | `200 ok` while the process is up. No dependency. The monitor uses it |
-| `/startz` | `200 {"status":"ok"}` once startup finished: migrations ran, the database check (7.3) and any restore step passed, and the API is open; otherwise `503 {"status":"starting"}`. It reads no other check, so a dependency's outage never fails a deploy. **Railway's deploy healthcheck** (M33, 2026-12-05): a build that cannot migrate or start never takes traffic, and Railway keeps the last good deployment serving |
+| `/startz` | `200 {"status":"ok"}` once startup finished: migrations ran, the database check (7.3) and any restore step passed, and the API is open; otherwise `503 {"status":"starting"}`. It reads no other check, so a dependency's outage never fails a deploy. **Railway's deploy healthcheck**: a build that cannot migrate or start never takes traffic, and Railway keeps the last good deployment serving |
 | `/readyz` | `200 {"status":"ok"}` when the API listener is open and no check below is failing; otherwise `503 {"status":"fail","codes":[…]}`. The monitor alerts on two consecutive non-200 answers |
 
 One goroutine evaluates the checks every 60 seconds and `/readyz` returns the last result. A
 code is present exactly while its condition holds at the last evaluation. Each check has its own
 10-second deadline, so a dependency that stops answering cannot hold the evaluation, and
-`checks_stalled` shows when no evaluation finished for 3 minutes (review round 2: the last green
+`checks_stalled` shows when no evaluation finished for 3 minutes (the last green
 answer never stands during a stall). Codes carry no user
 data and nothing about reports.
 
@@ -566,7 +561,7 @@ data and nothing about reports.
 | `apns_off` | Prod runs with no push provider. Config refuses to start prod without the key, so this is the second line | `PLAIN_APNS_*` |
 | `storage` | The attachment bytes the bucket holds reach 90 % of `PLAIN_STORAGE_BUDGET_BYTES` (default 50 GiB). Past 100 %, reserve answers `429 quota` | Raise the budget, or find the heavy sender |
 | `accounts_cap` | Accounts with a handle reach 90 % of `max_accounts` | Raise `max_accounts`, or turn the invite gate on |
-| `history_reads` | Today's history downloads reach 80 % of `PLAIN_HISTORY_READ_TOTAL_BYTES` (default 4 GiB). Past 100 %, history reads answer `429 quota` until the UTC day ends; new phones get their history the next day (review N17) | Look for one account reading over and over in the log; raise the budget if the egress bill allows |
+| `history_reads` | Today's history downloads reach 80 % of `PLAIN_HISTORY_READ_TOTAL_BYTES` (default 4 GiB). Past 100 %, history reads answer `429 quota` until the UTC day ends; new phones get their history the next day | Look for one account reading over and over in the log; raise the budget if the egress bill allows |
 | `history_space` | The stored history logs reach 90 % of the server's 8 GiB cap. Past it, history uploads answer `507 history_full`; messages still send | Raise the cap in code with the disk; find the heavy account |
 | `email_budget` | Today's sign-in emails reach 80 % of the part new addresses may use: `PLAIN_MAIL_DAILY_BUDGET` (default 90) less the 20 kept for re-checks (auth §11). Past that part a new address answers `email_unavailable`; re-checks (Sign in again, Delete Account) still get codes until the whole budget is used, then everything waits for the UTC day's end | Look for abuse in the log; raise the budget and the Resend plan together |
 | `accounts_day` | Today's new accounts with a handle reach 80 % of the 500 a day (auth §11). Past it, a new account answers `429 signups_paused` until the UTC day ends | Look for a sign-up wave in the log; raise the limit, or turn the invite gate on |
@@ -600,11 +595,11 @@ HTTP. `--database <url>` points a read-only subcommand at another database (7.6 
 | Subcommand | Does |
 |---|---|
 | `status` | Prints `/readyz`'s codes; each job's `last_ok_at` and `last_error`; `server_state` and the `restores` rows; counts of accounts, open reports, held reports, `failed` attachment rows; every `banned/` object whose account is not banned, every banned account without an object, and every tombstone whose account id has no object (a deleted account's half-finished unban), and every deleted ban whose object holds tags its tombstones lack (rows lost before migration 0044, or a stale object; the owner settles it) |
-| `claims list\|show\|probe\|revoke\|deny` | Site claims (`research/site-claim-design.md` §2.7). `probe` asks live DNS: by hand only |
+| `claims list\|show\|probe\|revoke\|deny` | Site claims. `probe` asks live DNS: by hand only |
 | `accounts cap [<n>]` | With no number, prints `max_accounts` and the count of active accounts. With a whole number from 1 to 1,000,000, sets `max_accounts` (refused below the active count), prints old -> new and writes an `ops_log` row (`accounts cap`, note `old -> new`) |
 | Moderation's subcommands | Moderation 6.2 |
 | `team status`, `team backfill [--dry-run] [--account <id>]` | Plain Team (9.7). `team status` takes `--database` |
-| `comments show\|hold\|remove\|restore <id>`, `comments host <host> open\|slow\|off`, `comments optout <host> add\|remove`, `comments mode on\|read-only\|off` | Site Comments (`research/site-comments.md` §10; moderation 6.2). `comments show` takes `--database` |
+| `comments show\|hold\|remove\|restore <id>`, `comments host <host> open\|slow\|off`, `comments optout <host> add\|remove`, `comments mode on\|read-only\|off` | Site Comments (moderation 6.2). `comments show` takes `--database` |
 
 ### 9.6 Deploys, rollbacks and fixing forward
 
@@ -615,8 +610,7 @@ never undone: a binary older than the database's newest migration refuses to sta
 - **A bad deploy:** `/startz` never answers 200, Railway marks the deploy failed and the last
   good deployment keeps serving. Read the log, fix forward on the branch, push.
 - **A deploy that migrated, then failed to start:** the previous build keeps serving, but it
-  cannot start again on the newer schema. Never restart or redeploy it; fix forward at once
-  (review N1). Config errors (the `.p8` keys, the Apple ids, every required variable) stop the
+  cannot start again on the newer schema. Never restart or redeploy it; fix forward at once. Config errors (the `.p8` keys, the Apple ids, every required variable) stop the
   start before the database is touched, so this needs a failure past `config.Load`.
 - **A bad build that started:** fix forward. Never use Railway's rollback past a deploy that
   added a migration: the older build cannot start on the newer schema. (Its `/startz` stays
@@ -628,7 +622,7 @@ never undone: a binary older than the database's newest migration refuses to sta
 ### 9.7 Plain Team
 
 Plain Team is everyone's first friend, an account the `plain-team` bot runs
-(`research/team-friend-design.md` §7, §8; wire `messages-api.md` §3B). Its variables, on the
+(wire `messages-api.md` §3B). Its variables, on the
 `plain-server` service:
 
 | Variable | Meaning |
@@ -640,10 +634,10 @@ Commands:
 
 - `plain-server team status`: the account, the provider, the team's devices and its oldest unread
   queue row, greetings by state with the oldest pending and today's backfill count, the watchdog.
-- No switch for Plain Team's cloud answers (lead ruling 2026-12-15): they follow
+- No switch for Plain Team's cloud answers: they follow
   `PLAIN_TEAM_AI_PROVIDER` and its `PLAIN_TEAM_AI_PROCESSOR_<PROVIDER>`, which a server with a Plain
   Team needs to start, as it needs `PLAIN_TEAM_AI_RETENTION_DAYS` (the policy page's `{N}`: `30` on
-  dev and production, owner 2026-12-15; set again if the provider's terms change).
+  dev and production; set again if the provider's terms change).
 - `plain-server team backfill [--dry-run] [--account <id>]`: the friendship and a greeting for each
   eligible existing account (active, with keys, a session seen in the last 14 days, not Plain Team,
   not a review account, not banned, no block either way, no DM with Plain Team, never greeted),
@@ -652,8 +646,7 @@ Commands:
   once never pass it. An account that blocked Plain Team, even before any greeting, is never
   greeted. `--dry-run` lists and writes nothing;
   `--account` limits it to one. Each run writes an `ops_log` row (`team backfill`). The
-  `team_backfill` job runs the same backfill each hour (owner, 2026-12-16: every account has the
-  chat), so nobody needs to run it again day after day. The job waits until Plain Team has a
+  `team_backfill` job runs the same backfill each hour, so nobody needs to run it by hand. The job waits until Plain Team has a
   device signed in and has delivered one welcome it wrote on this server (not a greeting done
   because the person wrote first); the command does not wait, so the owner's own `team backfill
   --account <id>` is what opens it. `team status` counts expired greetings
@@ -803,7 +796,7 @@ its own spec text and review then.
 | An operations alert path besides the external monitor | The monitor is independent of the service and of APNs |
 | A scheduled drill (every 90 days) | The drill is tied to changes instead (7.8) |
 | Evidence copies of reported attachments and their cleanup | Moderation 14 |
-| A second replica | Plan risk 3 |
+| A second replica | One is enough at this size |
 
 ## 14. Accepted limits
 
@@ -878,48 +871,3 @@ Go tests with `-race`, a local Postgres, a fake bucket and the fake clock.
 - **Checks**: each code of 9.2 appears at its condition and clears after it; `/healthz`
   answers during the restore step while `/readyz` says `starting`.
 - **Logs**: 9.4.
-
-## Open questions for the owner
-
-None. Two account steps go to the lead, not product decisions: set Railway's usage alert and
-hard limit when the projects are created, and pick the free uptime provider.
-
-## Review history
-
-Draft 3 (this text):
-
-- Whole-set reconciliation, 2026-12-04 (reconcile lane): the six specs were made consistent, then reviewed together by Codex in four rounds (23, 19, 10 and 6 blocking findings; the limit was four rounds). Every finding was fixed, by narrowing where possible. Round 5 reviewed round 4's fixes and found 5 more blocking findings, fixed the same day; round 6, the last, found 2 (edits and reactions applied only from the queue, in `seq` order, storage S6.15 and S6.18; a deleted account's last list stays readable for bootstrap, protocol §10, wire §4). Round 7 reviewed those and found 4 more (own self copies pass the body and membership checks before they apply; nothing at or below `cleared_seq` returns; bundles check a prekey's upper time bound themselves; conversation history is kept while any past member's account exists), fixed the same day. Round 8, the last, found 2 (an own edit or reaction applies from its self copy once, only while its outbox item exists; a handoff import discards a record whose message was deleted after its self copy came; storage S6.18, S6.21). **Those two fixes were not reviewed again.** Here: the three items round 3 below left open are closed elsewhere and in 7.4: a phone returns as a new device that drops its old entry (protocol §5); `removed/` objects stop a removed sign-in method from returning (6, 7.4 step 4); a server behind its clients fails closed and visibly (7.7). Also: every device is signed out by a restore; conversations made after a restore start at the `seq` floor; `token_hash` in `deleted/` objects; jobs `retire_prekeys` and `report_reminder`; `status` lists orphan tombstones.
-
-- 2026-12-04, round 3 (Codex, 3 blocking, 2 polish; the last round allowed). **Not clean.**
-  None of the three can be closed inside this spec; each is written as an open or accepted
-  item, not re-reviewed: (1) storage S11.1 does not rebind a phone that keeps its device key
-  after a forced sign-in; (2) wire §4 gives no way to replace the phone's old device entry, so
-  an account at the 5-device cap cannot return (both in sections 2 and 14, for the lead); (3)
-  a sign-in method removed after the restore point returns (7.7, section 13; needs an auth
-  change to carry removals in the deletion list). Polish fixed: staging cleanup for `final`
-  rows; the bucket call also holds auth's account counter.
-- 2026-12-04, round 2 (Codex, 5 blocking, 2 polish). Fixed: the `seq` floor is absolute (`k ×
-  2^40` plus the low 40 bits), so any order of repeated restores stays monotonic; queue
-  numbers need no repair because every device returns under a new device id through the
-  existing enrollment (the queue-counter jump and `expired_through` step are removed); the
-  restore makes rule and tombstone tags equal to each ban object; the age sweep spares an
-  object named by an unexpired `final` row; pending cases disclosed in the privacy text.
-  Polish: an unanswered bucket write; `void` rows keep `q` and `at`.
-- 2026-12-04, round 1 (Codex, 10 blocking, 2 polish). Fixed, mostly by narrowing: the
-  deletion-list object is written inside auth's transaction after the grant is consumed, so
-  only an authorized deletion leaves an entry; no client rule about `401` (storage S11.6 and
-  auth own it); rows a deleted account sent become `void` instead of vanishing; `account_read`
-  and `unread_items` named; the restore makes bans equal to the list both ways; the counter
-  jump is `k × 2^40` with `k` counted from `restores/` objects outside the database; promises
-  narrowed for files whose record a restore lost, for blocks across devices, and for retained
-  keys and held reports; no repair claimed for chains ahead of the server. Polish: the old
-  database is read after the new deployment starts; the age sweep's real bound (32 days).
-
-Drafts 1 and 2, by the previous author of this lane, did not converge: three Codex rounds on
-2026-12-04 found 12, 15 and 15 blocking findings. Each round's fixes added mechanism (ledger
-entry kinds with per-subject versions and cutoffs, queue and seq epochs, a two-phase Delete
-Account with receipts, a manifest hash chain, a retention gate fed by hand, an orphan sweep
-with a confirm hash, a 30-code alert table with an owner push budget), and each addition drew
-new findings. Draft 3 removes them: the list is two kinds of fact written before the
-database, a restore deletes all delivery state and jumps the counters, the sweep works by age
-alone, and monitoring is `/readyz` plus a free external monitor.

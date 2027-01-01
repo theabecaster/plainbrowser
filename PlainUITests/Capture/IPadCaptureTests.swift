@@ -1,17 +1,14 @@
 import XCTest
 
-/// Screenshots of every major screen in the window the run gives Plain (the device matrix's iPad
-/// rows: full screen in portrait and landscape, Split View halves and thirds and a small Stage
-/// Manager window through `-PlainWindowSize`), for design review. Not a test of behavior: it
-/// skips itself unless `PLAIN_CAPTURE=1` reaches the runner (`TEST_RUNNER_PLAIN_CAPTURE=1`).
-/// `PLAIN_CAPTURE_TAG` names the shots. A regular window shows the Duo's inner screen layout
-/// (top bar, strip or rail, side pane, split panes); a compact one the phone's.
+/// Every major screen in the window the run gives Plain (the device matrix's iPad rows;
+/// `-PlainWindowSize`), for design review. Not a test of behavior: it skips itself unless
+/// `PLAIN_CAPTURE=1` reaches the runner (`TEST_RUNNER_PLAIN_CAPTURE=1`). `PLAIN_CAPTURE_TAG` names
+/// the shots. A regular window shows the Duo's inner screen layout; a compact one the phone's.
 @MainActor
 final class IPadCaptureTests: XCTestCase {
     private var server: TestServer!
     private var tag = ""
 
-    /// Skips unless a capture was asked for; starts the test pages.
     private func start() throws {
         let environment = ProcessInfo.processInfo.environment
         try XCTSkipUnless(environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
@@ -40,7 +37,6 @@ final class IPadCaptureTests: XCTestCase {
         XCTAssertTrue(app.webViews.staticTexts[heading].waitFor(timeout: 15), "page \"\(heading)\" did not show")
     }
 
-    /// The pages the layout tests open at launch (`-PlainOpen`).
     private var pages: String { ["/a", "/b", "/long"].map { "http://" + server.address($0) }.joined(separator: ",") }
 
     /// Runs first (by name): a new install's first scene comes up full screen, and the window row's
@@ -57,7 +53,6 @@ final class IPadCaptureTests: XCTestCase {
         pause(2)
     }
 
-    /// Start, page, address focus and typing, page sheet, tab switcher, settings, history.
     func testCaptureBrowsing() throws {
         try start()
         let app = launch()
@@ -104,8 +99,8 @@ final class IPadCaptureTests: XCTestCase {
         shot("08-history")
     }
 
-    /// The strip with several tabs, then the rail, a split and the side pane (regular windows), or
-    /// the phone layout with the same tabs (compact windows).
+    /// A regular window has the strip, the rail, a split and the side pane; a compact one the phone
+    /// layout with the same tabs.
     func testCaptureLayouts() throws {
         try start()
         var app = launch(["-PlainOpen", pages])
@@ -132,9 +127,8 @@ final class IPadCaptureTests: XCTestCase {
         shot("13-side-pane")
     }
 
-    /// An http page (the test server's: "Not Secure") with the side pane open at two widths. The
-    /// pane squeezes the page's column, so the address pill shows its short "Not Secure"; the
-    /// device matrix's portrait iPad rows capture it there.
+    /// The pane squeezes the page's column, so the address pill of an http page shows its short
+    /// "Not Secure"; the device matrix's portrait iPad rows capture it there.
     func testCaptureSidePaneInsecurePill() throws {
         try start()
         for width in ["narrow", "wide"] {
@@ -147,7 +141,6 @@ final class IPadCaptureTests: XCTestCase {
         }
     }
 
-    /// The first-run intro and the launch splash.
     func testCaptureIntroAndSplash() throws {
         try start()
         let intro = XCUIApplication.isolated()
@@ -164,7 +157,7 @@ final class IPadCaptureTests: XCTestCase {
         shot("21-launch-splash")
     }
 
-    /// Closes the search sheet: its handle (bottom pill) or Cancel (top bar), else Command-period.
+    /// Its handle (bottom pill) or Cancel (top bar), else Command-period.
     private func closeSearch(_ app: XCUIApplication) {
         let close = app.buttons["search.close"]
         let cancel = app.buttons["search.cancel"]

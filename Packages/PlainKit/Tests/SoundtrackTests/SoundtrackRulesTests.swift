@@ -1,7 +1,6 @@
 @testable import Soundtrack
 import Testing
 
-/// The soundtrack's decisions: when the transport runs, with or without sound, and how a run ends.
 @Suite struct SoundtrackRulesTests {
     private typealias Command = SoundtrackRules.Command
 
@@ -91,16 +90,13 @@ import Testing
         #expect(rules.phase == .ending(run: 1))
         // The screen goes away: nothing is cut.
         #expect(rules.handle(.released(run: 1)) == [])
-        // A second resolve or fade does nothing; moves and accents are over.
         #expect(rules.handle(.end(run: 1, .fade)) == [])
         #expect(rules.handle(.move(run: 1, cue: .promise)) == [])
         #expect(rules.handle(.accent(run: 1, .stamp)) == [])
-        // A stale finish is ignored; the real one stops the transport.
         #expect(rules.handle(.endingFinished(generation: 0)) == [])
         #expect(rules.handle(.endingFinished(generation: 1)) == [.stop(.ended, .cut)])
         #expect(rules.phase == .idle)
         #expect(rules.answer.button == .hidden)
-        // Nothing sounds again: not on a return to the front, not on a late finish.
         #expect(rules.handle(.foreground(true)) == [])
         #expect(rules.handle(.endingFinished(generation: 1)) == [])
     }
@@ -134,7 +130,6 @@ import Testing
         var (rules, _) = live()
         _ = rules.handle(.end(run: 1, .resolve))
         #expect(rules.handle(.active(false)) == [.duck(true)])
-        // The background during an ending ends it; coming back starts nothing.
         #expect(rules.handle(.foreground(false)) == [.stop(.inactive, .cut)])
         #expect(rules.handle(.foreground(true)) == [])
         #expect(rules.phase == .idle)
@@ -145,7 +140,6 @@ import Testing
         _ = rules.handle(.end(run: 1, .resolve))
         #expect(rules.handle(.begin(run: 2, cue: .messages))
             == [.stop(.replaced, .cut), .start(generation: 2, cue: .messages, ducked: false)])
-        // The old run's late finish and its owner's release do nothing to the new one.
         #expect(rules.handle(.endingFinished(generation: 1)) == [])
         #expect(rules.handle(.released(run: 1)) == [])
         #expect(rules.handle(.end(run: 1, .cut)) == [])
@@ -160,9 +154,7 @@ import Testing
         // Nothing sounds, so nothing is scheduled.
         #expect(rules.handle(.move(run: 1, cue: .inside)) == [])
         #expect(rules.handle(.accent(run: 1, .stamp)) == [])
-        // Its end brings the music back from bar 1, on the scene the run is on now.
         #expect(rules.handle(look()) == [.start(generation: 2, cue: .inside, ducked: false)])
-        // Again, and this time it ends while Plain is away.
         _ = rules.handle(look(otherAudio: true))
         _ = rules.handle(.foreground(false))
         #expect(rules.handle(look()) == [])
@@ -189,7 +181,7 @@ import Testing
         #expect(rules.handle(.begin(run: 2, cue: .messages)) == [.start(generation: 3, cue: .messages, ducked: false)])
     }
 
-    /// Siri went away and iOS never said so.
+    /// iOS does not always say so.
     @Test func anInterruptionWithNoEndIsTriedAgainAtTheDueLook() {
         var (rules, _) = live()
         _ = rules.handle(.interrupted(true))
@@ -202,7 +194,6 @@ import Testing
         #expect(rules.handle(look(due: true)) == [])
     }
 
-    /// The next intro waits its own look before the button turns Off.
     @Test func aReportIsNotCarriedToTheNextIntro() {
         var (rules, _) = live()
         _ = rules.handle(look(otherAudio: true))
@@ -237,7 +228,6 @@ import Testing
         #expect(rules.handle(.begin(run: 2, cue: .splash)) == [.start(generation: 3, cue: .splash, ducked: false)])
     }
 
-    /// At once, never on the speaker; a tap brings it back.
     @Test func headphonesPulledIsOff() {
         var (rules, _) = live()
         #expect(rules.handle(.routeLost) == [.stop(.routeLost, .cut)])
@@ -289,16 +279,15 @@ import Testing
         _ = rules.handle(.end(run: 1, .resolve))
         #expect(rules.handle(.music(.off)) == [.mute(true)])
         #expect(rules.phase == .ending(run: 1))
-        // A call ends it, and nothing starts it again.
         #expect(rules.handle(.call(true)) == [.stop(.interrupted, .cut)])
         #expect(rules.handle(.call(false)) == [])
         #expect(rules.phase == .idle)
     }
 
-    // MARK: Always recoverable (owner's Duo, 2026-12-05)
+    // MARK: Always recoverable
 
-    /// A lock mid-step: the session goes inactive, Plain resigns and goes to the background.
-    /// The unlock brings the run back, with or without the system's resumption notice.
+    /// The session goes inactive, Plain resigns and goes to the background. The unlock brings the
+    /// run back, with or without the system's resumption notice.
     @Test func aLockAndUnlockBringsTheRunBack() {
         for resumes in [true, false] {
             var (rules, _) = live()
@@ -317,8 +306,7 @@ import Testing
         }
     }
 
-    /// No foreground change at all (a lock that only resigned): becoming active ends a stuck
-    /// interruption.
+    /// A lock that only resigns: becoming active ends a stuck interruption.
     @Test func becomingActiveEndsAnInterruptionWithNoNotice() {
         var (rules, _) = live()
         _ = rules.handle(.active(false))
@@ -326,8 +314,7 @@ import Testing
         #expect(rules.handle(.active(true)) == [.start(generation: 2, cue: .splash, ducked: false)])
     }
 
-    /// Back in Plain with the call still going: the music waits for the call's end, whatever Plain
-    /// or the interruption's notices say meanwhile.
+    /// Whatever Plain or the interruption's notices say meanwhile.
     @Test func aCallStillGoingKeepsTheMusicSilentInFront() {
         var (rules, _) = live()
         #expect(rules.handle(.interrupted(true)) == [.stop(.interrupted, .cut)])
@@ -343,8 +330,7 @@ import Testing
         #expect(rules.answer.sound == .playing)
     }
 
-    /// A call that ends with Plain in front all along (declined on its banner): its end is the
-    /// interruption's too, also when iOS never says so.
+    /// A call declined on its banner: iOS may never say the interruption ended.
     @Test func aCallsEndEndsItsInterruption() {
         var (rules, _) = live()
         _ = rules.handle(.call(true))
@@ -353,8 +339,6 @@ import Testing
         #expect(rules.handle(.call(false)) == [.start(generation: 2, cue: .splash, ducked: false)])
     }
 
-    /// A run that begins during a call waits for its end; the call's end in the background starts
-    /// nothing there.
     @Test func aRunThatBeginsDuringACallWaitsForItsEnd() {
         var rules = SoundtrackRules()
         #expect(rules.handle(.call(true)) == [])

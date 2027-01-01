@@ -3,8 +3,7 @@ import Testing
 import UIKit
 @testable import FeatureUI
 
-/// Concentric geometry of `ChatComposerView`'s field and Send button
-/// (docs/decisions.md, "Composer: Send concentric with the field").
+/// docs/decisions.md, "Composer: Send concentric with the field".
 @MainActor
 @Suite(.serialized) struct ChatComposerGeometryTests {
     private func makeComposer(category: UIContentSizeCategory = .large) -> (ChatComposerView, UIWindow) {
@@ -20,7 +19,7 @@ import UIKit
         ])
         window.makeKeyAndVisible()
         window.layoutIfNeeded()
-        // A second pass applies any height update `fitText()` made during `layoutSubviews()`.
+        // `fitText()` may change the height during `layoutSubviews()`.
         window.layoutIfNeeded()
         return (composer, window)
     }
@@ -45,7 +44,7 @@ import UIKit
         #expect(field.layer.cornerCurve == .circular, "circular arc to stay concentric with Send")
         #expect(abs(composer.attachSlot.bounds.height - 40) < 0.01, "attach slot matches one-line field")
 
-        // When empty, Send is scaled down while hidden; check its unscaled layout frame in `field`.
+        // Send is scaled down while hidden: its unscaled layout frame is checked.
         let restingSend = CGRect(
             x: send.center.x - send.bounds.width / 2,
             y: send.center.y - send.bounds.height / 2,
@@ -58,7 +57,6 @@ import UIKit
         #expect(abs((field.bounds.maxY - restingSend.maxY) - expectedInset) < 0.01, "bottom inset is 5 pt")
         #expect(abs((field.bounds.maxX - restingSend.maxX) - expectedInset) < 0.01, "trailing inset is 5 pt")
 
-        // Single-line text and placeholder share the same centred vertical inset.
         let font = try #require(composer.textView.font)
         #expect(composer.textView.textContainerInset.top == expectedTop(for: font))
         #expect(composer.textView.textContainerInset.bottom >= 0)
@@ -66,7 +64,7 @@ import UIKit
         let onePixel = scale > 0 ? 1 / scale : 1.0 / 3
         #expect(abs(composer.placeholder.frame.minY - (composer.textView.frame.minY + composer.textView.textContainerInset.top)) < onePixel + 0.001)
 
-        // Visible Send on a single line (identity transform) has the exact same 5 pt insets.
+        // The identity transform.
         composer.text = "Hello"
         window.layoutIfNeeded()
         window.layoutIfNeeded()

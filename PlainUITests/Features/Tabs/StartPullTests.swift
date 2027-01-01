@@ -1,7 +1,7 @@
 import XCTest
 
 /// A finger holds the search sheet part of the way down: the start screen above it looks finished,
-/// with its colors and its words (owner, 2026-12-25: "it just seems like it's not loading properly").
+/// with its colors and its words.
 @MainActor
 final class StartPullTests: XCTestCase {
     private var shots: [UIImage] = []
@@ -61,7 +61,7 @@ final class StartPullTests: XCTestCase {
         }
     }
 
-    /// The screen while a finger that pulled `element` down by `distance` rests there.
+    /// A finger pulled `element` down by `distance` and rests there.
     private func holding(_ app: XCUIApplication, from element: XCUIElement, by distance: CGFloat) -> UIImage {
         shots = []
         // The run loop turns while XCTest waits for the gesture's end.
@@ -86,8 +86,7 @@ final class StartPullTests: XCTestCase {
         add(attachment)
     }
 
-    /// How many points of `frame` have a strong color: the mark and the button do, the paper and a
-    /// blank imprint do not.
+    /// The mark and the button have a strong color, the paper and a blank imprint do not.
     private func colored(in frame: CGRect, of image: UIImage) -> Int {
         let width = Int(frame.width), height = Int(frame.height)
         let format = UIGraphicsImageRendererFormat()

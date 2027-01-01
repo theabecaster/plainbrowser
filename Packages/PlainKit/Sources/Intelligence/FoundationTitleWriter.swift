@@ -5,12 +5,9 @@ import FoundationModels
 import os
 import PerfSignposts
 
-/// Short titles from Apple's on-device model (`SystemLanguageModel`), never Private Cloud Compute
-/// (`FixedChoices.shortTitlesOnDeviceOnly`): the title never leaves the phone. Each title gets a
-/// fresh session (a title has no history); the answer is a `String`, so Apple's permissive
-/// guardrails apply and a headline about a war is shortened, not refused (docs/research/notes.md,
-/// "On-device model: guardrails and refusals"). Measured on the corpus: about 0.2 s a title once
-/// the model is loaded (docs/research/notes.md, "Short tab titles").
+/// Apple's on-device model, never Private Cloud Compute (`FixedChoices.shortTitlesOnDeviceOnly`):
+/// the title never leaves the phone. The answer is a `String`, so Apple's permissive guardrails
+/// apply and a headline about a war is shortened, not refused.
 @available(iOS 27, macOS 27, *)
 public nonisolated final class FoundationTitleWriter: ShortTitleWriter {
     private let logger = Logger(subsystem: "dev.abrahamgonzalez.plainbrowser", category: "shortTitle")

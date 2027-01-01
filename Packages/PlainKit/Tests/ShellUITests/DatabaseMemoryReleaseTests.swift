@@ -4,9 +4,8 @@ import Foundation
 import Storage
 import Testing
 
-/// The app frees every open database's memory on a memory warning and on entering the background
-/// (docs/research/own-sqlite-design.md, risk R8): the events reach the release, and the release
-/// reaches the main database and every open profile database, without opening one.
+/// On a memory warning and on entering the background, for the main database and every open profile
+/// database, without opening one.
 @MainActor @Suite struct DatabaseMemoryReleaseTests {
     private final class Counter {
         var count = 0
@@ -48,8 +47,7 @@ import Testing
 
         let gate = ReleaseGate(holding: nil)
         await databases.releaseMemory { await gate.release($0) }
-        // Personal's and Work's; never the deleted profile's, and nothing opens for a profile
-        // never shown.
+        // Never the deleted profile's, and nothing opens for a profile never shown.
         #expect(await gate.released == [ObjectIdentifier(main), ObjectIdentifier(workDatabase)])
 
         // The real release leaves the databases working.
@@ -60,7 +58,6 @@ import Testing
         #expect(try await workDatabase.favorites().count == 1)
     }
 
-    /// A profile removed while the release works on another database is never released after.
     @Test func aProfileRemovedDuringTheReleaseIsSkipped() async throws {
         let main = try AppDatabase.inMemory()
         let databases = ProfileDatabases(main: { main }, location: ProfileDataLocation(directory: nil))
@@ -76,7 +73,6 @@ import Testing
         #expect(await gate.released == [ObjectIdentifier(main)])
     }
 
-    /// Removing a profile whose release is under way waits for that release to end first.
     @Test func removalWaitsForTheProfilesReleaseUnderWay() async throws {
         let main = try AppDatabase.inMemory()
         let databases = ProfileDatabases(main: { main }, location: ProfileDataLocation(directory: nil))
@@ -100,7 +96,7 @@ import Testing
     }
 }
 
-/// Records each release, and holds the release of one database until opened.
+/// Holds the release of one database until opened.
 private actor ReleaseGate {
     private let holding: ObjectIdentifier?
     private var isOpen = false

@@ -9,11 +9,9 @@ import UIKit
 @testable import WebEngine
 import WebKit
 
-/// A page whose process dies each time before it begins ends on the crash message with its
-/// Reload, never on an empty tab.
+/// Its process dies each time before it begins.
 @MainActor
 @Suite(.serialized) struct PageCrashLoopTests {
-    /// Takes every connection and never answers.
     private final class SilentServer: @unchecked Sendable {
         private let listener: NWListener
         private let lock = NSLock()

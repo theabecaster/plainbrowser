@@ -1,14 +1,14 @@
 package main
 
-// SQLite state (team mode, docs/research/team-friend-design.md §8.2): one
-// file on the service's volume holds the friend's protocol state (keys,
-// session, cursor, conversations, pins, device keys, replay records) and
-// the team tables (team_store.go). The test friends keep their JSON file.
+// SQLite state (team mode): one file on the service's volume holds the friend's
+// protocol state (keys, session, cursor, conversations, pins, device keys,
+// replay records) and the team tables (team_store.go). The test friends keep
+// their JSON file.
 //
-// The protocol state is written by what changed: State marks each
-// conversation, pin, device key and replay record it touches, and saveDB
-// writes those rows and the small core record in one transaction. A
-// failed save is FATAL, as for the JSON file (stream.go, saveFailed).
+// The protocol state is written by what changed: State marks each conversation,
+// pin, device key and replay record it touches, and saveDB writes those rows
+// and the small core record in one transaction. A failed save is FATAL, as for
+// the JSON file (stream.go, saveFailed).
 
 import (
 	"database/sql"
@@ -168,9 +168,9 @@ CREATE TABLE team_meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);
 -- Accounts that wrote in their DM (the welcome is skipped for them).
 CREATE TABLE wrote (account TEXT PRIMARY KEY, at INTEGER NOT NULL);
 `,
-	// 2: review round 1 (Codex): attempts that may have been sent, which
-	// mails a digest holds, questions waiting for the assistant, and the
-	// wall time of each outbox row (the replica gate).
+	// 2: attempts that may have been sent, which mails a digest holds,
+	// questions waiting for the assistant, and the wall time of each outbox row
+	// (the replica gate).
 	`
 ALTER TABLE mail ADD COLUMN ambiguous INTEGER NOT NULL DEFAULT 0;
 CREATE TABLE digest_members (digest_key TEXT NOT NULL, mail_key TEXT NOT NULL, account TEXT NOT NULL,
@@ -185,8 +185,8 @@ CREATE TABLE questions (
 CREATE INDEX questions_state ON questions (state, deadline);
 ALTER TABLE outbox ADD COLUMN wall INTEGER NOT NULL DEFAULT 0; -- unix ms, the real clock, when written
 `,
-	// 3: review round 2: the day an attempt's place was taken from (its
-	// refund goes back there), and when the server took a question.
+	// 3: the day an attempt's place was taken from (its refund goes back
+	// there), and when the server took a question.
 	`
 ALTER TABLE mail ADD COLUMN res_day TEXT NOT NULL DEFAULT '';
 ALTER TABLE questions ADD COLUMN received INTEGER NOT NULL DEFAULT 0;
@@ -263,8 +263,8 @@ CREATE INDEX flag_log_at ON flag_log (at);
 	`
 CREATE TABLE team_devices (device TEXT PRIMARY KEY, at INTEGER NOT NULL);
 `,
-	// 9: a question from a build with no consent card (provider "auto",
-	// owner 2026-12-17): when nothing is sent for it, a fixed line goes.
+	// 9: a question from a build with no consent card (provider "auto"): when
+	// nothing is sent for it, a fixed line goes.
 	`
 ALTER TABLE questions ADD COLUMN auto INTEGER NOT NULL DEFAULT 0;
 `,
@@ -274,12 +274,11 @@ ALTER TABLE questions ADD COLUMN auto INTEGER NOT NULL DEFAULT 0;
 	`
 ALTER TABLE report_groups ADD COLUMN title TEXT NOT NULL DEFAULT '';
 `,
-	// 11: the AI card comes back (team-ai-consent, 2026-12-20). The owner:
-	// "take them already talking to it as the allow". Every account that
-	// had written to Plain Team when this bot first started counts as
-	// allowed: the snapshot is taken here, once, and allowEarlyWriters turns
-	// each row into a yes and deletes it (team_consent.go). An account that
-	// writes later is not in it: it gets the card.
+	// 11: every account that had written to Plain Team when this bot first
+	// started counts as allowed on the AI card: the snapshot is taken here,
+	// once, and allowEarlyWriters turns each row into a yes and deletes it
+	// (team_consent.go). An account that writes later is not in it: it gets the
+	// card.
 	`
 CREATE TABLE allow_backfill (account TEXT PRIMARY KEY);
 INSERT INTO allow_backfill (account) SELECT account FROM wrote;
@@ -332,7 +331,6 @@ func (s *State) touchConv(id proto.ID) {
 	s.dirty.convs[id] = true
 }
 
-// dropConv forgets a conversation.
 func (s *State) dropConv(id proto.ID) {
 	delete(s.Convs, id)
 	s.touchConv(id)

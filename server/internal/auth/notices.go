@@ -48,9 +48,9 @@ func (s *Service) HandleAppleNotice(w http.ResponseWriter, r *http.Request) erro
 	return nil
 }
 
-// applyNotice applies one event under the account lock, with its jti in
-// the same transaction: a seen jti does nothing, and a crash before commit
-// leaves it unseen so Apple's retry applies it.
+// applyNotice applies one event under the account lock, with its jti in the
+// same transaction: a seen jti does nothing, and a crash before commit leaves
+// it unseen, so Apple's retry applies it.
 func (s *Service) applyNotice(ctx context.Context, n *apple.Notice) error {
 	now := s.now()
 	deleted := false
@@ -92,9 +92,9 @@ func (s *Service) applyNotice(ctx context.Context, n *apple.Notice) error {
 		if tag.RowsAffected() == 0 || a == nil {
 			return nil // a replay, or a sub this service does not know
 		}
-		// An event older than the identity's last authorization is stale:
-		// an old consent-revoked cannot undo a later sign-in. Both times
-		// are Apple's.
+		// An event older than the identity's last authorization is stale: an
+		// old consent-revoked must not undo a later sign-in. Both times are
+		// Apple's.
 		if n.EventTime.Before(authorizedAt) {
 			return nil
 		}
@@ -103,11 +103,10 @@ func (s *Service) applyNotice(ctx context.Context, n *apple.Notice) error {
 		}
 		if isDelete {
 			// A method removal: its removed/ object first. If Apple is the
-			// account's only method nothing can ever sign in again, so the
-			// account goes too: its deleted/ object is written now as well,
-			// before anything is deleted, and the deletion runs while the
-			// identity still exists, so moderation's preservation gets its
-			// tag (auth §8 steps 0 and 1).
+			// account's only method, the account goes too: its deleted/ object
+			// is written before anything is deleted, and the deletion runs
+			// while the identity still exists, so moderation's preservation
+			// gets its tag (auth §8 steps 0 and 1).
 			if err := s.putRemoved(ctx, a.ID, s.appleTag(n.Sub), now); err != nil {
 				return err
 			}

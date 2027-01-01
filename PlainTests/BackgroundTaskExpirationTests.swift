@@ -2,9 +2,8 @@ import Foundation
 @testable import Plain
 import XCTest
 
-/// A background refresh's expiration handler: iOS does not say which thread calls it. It runs off
-/// the main thread without Swift's isolation check ending the app (b91's tilt crash shape) and
-/// cancels the work.
+/// iOS does not say which thread calls the expiration handler: it must run off the main thread
+/// without Swift's isolation check ending the app.
 @MainActor
 final class BackgroundTaskExpirationTests: XCTestCase {
     func testTheExpirationRunsOffTheMainThreadAndCancels() {

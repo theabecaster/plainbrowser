@@ -1,9 +1,8 @@
 package main
 
-// What Plain Team says to the review account (review.go). Review mode has
-// its own words, apart from the test friends' (talk.go): the reply fits the
-// KIND of what was sent, so it makes sense whatever the reviewer sends. No
-// AI, no randomness in the words: the same kind gets the same line, and the
+// What Plain Team says to the review account (review.go). The reply fits the
+// KIND of what was sent, so it makes sense whatever the reviewer sends. No AI,
+// no randomness in the words: the same kind gets the same line, and the
 // plain-text tips come in one fixed order.
 
 import (

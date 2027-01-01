@@ -2,9 +2,8 @@ import BrowserCore
 import Foundation
 import os
 
-/// Debug builds with `-PlainSoundtrackTrace`: every change of what an intro sounds with what
-/// it was decided from, one line each, in the app's tmp folder (`tmp/PlainSoundtrackTrace.log`),
-/// for pulling from a device with `devicectl device copy from`. Nothing otherwise. Any thread.
+/// Debug builds with `-PlainSoundtrackTrace`: every change of what an intro sounds with what it was
+/// decided from, in `tmp/PlainSoundtrackTrace.log`. Any thread.
 enum SoundtrackTrace {
     #if DEBUG
     static let isOn = ProcessInfo.processInfo.arguments.contains("-PlainSoundtrackTrace")
@@ -34,10 +33,9 @@ enum SoundtrackTrace {
     }
 }
 
-/// Where a touch is scheduled against the sound it belongs to.
 enum HapticTiming {
-    /// Seconds added to every touch's time: minus the Taptic Engine's own delay, plus (Debug
-    /// builds, `-PlainIntroHapticsOffsetMs <n>`) an offset to compare variants on the device.
+    /// Seconds added to every touch's time: minus the Taptic Engine's own delay, plus an offset to
+    /// compare variants on the device (Debug builds, `-PlainIntroHapticsOffsetMs <n>`).
     static let touchOffset: Double = -FixedChoices.introHapticsTapticLatency + debugOffset
 
     static let debugOffset: Double = {

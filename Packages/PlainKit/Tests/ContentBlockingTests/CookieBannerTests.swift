@@ -1,5 +1,5 @@
-// Cookie banner handling (DuckDuckGo autoconsent in Plain's content world). The page tests need
-// WebKit with a window, so they run on an iOS simulator only; the rule split runs everywhere.
+// The page tests need WebKit with a window, so they run on an iOS simulator only; the rule split
+// runs everywhere.
 import BrowserCore
 @testable import ContentBlocking
 import Foundation
@@ -21,7 +21,6 @@ import UIKit
         #expect(!rules.generic.isEmpty)
         // Every pattern but a handful is plain ICU.
         #expect(rules.specific.count > 850)
-        // A site rule reaches its site's main frame only.
         let acetool = rules.specificRules(for: "https://www.acetool.com/products", mainFrame: true)
         #expect(acetool.count == 1)
         #expect(rules.specificRules(for: "https://unrelated.example/", mainFrame: true).isEmpty)
@@ -39,9 +38,9 @@ import UIKit
         let rules = try Self.rules()
         let clock = ContinuousClock()
         let urls = (0..<50).map { "https://news\($0).example/article/\($0)?ref=home" }
-        // The matching is synchronous: this thread's CPU time is the work it costs, which a loaded
-        // test Mac doesn't stretch. Wall time is held to the budget in the best of five runs, so
-        // a match that waits on something (it would in every run) is still caught.
+        // The matching is synchronous: a loaded test Mac doesn't stretch this thread's CPU time.
+        // Wall time is held to the budget in the best of five runs, so a match that waits on
+        // something (it would in every run) is still caught.
         func threadCPU() -> Duration { .nanoseconds(Int64(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID))) }
         var cpu: [Duration] = [], wall: [Duration] = []
         for _ in 0..<5 {
@@ -58,8 +57,8 @@ import UIKit
         #expect(perFrameWall < .milliseconds(20))
     }
 
-    /// Addresses near every rule's host: on it, on subdomains, on hosts that only end with its
-    /// text, on hosts that go on past it, with ports, credentials, queries and both schemes.
+    /// On each rule's host, on subdomains, on hosts that only end with its text or go on past it,
+    /// with ports, credentials, queries and both schemes.
     static func probeAddresses(_ rules: CookieBannerRules) -> [String] {
         var hosts: Set<String> = ["unrelated.example", "localhost", "127.0.0.1"]
         for rule in rules.specific {
@@ -81,13 +80,12 @@ import UIKit
         return addresses + ["", "about:blank", "data:text/html,x", "https://", "https:///", "ftp://deezer.com/"]
     }
 
-    /// The host index finds exactly what checking every pattern finds, for main frames and
-    /// subframes, on addresses around every rule. The full sweep (~190k checks, ~50 s in Debug)
-    /// runs with PLAIN_SLOW_TESTS=1; by default a fixed 1-in-47 sample of the same addresses (47 is
+    /// The host index must find what checking every pattern finds. The full sweep (~190k checks,
+    /// ~50 s in Debug) runs with PLAIN_SLOW_TESTS=1; by default a fixed 1-in-47 sample (47 is
     /// coprime with the 10 forms each host gets, so the sample cycles through every form).
     @Test func hostIndexMatchesTheFullCheck() throws {
         let rules = try Self.rules()
-        // The index reads almost every pattern; the rest are checked for every address.
+        // The patterns the index can't read are checked for every address.
         #expect(rules.indexedCount > 830)
         let every = SlowTests.enabled ? 1 : 47
         var checked = 0
@@ -109,11 +107,10 @@ import UIKit
         #expect(HostKeys.keys(for: "^https://(m|mbasic)\\.facebook\\.com/") == ["m.facebook.com", "mbasic.facebook.com"])
         #expect(HostKeys.keys(for: "^https?://(\\w+\\.)?(fellow|fll)\\.pl/") == ["fellow.pl", "fll.pl"])
         #expect(HostKeys.keys(for: "^https?://(www\\.)?lt\\.example(/|$)") == ["lt.example"])
-        // Alternatives at the top level: every one indexed, or none.
         #expect(HostKeys.keys(for: "^https?://(www\\.)?galaxus\\.de/|^https?://(www\\.)?galaxus\\.fr/") == ["galaxus.de", "galaxus.fr"])
         #expect(HostKeys.keys(for: "^https?://a\\.example/|^https://[a-z]*\\.b\\.example/") == nil)
         // A terminator that is optional lets the host go on; an inline flag reaches the next
-        // alternative (both confirmed against ICU in review).
+        // alternative.
         #expect(HostKeys.keys(for: "^https://example\\.com/?") == nil)
         #expect(HostKeys.keys(for: "^https://a\\.com/(?i)|^https://b\\.com/") == nil)
         #expect(HostKeys.keys(for: "^https?://(www\\.)?x\\.example(/|$)?") == nil)
@@ -128,11 +125,10 @@ import UIKit
         #expect(HostKeys.hostSuffixes(of: "no scheme").isEmpty)
     }
 
-    /// Time per main frame against the number of rules, with and without the index: the full check
-    /// grows with the rules, the index with the address's labels and its few candidates. The rules
-    /// are the bundled ones plus `n - 1` copies of the indexed ones, each copy on a host of its own
-    /// (`site<copy>x<rule>.example`), so the copies add sites, never candidates for the addresses
-    /// measured; the 35 the index can't read stay 35, as they would with more sites in the file.
+    /// The full check grows with the rules, the index with the address's labels and its few
+    /// candidates. The rules are the bundled ones plus `n - 1` copies of the indexed ones, each
+    /// copy on a host of its own (`site<copy>x<rule>.example`), so the copies never add candidates
+    /// for the addresses measured.
     @Test func ruleMatchScalesWithTheAddressNotTheRules() throws {
         let directory = try #require(CookieBanners.bundledDirectory)
         let data = try Data(contentsOf: directory.appending(path: "rules.json"))
@@ -142,8 +138,8 @@ import UIKit
         let urls = (0..<40).map { "https://news\($0).example/article/\($0)?ref=home" }
             + ["https://www.deezer.com/en/", "https://www.acetool.com/products", "https://a.b.bcferries.com/x"]
         var lines: [String] = []
-        // The bundled rules alone by default (index equals the full check on them); the curve, up
-        // to 16 copies (~14k rules), with PLAIN_SLOW_TESTS=1.
+        // The bundled rules alone by default; the curve, up to 16 copies (~14k rules), with
+        // PLAIN_SLOW_TESTS=1.
         for copies in SlowTests.enabled ? [1, 4, 16] : [1] {
             var entries: [[String: Any]] = []
             for copy in 0..<copies {
@@ -158,7 +154,7 @@ import UIKit
             var scaled = file
             scaled["specific"] = entries
             let rules = try CookieBannerRules(data: JSONSerialization.data(withJSONObject: scaled), texts: texts)
-            // Warm: each pattern compiled once by the full check, so both sides time matching only.
+            // Warm: each pattern is compiled once first, so both sides time matching only.
             for url in urls { _ = rules.scannedRules(for: url, mainFrame: true) }
             let clock = ContinuousClock()
             let rounds = 5
@@ -174,7 +170,7 @@ import UIKit
 }
 
 #if os(iOS)
-/// A page in a window (the engine checks visibility, which needs layout), loaded from an HTML
+/// In a window, because the engine checks visibility, which needs layout. Loaded from an HTML
 /// string with an https base address, so no server is needed.
 @MainActor
 final class CookiePage: NSObject, WKNavigationDelegate {
@@ -240,8 +236,8 @@ final class CookiePage: NSObject, WKNavigationDelegate {
         </script></body></html>
         """
 
-    /// The OneTrust page with a sampler that counts the frames in which the banner shows before it
-    /// is answered (`__visibleFrames`), from the first frame on.
+    /// Counts the frames in which the banner shows before it is answered (`__visibleFrames`), from
+    /// the first frame on.
     static let oneTrustSampled = oneTrust.replacingOccurrences(of: "</body>", with: """
         <script>
           window.__visibleFrames = 0; window.__frames = 0;
@@ -255,8 +251,8 @@ final class CookiePage: NSObject, WKNavigationDelegate {
         </script></body>
         """)
 
-    /// A Cookiebot-style banner a script adds after the page loaded (as a hosted consent manager
-    /// does once its script arrives): the probe's later look finds it.
+    /// Added by a script after load, as a hosted consent manager does: the probe's later look finds
+    /// it.
     static let lateBanner = """
         <!doctype html><html><head><meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1"><title>Late</title></head>
@@ -278,7 +274,6 @@ final class CookiePage: NSObject, WKNavigationDelegate {
         </script></body></html>
         """
 
-    /// A long article with no banner, for the cost per page.
     static let article: String = {
         var body = ""
         for i in 0..<2_000 { body += "<p>Paragraph \(i) with <a href='#\(i)'>a link</a> and some words to wrap.</p>" }
@@ -312,7 +307,6 @@ final class CookiePage: NSObject, WKNavigationDelegate {
         #expect(answered == true)
     }
 
-    /// Loads `html` and waits for the engine's last message about its banner: every answer until then.
     private func answers(_ page: CookiePage, _ html: String, site: String = "shop.example") async -> [String] {
         let (messages, sent) = AsyncStream.makeStream(of: (type: String, answer: String?).self)
         page.banners?.onMessage = { type, body in sent.yield((type, CookieBanners.answer(type: type, body: body))) }
@@ -325,8 +319,7 @@ final class CookiePage: NSObject, WKNavigationDelegate {
         return answers
     }
 
-    /// The engine really checks its generic rules in Plain's batches: a script in the engine's own
-    /// world notes the size of every batch it cuts from its rules.
+    /// A script in the engine's own world notes the size of every batch it cuts from its rules.
     @Test(.timeLimit(.minutes(1))) func theEngineChecksRulesInPlainsBatches() async throws {
         let page = await CookiePage(banners: CookieBanners())
         page.webView.configuration.userContentController.addUserScript(WKUserScript(
@@ -346,7 +339,6 @@ final class CookiePage: NSObject, WKNavigationDelegate {
         #expect(Set(batches ?? []) == [FixedChoices.cookieBannerDetectionBatchSize])
     }
 
-    /// A rule autoconsent marks as hide-only is logged as "hidden", never as a rejection.
     @Test(.timeLimit(.minutes(1))) func aHiddenBannerIsNotCalledRejected() async {
         let hideOnly = """
             <!doctype html><html><body><h1>Events</h1><div class="consent-banner" style="position:fixed;bottom:0;
@@ -357,8 +349,8 @@ final class CookiePage: NSObject, WKNavigationDelegate {
         #expect(CookieBanners.answer(type: "optOutResult", body: ["result": false]) == "failed")
     }
 
-    /// A known consent manager's banner found by the probe (no site rule, so the engine comes only
-    /// after DOMContentLoaded) is hidden from the first frame until it is answered: no flash.
+    /// No site rule, so the engine comes only after DOMContentLoaded; the banner is hidden from the
+    /// first frame until it is answered.
     @Test func aLateEngineBannerNeverFlashes() async throws {
         let page = await CookiePage(banners: CookieBanners())
         let start = ContinuousClock.now
@@ -375,7 +367,6 @@ final class CookiePage: NSObject, WKNavigationDelegate {
         #expect(visible == 0, "the banner showed in \(visible) frames")
     }
 
-    /// A banner the engine can't answer (turned off for the site) shows at once, never hidden.
     @Test func aBannerLeftAloneIsNotHidden() async throws {
         let banners = CookieBanners()
         banners.setOff(true, for: URL(string: "https://shop.example/"), isPrivate: false)
@@ -385,7 +376,6 @@ final class CookiePage: NSObject, WKNavigationDelegate {
         #expect(await page.value("getComputedStyle(document.getElementById('onetrust-banner-sdk')).opacity") == "1")
     }
 
-    /// A page with no sign of a consent manager never gets the engine: nothing to parse.
     @Test func aPageWithoutABannerNeverLoadsTheEngine() async throws {
         let page = await CookiePage(banners: CookieBanners())
         var messages: [String] = []
@@ -396,7 +386,6 @@ final class CookiePage: NSObject, WKNavigationDelegate {
         #expect(await page.value("typeof globalThis.__plainCookieBanners") == "undefined", "no engine in the page")
     }
 
-    /// A banner a script adds after load is still found and rejected.
     @Test func rejectsABannerAddedAfterLoad() async throws {
         let page = await CookiePage(banners: CookieBanners())
         var reasons: [String] = []
@@ -412,7 +401,6 @@ final class CookiePage: NSObject, WKNavigationDelegate {
         #expect(reasons == ["page"])
     }
 
-    /// A site with a rule of its own gets the engine as the page starts, without waiting for a sign.
     @Test func aSiteRuleStartsTheEngineAtOnce() async throws {
         let page = await CookiePage(banners: CookieBanners())
         var reasons: [String] = []
@@ -453,13 +441,12 @@ final class CookiePage: NSObject, WKNavigationDelegate {
         #expect(banners.isOff(for: url, isPrivate: true), "private tabs read the regular choice")
     }
 
-    /// What cookie banner handling adds to a page without a banner, on a long article, with and
-    /// without it:
+    /// On a long article, with and without cookie banner handling:
     /// - back to back: five loads in a row in one web view, until `didFinish` (median), the way a
     ///   reader goes from page to page; work the engine leaves running delays the next load;
     /// - fresh: a new web view each time, as a new tab or a new site's process, where scripts are
-    ///   parsed cold: when the page's own first script runs, in the page's clock (median of 9).
-    /// A measurement with no bound (14 page loads), so it runs only with PLAIN_SLOW_TESTS=1.
+    ///   parsed cold: when the page's own first script runs, in the page's clock (median of 9). A
+    ///   measurement with no bound (14 page loads), so it runs only with PLAIN_SLOW_TESTS=1.
     @Test(.enabled(if: SlowTests.enabled, "slow; runs with PLAIN_SLOW_TESTS=1")) func costPerPage() async throws {
         let banners = CookieBanners()
         await banners.prepare()

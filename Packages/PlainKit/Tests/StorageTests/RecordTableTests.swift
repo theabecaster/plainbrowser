@@ -3,9 +3,9 @@ import PlainSQLite
 @testable import Storage
 import Testing
 
-/// Each record's `RecordTable` against the migrated schema (docs/research/own-sqlite-design.md,
-/// section 6, "Guards"): its columns exist, its key is the table's, and its UPDATE's SET list is
-/// the table's physical order (`PRAGMA table_xinfo`) minus the key, as GRDB wrote it.
+/// Each record's `RecordTable` against the migrated schema: its columns exist, its key is the
+/// table's, and its UPDATE's SET list is the table's physical order (`PRAGMA table_xinfo`) minus
+/// the key.
 @Suite struct RecordTableTests {
     static let tables: [RecordTable] = [
         HistoryVisit.table, HistoryPlace.table, Favorite.table, ReadingListItem.table, ClosedTabRecord.table,
@@ -39,8 +39,7 @@ import Testing
         #expect(table.updateColumns == physical.map(\.name).filter(recordColumns.contains))
     }
 
-    /// The address bar's ordered index keeps `searchOrder` on the place row; the record never
-    /// writes it, so an update or insert leaves it to the index's own writes.
+    /// Only the ordered index's own writes may touch it on the place row.
     @Test func historyPlaceNeverWritesSearchOrder() async throws {
         let database = try AppDatabase.inMemory()
         let physical = try await columns(of: HistoryPlace.table.name, in: database).map(\.name)
@@ -48,7 +47,7 @@ import Testing
         #expect(!HistoryPlace.table.columns.contains("searchOrder"))
     }
 
-    /// The SQL each record writes with, as GRDB 7.12 generated it (design, "SQL shapes").
+    /// As GRDB 7.12 generated it.
     @Test func generatedSQL() {
         #expect(Favicon.table.upsertSQL == """
             INSERT INTO "favicon" ("host", "data", "updatedAt") VALUES (?,?,?) \

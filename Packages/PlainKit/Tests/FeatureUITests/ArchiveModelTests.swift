@@ -4,7 +4,7 @@ import Foundation
 import Storage
 import Testing
 
-/// The archive in memory, filtered like the database: words in the title or address.
+/// Filtered like the database: words in the title or address.
 actor FakeArchive: ArchiveStoring {
     var tabs: [ArchivedTab]
     private(set) var queries: [String] = []
@@ -27,7 +27,7 @@ actor FakeArchive: ArchiveStoring {
     }
 }
 
-/// An archive whose reads can be held, to land a change while one is under way.
+/// Its reads can be held, to land a change while one is under way.
 actor GatedArchive: ArchiveStoring {
     private let tabs: [ArchivedTab]
     private var isClosed = false
@@ -111,7 +111,7 @@ struct ArchiveModelTests {
         model.delete(model.rows[0])
         #expect(deleted == [second.id])
         #expect(model.rows.isEmpty)
-        // A reload before the store writes the delete still leaves them out.
+        // The store has not written the delete yet.
         await model.load()
         #expect(model.rows.isEmpty)
     }
@@ -181,7 +181,6 @@ struct ArchiveModelTests {
             store: archive, onRestore: { _ in }, onDelete: { _ in }, now: { Self.now }, calendar: Self.calendar
         )
         await model.load()
-        // A second load waits inside the read; the delete lands meanwhile.
         await archive.close()
         let reload = Task { await model.load() }
         await archive.waitForReader()
@@ -228,8 +227,8 @@ struct ArchiveModelTests {
         let median = times.sorted()[times.count / 2]
         let best = times.min()!
         print("[perf] archive grouping (\(tabs.count) rows, off main), median of 10: \(median), best: \(best)")
-        // The best run is held to the budget: a slower grouping is slower in every run, while a
-        // loaded test Mac stretches only some (the grouping runs off main, so no thread CPU time).
+        // A slower grouping is slower in every run, while a loaded test Mac stretches only some.
+        // The grouping runs off main, so thread CPU time is no use here.
         #expect(best < .milliseconds(50))
     }
 

@@ -5,10 +5,8 @@ import MessagesCore
 import PlainSQLite
 import Testing
 
-/// The user's own countdown answer counts at once, everywhere (fix-answers-followup), read
-/// through the engine's real path: Ben answers offline (his bundles held by the server), changes
-/// his answer, then takes it back, and his own screen shows each step at once: in the answers,
-/// as `myAnswer`, and as his reaction chip (answers-as-reactions).
+/// The person's own countdown answer counts at once, everywhere: Ben answers offline (his bundles
+/// held by the server), changes his answer, then takes it back.
 @Suite(.serialized, .timeLimit(.minutes(1))) struct CountdownAnswerOfflineTests {
     private func makePerson(_ name: String, server: FakeServer) async throws -> TestDevice {
         let device = await TestDevice.make(
@@ -47,7 +45,6 @@ import Testing
         )
         try await eventually("Ben has it") { await item(ben, msgID, in: group)?.countdown?.phase == .running }
 
-        // Cy's In is confirmed; then Ben goes offline (nothing of his reaches the server).
         try await cy.engine.answerCountdown(.going, messageID: msgID, conversationID: group)
         try await eventually("Ben sees Cy in") { await item(ben, msgID, in: group)?.countdown?.answers.contains { $0.person.handle == "cy" } == true }
         await server.holdBundles(of: "ben", true)
@@ -58,8 +55,7 @@ import Testing
             #expect(c.myAnswer == mine, "\(step): myAnswer")
             #expect(c.answers.first { $0.person.isMe }?.answer == mine, "\(step): his own answer in the answers, at once")
             #expect(c.answers.contains { $0.person.handle == "cy" && $0.answer == .going }, "\(step): Cy stays")
-            // The answers are the message's reactions (answers-as-reactions): Cy's 👍, and his own
-            // emoji at once, offline too, his in the menus.
+            // The answers are the message's reactions: Cy's 👍, and Ben's own emoji at once.
             var expected = ["👍": 1]
             if let mine { expected[mine.emoji, default: 0] += 1 }
             let chips = Dictionary(shown.reactions.map { ($0.emoji, $0.count) }, uniquingKeysWith: +)
@@ -81,9 +77,8 @@ import Testing
         }
     }
 
-    /// A 👍 from the reaction menu is the vote (answers-as-reactions), for the sender and the others
-    /// alike; ❤️ is no vote and takes the vote back (one reaction each). An older build's plain 👍
-    /// (no `answer` member) counts by its emoji in the fold: `CountdownBodyTests.answerShapes`.
+    /// For the sender and the others alike. ❤️ is no vote and takes the vote back, as each person
+    /// has one reaction.
     @Test func aPlainThumbsUpIsAVote() async throws {
         let server = FakeServer()
         let ana = try await makePerson("ana", server: server)
@@ -114,9 +109,8 @@ import Testing
         }
     }
 
-    /// A plain 👍 stored before plain reactions counted (its event row has no `answer`, as this
-    /// phone kept it from an older build's reaction) counts after the update by the emoji its
-    /// reaction row still holds: once, and the same at every read (answers-as-reactions).
+    /// An older build stored the event without an `answer`: it counts by the emoji its reaction row
+    /// still holds, once.
     @Test func aPlainReactionStoredBeforeTheRuleCounts() async throws {
         let server = FakeServer()
         let ana = try await makePerson("ana", server: server)
@@ -136,7 +130,6 @@ import Testing
         try await eventually("Ana counts Ben in") {
             await item(ana, msgID, in: group)?.countdown?.answers.contains { $0.person.handle == "ben" && $0.answer == .going } == true
         }
-        // As an older build stored it: the event without its answer, the reaction row with 👍.
         let store = try #require(await ana.engine.store)
         try await store.write { db in try db.execute(sql: "UPDATE countdown_event SET answer = NULL WHERE kind = ?", arguments: [StoredCountdownEvent.reaction.rawValue]) }
         let cleared = try await store.read { db in try Int.fetchOne(db, sql: "SELECT count(*) FROM countdown_event WHERE answer IS NOT NULL") ?? -1 }
@@ -149,9 +142,7 @@ import Testing
         }
     }
 
-    /// A plain 👍 kept from before the rule, then the countdown ends, then its person reacts
-    /// otherwise: the answer was written on its event before the row moved on, so the finished
-    /// countdown's result stays (Codex on b87).
+    /// The answer was written on its event before the reaction row moved on.
     @Test func aLegacyVoteSurvivesAChangedReactionAfterTheEnd() async throws {
         let server = FakeServer()
         let ana = try await makePerson("ana", server: server)
@@ -171,10 +162,8 @@ import Testing
         try await eventually("Ana counts Ben in") {
             await item(ana, msgID, in: group)?.countdown?.answers.contains { $0.person.handle == "ben" && $0.answer == .going } == true
         }
-        // As an older build stored it on Ana's phone: no answer on the event.
         let store = try #require(await ana.engine.store)
         try await store.write { db in try db.execute(sql: "UPDATE countdown_event SET answer = NULL WHERE kind = ?", arguments: [StoredCountdownEvent.reaction.rawValue]) }
-        // It ends (cancelled), then Ben reacts ❤️: his 👍 row is replaced.
         try await ana.engine.changeCountdown(messageID: msgID, conversationID: group, change: .cancel, words: "Cancelled the countdown")
         try await eventually("Ben sees it cancelled") { await item(ben, msgID, in: group)?.countdown?.phase == .cancelled }
         try await ben.engine.react(emoji: "❤️", messageID: msgID, conversationID: group)

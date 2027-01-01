@@ -6,9 +6,6 @@ import Nearby
 import Testing
 @testable import FeatureUI
 
-/// Add Friends' model (docs/research/add-friends-redesign.md §3): the typed username's lookup
-/// and its budget, Add and Accept answered in their rows, the sections' contents, and People
-/// Nearby's switch.
 @MainActor
 @Suite struct AddFriendsModelTests {
     let service = PassportFixtureService.signedIn()
@@ -89,7 +86,7 @@ import Testing
         #expect(lookups == 0)
     }
 
-    /// At most `addFriendsAutoLookups` lookups without Return per screen (api §4's 60 an hour);
+    /// At most `addFriendsAutoLookups` per screen without Return (the server allows 60 an hour);
     /// Return still looks up after that, and answers come from the cache.
     @Test func automaticLookupsHaveABudget() async {
         let model = make()
@@ -137,8 +134,7 @@ import Testing
 
     // MARK: Add and Accept
 
-    /// Add answers in the row: Requested, with Message; the row is not listed again under
-    /// Requested while the screen is open.
+    /// The row is not listed again under Requested while the screen is open.
     @Test func addAnswersInTheRow() async {
         let model = make()
         model.setQuery("ben")
@@ -166,8 +162,8 @@ import Testing
         #expect(model.relation(of: check.friend, state: check.state) == .requested(conversationID: "conversation-ben"))
     }
 
-    /// Message on someone without a chat here: a failure shows in the row, and its Try Again makes the
-    /// chat, not a request.
+    /// Someone without a chat here: a failure shows in the row, and its Try Again makes the chat,
+    /// not a request.
     @Test func aChatThatCouldNotBeMadeSaysSo() async {
         let model = make()
         model.setQuery("ben")
@@ -195,7 +191,6 @@ import Testing
         #expect(!model.isChatFailed(check.friend))
     }
 
-    /// Someone who already asked: their row says Accept, and Add accepts.
     @Test func addOnSomeoneWhoAskedAccepts() async {
         let model = make()
         model.setQuery("leo")
@@ -209,8 +204,7 @@ import Testing
         #expect(model.relation(of: check.friend, state: check.state) == .friends(conversationID: "00000000-0000-7000-8000-000000000101"))
     }
 
-    /// An accepted request keeps its row (Friends, Message) until the screen closes: no timed
-    /// removal racing a tap or VoiceOver's focus.
+    /// Until the screen closes: no timed removal races a tap or VoiceOver's focus.
     @Test func anAcceptedRequestKeepsItsRow() async {
         let model = make()
         let request = model.requests[0]
@@ -242,8 +236,8 @@ import Testing
         #expect(model.relation(of: ana) == .friends(conversationID: "conversation-ana"))
     }
 
-    /// The engine keeps one check at a time: an Add of a result cached before another lookup
-    /// checks again first.
+    /// The engine keeps one check at a time: a result cached before another lookup is checked again
+    /// first.
     @Test func anAddOfACachedResultChecksAgain() async {
         let model = make()
         model.setQuery("ben")
@@ -260,8 +254,8 @@ import Testing
         #expect(service.calls.last == "add:ben:-")
     }
 
-    /// Accepted rows are kept by conversation: a group invite and a DM from the same person stay
-    /// apart, and joining a group makes no one a friend.
+    /// A group invite and a DM from the same person stay apart, and joining a group makes no one a
+    /// friend.
     @Test func acceptedRowsAreKeptByConversation() async {
         let sam = Friend(id: "00000000-0000-7000-8000-000000000006", handle: "sam", name: "Sam")
         service.requests.append(FriendRequest(id: "dm-sam", direction: .incoming, from: sam, preview: "hi", receivedAt: Date()))
@@ -299,8 +293,8 @@ import Testing
         ), service: service)
     }
 
-    /// On by default once iOS has answered; it runs only while the screen shows, and Turn Off
-    /// is kept for the next screen.
+    /// Once iOS has answered; it runs only while the screen shows, and Turn Off is kept for the
+    /// next screen.
     @Test func nearbyRunsWhileShownAndTurnsOff() {
         let nearby = makeNearby()
         let session = nearby.session
@@ -324,8 +318,8 @@ import Testing
         model.setShown(false)
     }
 
-    /// report-gaps: someone this account blocked never shows under People Nearby, even when their
-    /// phone was heard before the block (the server leaves them out of its own answers).
+    /// Even when their phone was heard before the block (the server leaves them out of its own
+    /// answers).
     @Test func aBlockedPersonNeverShowsNearby() async throws {
         let radio = ScriptedNearbyTransport(), directory = ScriptedNearbyDirectory()
         let leoID = "00000000-0000-7000-8000-000000000044"

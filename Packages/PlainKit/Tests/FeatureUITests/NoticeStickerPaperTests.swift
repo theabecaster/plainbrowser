@@ -2,7 +2,6 @@
 import Testing
 import simd
 
-/// How the sticker leaves by itself: it dries, its glue fails, it falls (`NoticeStickerPaper`).
 @Suite struct NoticeStickerPaperTests {
     private static let phone = SIMD2<Float>(386, 65)
     private func paper(_ seed: UInt64, _ sheet: SIMD2<Float> = phone, mirrored: Bool = false) -> NoticeStickerPaper {
@@ -15,7 +14,6 @@ import simd
         #expect(one.points != paper(2).points)
     }
 
-    /// While it dries its rim lifts and the words, inside it, lie flat.
     @Test(arguments: 1...12 as ClosedRange<UInt64>) func theWordsLieFlatWhileItDries(seed: UInt64) {
         let paper = paper(seed), flat = paper.flat
         #expect(paper.points(at: 0.05).allSatisfy { $0.z < 3 })
@@ -25,8 +23,8 @@ import simd
         #expect(!inside.isEmpty && inside.allSatisfy { dry[$0].z < 2 && simd_distance(dry[$0], flat[$0]) < 2 })
     }
 
-    /// The glue goes faster and faster to the last corner, that one holds alone for a moment, and
-    /// the fall takes no longer than a sheet of paper that size may.
+    /// That one holds alone for a moment, and the fall takes no longer than a sheet of paper that
+    /// size may.
     @Test(arguments: 1...20 as ClosedRange<UInt64>) func thePeelRunsAwayAndTheLastCornerHolds(seed: UInt64) throws {
         let paper = paper(seed), last = try #require(paper.glue.firstIndex { $0 <= 1 }), fails = Int(NoticeStickerPaper.dries * 120)
         func lost(_ from: Int, _ to: Int) -> Int { paper.glue[max(from, fails)] - paper.glue[to] }
@@ -37,7 +35,7 @@ import simd
         #expect((0.6...0.85).contains(paper.end - paper.free))
     }
 
-    /// Any size a notice has, either way round: it lets go, and it is off the screen in the end.
+    /// Any size a notice has, either way round.
     @Test(arguments: [SIMD2(300, 65), SIMD2(420, 85), SIMD2(386, 200), SIMD2(386, 330)] as [SIMD2<Float>], [false, true])
     func everySizeGetsOffTheScreen(sheet: SIMD2<Float>, mirrored: Bool) {
         for seed in 1...4 as ClosedRange<UInt64> {

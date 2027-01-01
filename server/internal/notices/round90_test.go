@@ -8,10 +8,10 @@ import (
 	"plainbrowser.com/server/internal/ids"
 )
 
-// Review 90-1: the note's warning and the note as the person will read it
-// go to stderr before the answer is sent, so the operator sees them even
-// when the answer is refused; stdout stays empty on a refusal and holds
-// only the answer's line on success.
+// The note's warning and the note as the person will read it go to stderr
+// before the answer is sent, so the operator sees them even when the answer is
+// refused; stdout stays empty on a refusal and holds only the answer's line on
+// success.
 func TestTheNoteWarningComesBeforeTheAnswer(t *testing.T) {
 	e := newEnv(t)
 	ana := e.user("ana")
@@ -37,10 +37,9 @@ func TestTheNoteWarningComesBeforeTheAnswer(t *testing.T) {
 	}
 }
 
-// The sweep (lead, 2026-12-11): a comments restore never acts on a comment
-// posted again under the id since the operator read it. A comment the
-// previous build held has no decision, so no --rev names it: restore takes
-// --incarnation as hold and remove do.
+// A comments restore never acts on a comment posted again under the id since
+// the operator read it. A comment the previous build held has no decision, so
+// no --rev names it: restore takes --incarnation as hold and remove do.
 func TestARestoreNeverActsOnACommentPostedAgain(t *testing.T) {
 	e := newEnv(t)
 	ana := e.user("ana")
@@ -59,10 +58,9 @@ func TestARestoreNeverActsOnACommentPostedAgain(t *testing.T) {
 	}
 }
 
-// The sweep: reports hold never acts on another report than the one read.
-// A report purged and sent again under its id (a client picks it) has a
-// new revision: reports hold takes --rev, refuses a stale one, and without
-// it acts and warns on stderr.
+// reports hold never acts on another report than the one read: one purged and
+// sent again under its id has a new revision. A stale --rev is refused; without
+// it the command acts and warns on stderr.
 func TestAReportHoldNeverActsOnAReportSentAgain(t *testing.T) {
 	e := newEnv(t)
 	ana, ben, cy := e.user("ana"), e.user("ben"), e.user("cy")

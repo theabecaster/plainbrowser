@@ -2,7 +2,7 @@ import Foundation
 @testable import MessagesCore
 import Testing
 
-/// Milestone 3: storage §6's own-action rules R1 to R4 and invariants I1 to I5 as a state machine.
+/// Storage §6's own-action rules R1 to R4 and invariants I1 to I5 as a state machine.
 @Suite struct LedgerTests {
     typealias L = ConversationLedger
     let me = id(1), myDevice = id(0x11), myOther = id(0x12), ben = id(2), benDevice = id(0x21)
@@ -19,8 +19,7 @@ import Testing
     }
     private func key(_ author: ID16, _ client: ID16) -> L.MessageKey { .init(author: author, clientID: client) }
 
-    /// State test: "a device's own `self` copy delivered twice under two `seq` values, for a
-    /// message, an edit and a reaction (one effect)" (protocol §15).
+    /// For a message, an edit and a reaction (protocol §15).
     @Test func ownSelfCopyTwiceUnderTwoSeqsHasOneEffect() {
         var l = ledger()
         let m = cid(1), e = cid(2), r = cid(3)
@@ -47,7 +46,6 @@ import Testing
     }
 
     @Test func answerAndCopyInEitherOrder() {
-        // The answer first: the copy has nothing left to change.
         var a = ledger()
         let m = cid(1)
         a.send(clientID: m, body: text("x"), sentAt: now)
@@ -70,7 +68,7 @@ import Testing
         #expect(c.messages[key(me, m)]?.state == .sent)
     }
 
-    /// State test: "a copy of a deleted message delivered late (no effect)" (protocol §15).
+    /// A copy of a deleted message delivered late (protocol §15).
     @Test func deletedStaysDeleted() {
         var l = ledger()
         let m = cid(1), other = cid(2), pending = cid(3)
@@ -99,14 +97,12 @@ import Testing
         g.send(clientID: m, body: text("x"), sentAt: now)
         g.answer(m, .accepted(seq: 15))
         #expect({ g.messages.isEmpty && g.ingest(mine(m, seq: 15, text("x"))) == .duplicate }())
-        // A `sync` from another device keeps messages above its cutoff or without a seq.
         var s = ledger()
         _ = s.ingest(bens(cid(6), seq: 5, text("a")))
         _ = s.ingest(bens(cid(7), seq: 8, text("b")))
         s.send(clientID: cid(8), body: text("queued"), sentAt: now)
         _ = s.ingest(mine(cid(9), seq: 9, .sync(.deleteConversation(conversation: id(9), throughSeq: 6)), device: myOther))
         #expect(Set(s.messages.keys) == [key(ben, cid(7)), key(me, cid(8))] && s.clearedSeq == 6 && s.outbox[cid(8)] != nil)
-        // Ben cannot delete my conversation with a `sync`.
         #expect({ s.ingest(bens(cid(10), seq: 10, .sync(.deleteConversation(conversation: id(9), throughSeq: 99)))) == .dropped }())
     }
 
@@ -115,22 +111,21 @@ import Testing
         let m = cid(1), u = cid(2), e = cid(3)
         _ = l.ingest(bens(m, seq: 1, text("oops")))
         _ = l.ingest(bens(cid(9), seq: 2, .reaction(target: m, targetAuthor: ben, emoji: "👍", remove: false)))
-        // Only the author unsends; only within 24 h as a recipient: a sender offers 2 minutes
-        // (2026-12-07), and an unsend from a build that still offered 24 hours keeps landing.
+        // Only the author unsends. A sender offers 2 minutes, but a recipient takes an unsend up to
+        // 24 h, as older builds offered that.
         #expect({ l.ingest(mine(cid(8), seq: 3, .unsend(target: m, targetSeq: 1, previous: nil))) == .parked }())
         #expect({ l.ingest(bens(cid(7), seq: 4, .unsend(target: m, targetSeq: 1, previous: nil), at: now + 86_400_001)) == .dropped }())
         #expect(MessagesRules.unsendWindowMs == 120_000 && MessagesRules.unsendAcceptWindowMs == 86_400_000)
         #expect({ l.ingest(bens(u, seq: 5, .unsend(target: m, targetSeq: 1, previous: nil))) == .applied }())
         let row = l.messages[key(ben, m)]
         #expect(row?.state == .unsent && row?.content == nil && row?.reactions.isEmpty == true && row?.editCount == 0)
-        // Later edits and reactions are dropped; a redelivered original is a duplicate.
         #expect({ l.ingest(bens(e, seq: 6, .editText(target: m, text: "again"))) == .dropped }())
         #expect({ l.ingest(bens(cid(6), seq: 7, .reaction(target: m, targetAuthor: ben, emoji: "👍", remove: false))) == .dropped }())
         #expect({ l.ingest(bens(m, seq: 8, text("oops"))) == .duplicate }())
         #expect(l.messages[key(ben, m)] == row)
 
         // An own unsend erases at once. Never POSTed: cancelled, nothing is sent. Sealed: kept
-        // until answered, and no answer, refusal or copy brings the content or another state back.
+        // until answered, and no answer, refusal or copy brings the content back.
         var o = ledger()
         o.send(clientID: m, body: text("draft"), sentAt: now)
         o.sendUnsend(clientID: u, target: m)
@@ -156,7 +151,6 @@ import Testing
     @Test func editsReactionsAndParkedEffects() {
         var l = ledger()
         let m = cid(1)
-        // An edit that arrives before its target is parked, then applied when the target is inserted.
         #expect({ l.ingest(bens(cid(2), seq: 3, .editText(target: m, text: "v2"))) == .parked }())
         #expect({ l.ingest(bens(m, seq: 2, text("v1"))) == .applied }())
         #expect(l.messages[key(ben, m)]?.content == text("v2") && l.messages[key(ben, m)]?.history == [text("v1")])
@@ -214,8 +208,8 @@ import Testing
             )))
         }
         let inner = #"{"t":"text","text":"recovered"}"#
-        // From another device, with an invalid inner body, outside the matrix, or for an id with
-        // no placeholder: dropped, and nothing is written.
+        // From another device, with an invalid inner body, outside the matrix, or for an id with no
+        // placeholder: nothing is written.
         let before = l
         #expect({ l.ingest(resend(cid(20), original: m, inner, seq: 20, device: id(0x29))) == .ignored }())
         #expect({ l.ingest(resend(cid(21), original: m, #"{"t":"text","text":""}"#, seq: 21)) == .ignored }())
@@ -223,15 +217,15 @@ import Testing
         #expect({ l.ingest(resend(cid(23), original: cid(4), inner, seq: 23)) == .ignored }())
         #expect(l.messages == before.messages && l.replay == before.replay && l.failures == before.failures)
         // It fills the placeholder under the original id, time and seq, releases the parked
-        // reaction, and writes the original's key: the original, arriving late, is a duplicate.
+        // reaction, and writes the original's key.
         #expect({ l.ingest(resend(cid(24), original: m, inner, seq: 24)) == .applied }())
         let row = l.messages[key(ben, m)]
         #expect(row?.content == text("recovered") && row?.seq == 5 && row?.isPlaceholder == false && row?.reactions[ben]?.emoji == "👍")
         #expect({ l.ingest(bens(m, seq: 25, text("recovered"))) == .duplicate }())
         #expect({ l.ingest(resend(cid(26), original: m, inner, seq: 26)) == .ignored }())
 
-        // A placeholder deleted with its conversation: no key, the failure row stays, no second
-        // placeholder, and a resend for it is dropped. The message itself, later, is new (L2).
+        // A placeholder deleted with its conversation: no key, the failure row stays, and a resend
+        // for it is dropped. The message itself, later, is new (L2).
         var d = ledger()
         _ = d.ingestUndecryptable(claimedSender: ben, claimedDevice: benDevice, clientID: m, seq: 5, nowMs: now)
         _ = d.deleteConversation()
@@ -270,8 +264,8 @@ import Testing
         #expect({ l.ingest(bens(e, seq: 5, .reaction(target: c, targetAuthor: ben, emoji: "👍", remove: false))) == .applied }())
         #expect(l.messages[key(ben, e)] == nil && l.failures.isEmpty && l.messages[key(ben, c)]?.reactions[ben]?.emoji == "👍")
 
-        // An edit that failed at seq 10 and opens at seq 30, after a newer edit at seq 20: it
-        // applies at its original seq, so the newer text stays.
+        // An edit that failed at seq 10 and opens at seq 30, after a newer edit at seq 20, applies
+        // at its original seq.
         var o = ledger()
         _ = o.ingest(bens(cid(20), seq: 9, text("v0")))
         _ = o.ingestUndecryptable(claimedSender: ben, claimedDevice: benDevice, clientID: cid(21), seq: 10, nowMs: now)
@@ -417,14 +411,12 @@ import Testing
             }
             checkInvariants("step \(step)")
         }
-        // Every envelope delivered at least once more, in a shuffled order: still nothing twice.
         for e in envelopes.shuffled(using: &rng) { deliver(e) }
         checkInvariants("final replay")
         if compareTwin { #expect(content(l) == content(twin), "I5 seed \(seed)") }
     }
 
-    /// I1: two devices that commit the same rows in the same order store the same content,
-    /// whichever of them authored what.
+    /// I1: whichever of them authored what.
     @Test(arguments: 0..<20)
     func twoDevicesOfOneAccountConverge(seed: Int) {
         var rng = SeededRNG(UInt64(1000 + seed))
@@ -454,7 +446,6 @@ import Testing
             rows.append(.init(sender: account, senderDevice: device, clientID: c, seq: UInt64(n), sentAt: now, body: body))
         }
         for r in rows {
-            // Answers arrive in any order relative to the rows.
             if Bool.random(using: &rng) { phone.answer(r.clientID, .accepted(seq: r.seq)) }
             _ = phone.ingest(r)
             _ = pad.ingest(r)

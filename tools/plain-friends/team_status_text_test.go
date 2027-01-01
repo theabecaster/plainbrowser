@@ -7,8 +7,8 @@ import (
 	"plainbrowser.com/plain-friends/assist"
 )
 
-// The text status shows the assistant's day: calls, spend, the model's
-// latency and the eval month (lead, 2026-12-18: it was JSON only).
+// The text status shows the assistant's day: calls, spend, the model's latency
+// and the eval month.
 func TestAIStatusLine(t *testing.T) {
 	got := aiStatusLine(assist.Status{State: "on", CallsToday: 12, SpendTodayCents: 3, DailyCapCents: 200,
 		ModelMsP50Today: 1800, ModelMsP95Today: 4200, EvalMonthCents: 451, EvalMonthlyCapCents: 500})

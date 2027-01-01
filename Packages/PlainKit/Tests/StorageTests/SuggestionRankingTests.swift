@@ -3,25 +3,20 @@ import Foundation
 @testable import Storage
 import Testing
 
-/// Pins the address bar's history results for one fixed history, as the FTS query ranked them
-/// before the frecency-ordered index (docs/research/perf-pass-3.md, "Bounded suggestion query").
-/// Every expectation here was read from the old query, which still runs here on the first
-/// index; the new one must give the same pages in the same order. Addresses that start with the typed text come first, then frecency; typed
-/// visits weigh more than links; titles match word by word; deleted and cleared history is gone.
+/// The address bar's history results for one fixed history. Every test runs on the first index's
+/// query and on the ordered one: the same pages in the same order.
 ///
 /// Private tabs never reach this layer: the shell records no visit for them
-/// (`BrowserViewController.recordsHistory`), so there is nothing here for a query to leave out.
+/// (`BrowserViewController.recordsHistory`).
 @Suite struct SuggestionRankingTests {
     static let day: TimeInterval = 86_400
 
-    /// The history every test reads. Scores are `Frecency.score` at `t0` (typed visits weigh 4):
-    /// github.com/apple/swift 5.86, typed.example 3.91, news 3.82, swift.org 3.73,
-    /// github.com 3.18, developer.apple.com 3.00, linked.example 1.95, swiftpackageindex 1.78,
-    /// forums.swift.org 1.25, gist 1.00, café 0.98, wikipedia 0.79.
+    /// Scores are `Frecency.score` at `t0` (typed visits weigh 4): github.com/apple/swift 5.86,
+    /// typed.example 3.91, news 3.82, swift.org 3.73, github.com 3.18, developer.apple.com 3.00,
+    /// linked.example 1.95, swiftpackageindex 1.78, forums.swift.org 1.25, gist 1.00, café 0.98,
+    /// wikipedia 0.79.
     ///
-    /// `firstIndex` builds the first index too and reads it, through the query as it was before
-    /// (`AppDatabase.firstIndexRows`): every test runs on both, so the expectations hold for the
-    /// old query and the new one alike.
+    /// `firstIndex` builds the first index too and reads it (`AppDatabase.firstIndexRows`).
     static func fixture(firstIndex: Bool) async throws -> AppDatabase {
         let database = try AppDatabase.inMemory()
         if firstIndex {
@@ -48,15 +43,12 @@ import Testing
         // The same title, one typed once, the other linked twice: the typed one weighs more.
         add("https://typed.example/recipes", "Recipe Box", visits: 1, daysAgo: 1, kind: .typed)
         add("https://linked.example/recipes", "Recipe Box", visits: 2, daysAgo: 1)
-        // A variant of the linked page (http): one page, never two rows.
         add("http://linked.example/recipes", "Recipe Box", visits: 1, daysAgo: 1)
-        // Deleted: many visits, then removed.
         add("https://github.com/deleted", "GitHub Deleted", visits: 20, daysAgo: 0)
-        // Cleared: visited only in the cleared hour.
         changes.append(.visit(HistoryVisit(
             url: URL(string: "https://github.blog/")!, title: "The GitHub Blog", visitedAt: t0.addingTimeInterval(3_600))))
-        // Partly cleared: thirty visits in the cleared hour would make gist the best page; once
-        // cleared, its frecency is rebuilt from its one older visit.
+        // Thirty visits in the cleared hour would make gist the best page; once cleared, its
+        // frecency is rebuilt from its one older visit.
         for _ in 0..<30 {
             changes.append(.visit(HistoryVisit(
                 url: URL(string: "https://gist.github.com/me/notes")!, title: "Notes", visitedAt: t0.addingTimeInterval(3_600))))
@@ -67,12 +59,10 @@ import Testing
         return database
     }
 
-    /// The history rows for `text`, in the order the query returns them.
     static func history(_ database: AppDatabase, _ text: String, limit: Int = FixedChoices.maxPageSuggestions) async throws -> [String] {
         try await database.addressBarCandidates(for: text, historyLimit: limit).history.map(\.url.absoluteString)
     }
 
-    /// The first row the address bar shows for `text`, from history alone.
     static func topHit(_ database: AppDatabase, _ text: String) async throws -> String? {
         let candidates = try await database.addressBarCandidates(for: text)
         let merged = AddressBarSuggestions.merge(query: text, history: candidates.history, favorites: [], searches: [])
@@ -82,8 +72,7 @@ import Testing
 
     @Test(arguments: [false, true]) func oneLetterMatchesAddressesThatStartWithIt(firstIndex: Bool) async throws {
         let database = try await Self.fixture(firstIndex: firstIndex)
-        // Only addresses: "g" is no title word. Frecency orders them; the cleared gist visits
-        // and the deleted page are gone.
+        // Only addresses: "g" is no title word.
         #expect(try await Self.history(database, "g") == [
             "https://github.com/apple/swift", "https://github.com/", "https://gist.github.com/me/notes",
         ])
@@ -92,8 +81,7 @@ import Testing
 
     @Test(arguments: [false, true]) func addressesThatStartWithTheTextComeBeforeMoreFrecentPages(firstIndex: Bool) async throws {
         let database = try await Self.fixture(firstIndex: firstIndex)
-        // swift.org and swiftpackageindex.com start with "sw"; github.com/apple/swift is more
-        // frecent but only has a word that does.
+        // github.com/apple/swift is more frecent but only has a word that starts with "sw".
         let expected = [
             "https://www.swift.org/", "https://swiftpackageindex.com/",
             "https://github.com/apple/swift", "https://developer.apple.com/documentation/swiftui",
@@ -121,7 +109,6 @@ import Testing
 
     @Test(arguments: [false, true]) func typedVisitsOutrankMoreLinks(firstIndex: Bool) async throws {
         let database = try await Self.fixture(firstIndex: firstIndex)
-        // The http variant of the linked page merges into it.
         #expect(try await Self.history(database, "recipe") == ["https://typed.example/recipes", "https://linked.example/recipes"])
         #expect(try await Self.history(database, "recipe box", limit: 8) == ["https://typed.example/recipes", "https://linked.example/recipes"])
     }

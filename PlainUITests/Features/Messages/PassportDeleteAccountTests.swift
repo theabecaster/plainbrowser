@@ -1,11 +1,10 @@
 import XCTest
 
-/// Delete Account on the signed-in Passport (owner, 2026-12-09): a quiet red text button, last on
-/// the screen and set apart from Sign Out, never in a menu (App Store 5.1.1(v)). It asks first with
-/// the sentence that names the loss, then the fresh sign-in the account's kind needs. Every step
-/// has a way out: the code alert's Cancel and Delete Account always work (they were dead while
-/// the row was disabled, release blocker 2026-12-09), and a slow or failed step leaves the screen
-/// usable. Scenes: `-PlainPassport delete-*` (`PassportHost.startDebug`).
+/// Last on the screen and set apart from Sign Out, never in a menu (App Store 5.1.1(v)). It asks
+/// first with the sentence that names the loss, then the fresh sign-in the account's kind needs.
+/// Every step has a way out: the code alert's Cancel and Delete Account always work, and a slow or
+/// failed step leaves the screen usable. Scenes: `-PlainPassport delete-*`
+/// (`PassportHost.startDebug`).
 @MainActor
 final class PassportDeleteAccountTests: XCTestCase {
     private static let loss = "Your Passport, username and messages are deleted. Friends keep their copies."
@@ -19,12 +18,11 @@ final class PassportDeleteAccountTests: XCTestCase {
         app.launchArguments += ["-PlainPassport", scene]
         app.launch()
         XCTAssertTrue(app.descendants(matching: .any)["passportCard"].firstMatch.waitFor(timeout: 10), "no card while signed in")
-        // A swipe that starts while the sheet still comes in is dropped: the list never moved (an iPad, 2026-12-29).
+        // A swipe that starts while the sheet still comes in is dropped: the list never moved.
         XCTAssertTrue(waitForPassportPresented(app), "the Passport is not up")
         return app
     }
 
-    /// Scrolls to Delete Account, taps it and answers its confirmation with Delete Account.
     private func confirmDelete(_ app: XCUIApplication) {
         let delete = app.buttons["passportDelete"]
         scrollToEnd(app)
@@ -41,8 +39,8 @@ final class PassportDeleteAccountTests: XCTestCase {
         XCTAssertFalse(app.staticTexts[Self.loss].firstMatch.exists, "the confirmation's Delete Account did not answer")
     }
 
-    /// To the list's end, where Delete Account is the last thing (a footer can report itself
-    /// hittable while it is still below the screen's edge).
+    /// Where Delete Account is the last thing: a footer can report itself hittable while it is
+    /// still below the screen's edge.
     private func scrollToEnd(_ app: XCUIApplication) {
         for _ in 0..<4 { app.swipeUp() }
         _ = app.buttons["passportDelete"].waitFor(timeout: 2)
@@ -65,8 +63,7 @@ final class PassportDeleteAccountTests: XCTestCase {
         button.tap()
     }
 
-    /// Taps the alert's Cancel until the alert has gone (a tap as it arrives can miss), and
-    /// says whether it went.
+    /// A tap as it arrives can miss: again until the alert has gone. Says whether it went.
     private func cancel(_ alert: XCUIElement) -> Bool {
         let button = alert.buttons["Cancel"]
         for _ in 0..<3 where alert.exists {
@@ -115,7 +112,7 @@ final class PassportDeleteAccountTests: XCTestCase {
         XCTAssertTrue(signOut.exists)
     }
 
-    /// An email account: the code alert's field and buttons work, and Cancel leaves the account.
+    /// The code alert's field and buttons work, and Cancel leaves the account.
     func testEmailAccountCancelAtTheCode() {
         let app = launch("delete-email")
         confirmDelete(app)
@@ -130,8 +127,8 @@ final class PassportDeleteAccountTests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["passportCard"].firstMatch.exists, "the account went on Cancel")
     }
 
-    /// The keys leave the whole alert free and its buttons answer the first tap (an iPad's number pad is a
-    /// popover that covered its title and took that tap, 2026-12-29).
+    /// Its buttons answer the first tap: an iPad's number pad is a popover that would cover its
+    /// title and take that tap.
     func testTheCodesKeysLeaveTheAlertFree() {
         let app = launch("delete-email")
         confirmDelete(app)
@@ -146,7 +143,7 @@ final class PassportDeleteAccountTests: XCTestCase {
         XCTAssertTrue(app.buttons["passportDelete"].isEnabled, "Delete Account stayed disabled after Cancel")
     }
 
-    /// An iPad's keys and a keyboard have more than digits: only those count.
+    /// An iPad's keys and a keyboard have more than digits.
     func testOnlyTheCodesDigitsCount() {
         let app = launch("delete-email")
         confirmDelete(app)
@@ -154,7 +151,7 @@ final class PassportDeleteAccountTests: XCTestCase {
         assertSignedOut(app, "the code's digits did not delete the account")
     }
 
-    /// A wrong code is asked again with the reason; the right one deletes.
+    /// It is asked again with the reason.
     func testEmailAccountWrongCodeThenTheRightOne() {
         let app = launch("delete-email")
         confirmDelete(app)
@@ -173,7 +170,7 @@ final class PassportDeleteAccountTests: XCTestCase {
         assertSignedOut(app, "the review account's fixed code did not delete it")
     }
 
-    /// A Sign in with Apple account: Apple's sheet (scripted here), then the deletion.
+    /// Apple's sheet (scripted here), then the deletion.
     func testAppleAccountDeletes() {
         let app = launch("delete-apple")
         confirmDelete(app)
@@ -181,8 +178,8 @@ final class PassportDeleteAccountTests: XCTestCase {
         assertSignedOut(app, "the Apple account was not deleted")
     }
 
-    /// A slow network: while the code is on its way the Passport still closes (which stops it),
-    /// and when the alert comes its Cancel works.
+    /// While the code is on its way the Passport still closes (which stops it), and when the alert
+    /// comes its Cancel works.
     func testSlowNetworkNeverLeavesADeadScreen() {
         let app = launch("delete-slow")
         confirmDelete(app)
@@ -208,11 +205,10 @@ final class PassportDeleteAccountTests: XCTestCase {
         XCTAssertFalse(app.alerts.firstMatch.waitFor(timeout: 8), "the code alert came up after the Passport closed")
     }
 
-    /// Offline: a short line under Delete Account, and it works again.
+    /// A short line under Delete Account, and it works again.
     func testOfflineSaysSoAndStaysUsable() {
         let app = launch("delete-offline")
         confirmDelete(app)
-        // The line is under Delete Account, at the foot of the list.
         let line = app.descendants(matching: .any)["passportLeaveLine"].firstMatch
         for _ in 0..<8 where !line.exists {
             app.swipeUp()

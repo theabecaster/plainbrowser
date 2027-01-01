@@ -43,19 +43,18 @@ public enum SummaryModelError: Error, Equatable {
     case contextExceeded
     /// The model can't run now (assets missing, Apple Intelligence unavailable).
     case unavailable
-    /// The system held the model back for now (rate limited, for example while Plain was in the
-    /// background, or a request still running): a second try can work.
+    /// Rate limited, for example while Plain was in the background, or a request still running: a
+    /// second try can work.
     case busy
     /// The model took longer than the system allows: a second try can work.
     case timedOut
-    /// The system's model service failed without naming a cause: a second try, in a new session,
-    /// can work.
+    /// The model service failed without naming a cause: a second try, in a new session, can work.
     case interrupted
     case failed
 }
 
-/// The kinds of summary, each with its own fixed instructions (so a session can be prewarmed
-/// with them before the sources arrive).
+/// Each kind has its own fixed instructions, so a session can be prewarmed before the sources
+/// arrive.
 public enum SummaryKind: Sendable, Equatable {
     case browse, page
 
@@ -67,23 +66,18 @@ public enum SummaryKind: Sendable, Equatable {
     }
 }
 
-/// Writes summaries. `FoundationSummaryModel` is Apple's on-device model; tests and UI tests use
-/// `ScriptedSummaryModel`.
 @MainActor public protocol SummaryModel: AnyObject, Sendable {
     /// Whether the model can run now. Reads the system's answer; the caller keeps it.
     func availability() async -> AIAvailability
-    /// Whether the model writes in `language` (a BCP 47 identifier, e.g. a page's language), so
-    /// Summarize Page is left out where it could only fail. Read off the main thread.
+    /// `language` is a BCP 47 identifier. Summarize Page is left out where it could only fail.
     func supports(language: String) async -> Bool
-    /// Loads the model and its instructions for `kind` ahead of a request that is a few seconds
-    /// away (Browse for Me prewarms while the pages load).
+    /// For a request that is a few seconds away (Browse for Me prewarms while the pages load).
     func prewarm(_ kind: SummaryKind)
     /// The model's context window, in tokens.
     var contextTokens: Int { get }
-    /// The tokens `request` takes with its instructions and schema, or nil when the model can't
-    /// count (the fit then stays with its estimate).
+    /// With its instructions and schema. Nil when the model can't count (the fit then stays with
+    /// its estimate).
     func tokenCount(for request: SummaryRequest) async -> Int?
-    /// Streams the summary as it is written: each element is the whole draft so far. Throws
-    /// `SummaryModelError` or `CancellationError`.
+    /// Each element is the whole draft so far. Throws `SummaryModelError` or `CancellationError`.
     func write(_ request: SummaryRequest) -> AsyncThrowingStream<SummaryDraft, any Error>
 }

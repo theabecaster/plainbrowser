@@ -5,10 +5,8 @@ import DesignSystem
 import Testing
 import UIKit
 
-/// The pill's lead word never loses its head (store screenshots, 2026-12-07: "…ader —
-/// longwalk.example" beside the Messages glyph). Where "Reader — host", "Translated — host" or
-/// "Not Secure — host" does not fit, the word becomes its symbol and the host stays whole; where
-/// it fits, the words stay.
+/// Where "Reader — host", "Translated — host" or "Not Secure — host" does not fit, the word becomes
+/// its symbol and the host stays whole.
 @MainActor
 struct AddressPillLeadFitTests {
     private func pill(
@@ -28,9 +26,20 @@ struct AddressPillLeadFitTests {
         return pill
     }
 
-    /// What the pill draws, and whether its first word was cut ("…ader").
     private func shown(_ pill: AddressPill) throws -> String {
         try #require(pill.restingHostText).string
+    }
+
+    /// `https` here is a page opened past a certificate warning.
+    @Test(arguments: ["http://longwalk.example/a", "https://longwalk.example/a"], [false, true])
+    func voiceOverHearsNotSecure(url: String, isPrivate: Bool) {
+        let pill = pill(width: 230, url: url, notSecure: true, isPrivate: isPrivate)
+        #expect(pill.accessibilityValue == "Not Secure, \(url)")
+        pill.setMode(reader: true, translated: false)
+        #expect(pill.accessibilityValue == "Reader, \(url)", "the word the pill shows")
+        pill.setMode(reader: false, translated: false)
+        pill.display(url: URL(string: url), notSecure: false)
+        #expect(pill.accessibilityValue == url)
     }
 
     @Test func aNarrowReaderPillKeepsItsSymbolAndTheWholeHost() throws {
@@ -45,7 +54,6 @@ struct AddressPillLeadFitTests {
         }
     }
 
-    /// Room for the symbol and the whole host: the host is not cut.
     @Test func aMidReaderPillKeepsTheWholeHost() throws {
         let pill = pill(width: 300, reader: true)
         let text = try shown(pill)
@@ -67,7 +75,7 @@ struct AddressPillLeadFitTests {
         }
     }
 
-    /// The short form is the lead's own symbol, the one its menu item shows.
+    /// The one its menu item shows.
     @Test func theShortFormIsTheLeadsSymbol() throws {
         let font = UIFont.preferredFont(forTextStyle: .body)
         let url = URL(string: "https://longwalk.example")

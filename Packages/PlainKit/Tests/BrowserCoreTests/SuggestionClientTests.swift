@@ -52,7 +52,7 @@ import Testing
     }
 }
 
-/// A fake network: records requests and answers through `handler`.
+/// Records requests and answers through `handler`.
 final class FakeHTTP: HTTPLoading {
     let requests = Mutex<[URL]>([])
     let handler: @Sendable (URLRequest) async throws -> (Data, URLResponse)
@@ -110,9 +110,8 @@ final class FakeHTTP: HTTPLoading {
         }
     }
 
-    /// The server would answer after 600 s: the timed-out error can only come from the client's
-    /// own 50 ms deadline (a client that waited hits the time limit). No wall-clock bound: a
-    /// loaded test Mac stretches those.
+    /// The server would answer after 600 s, so the timed-out error can only come from the client's
+    /// own 50 ms deadline. No wall-clock bound: a loaded test Mac stretches those.
     @Test(.timeLimit(.minutes(1))) func slowServerTimesOut() async {
         let http = FakeHTTP { _ in
             try await Task.sleep(for: .seconds(600))
@@ -124,9 +123,8 @@ final class FakeHTTP: HTTPLoading {
         }
     }
 
-    /// The loader ignores cancellation and answers only when the test lets it, after the call:
-    /// the call can only have ended at its own deadline (a client that waited for the loader hits
-    /// the time limit). No wall-clock bound.
+    /// The loader ignores cancellation and answers only when the test lets it, so the call can only
+    /// have ended at its own deadline.
     @Test(.timeLimit(.minutes(1))) func deadlineHoldsEvenIfTheLoaderIgnoresCancellation() async {
         let gate = LoaderGate()
         let http = FakeHTTP { request in
@@ -147,9 +145,9 @@ final class FakeHTTP: HTTPLoading {
         gate.release()
     }
 
-    /// A loader's answer the test releases. So a client that waits for the loader can't hang the
-    /// test (a time limit waits for the test's body), it also comes by itself after 20 s, and
-    /// `fellBack` says so: the test fails on it.
+    /// A loader's answer the test releases. It also comes by itself after 20 s, so a client that
+    /// waits for the loader can't hang the test (a time limit waits for the test's body);
+    /// `fellBack` then says so.
     final class LoaderGate: @unchecked Sendable {
         private let semaphore = DispatchSemaphore(value: 0)
         private let lock = NSLock()
@@ -166,8 +164,7 @@ final class FakeHTTP: HTTPLoading {
             let query = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?
                 .queryItems?.first { $0.name == "q" }?.value
             if query == "s" {
-                // Hold the first keystroke's request until it is cancelled (it never answers in
-                // the test's time: a request left running hits the time limit).
+                // It never answers in the test's time: a request left running hits the time limit.
                 try await Task.sleep(for: .seconds(600))
             }
             return try await FakeHTTP.ok(SuggestionFixtures.google)(request)

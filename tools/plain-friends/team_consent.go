@@ -5,18 +5,16 @@ import (
 	"fmt"
 )
 
-// The AI card's backfill (team-ai-consent, 2026-12-20). The owner: "take
-// them already talking to it as the allow". The accounts in allow_backfill
-// (store migration 11: every account in wrote when this bot first started)
-// count as allowed, a no on the old card included: each gets a yes to the
-// assistant's own provider, unless it has a current yes already, and its row
-// goes. It runs at every start and is idempotent: a row is deleted only after
-// its yes is written, so a crash between the two writes the same yes again
-// (an older yes than the record changes nothing). An account deleted since
-// the snapshot (no wrote row any more) is skipped, never brought back.
+// The AI card's backfill: the accounts in allow_backfill (store migration 11:
+// every account in wrote when this bot first started) count as allowed, a no on
+// the old card included: each gets a yes to the assistant's own provider,
+// unless it has a current yes already, and its row goes. It runs at every start
+// and is idempotent: a row is deleted only after its yes is written, so a crash
+// between the two writes the same yes again. An account deleted since the
+// snapshot (no wrote row any more) is skipped, never brought back.
 //
-// `wrote` also holds accounts whose only word was a control (a deleted chat):
-// a row counts only with a message of the person's behind it (wroteAMessage).
+// `wrote` also holds accounts whose only word was a control (a deleted chat): a
+// row counts only with a message of the person's behind it (wroteAMessage).
 func (t *Team) allowEarlyWriters(ctx context.Context) (allowed int, err error) {
 	implied, ok := t.ai.(AssistImplied)
 	if !ok || t.ai == nil {
@@ -53,8 +51,8 @@ func (t *Team) allowEarlyWriters(ctx context.Context) (allowed int, err error) {
 			return allowed, err
 		}
 		if wrote && state != "yes" {
-			// Above any record the account has, so the yes is never an
-			// "older" one the store ignores (Codex r1).
+			// Above any record the account has, so the yes is never an "older"
+			// one the store ignores.
 			epoch := max(t.now().UnixMilli(), at+1)
 			if err := t.ai.SetConsent(ctx, a, AssistConsent{Provider: own.OwnProvider(), State: "yes", CardV: backfillCardV, Epoch: epoch}); err != nil {
 				return allowed, fmt.Errorf("allow %s: %w", a, err)
@@ -77,11 +75,10 @@ func (t *Team) allowEarlyWriters(ctx context.Context) (allowed int, err error) {
 const backfillCardV = 3
 
 // wroteAMessage says whether the account sent Plain Team a message of its own:
-// a record in the assistant's consent table (a question since the card or the
-// AI-only days, a no on the old card included), a question, the reading log's
-// person rows (30 days: every message since Plain Team opened on 2026-12-09),
-// a report, or a message from an older build (mail). The account must still
-// be in wrote (deleted since the snapshot: never).
+// a record in the assistant's consent table (a no on the old card included), a
+// question, the reading log's person rows, a report, or a message from an older
+// build (mail). The account must still be in wrote (deleted since the snapshot:
+// never).
 func (t *Team) wroteAMessage(ctx context.Context, account, state string) (bool, error) {
 	var n int
 	err := t.db.QueryRowContext(ctx, `SELECT

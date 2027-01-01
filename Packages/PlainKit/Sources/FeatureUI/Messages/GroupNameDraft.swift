@@ -1,8 +1,7 @@
 import Foundation
 
-/// Tracks the group name draft in the info sheet. Untouched—or once a rename is sent or reverted
-/// back to the group's current title—it follows remote renames; a rename is sent only while the
-/// draft differs from the current title.
+/// Untouched, or once a rename is sent or reverted, the draft follows remote renames; a rename is
+/// sent only while it differs from the current title.
 struct GroupNameDraft: Equatable {
     private(set) var text = ""
     private(set) var edited = false

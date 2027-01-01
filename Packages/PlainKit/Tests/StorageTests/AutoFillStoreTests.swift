@@ -4,10 +4,9 @@ import Security
 import Testing
 @testable import Storage
 
-/// The AutoFill store's rules (docs/decisions.md, "AutoFill"). The Keychain itself can't run in a
-/// test process (no access group) and the simulator's skips access control, so these check the
-/// rules as values and the store's behavior in memory; the real guard is checked on the phone
-/// (docs/research/autofill.md, "Device checks").
+/// The Keychain itself can't run in a test process (no access group) and the simulator's skips
+/// access control, so these check the rules as values and the store's behavior in memory
+/// (docs/decisions.md, "AutoFill").
 struct AutoFillStoreTests {
     private let card = PaymentCard(number: "4242424242424242", expiryMonth: 3, expiryYear: 2029, holderName: "Ada Lovelace")
 
@@ -50,7 +49,7 @@ struct AutoFillStoreTests {
     @Test func aCardIsReadOnlyAfterTheAsk() async throws {
         let store = InMemoryAutoFillStore { _ in .failure(.cancelled) }
         try await store.save(card)
-        // Listed without an ask: brand, last four, expiry.
+        // Listed without an ask.
         #expect(try await store.cards() == [card.summary])
         #expect(await store.asks.isEmpty)
         await #expect(throws: AutoFillStoreError.cancelled) { try await store.card(card.id, reason: "Fill Visa •••• 4242") }
@@ -59,7 +58,6 @@ struct AutoFillStoreTests {
         let open = InMemoryAutoFillStore(cards: [card])
         #expect(try await open.card(card.id, reason: "Fill") == card)
         #expect(await open.asks.count == 1)
-        // Every read asks again.
         _ = try await open.card(card.id, reason: "Fill")
         #expect(await open.asks.count == 2)
     }

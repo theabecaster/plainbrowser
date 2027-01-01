@@ -5,8 +5,7 @@ import MessagesCore
 import Testing
 
 /// Hidden messages in the engine (docs/state-rules.md, "Messages: hidden messages"): a mark and
-/// Hide Media are this account's own, shown in the list, the items and the quotes; the other
-/// person is never told.
+/// Hide Media are this account's own; the other person is never told.
 @Suite(.serialized) struct HiddenMessagesEngineTests {
     @Test func aMarkCoversTheListLineAndTheQuotesAndTheSenderIsNeverTold() async throws {
         let pair = try await Pair.make()
@@ -22,29 +21,26 @@ import Testing
         #expect(items.first { $0.id == reply }?.reply?.isHidden == true, "a quote of it says so")
         #expect(items.first { $0.id == reply }?.isHidden == false)
 
-        // The newest message hidden: the list says only "Hidden message".
         let second = await pair.ana.send("another secret", in: c)
         try await eventually("ben has the second") { await pair.ben.texts(in: c).last == "another secret" }
         await pair.ben.engine.setHidden(true, messageID: second, conversationID: c)
         try await eventually("the list line") { await pair.ben.probe.conversations.first { $0.id == c }?.preview == HiddenLines.message }
 
-        // Ana's side changes in nothing.
         try await Task.sleep(for: .milliseconds(200))
         #expect(await pair.ana.engine.messages(conversationID: c, limit: 50).items.allSatisfy { !$0.isHidden })
         #expect(await pair.ana.probe.conversations.first { $0.id == c }?.preview == "another secret")
 
-        // Unhide: the line and the quote come back.
         await pair.ben.engine.setHidden(false, messageID: second, conversationID: c)
         await pair.ben.engine.setHidden(false, messageID: secret, conversationID: c)
         try await eventually("unhidden") { await pair.ben.probe.conversations.first { $0.id == c }?.preview == "another secret" }
-        // Both unhides were written when they returned: a settings sync applying its record
-        // meanwhile no longer puts the first one's mark back (`anUnhideNotedWhileARecordAppliesIsKept`).
+        // Both unhides were written when they returned: a sync applying its record meanwhile does
+        // not put the first one's mark back.
         #expect(await pair.ben.engine.messages(conversationID: c, limit: 50).items.first { $0.id == reply }?.reply?.isHidden == false)
         await pair.stop()
     }
 
-    /// A push names its message by its place in the chat: that message's line, never another
-    /// unread one's, and no line at all while it is hidden (docs/research/in-app-notices.md).
+    /// A push names its message by its place in the chat: that message's line, never another unread
+    /// one's, and no line while it is hidden.
     @Test func aPushsMessageIsFoundByItsPlaceAndKeepsItsHide() async throws {
         let pair = try await Pair.make()
         let c = pair.conversation, ben = pair.ben.engine
@@ -66,7 +62,6 @@ import Testing
         #expect(await ben.pushedMessage(conversationID: c, seq: three + 1) == .missing)
         #expect(await ben.pushedMessage(conversationID: "00000000-0000-7000-8000-00000000dead", seq: one) == .missing)
 
-        // Hide Media and a hidden message hold back their own message only.
         await ben.setHidesMedia(true, conversationID: c)
         await ben.setHidden(true, messageID: second, conversationID: c)
         #expect(await ben.pushedMessage(conversationID: c, seq: three) == .message(cardID, line: nil, carriesMedia: true))
@@ -77,7 +72,6 @@ import Testing
         try await eventually("ana has it") { await pair.ana.texts(in: c).contains("mine") }
         #expect(await ben.pushedMessage(conversationID: c, seq: try await seq(own)) == .over, "one's own")
 
-        // Read on any device: over.
         let store = try #require(await ben.store)
         try await store.write { db in try db.execute(sql: "UPDATE conversation SET read_seq = ?", arguments: [Int64(two)]) }
         #expect(await ben.pushedMessage(conversationID: c, seq: two) == .over)
@@ -96,7 +90,7 @@ import Testing
             let row = await pair.ben.probe.conversations.first { $0.id == c }
             return row?.hidesMedia == true && row?.preview == HiddenLines.link
         }
-        // A card in a Hide Media chat is hidden by the chat, not marked.
+        // Hidden by the chat, not marked.
         #expect(await pair.ben.engine.messages(conversationID: c, limit: 50).items.first { $0.id == id }?.isHidden == false)
         await pair.ben.engine.setHidesMedia(false, conversationID: c)
         try await eventually("the line comes back") {
@@ -107,17 +101,15 @@ import Testing
         await pair.stop()
     }
 
-    /// A sync or an arriving conversation reads the pending changes, then applies the record on
-    /// top. Hide Media turned on in between is not written over (it stayed off until the next
-    /// sync; lane flaky-load, seen as `hideMediaNamesTheKindInTheList` failing under load).
+    /// A sync reads the pending changes, then applies the record on top. A Hide Media turned on in
+    /// between is not written over.
     @Test func aRecordAppliedAfterHideMediaKeepsIt() async throws {
         let pair = try await Pair.make()
         let c = pair.conversation
         try await pair.ben.engine.closeForTest()
-        // The account's record can't be reached: the change stays pending on the phone.
         await pair.server.fail("/account/settings", times: 1_000)
         #expect(await pair.ben.engine.setHidesMedia(true, conversationID: c))
-        // The record as a caller that read the pending list before the change would apply it.
+        // As a caller that read the pending list before the change would.
         await pair.ben.engine.applySettings([:], pendingSeen: [])
         let store = try #require(await pair.ben.engine.store)
         let server = try #require(ID16(uuidString: c)).uuidString
@@ -126,10 +118,8 @@ import Testing
         await pair.stop()
     }
 
-    /// A sync reads the pending list, then applies the account's record with it on top. An
-    /// unhide noted in between was written over: the message showed hidden again until the next
-    /// sync's round trip (`aMarkCovers…` and CommentMentions test39 read it so under load; lane
-    /// ci-green-2). Only the hides and unhides noted since the caller's read go on top, once.
+    /// A sync reads the pending list, then applies the record with it on top. Only the hides and
+    /// unhides noted since that read go on top, once.
     @Test func anUnhideNotedWhileARecordAppliesIsKept() async throws {
         let pair = try await Pair.make()
         let c = pair.conversation
@@ -140,15 +130,13 @@ import Testing
         await pair.server.fail("/account/settings", times: 1_000)
         let store = try #require(await pair.ben.engine.store)
         #expect(try await store.read { db in try db.int("SELECT count(*) FROM hidden_mark WHERE message = ?", [secret]) } == 1)
-        // Another phone's mark in the record: the apply must mirror it (it ran, and not as a no-op).
+        // The apply must mirror it: proof that it ran, and not as a no-op.
         let elsewhere = ID16.random().uuidString
-        // The sync's read of the pending list, then the unhide, then its record (still with the mark).
         let seen = await pair.ben.engine.pendingSettings()
         #expect(await pair.ben.engine.setHidden(false, messageID: secret, conversationID: c))
         try #require(await pair.ben.engine.applySettings(["hidden": [c: [secret, elsewhere]]], pendingSeen: seen))
         #expect(try await store.read { db in try db.int("SELECT count(*) FROM hidden_mark WHERE message = ?", [elsewhere]) } == 1)
         #expect(try await store.read { db in try db.int("SELECT count(*) FROM hidden_mark WHERE message = ?", [secret]) } == 0, "the unhide noted after the sync's read stays")
-        // A hide noted the same way stays too.
         let seenAgain = await pair.ben.engine.pendingSettings()
         #expect(await pair.ben.engine.setHidden(true, messageID: secret, conversationID: c))
         try #require(await pair.ben.engine.applySettings(["hidden": [String: Any]()], pendingSeen: seenAgain))
@@ -157,9 +145,8 @@ import Testing
         await pair.stop()
     }
 
-    /// The record the sync applies is full (another phone took the last place) and a hide is
-    /// noted after the sync read the pending list: the record cannot take it, so it stays on this
-    /// phone (`local_only`), never dropped (Codex round 1 on ci-green-2 slice B).
+    /// The record is full (another phone took the last place): it cannot take the hide, which stays
+    /// on this phone (`local_only`), never dropped.
     @Test func aHideNotedWhileAFullRecordAppliesStaysOnThisPhone() async throws {
         let pair = try await Pair.make()
         let c = pair.conversation
@@ -175,7 +162,6 @@ import Testing
         try #require(await pair.ben.engine.applySettings(["hidden": [full: others]], pendingSeen: seen))
         #expect(try await store.read { db in try db.int("SELECT local_only FROM hidden_mark WHERE message = ?", [secret]) } == 1, "kept on this phone")
         #expect(await pair.ben.engine.messages(conversationID: c, limit: 50).items.first { $0.id == secret }?.isHidden == true)
-        // Unhidden after that, before the next sync applies: gone here too.
         let seenAgain = await pair.ben.engine.pendingSettings()
         #expect(await pair.ben.engine.setHidden(false, messageID: secret, conversationID: c))
         try #require(await pair.ben.engine.applySettings(["hidden": [full: others]], pendingSeen: seenAgain))
@@ -183,9 +169,7 @@ import Testing
         await pair.stop()
     }
 
-    /// A sync whose written record could not take a hide keeps it on this phone (`keepOverflow`),
-    /// from the pending list it read. An unhide noted since wins: the mark is not made again
-    /// after the person took it away (Codex round 2 on ci-green-2 slice B).
+    /// The mark is not made again after the person took it away.
     @Test func anUnhideNotedBeforeTheOverflowIsKeptWins() async throws {
         let pair = try await Pair.make()
         let c = pair.conversation
@@ -197,14 +181,13 @@ import Testing
         #expect(await pair.ben.engine.setHidden(true, messageID: secret, conversationID: c))
         let written = await pair.ben.engine.pendingSettings()
         #expect(await pair.ben.engine.setHidden(false, messageID: secret, conversationID: c))
-        // The record as written by the sync that read `written`: full, without the hide.
+        // As written by the sync that read `written`: full, without the hide.
         #expect(await pair.ben.engine.keepOverflow(written, missingFrom: ["hidden": [String: Any]()]))
         #expect(try await store.read { db in try db.int("SELECT count(*) FROM hidden_mark WHERE message = ?", [secret]) } == 0)
         await pair.stop()
     }
 
-    /// A hide and its unhide both noted after a sync read the pending list, then the sync applies
-    /// a full record: the hide is not kept (Codex round 2 on ci-green-2 slice B).
+    /// Both noted after the sync read the pending list.
     @Test func aHideAndItsUnhideNotedWhileAFullRecordAppliesLeaveNoMark() async throws {
         let pair = try await Pair.make()
         let c = pair.conversation
@@ -223,9 +206,8 @@ import Testing
         await pair.stop()
     }
 
-    /// A reapply (a conversation arrived) mirrors the last record with the pending list on top.
-    /// Two hides pending where the record had room for one: the second stays on this phone, as a
-    /// sync's adoption keeps it, never dropped (Codex on ci-green-2 slice B).
+    /// A reapply mirrors the last record with the pending list on top. Two hides pending where the
+    /// record has room for one: the second stays on this phone.
     @Test func aReapplyKeepsAPendingHideTheRecordHasNoRoomFor() async throws {
         let pair = try await Pair.make()
         let c = pair.conversation
@@ -244,10 +226,9 @@ import Testing
         await pair.stop()
     }
 
-    /// A reapply asked for while a settings sync is under way runs after it, never between the
-    /// sync's removal of the operations it wrote and its adoption of the record it wrote: there
-    /// it mirrored the older record with nothing pending, and an unhide came undone (Codex on
-    /// ci-green-2 slice B).
+    /// Between the sync's removal of the operations it wrote and its adoption of the record it
+    /// wrote, a reapply would mirror the older record with nothing pending, and the unhide would
+    /// come undone.
     @Test func aReapplyAskedDuringASyncWaitsForItAndTheUnhideStays() async throws {
         let pair = try await Pair.make()
         let c = pair.conversation
@@ -270,10 +251,8 @@ import Testing
         await pair.stop()
     }
 
-    /// A sync stores the record it wrote in the transaction that takes the written operations off
-    /// the pending list: a successor session or a reapply in between read the older record with
-    /// the unhide already gone from the list, and the message showed hidden again (Codex on
-    /// ci-green-2 slice B).
+    /// In one transaction: a reapply in between would read the older record with the unhide already
+    /// off the list, and show the message hidden again.
     @Test func aSyncStoresTheRecordItWroteWithTheWrittenOperationsGone() async throws {
         let pair = try await Pair.make()
         let c = pair.conversation
@@ -282,17 +261,14 @@ import Testing
         #expect(await pair.ben.engine.setHidden(true, messageID: secret, conversationID: c))
         #expect(await pair.ben.engine.syncSettings())
         let store = try #require(await pair.ben.engine.store)
-        // The stored record has the mark before the unhide.
         let before = try #require(try await store.read { db in try db.engineValue("settings.record") })
         #expect((((MessagesEngine.settingsJSON(before)["hidden"] as? [String: Any])?[c] as? [String]) ?? []).contains(secret))
         let seen = Captured(), acknowledged = Captured()
         await pair.ben.engine.setAfterSettingsWrittenForTests {
-            // The record and the pending list in one read. A record missing or unreadable here
-            // counts as wrong.
+            // In one read. A record missing or unreadable here counts as wrong.
             let read = try? await store.read { db -> (Data?, Data?) in (try db.engineValue("settings.record"), try db.engineValue("settings.pending")) }
             var unhidePending = false
             if let pending = read?.1 {
-                // Unreadable pending data counts as not acknowledged.
                 guard let ops = try? JSONDecoder().decode([MessagesEngine.SettingsOp].self, from: pending) else { return }
                 unhidePending = ops.contains(.hideMessage(c, secret, false))
             }
@@ -314,9 +290,9 @@ import Testing
         await pair.stop()
     }
 
-    /// The record stored here becomes newer while a sync builds on the older one it read: the
-    /// sync's written record is older than the stored one. Nothing written leaves the pending list, nothing is adopted, the newer
-    /// record and its mark stay, and the next sync builds on it (Codex rounds 2-3 on slice B2).
+    /// The stored record becomes newer while a sync builds on the older one it read. Nothing
+    /// written leaves the pending list, nothing is adopted, and the next sync builds on the newer
+    /// record.
     @Test func anOlderWrittenRecordNeverReplacesANewerStoredOne() async throws {
         let pair = try await Pair.make()
         let c = pair.conversation
@@ -324,9 +300,9 @@ import Testing
         let store = try #require(await pair.ben.engine.store)
         let marked = ID16.random().uuidString
         let newer = MessagesEngine.settingsData(["gen": NSNumber(value: 1_000_000), "hidden": [c: [marked]]])
-        // A pending pin to write, noted without the sync a change starts by itself.
+        // Noted without the sync a change starts by itself.
         try await store.write { db in try MessagesEngine.keepSettings([.pin(c, true)], in: db) }
-        // The sync has read what it builds on and waits for the account's record; the newer record
+        // The sync has read what it builds on and waits for the account's record; the newer one
         // lands here meanwhile.
         await pair.server.holdAnswers("/account/settings", of: "ben", true)
         let sync = Task { await pair.ben.engine.syncSettings() }
@@ -342,15 +318,13 @@ import Testing
         #expect(try await store.read { db in try db.int("SELECT count(*) FROM hidden_mark WHERE message = ?", [marked]) } == 1)
         let pendingAfter = try await store.read { db in try db.engineValue("settings.pending") }
         #expect(try JSONDecoder().decode([MessagesEngine.SettingsOp].self, from: try #require(pendingAfter)) == [.pin(c, true)], "nothing written left the list")
-        // The next sync builds on the newer record: the pin is written and leaves the list.
         #expect(await pair.ben.engine.syncSettings())
         #expect(try await store.read { db in try db.engineValue("settings.pending") } == nil)
         #expect(await pair.ben.engine.knownGenerationForTests() > 1_000_000)
         await pair.stop()
     }
 
-    /// The stored record read for an empty cache, then a sync's adoption fills the cache with a
-    /// newer one before the read resumes: the read never replaces it (Codex on ci-green-2 slice B).
+    /// The adoption fills the cache before the read resumes.
     @Test func aStoredRecordReadBeforeANewerAdoptionDoesNotReplaceIt() async throws {
         let pair = try await Pair.make()
         #expect(await pair.ben.engine.syncSettings())
@@ -366,8 +340,7 @@ import Testing
         await pair.stop()
     }
 
-    /// Hides and unhides noted after a sync's read, before a full record applies: the cancelled
-    /// one leaves no mark, the other stays on this phone (Codex on ci-green-2 slice B).
+    /// Noted after a sync's read: the cancelled one leaves no mark, the other stays on this phone.
     @Test func aCancelledHideGoesAndAnotherStaysWhenAFullRecordApplies() async throws {
         let pair = try await Pair.make()
         let c = pair.conversation
@@ -390,9 +363,7 @@ import Testing
         typealias Op = MessagesEngine.SettingsOp
         let a = Op.pin("a", true), b = Op.mark("b", true), c = Op.hideMessage("c", "m", false), d = Op.hideMessage("c", "n", true)
         #expect(Array(MessagesEngine.notedSince([a, b], now: [a, b, c])) == [c])
-        // `a` was written and left the front meanwhile.
         #expect(Array(MessagesEngine.notedSince([a, b], now: [b, c, d])) == [c, d])
-        // Everything read was written: all of it is new.
         #expect(Array(MessagesEngine.notedSince([a, b], now: [c])) == [c])
         #expect(Array(MessagesEngine.notedSince([], now: [c, d])) == [c, d])
         #expect(MessagesEngine.notedSince([a, b], now: [a, b]).isEmpty)
@@ -405,7 +376,6 @@ import Testing
         MessagesEngine.apply(.hideMessage(chat, ids[0], true), to: &record)
         let after = ((record["hidden"] as? [String: Any])?[chat] as? [String]) ?? []
         #expect(after.count == ids.count && after.contains(ids[0]))
-        // One more does not fit; the record is unchanged (the phone keeps it, `keepOverflow`).
         MessagesEngine.apply(.hideMessage(chat, ID16.random().uuidString, true), to: &record)
         #expect(((record["hidden"] as? [String: Any])?[chat] as? [String])?.count == ids.count)
     }
@@ -415,13 +385,13 @@ import Testing
         let c = pair.conversation
         let first = await pair.ana.send("one", in: c)
         try await eventually("ben has it") { await pair.ben.texts(in: c) == ["one"] }
-        // Another phone filled the record first: the hide that was written is not in it.
+        // Another phone filled the record first.
         await pair.ben.engine.keepOverflow([.hideMessage(c, first, true)], missingFrom: ["hidden": [String: Any]()])
         let store = try #require(await pair.ben.engine.store)
         #expect(try await store.read { db in try db.int("SELECT local_only FROM hidden_mark WHERE message = ?", [first]) } == 1)
         await pair.ben.engine.applySettings(["hidden": [String: Any]()], pendingSeen: [])
         #expect(await pair.ben.engine.messages(conversationID: c, limit: 50).items.first { $0.id == first }?.isHidden == true)
-        // Another phone marks it too, with room: the mark is the account's now.
+        // The mark is the account's now.
         await pair.ben.engine.applySettings(["hidden": [c: [first]]], pendingSeen: [])
         #expect(try await store.read { db in try db.int("SELECT local_only FROM hidden_mark WHERE message = ?", [first]) } == 0)
         await pair.stop()
@@ -432,7 +402,7 @@ import Testing
         let c = pair.conversation
         let first = await pair.ana.send("one", in: c)
         try await eventually("ben has it") { await pair.ben.texts(in: c) == ["one"] }
-        // The record is full: a made-up chat holds the limit's marks.
+        // A made-up chat holds the limit's marks.
         let full = ID16.random().uuidString
         await pair.ben.engine.noteSettings((0..<FixedChoices.messagesHiddenSyncedMarks).map { _ in .hideMessage(full, ID16.random().uuidString, true) })
         await pair.ben.engine.setHidden(true, messageID: first, conversationID: c)
@@ -440,15 +410,13 @@ import Testing
         let store = try #require(await pair.ben.engine.store)
         let localOnly = try await store.read { db in try db.int("SELECT local_only FROM hidden_mark WHERE message = ?", [first]) }
         #expect(localOnly == 1)
-        // A record from the account keeps it.
         await pair.ben.engine.applySettings(["hidden": [String: Any]()], pendingSeen: [])
         #expect(await pair.ben.engine.messages(conversationID: c, limit: 50).items.first { $0.id == first }?.isHidden == true)
         await pair.stop()
     }
 
-    /// A Hide the store did not take stays applied ahead: covered, however long (fail closed),
-    /// never ended on time alone. An Unhide the store did not take ends at once: the store's
-    /// word, covered, wins (Codex code round 5).
+    /// A Hide the store did not take stays covered, however long (fail closed). An Unhide it did
+    /// not take ends at once: the store's word, covered, wins.
     @MainActor @Test func aHideTheStoreDidNotTakeStaysCovered() async throws {
         let pair = try await Pair.make()
         let service = MessagesService(backend: pair.ben.engine)
@@ -466,7 +434,6 @@ import Testing
         await pair.stop()
     }
 
-    /// A Hide set ahead ends only once the published list line and the open thread show it.
     @MainActor @Test func aHideEndsOnlyWhenTheListAndTheThreadShowIt() async throws {
         let pair = try await Pair.make()
         let c = pair.conversation
@@ -476,7 +443,6 @@ import Testing
         let thread = service.thread(for: c)
         try await eventually("the thread has it") { await MainActor.run { thread.message(secret) != nil } }
         service.setHidden(true, messageID: secret, conversationID: c)
-        // Every look until it ends: covered ahead, or covered in what is published.
         var ended = false
         for _ in 0..<200 where !ended {
             let row = service.conversations.first { $0.id == c }
@@ -493,8 +459,7 @@ import Testing
         await pair.stop()
     }
 
-    /// Codex code round 8 (minor): the preview backend's list carries the marks, so a Hide or
-    /// Hide Media made in a fixtures run ends its ahead value instead of checking for ever.
+    /// Its list carries the marks; without them the ahead value would be checked for ever.
     @MainActor @Test func aHideInThePreviewEnds() async throws {
         let service = MessagesService.preview()
         try await eventually("the list") { await MainActor.run { !service.conversations.isEmpty } }
@@ -513,10 +478,8 @@ import Testing
         #expect(service.conversations.first { $0.id == c }?.hiddenMessageIDs.contains(target.id) == true)
     }
 
-    /// Merge review (write-errors-core): with no store a Hide or Hide Media is not reported as
-    /// kept, so the service keeps a Hide covered and ends an Unhide at once.
+    /// The service then keeps a Hide covered and ends an Unhide at once.
     @Test func aChangeWithNoStoreIsNotKept() async throws {
-        // A phone that never signed in: no store.
         let d = await TestDevice.make(transport: FakeServer(), baseURL: URL(string: "https://fake.invalid")!, secret: "x")
         let c = ID16.random().uuidString
         #expect(await d.engine.setHidesMedia(true, conversationID: c) == false)
@@ -526,7 +489,6 @@ import Testing
     }
 }
 
-/// Values a hook saw, in order.
 private actor Captured {
     private(set) var values: [Bool] = []
     func add(_ value: Bool) { values.append(value) }

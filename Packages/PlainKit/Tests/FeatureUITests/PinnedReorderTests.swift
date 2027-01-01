@@ -5,9 +5,6 @@ import Testing
 import UIKit
 @testable import FeatureUI
 
-/// The pinned chats in the account's order, and moving one (owner, 2026-12-18: "Pinned chats
-/// should be draggable when held for a while"): the grid's places, the order it shows, and
-/// VoiceOver's Move Before and Move After.
 @MainActor
 @Suite struct PinnedReorderTests {
     private static let noon = Date(timeIntervalSince1970: 1_796_472_000)
@@ -25,8 +22,7 @@ import UIKit
         rows.map { row in Int(row.title.dropFirst().prefix { $0.isNumber })! }
     }
 
-    /// The pinned follow the account's order, not their activity; a model with no order keeps the
-    /// list's (the made-up chats before any move).
+    /// Not their activity; a model with no order keeps the list's.
     @Test func thePinnedFollowTheirOrder() {
         let rows = [Self.row(1, at: 50, pinned: true, order: 2), Self.row(2, at: 40, pinned: true, order: 0), Self.row(3, at: 30),
                     Self.row(4, at: 20, pinned: true, order: 1)]
@@ -37,8 +33,7 @@ import UIKit
         #expect(Self.ids(ConversationListViewController.ordered(rows, engineOrder: rows.map(\.id))) == [2, 4, 1, 3])
     }
 
-    /// Three to a row, each a third of the width and as tall as a tile; a short last row sits
-    /// centered; the place nearest a point is the one under it.
+    /// A short last row sits centered; the place nearest a point is the one under it.
     @Test func theGridsPlaces() {
         let grid = PinnedGrid(frame: CGRect(x: 0, y: 0, width: 300, height: 400))
         let rows = (0..<5).map { Self.row(20 + $0, at: Double($0), pinned: true) }
@@ -64,8 +59,8 @@ import UIKit
         #expect(PinnedGrid.moving(rows[0].id, by: 1, in: grid.order) == [rows[1].id, rows[0].id] + rows[2...].map(\.id))
     }
 
-    /// A move from the model (another phone's, or this one's drop) puts the tiles in the new
-    /// order, and they stay the same views, so a finger on one keeps its target.
+    /// Another phone's move, or this one's drop: the tiles stay the same views, so a finger on one
+    /// keeps its target.
     @Test func aMoveReordersTheSameTiles() async {
         let (model, controller, window) = await Self.showPinnedList()
         defer { Self.tearDownWindow(window) }
@@ -84,8 +79,7 @@ import UIKit
         #expect(xs == xs.sorted() && Set(xs).count == 3, "\(xs)")
     }
 
-    /// VoiceOver: each tile can move before or after its neighbours, named; the first has no
-    /// Move Before, the last no Move After. The action moves the chat on the model.
+    /// The first has no Move Before, the last no Move After.
     @Test func voiceOverMovesAPinnedChat() async throws {
         let (model, controller, window) = await Self.showPinnedList()
         defer { Self.tearDownWindow(window) }
@@ -105,10 +99,10 @@ import UIKit
             == [MessagesWording.movePinBefore("c10"), MessagesWording.movePinAfter("c11")], "names follow the new neighbours")
     }
 
-    /// The hold: each tile carries a context-menu interaction (the round face lifts) and a drag
-    /// interaction, which is what takes a hold out of its menu; the drag's own picture is clear,
-    /// so its fade at the let-go shows nothing (fix-pinned-drop-fade). Not UIControl's own menu:
-    /// that one shows without a lifted preview and never gives way to a drag.
+    /// A context-menu interaction (the round face lifts) and a drag interaction, which takes a hold
+    /// out of its menu; the drag's own picture is clear, so its fade at the let-go shows nothing.
+    /// Not UIControl's own menu: that one shows without a lifted preview and never gives way to a
+    /// drag.
     @Test func theHoldOpensTheMenuThatTheCarryClosesOutOf() async throws {
         let (_, controller, window) = await Self.showPinnedList()
         defer { Self.tearDownWindow(window) }
@@ -127,8 +121,7 @@ import UIKit
         #expect(lift.target.container === tile.avatarView)
     }
 
-    /// A carry: the others make room as the tile passes their places, and the let-go keeps the
-    /// order; one let go away from the grid goes back home and writes nothing.
+    /// One let go away from the grid goes back home and writes nothing.
     @Test func aCarryMovesAndALetGoAwayGoesHome() async throws {
         let (model, controller, window) = await Self.showPinnedList()
         defer { Self.tearDownWindow(window) }
@@ -148,8 +141,8 @@ import UIKit
         #expect(Self.ids(ConversationListViewController.pinnedInOrder(model.conversations)) == [11, 10, 12])
     }
 
-    /// A chat pinned on another device mid-carry shows the model's order under the finger, and
-    /// the drop still goes where the finger is (Codex on fix-pinned-drop-fade).
+    /// The grid shows the model's order under the finger, and the drop still goes where the finger
+    /// is.
     @Test func aPinFromElsewhereMidCarryKeepsTheDrop() async throws {
         let (model, controller, window) = await Self.showPinnedList()
         defer { Self.tearDownWindow(window) }
@@ -168,7 +161,6 @@ import UIKit
         #expect(Set(order) == [10, 11, 12, 1])
     }
 
-    /// A pin made after a reorder lands last; an unpin closes its gap.
     @Test func aNewPinLandsLast() {
         let model = MessagesFixtureModel(.standard)
         model.conversations = [Self.row(10, at: 50, pinned: true), Self.row(11, at: 40, pinned: true), Self.row(1, at: 30)]

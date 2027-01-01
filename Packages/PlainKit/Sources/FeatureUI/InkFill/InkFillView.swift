@@ -5,16 +5,12 @@ import Metal
 import QuartzCore
 import UIKit
 
-/// The ink over the whole window, for one change of mode (docs/decisions.md, "Private pours in as ink").
-/// The live screen under it is already in the new mode and takes every touch.
+/// The ink over the whole window, for one change of mode (docs/decisions.md, "Private pours in as
+/// ink"). The live screen under it is already in the new mode and takes every touch.
 ///
-/// Coming, a picture of the screen left stands over the live one and ends at the surface; going, it lies
-/// under the surface and darkens into ink at once. The surface, the picture's end and the ink under it hang
-/// on one set of keyframes, run by the render server: a busy main thread holds no frame, and the seam
-/// between picture and ink always lies inside the band the GPU draws. Every other moment (the clock, the
-/// haptics, a change turned back) is read from the same `InkFill.Move`.
-///
-/// One view for a whole run: turned back midway it keeps its surface, takes a new picture and goes on.
+/// The surface, the picture of the screen left and the ink hang on one set of keyframes run by the
+/// render server, so a busy main thread holds no frame and the seam always lies inside the band the
+/// GPU draws. Turned back midway, the same view keeps its surface and takes a new picture.
 public final class InkFillView: UIView {
     public private(set) var toPrivate: Bool
     /// The change is over and the view gone; never for one that was taken off before.
@@ -22,9 +18,7 @@ public final class InkFillView: UIView {
     private var started: (() -> Void)?
 
     private var path: InkFill.Path
-    /// The change under way, or the one about to start (`isWaiting`).
     private var move: InkFill.Move
-    /// The one the screen shows.
     private var onScreen: InkFill.Move?
     private var isWaiting = false
     /// It has its start: `start` and the times read from it hold.
@@ -37,20 +31,16 @@ public final class InkFillView: UIView {
     private var ready: CFTimeInterval?
     private var renderer: InkFillRenderer?
     var rendererForTests: InkFillRenderer? { renderer }
-    /// The picture's window, and what moves with the surface: the ink and the band.
     private let clip = UIView()
     private let carried = CALayer()
     private let body = CAGradientLayer()
     private let veil = CALayer()
     private(set) var picture: UIView?
-    /// A pour over a page: ink that lies on the page itself, under the bars, until the window is full; then
-    /// it thins evenly (its owner puts it there, it goes with the ink).
+    /// A pour over a page: ink that lies on the page itself, under the bars, until the window is full,
+    /// then thins evenly. Its owner puts it there; it goes with the ink.
     private(set) var ground: UIView?
-    /// What of the window the picture's window covers, as it moves (tests).
     var coverForTests: CGRect { clip.layer.presentation()?.frame ?? clip.frame }
-    /// How much of the ink over the whole of what lies below the surface is there (tests).
     var veilForTests: Float { veil.presentation()?.opacity ?? veil.opacity }
-    /// Where that ink begins in the window, as the screen has it (tests).
     var veilTopForTests: CGFloat? {
         guard let veil = veil.presentation(), let carried = carried.presentation() else { return nil }
         return carried.position.y + veil.frame.minY
@@ -61,7 +51,6 @@ public final class InkFillView: UIView {
     /// Whether the GPU's part is ready; nothing waits for it.
     public static var isReady: Bool { InkFillKit.ready != nil }
 
-    /// How often `warm(now:)` was asked for (tests).
     public static var askedForTests: Int { InkFillKit.asked }
 
     /// At a quiet moment, or as a press that may change the mode begins. Off the main thread.
@@ -87,7 +76,6 @@ public final class InkFillView: UIView {
 
         let ink = Palette.coal, width = bounds.width
         let seam = InkFill.Band.seam - InkFill.Band.above, whole = InkFill.Band.height - InkFill.Band.above
-        // The ink from the picture's end down: whole a little past the band, then clear.
         body.colors = [ink.cgColor, ink.cgColor, ink.withAlphaComponent(0).cgColor]
         body.locations = [0, NSNumber(value: (whole - seam + 1) / (whole - seam + path.clearing)), 1]
         body.frame = CGRect(x: 0, y: seam, width: width, height: whole - seam + path.clearing)
@@ -174,7 +162,6 @@ public final class InkFillView: UIView {
             picture?.removeFromSuperview()
             picture = nil
         }
-        // Not drawn yet: it starts as any other.
         guard !isWaiting else { return }
         ready = CACurrentMediaTime()
         guard toPrivate else { return drains() }
@@ -201,7 +188,6 @@ public final class InkFillView: UIView {
         return false
     }
 
-    /// The change asked for, starting at `now` from what is on the screen then.
     private func next(at now: CFTimeInterval) -> InkFill.Move {
         var next: InkFill.Move
         if let onScreen {
@@ -218,8 +204,7 @@ public final class InkFillView: UIView {
         return next
     }
 
-    /// The last layout of the turn, just before it is committed (the ink lies over all of the browser): the
-    /// motion starts here.
+    /// The motion starts here: the last layout of the turn, just before it is committed.
     override public func layoutSubviews() {
         super.layoutSubviews()
         guard isWaiting, window != nil else { return }
@@ -262,7 +247,6 @@ public final class InkFillView: UIView {
     }
     public var start: CFTimeInterval { move.start }
 
-    /// How long it takes, from its start.
     public var duration: TimeInterval {
         let whole = move.time(passing: toPrivate ? InkFill.Path.isFull : path.isEmpty) ?? move.duration
         return ground == nil ? whole : max(whole, fills + FixedChoices.inkThins / move.pace)
@@ -273,14 +257,12 @@ public final class InkFillView: UIView {
 
     // MARK: Keyframes
 
-    /// The time a picture takes to be ink.
     private static let darkens = 0.08
 
     /// How dark it gets while the new screen is still to come: an answer to the tap, and never a black screen,
     /// however long the work takes.
     private static let dims: Float = 0.5
 
-    /// A drain that holds: the picture, whole and evenly, dims.
     private func dim() {
         stood = true
         CATransaction.begin()
@@ -289,7 +271,7 @@ public final class InkFillView: UIView {
         clip.frame = bounds
         picture?.frame = clip.bounds
         carried.position = CGPoint(x: 0, y: top)
-        // All of it at once: the band, which stands whole at the window's top already, waits.
+        // All of it at once; the band, already at the window's top, waits.
         veil.frame.origin.y = -top
         renderer?.layer.opacity = 0
         body.opacity = 0
@@ -298,12 +280,10 @@ public final class InkFillView: UIView {
         CATransaction.commit()
     }
 
-    /// The ink over the whole picture, from `since`.
     private func shade(from: Float, to: Float, over time: TimeInterval, since: CFTimeInterval = CACurrentMediaTime()) {
         let fade = CABasicAnimation(keyPath: "opacity")
         fade.fromValue = from
         fade.toValue = to
-        // In the layer's own time, as the keyframes.
         fade.beginTime = veil.convertTime(since, from: nil)
         fade.duration = veil.convertTime(since + time, from: nil) - fade.beginTime
         fade.fillMode = .both
@@ -355,14 +335,12 @@ public final class InkFillView: UIView {
         animate(carried, "position.y", levels)
         // Leaving, the picture is ink at once; a change turned back clears it as fast.
         let shade = isFirst ? 0 : CGFloat(veil.presentation()?.opacity ?? veil.opacity)
-        // With no picture there is only ink, from the first frame.
         func ramp(_ from: CGFloat, _ to: CGFloat, over time: Double) -> [CGFloat] {
             if picture == nil { return Array(repeating: to, count: 97) }
             return (0...96).map { from + (to - from) * min(1, CGFloat(Double($0) / 96 * duration / time * move.pace)) }
         }
         veil.opacity = toPrivate ? 0 : 1
         let veils: [CGFloat] = if toPrivate, holds || ready != nil {
-            // Ink over the mode left, until the new one is under it.
             (0...96).map { step in
                 guard let ready else { return 1 }
                 let since = move.start + duration * Double(step) / 96 - ready
@@ -372,10 +350,10 @@ public final class InkFillView: UIView {
             ramp(shade, toPrivate ? 0 : 1, over: Self.darkens)
         }
         if lead > 0 {
-            // Whole ink as the band shows, however long this commit took to come this far.
+            // Whole ink as the band shows, however long this commit took.
             self.shade(from: Float(shade), to: 1, over: lead, since: move.start - lead)
-            /// What a layer has until the surface moves. Its keyframes hold nothing before their start (`waits`): their
-            /// first value came through this one, though it was added after them (filmed 2026-12-26).
+            /// What a layer has until the surface moves, for keyframes that hold nothing before their start
+            /// (`waits`): otherwise their first value shows through this one, though it was added after them.
             func waits(_ layer: CALayer, _ keyPath: String, _ value: CGFloat, past: TimeInterval = 0.002) {
                 let hold = CABasicAnimation(keyPath: keyPath)
                 hold.fromValue = value
@@ -386,11 +364,10 @@ public final class InkFillView: UIView {
                 hold.fillMode = .backwards
                 layer.add(hold, forKey: "ink.lead." + keyPath)
             }
-            // The band and the ink's own edge are not seen before the picture is ink. It lies over the picture's
-            // end, so until it is there picture and shade reach the window's top: a strip of the new screen
-            // stood light above them.
-            // Its hold ends as the surface starts: the keyframes of picture and clip come through theirs from
-            // then on, and the shade, which has none for its place, covers the top a little longer.
+            // The band and the ink's own edge stay hidden until the picture is ink; until then picture and
+            // shade must reach the window's top, or a strip of the new screen shows light above them. The
+            // band's hold ends as the surface starts, when the keyframes of picture and clip take over;
+            // the shade covers the top a little longer.
             for part in [body, renderer?.layer].compactMap({ $0 }) { waits(part, "opacity", 0, past: 0) }
             waits(clip.layer, "position.y", 0)
             if let picture { waits(picture.layer, "position.y", 0) }
@@ -398,7 +375,6 @@ public final class InkFillView: UIView {
         } else {
             animate(veil, "opacity", veils)
         }
-        /// From 1 to 0 over `time`, once the window is full.
         func thins(over time: Double) -> [CGFloat] {
             let fills = fills
             return (0...96).map { step in
@@ -410,7 +386,7 @@ public final class InkFillView: UIView {
             // Quicker than the veil, so no line shows where the band ends.
             ramp(isFirst ? 0 : CGFloat(body.presentation()?.opacity ?? body.opacity), 1, over: 0.03)
         } else if ground != nil {
-            // Its gradient is out of the way before the page is seen: what comes up, comes up evenly.
+            // Its gradient is gone before the page is seen, so the page comes up evenly.
             thins(over: 0.04)
         } else {
             shares.map { path.body($0) }
@@ -432,7 +408,7 @@ public final class InkFillView: UIView {
         finished?()
     }
 
-    /// Off the screen, by itself or by its owner: no thread, no drawable and no picture stays.
+    /// Off the screen, by itself or by its owner: no thread, drawable or picture stays.
     override public func willMove(toSuperview newSuperview: UIView?) {
         super.willMove(toSuperview: newSuperview)
         guard newSuperview == nil else { return }
@@ -457,7 +433,6 @@ public final class InkFillView: UIView {
         InkFillKit.logger.debug("ink drawn: \(self.drawn, privacy: .public)")
     }
 
-    /// What was drawn, for the signpost.
     public private(set) var drawn = ""
 
     private static func rgb(_ color: UIColor) -> SIMD3<Float> {

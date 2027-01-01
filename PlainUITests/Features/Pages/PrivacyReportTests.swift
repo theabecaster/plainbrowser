@@ -1,8 +1,8 @@
 import XCTest
 
-/// The Privacy Report through the app: a tracker blocked on a page shows in Site Settings and its
-/// sheet, and in Settings' last 30 days; a private tab's never does. The matching is tested in
-/// ContentBlockingTests (TrackerIndexTests), the page side in WebEngineTests (BlockedLoadsTests).
+/// A tracker blocked on a page shows in Site Settings and its sheet, and in Settings' last 30 days;
+/// a private tab's never does. The matching is tested in ContentBlockingTests (TrackerIndexTests),
+/// the page side in WebEngineTests (BlockedLoadsTests).
 @MainActor
 final class PrivacyReportTests: XCTestCase {
     private var server: TestServer!
@@ -18,9 +18,8 @@ final class PrivacyReportTests: XCTestCase {
     }
 
     /// The Mac's own network address: EasyList allows everything on `localhost` and `127.0.0.1`
-    /// (`@@||localhost^$document`), where the report then rightly counts nothing, so the test
-    /// site is opened at an address of the Mac's network instead. The server listens on every
-    /// interface; the blocked tracker never leaves the simulator.
+    /// (`@@||localhost^$document`), where the report rightly counts nothing. The server listens on
+    /// every interface; the blocked tracker never leaves the simulator.
     private lazy var host: String? = {
         var list: UnsafeMutablePointer<ifaddrs>?
         guard getifaddrs(&list) == 0, let first = list else { return nil }
@@ -54,7 +53,7 @@ final class PrivacyReportTests: XCTestCase {
         XCTAssertTrue(app.buttons["menu.settings"].waitFor(timeout: 3))
     }
 
-    /// Settings' Privacy Report row, scrolled to: below the fold on a short screen.
+    /// Scrolled to: below the fold on a short screen.
     private func settingsRow(_ app: XCUIApplication) -> XCUIElement {
         let row = app.buttons["settings.privacyReport"]
         XCTAssertTrue(app.otherElements["settingsSheet"].waitFor(timeout: 3))
@@ -67,9 +66,9 @@ final class PrivacyReportTests: XCTestCase {
 
     private var siteSettings: NSPredicate { NSPredicate(format: "label BEGINSWITH %@", L("Site Settings")) }
 
-    /// Loads `/trackers`, reloading until a tracker is counted: the first launch on a simulator
-    /// compiles the rule lists in the background, and a page counts only once every list is
-    /// attached. Leaves Site Settings open on the item.
+    /// Reloads `/trackers` until a tracker is counted: the first launch on a simulator compiles the
+    /// rule lists in the background, and a page counts only once every list is attached. Leaves
+    /// Site Settings open on the item.
     private func loadUntilCounted(_ app: XCUIApplication) -> XCUIElement {
         go(app, to: "/trackers")
         let deadline = Date().addingTimeInterval(120)
@@ -96,7 +95,7 @@ final class PrivacyReportTests: XCTestCase {
         return app.buttons["menu.privacyReport"]
     }
 
-    /// Screenshots kept in the result bundle, for the design review.
+    /// For design review, kept in the result bundle.
     private func shot(_ name: String, _ app: XCUIApplication) {
         // The app's own window: the screen reads black on the Duo's inner screen.
         let attachment = XCTAttachment(screenshot: app.screenshot())
@@ -168,9 +167,9 @@ final class PrivacyReportTests: XCTestCase {
         shot("p5-private-empty-report", app)
     }
 
-    /// Sheet headers across sheets, for the captures: the Privacy Report, History, Reading List,
-    /// Settings and a screen pushed in it (Back). At the accessibility sizes the title keeps clear
-    /// of Done and Back (`SheetHeaderLayout`). Runs where captures are asked for (the matrix).
+    /// The Privacy Report, History, Reading List, Settings and a screen pushed in it (Back). At the
+    /// accessibility sizes the title keeps clear of Done and Back (`SheetHeaderLayout`). Runs where
+    /// captures are asked for (the matrix).
     func testCaptureSheetHeaders() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         let app = try launch()

@@ -7,23 +7,22 @@ import (
 	"time"
 )
 
-// The class of reviews 88 to 99 (evidence keeps), tested as a class (the
-// lead, 2026-12-11): a report is kept from either build's retention while,
-// and only while, some restriction resting on it is within its own bound,
-// and no restriction's bound or end ever moves another's. The model below
-// tracks each restriction on its own, from the test's side:
+// A report is kept from either build's retention while, and only while, some
+// restriction resting on it is within its own bound, and no restriction's bound
+// or end ever moves another's. The model below tracks each restriction on its
+// own:
+//
 //   - the previous build's hold or removal of the comment: from its write,
 //     until the comment is visible again or gets a decision of its own, and
-//     never past 180 days from the write (review 99-3);
+//     never past 180 days from the write;
 //   - the previous build's ban on the report: from its sanction, while the
-//     account is still banned by it and has no ban decision since, and
-//     never past 180 days from the sanction (review 88-1);
-//   - a decision's hold on the report (this build's, or the backfill's):
-//     while the decision is active, never past 180 days from the hold.
+//     account is still banned by it and has no ban decision since, and never
+//     past 180 days from the sanction;
+//   - a decision's hold on the report (this build's, or the backfill's): while
+//     the decision is active, never past 180 days from the hold.
 //
-// After every step and a retention run, the report's keep exists exactly
-// when one of them is live (a keep with no live restriction is the
-// over-retention of 97-3 and 99-3; a live one with no keep loses evidence).
+// After every step and a retention run, the report's keep exists exactly when
+// one of them is live.
 func TestAReportIsKeptOnlyForItsOwnRestrictions(t *testing.T) {
 	const bound = 180 * day
 	for seed := uint64(1); seed <= 6; seed++ {
@@ -35,9 +34,8 @@ func TestAReportIsKeptOnlyForItsOwnRestrictions(t *testing.T) {
 			e.exec(`UPDATE comments SET expires_at = $2 WHERE id = $1`, c, e.clock.Now().Add(5000*day))
 			cr := e.report(ben, c)
 
-			// The previous build's comment restriction: when it was written
-			// (zero: none live). The previous build's ban on the report: its
-			// sanction's time (zero: none live).
+			// When the previous build wrote the comment restriction and the ban
+			// on the report (zero: none live).
 			var wrote, banned time.Time
 			// decisions is each decision of a kind on the target, by id, with
 			// its revision: a new id or a higher revision since is a
@@ -81,8 +79,8 @@ func TestAReportIsKeptOnlyForItsOwnRestrictions(t *testing.T) {
 			oldWrite := func(state string) {
 				e.oldState(c, state)
 				if state == "visible" {
-					// The previous build's restore closes the open reports
-					// with no_action and logs it (review 112-3).
+					// The previous build's restore closes the open reports with
+					// no_action and logs it.
 					e.exec(`UPDATE comment_reports SET state = 'closed', outcome = 'no_action', closed_at = $2 WHERE comment_id = $1 AND state = 'open'`, c, e.clock.Now())
 					e.exec(`INSERT INTO ops_log (at, command, note) VALUES ($1, 'comments restore', $2)`, e.clock.Now(), c.String())
 					wrote = time.Time{}
@@ -110,8 +108,8 @@ func TestAReportIsKeptOnlyForItsOwnRestrictions(t *testing.T) {
 				do   func()
 			}
 			steps := []step{
-				// Only the moves the previous build makes (origin/dev comments: Hold
-				// a visible comment, Restore a held one, Remove any) (review 110-3).
+				// Only the moves the previous build makes: Hold a visible
+				// comment, Restore a held one, Remove any.
 				{"the previous build holds the comment", func() bool { return e.state(c) == "visible" }, func() { oldWrite("held") }},
 				{"the previous build removes the comment", func() bool { return e.state(c) != "removed" }, func() { oldWrite("removed") }},
 				{"the previous build restores the comment", func() bool { return e.state(c) == "held" }, func() { oldWrite("visible") }},
@@ -166,10 +164,10 @@ func TestAReportIsKeptOnlyForItsOwnRestrictions(t *testing.T) {
 				trail = append(trail, itoa(dayOf(e.clock.Now()))+" "+s.name)
 				comments, bans := decisions(ofComment, c), decisions(ofBan, ana.id)
 				s.do()
-				// A day or more on, the daily job: retention, then the backfill
-				// (which may decide what the step left). Run twice, so what the
-				// backfill ended is released too: the check is the steady state,
-				// at most a day after the step.
+				// A day or more on, the daily job: retention, then the
+				// backfill. Run twice, so what the backfill ended is released
+				// too: the check is the steady state, at most a day after the
+				// step.
 				e.clock.Advance(time.Duration(1+r.IntN(60)) * day)
 				e.runJob("expire_mod_events")
 				e.runJob("expire_mod_events")

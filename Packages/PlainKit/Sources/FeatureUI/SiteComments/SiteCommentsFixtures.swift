@@ -5,10 +5,8 @@ import Foundation
 import Messages
 import SwiftUI
 
-/// Site Comments' states on fake data with a scripted client, for UI tests and captures (Debug
-/// builds only): every screen and state of docs/research/site-comments.md, section 8, with
-/// `-PlainTestComments <state>` (section 14). The page sheet's row then opens that state, and
-/// nothing reaches a network.
+/// Site Comments' states on fake data with a scripted client, for UI tests and captures (Debug builds
+/// only): `-PlainTestComments <state>` makes the page sheet's row open that state.
 public enum SiteCommentsFixture: String, CaseIterable, Sendable {
     case loaded, expanded
     case moreReplies = "more-replies"
@@ -27,26 +25,18 @@ public enum SiteCommentsFixture: String, CaseIterable, Sendable {
     case postRefused = "post-refused"
     case postLimit = "post-limit"
     case toast, shared
-    /// The reader's own comment alone in the thread. Two others came meanwhile: the read after its
-    /// Delete brings them.
+    /// The reader's own comment alone in the thread. The read after its Delete brings two others.
     case ownAlone = "own-alone"
-    /// The same, its Delete refused after a moment.
     case deleteRefused = "delete-refused"
     case sharedReply = "shared-reply"
     case sharedGone = "shared-gone"
     case report
-    /// Signed in, this phone still setting up Messages (review §4).
     case settingUp = "setting-up"
-    /// Comment mentions on (docs/research/comment-mentions-design.md): friends to name, a
-    /// comment naming the reader (Remove My Name) and one naming a friend, the page to
+    /// Friends to name, a comment naming the reader (Remove My Name) and one naming a friend, the page to
     /// send.
     case mentions
-    // Site claims (docs/research/site-claim-design.md).
-    /// A site whose owner manages it, as anyone sees it: a pinned comment and three hidden ones.
     case claimed
-    /// The same, opened at what the owner hid.
     case hidden
-    /// This account is the owner: the thread, the hidden list, and the thread turned off.
     case owner
     case ownerHidden = "owner-hidden"
     case ownerOff = "owner-off"
@@ -62,7 +52,6 @@ public enum SiteCommentsFixture: String, CaseIterable, Sendable {
     case claimEnded = "claim-ended"
     case claimRefused = "claim-refused"
 
-    /// The claim this account has on the site.
     @MainActor var claim: SiteClaim? {
         let host = SiteCommentsFixtures.host
         return switch self {
@@ -127,10 +116,8 @@ public enum SiteCommentsFixture: String, CaseIterable, Sendable {
 }
 
 @MainActor public enum SiteCommentsFixtures {
-    /// The launch argument: `-PlainTestComments <state>`.
     public static let argument = "-PlainTestComments"
 
-    /// The state the launch asked for, nil in an ordinary run.
     public static var requested: SiteCommentsFixture? {
         let arguments = ProcessInfo.processInfo.arguments
         guard let index = arguments.firstIndex(of: argument) else { return nil }
@@ -150,20 +137,17 @@ public enum SiteCommentsFixture: String, CaseIterable, Sendable {
 
     public static func account(_ number: Int) -> String { String(format: "00000000-0000-7000-8000-%012d", number) }
 
-    /// Independently fixed id for Mira's reply in `sharedReply`, never copied from `routed` so a
-    /// wrong routed id cannot make a `shared-reply` test pass (Codex round 47, item 5).
+    /// A fixed id for Mira's reply in `sharedReply`, never copied from `routed`, so a wrong routed id cannot
+    /// make a `shared-reply` test pass.
     public static let sharedReplyID = UUID(uuidString: "00000000-0000-7000-8000-0000000000cd")!
 
     /// The sheet's model for a scenario, set up to show it once the first read answers.
     /// - Parameter tintHold: how long a shared comment keeps its tint (longer for a still capture).
-    /// - Parameter routed: the comment a route opens the sheet at (a mention row's tap). In
-    ///   `sharedReply` Mira's reply keeps an independently fixed id (`fixedTarget ?? sharedReplyID`),
-    ///   so `routed` opens it only when it equals that id; no comment takes `routed` in
-    ///   `sharedGone`; Jules's comment takes it otherwise when `fixedTarget` is nil.
-    /// - Parameter fixedTarget: the scenario's target (Mira's reply in `sharedReply`, Jules's
-    ///   comment otherwise) keeps this id whatever the route passes, and the sheet opens at nothing
-    ///   by itself: only a route that passed exactly this id marks it (a test of the routing
-    ///   itself, `-PlainTestCommentsTarget <id>`).
+    /// - Parameter routed: the comment a route opens the sheet at. In `sharedReply` it opens Mira's reply
+    ///   only when it equals that reply's fixed id; in `sharedGone` no comment takes it; otherwise Jules's
+    ///   comment does when `fixedTarget` is nil.
+    /// - Parameter fixedTarget: the scenario's target keeps this id whatever the route passes, and only a
+    ///   route that passed exactly this id marks it (`-PlainTestCommentsTarget <id>`).
     public static func model(
         for scenario: SiteCommentsFixture, host: String = host, tintHold: Duration = FixedChoices.commentSharedTintHold,
         openAt routed: UUID? = nil, fixedTarget: UUID? = nil
@@ -171,7 +155,6 @@ public enum SiteCommentsFixture: String, CaseIterable, Sendable {
         model(for: scenario, host: host, tintHold: tintHold, openAt: routed, fixedTarget: fixedTarget) { _, _ in }
     }
 
-    /// The same, with the scenario's script changed by a test.
     static func model(
         for scenario: SiteCommentsFixture, host: String = host, tintHold: Duration = FixedChoices.commentSharedTintHold,
         openAt routed: UUID? = nil, fixedTarget: UUID? = nil, edit: (inout ScriptedSiteComments.Script, FakeThread) -> Void
@@ -180,8 +163,6 @@ public enum SiteCommentsFixture: String, CaseIterable, Sendable {
         let julesID = scenario == .sharedReply
             ? UUID()
             : (fixedTarget ?? (scenario == .sharedGone ? nil : routed) ?? UUID())
-        // Mira's reply keeps a fixed id independent of `routed` so only a matching routed id opens
-        // it (Codex round 47, item 5).
         let miraID = scenario == .sharedReply ? (fixedTarget ?? Self.sharedReplyID) : UUID()
         let data = FakeThread(now: now, jules: julesID, miraReply: miraID)
         var script = ScriptedSiteComments.Script(page: SiteCommentsPage(comments: data.roots), replies: data.replies)
@@ -216,8 +197,7 @@ public enum SiteCommentsFixture: String, CaseIterable, Sendable {
             script.deleteTakes = .milliseconds(scenario == .deleteRefused ? 900 : 200)
         case .shared: openAt = data.jules
         case .sharedReply:
-            // Do not fall back to Mira's reply when no routed id arrives: a dropped id must not
-            // make `shared-reply` UI tests pass (independent round 43, item 5).
+            // No fallback to Mira's reply: a dropped id must not make `shared-reply` UI tests pass.
             script.shared = (data.replies[data.ana]![1], data.roots[0])
         case .sharedGone: openAt = UUID()
         case .mentions:
@@ -227,7 +207,6 @@ public enum SiteCommentsFixture: String, CaseIterable, Sendable {
         case .ownerOff: script.read = .fails(.off(.optedOut))
         default: break
         }
-        // The scripted server takes site claims, as Plain's does; an older one never says so.
         script.page.hasSiteTools = true
         edit(&script, data)
         if fixedTarget != nil { openAt = nil }
@@ -236,7 +215,6 @@ public enum SiteCommentsFixture: String, CaseIterable, Sendable {
             host: host, account: account, client: ScriptedSiteComments(script: script), openAt: openAt, tintHold: tintHold,
             now: { now }
         )
-        // Every state offers what the app does there: This Is My Site, or the owner's.
         var claim = scenario.claim
         claim?.host = host
         model.claims = SiteClaimFixtures.claims(
@@ -255,7 +233,6 @@ public enum SiteCommentsFixture: String, CaseIterable, Sendable {
             case .expanded: model.toggleReplies(of: data.ana)
             case .moreReplies:
                 model.toggleReplies(of: data.sam)
-                // The first page's last reply, so "More Replies" under it is on screen.
                 if let last = data.replies[data.sam]?.prefix(20).last {
                     Task {
                         try? await Task.sleep(for: .milliseconds(600))
@@ -287,7 +264,6 @@ public enum SiteCommentsFixture: String, CaseIterable, Sendable {
                     model.openClaim()
                 }
             case .claimEnded:
-                // As the Passport's Sites opens it: one that ended shows as it is.
                 let ended = SiteClaimFixtures.claims([SiteClaimFixtures.claim(.ended, host: host)])
                 Task {
                     await ended.refresh()
@@ -337,7 +313,6 @@ public enum SiteCommentsFixture: String, CaseIterable, Sendable {
         }
     }
 
-    /// The reader's friends with a DM (and one without, and one blocked: neither is offered).
     static let friends: [Friend] = [
         Friend(id: account(2), handle: "ana", name: "Ana Martín", conversationID: "dm-ana"),
         Friend(id: account(4), handle: "leo", name: "Leo Brandt", conversationID: "dm-leo"),
@@ -346,18 +321,14 @@ public enum SiteCommentsFixture: String, CaseIterable, Sendable {
         Friend(id: account(33), handle: "nadia", name: "Nadia", conversationID: "dm-nadia", isBlocked: true),
     ]
 
-    /// The page the capsule shows: the tab's article, as it will be sent.
     static let page = "https://www.nytimes.com/2026/12/09/technology/reader-mode-review.html?page=2"
 
     private static let longDraft = "The new reader is calmer than the old one, and the type is finally large enough to read on a train. "
 
-    /// The fake thread: friends first without a mark, a link, one's own comments, a deleted
-    /// parent, a long comment and an old one.
     struct FakeThread {
         let ana = UUID(), sam = UUID(), theo = UUID(), gone = UUID()
         let jules: UUID, miraReply: UUID
         var roots: [SiteComment]
-        /// The `mentions` state's comments: Leo naming the reader, Ana naming Leo.
         var mentioning: [SiteComment] = []
         var replies: [UUID: [SiteComment]]
 
@@ -419,7 +390,6 @@ public enum SiteCommentsFixture: String, CaseIterable, Sendable {
                 ],
                 theo: [SiteComment(handle: "noor", body: "Every single one. Reader is the way around it.", created: ago(100), likeCount: 2)],
             ]
-            // Each comment names its author's account, as the server's do.
             func authored(_ comment: SiteComment) -> SiteComment {
                 var comment = comment
                 comment.authorID = comment.handle.flatMap { SiteCommentsFixtures.authors[$0] }
@@ -447,13 +417,11 @@ public enum SiteCommentsFixture: String, CaseIterable, Sendable {
     }
 }
 
-/// The scripted client: answers from a script, after a short pause where the design shows a
-/// wait (a post's pending row).
+/// The scripted client: answers from a script, with a short pause where the design shows a wait.
 actor ScriptedSiteComments: SiteCommentsClient {
     enum Answer<Failure: Sendable>: Sendable {
         case succeeds
         case fails(Failure)
-        /// No answer while the sheet is open: the loading state, a pending row.
         case never
     }
 
@@ -463,18 +431,13 @@ actor ScriptedSiteComments: SiteCommentsClient {
         var read = Answer<SiteCommentsReadError>.succeeds
         var post = Answer<SiteCommentsPostFailure>.succeeds
         var likeFails = false
-        /// A Delete is refused; how long its answer takes.
         var deleteFails = false
         var deleteTakes = Duration.zero
-        /// Others' comments posted since the first read: a Delete's own read brings them.
         var arrivals: [SiteComment] = []
-        /// Hide and Pin are refused.
         var ownerActFails = false
         var shared: (comment: SiteComment, parent: SiteComment?)?
-        /// What the site's owner hid: a comment alone, or a reply under the comment it answers.
         var hidden: [(comment: SiteComment, parent: UUID?)] = []
 
-        /// Three comments hidden (one a reply), one pinned, in a site its owner manages.
         mutating func setHidden(_ thread: SiteCommentsFixtures.FakeThread) {
             page.isClaimed = true
             page.comments.removeAll { $0.id == thread.sam || $0.handle == "nadia" }
@@ -495,12 +458,10 @@ actor ScriptedSiteComments: SiteCommentsClient {
             hide(thread.roots.first { $0.handle == "nadia" })
         }
 
-        /// Handles by account: a post's stored mentions carry them.
         var handles: [String: String] = [:]
     }
 
     private var script: Script
-    /// A page of replies (section 7).
     private static let repliesPage = FixedChoices.commentRepliesPageSize
 
     init(script: Script) {
@@ -636,7 +597,6 @@ actor ScriptedSiteComments: SiteCommentsClient {
         }
     }
 
-    /// A post naming friends: stored with each mention, as the server answers one.
     func post(
         _ comment: SiteComment, host: String, parent: UUID?, replyTo: String?, mentioning: SiteCommentMentionPost
     ) async throws(SiteCommentsPostFailure) -> SiteComment {

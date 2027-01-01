@@ -1,6 +1,6 @@
 #!/bin/zsh
-# Plain Team's help: compiles docs/help/*.md into the app's bundle, and gates what ships
-# (docs/research/team-friend-design.md §5.2, §18).
+# Plain Team's help: compiles docs/help/*.md into the app's bundle, and gates what ships.
+#
 #
 #   scripts/help-build.sh              compile the dev bundle (build 0: every article) into
 #                                      Packages/PlainKit/Sources/FeatureUI/Resources/help.json, and

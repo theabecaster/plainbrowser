@@ -5,11 +5,9 @@ import PlainSQLite
 import Synchronization
 import Testing
 
-/// The Share extension sends by itself (owner, 2026-12-07: "the share extension should send the
-/// message not have me open the browser to send it"). Its send code (`ShareSession.send`, the one
-/// the sheet calls) runs here against the scripted server beside the app's real engine: two
-/// processes in life, two objects here, sharing only what they share on a phone: the App Group
-/// folder, the Keychain's shared items and the server.
+/// The Share extension's send (`ShareSession.send`, the one the sheet calls) against the scripted
+/// server, beside the app's real engine. They share only what the two processes share on a phone:
+/// the App Group folder, the Keychain's shared items and the server.
 @Suite(.serialized) struct ShareSendTests {
     struct World {
         let pair: Pair
@@ -22,7 +20,6 @@ import Testing
             try? FileManager.default.removeItem(at: files.root.deletingLastPathComponent())
         }
 
-        /// The app's import (`MessagesService.importHandoff`): every record whose lock is free.
         @discardableResult
         func importRecords() async -> Int {
             guard let session = MessagesSessionFile.read(files.session),
@@ -39,7 +36,6 @@ import Testing
 
         var waiting: Int { HandoffStore(files: files).waitingCount }
 
-        /// Ana's own messages in the DM: text and delivery.
         func mine() async -> [String] {
             await pair.ana.engine.messages(conversationID: pair.conversation, limit: 200).items.filter { $0.sender.isMe && !$0.isKeyChangeRow }.map {
                 "\($0.text ?? "?"):\($0.delivery.map { "\($0)" } ?? "-")"
@@ -59,19 +55,19 @@ import Testing
         )
     }
 
-    /// The sheet's `Plain-Client` in these tests, so its requests can be counted alone.
+    /// The sheet's `Plain-Client`, so its requests can be counted alone.
     static let sheet = "share/1/1"
 
     static func world(activate: Bool = true, requests: Bool = false) async throws -> World {
         let files = ShareSnapshotTests.folder()
         let pair = try await Pair.make(activate: activate, shared: files, requests: requests)
         if !activate {
-            // Plain closed means closed: no stream, no outbox, no snapshot written under the test.
+            // No stream, no outbox, no snapshot written under the test.
             try await pair.ana.engine.closeForTest()
             try await pair.ben.engine.closeForTest()
         }
-        // The extension's view of the Keychain: it refuses the app-only items (the account key).
-        // The phone's one clock: the engines run on the test's (waits pass on it), so the sheet does too.
+        // The extension's view of the Keychain refuses the app-only items (the account key). The
+        // sheet runs on the engines' test clock too.
         let clock = pair.clock
         let share = ShareSession(
             environment: environment(files), secrets: pair.ana.secrets.view(as: .appExtension), transport: pair.server, clientHeader: sheet,
@@ -81,7 +77,6 @@ import Testing
         return World(pair: pair, files: files, share: share, ben: ben)
     }
 
-    /// What the sheet lists, once it lists at least `count`.
     static func targets(_ share: ShareSession, count: Int, seconds: Double = 10) async throws -> [ShareTarget] {
         let deadline = ContinuousClock.now + .seconds(seconds)
         while ContinuousClock.now < deadline {
@@ -95,9 +90,7 @@ import Testing
 
     // MARK: The send
 
-    /// A link with a note goes from the sheet to Ben, with Plain's engine running beside it. The
-    /// app's history shows it once, as sent, whichever came first: its own copy from the queue or
-    /// the record.
+    /// Whichever came first: Plain's own copy from the queue or the record.
     @Test func aShareGoesFromTheSheetAndShowsOnceInPlain() async throws {
         let w = try await Self.world()
         let result = await w.share.send(Self.link, to: [w.ben])
@@ -113,9 +106,8 @@ import Testing
         await w.stop()
     }
 
-    /// Plain is not running. The record carries the server's answer, so the import shows the
-    /// message as sent, at its place, without posting anything; the copy from the queue, which
-    /// comes when Plain connects, adds nothing.
+    /// The record carries the server's answer, so the import posts nothing. The copy from the
+    /// queue, which comes when Plain connects, adds nothing.
     @Test func withPlainClosedTheRecordAloneShowsItAsSent() async throws {
         let w = try await Self.world(activate: false)
         let result = await w.share.send(Self.link, to: [w.ben])
@@ -125,7 +117,6 @@ import Testing
         #expect(await w.mine() == ["look:sent"])
         #expect(await w.outbox() == 0)
         #expect(await w.pair.server.duplicateBundles == 0, "the record's bundle is never posted again")
-        // A second import of nothing, then the queue's copy: still one.
         #expect(await w.importRecords() == 0)
         await w.pair.ana.engine.setActive(true)
         await w.pair.ben.engine.setActive(true)
@@ -138,8 +129,7 @@ import Testing
         await w.stop()
     }
 
-    /// The copy from the queue came first (Plain was running and never imported): the record is
-    /// consumed, not a second message.
+    /// Plain was running and never imported.
     @Test func theQueuesCopyFirstThenTheRecordIsOneMessage() async throws {
         let w = try await Self.world()
         _ = await w.share.send(Self.link, to: [w.ben])
@@ -152,7 +142,7 @@ import Testing
         await w.stop()
     }
 
-    /// A text with no link, and a link that is not https (sent as text, as Plain's composer does).
+    /// A link that is not https goes as text, as in Plain's composer.
     @Test func textAndPlainLinksGoAsText() async throws {
         let w = try await Self.world()
         #expect(await w.share.send(.init(url: nil, text: "just words"), to: [w.ben]).failed.isEmpty)
@@ -163,7 +153,6 @@ import Testing
         await w.stop()
     }
 
-    /// The words the extension seals are the words Plain stores for the same record.
     @Test func theSealedBodyIsTheOnePlainStores() async throws {
         let w = try await Self.world()
         await w.pair.server.holdBundles(of: "ana", true)
@@ -188,7 +177,7 @@ import Testing
         await w.stop()
     }
 
-    // MARK: A post's card (docs/research/post-previews.md)
+    // MARK: A post's card
 
     static let post = URL(string: "https://www.instagram.com/reel/C0ffee/")!
     static let postCard = MessageCard(
@@ -202,8 +191,8 @@ import Testing
         return nil
     }
 
-    /// The card pictures a device knows, by the server's id (its own copy from the queue may
-    /// have taken the row over by then: the id is the same).
+    /// By the server's id: Plain's own copy from the queue may have taken the row over, but the id
+    /// is the same.
     static func cardPictures(_ device: TestDevice) async -> [String] {
         let store = await device.engine.store
         return ((try? await store?.read { db in
@@ -211,7 +200,6 @@ import Testing
         }) ?? nil) ?? []
     }
 
-    /// The record keeps the built card, so the sheet and Plain read the same one.
     @Test func theRecordKeepsItsCard() throws {
         let content = HandoffRecord.Content(url: Self.post, title: "Reel", text: "look", card: Self.postCard)
         let account = ID16.random(), device = ID16.random()
@@ -223,14 +211,11 @@ import Testing
         let back = try #require(HandoffRecord.parse(record.json))
         #expect(back.accountID == account && back.deviceID == device)
         #expect(back.content.card == Self.postCard)
-        // With no picture beside the record, the card keeps no room for one.
         #expect(back.content.message.card?.imageAspect == nil && back.content.message.cardImage == nil)
         #expect(back.content.message.card?.authorName == "NASA" && back.content.message.card?.caption == "Launch day")
     }
 
-    /// The sheet sends a post as its whole card: it uploads the picture once, seals the card
-    /// with it, and Plain's import shows that same card with that same picture, uploading and
-    /// posting nothing.
+    /// The sheet uploads the picture once; Plain's import uploads and posts nothing.
     @Test func aPostGoesFromTheSheetAsItsCardWithItsPicture() async throws {
         let w = try await Self.world(activate: false)
         let jpeg = try CardBuilderPlatformTests.picture(width: 360, height: 640)
@@ -245,7 +230,6 @@ import Testing
         #expect(await w.importRecords() == 1)
         #expect(await w.mine() == ["look:sent"])
         #expect(await w.outbox() == 0)
-        // The sheet's upload is the only one, and Plain's bubble holds it.
         #expect(await w.pair.server.reservedKinds == ["card_image"])
         let kept = await Self.cardPictures(w.pair.ana)
         #expect(kept == [ref.id], "\(kept) \(ref.id)")
@@ -258,14 +242,12 @@ import Testing
         try await eventually("Ben has the card") { await w.pair.ben.texts(in: w.pair.conversation) == ["card:\(Self.post.absoluteString):look"] }
         let theirs = try #require(await Self.shownCard(w.pair.ben, w.pair.conversation))
         #expect(theirs.authorName == "NASA" && theirs.handle == "nasa" && theirs.caption == "Launch day" && theirs.isVideo && theirs.imageAspect != nil)
-        // Ben's picture is the one the sheet uploaded.
         try await eventually("Ben knows the picture") { await Self.cardPictures(w.pair.ben) == [ref.id] }
         #expect(await w.pair.server.reusedIDs == 0)
         await w.stop()
     }
 
-    /// Plain was running and its own copy came from the queue before the record: the record
-    /// still brings the picture to Plain's bubble, and nothing is uploaded or posted again.
+    /// The record still brings the picture to Plain's bubble.
     @Test func theQueuesCopyFirstStillGetsThePicture() async throws {
         let w = try await Self.world()
         let jpeg = try CardBuilderPlatformTests.picture(width: 360, height: 640)
@@ -282,8 +264,7 @@ import Testing
         await w.stop()
     }
 
-    /// The picture did not go up: the card goes with its words, and Plain's bubble shows the
-    /// same, with no room for a picture and no upload of its own.
+    /// Plain's bubble keeps no room for a picture, and uploads none of its own.
     @Test func aPictureThatDidNotGoUpLeavesTheCardWithoutOne() async throws {
         let w = try await Self.world(activate: false)
         await w.pair.server.fail("/v1/attachments", times: 1)
@@ -300,8 +281,8 @@ import Testing
         await w.stop()
     }
 
-    /// A lost answer, then Plain sends the record: the bundle the sheet sealed (card, picture
-    /// and all) is the one that goes, once, and Plain builds no other card for it.
+    /// The answer was lost, then Plain sends the record: the bundle the sheet sealed is the one
+    /// that goes.
     @Test func aSealedPostIsNeverSealedAgainWithAnotherCard() async throws {
         let w = try await Self.world(activate: false)
         await w.pair.server.loseAnswer("/v1/bundles", times: 1)
@@ -312,7 +293,6 @@ import Testing
         #expect(result.sent.isEmpty)
         w.share.sendLater()
         #expect(await w.importRecords() == 1)
-        // Plain did not add the sharing app's picture to a card that was sealed without it.
         let mine = try #require(await Self.shownCard(w.pair.ana, w.pair.conversation))
         #expect(mine.title == "Reel" && mine.imageAspect == nil)
         #expect(await w.pair.server.reservedKinds.isEmpty)
@@ -324,9 +304,8 @@ import Testing
         await w.stop()
     }
 
-    /// A sealed record whose bundle does not check out is sealed here as the same card: with the
-    /// sheet's picture ref when it uploaded one, with no picture when it did not. Plain uploads
-    /// nothing either way.
+    /// The bundle does not check out, so Plain seals the same card: with the sheet's picture ref
+    /// when it uploaded one, else with no picture.
     @Test func aSealedCardStaysTheSameWhenPlainMustSealIt() async throws {
         let w = try await Self.world()
         await w.pair.server.holdBundles(of: "ana", true)
@@ -357,8 +336,7 @@ import Testing
         await w.stop()
     }
 
-    /// Nothing was sealed (the sheet was offline): Plain builds the card at import, with the
-    /// sharing app's picture, and sends it once.
+    /// Nothing was sealed (the sheet was offline).
     @Test func anUnsealedPostGetsItsCardInPlain() async throws {
         let w = try await Self.world()
         let session = try #require(MessagesSessionFile.read(w.files.session))
@@ -379,7 +357,6 @@ import Testing
         await w.stop()
     }
 
-    /// A group is one send to its members; two picks are two sends, never a new group.
     @Test func aGroupAndAFriendAreTwoSends() async throws {
         let w = try await Self.world()
         let group = try await w.pair.ana.engine.createGroup(name: "Trip", memberAccountIDs: [await w.pair.ben.accountID])
@@ -400,9 +377,8 @@ import Testing
 
     // MARK: Two senders, one device
 
-    /// The sheet sends three shares while Plain's own outbox sends five messages and imports
-    /// whatever records it finds, again and again. Everything arrives once; nothing is sealed
-    /// twice under one id; a record under its writer's lock is never imported.
+    /// Nothing is sealed twice under one id, and a record under its writer's lock is never
+    /// imported.
     @Test func theSheetAndPlainSendAtOnce() async throws {
         let w = try await Self.world()
         let importer = Task {
@@ -438,14 +414,12 @@ import Testing
         _ = await importer.value
         #expect(await w.outbox() == 0)
         #expect(await w.pair.server.reusedIDs == 0)
-        // Each side keeps its order among its own.
         let got = await w.pair.ben.texts(in: w.pair.conversation)
         #expect(got.filter { $0.hasPrefix("sheet") } == (1...3).map { "sheet \($0)" })
         #expect(got.filter { $0.hasPrefix("plain") } == (1...5).map { "plain \($0)" })
         await w.stop()
     }
 
-    /// While the sheet holds a record, Plain's import leaves it alone; once let go, it is imported.
     @Test func aRecordUnderTheSheetsLockIsNotImported() async throws {
         let w = try await Self.world()
         let session = try #require(MessagesSessionFile.read(w.files.session))
@@ -462,9 +436,8 @@ import Testing
         await w.stop()
     }
 
-    /// Bug audit D11: Cancel deletes a kept record. When it can be neither renamed nor removed,
-    /// a mark inside it says it was cancelled: once the sheet's process lets the lock go,
-    /// Plain's import deletes it and never sends it.
+    /// When it can be neither renamed nor removed, a mark inside it says it was cancelled; Plain's
+    /// import deletes it once the sheet's process lets the lock go.
     @Test func aCancelledRecordThatCannotBeRemovedIsNeverSent() async throws {
         let w = try await Self.world()
         let session = try #require(MessagesSessionFile.read(w.files.session))
@@ -477,7 +450,6 @@ import Testing
         open?.moveAside = { _, _ in false }
         open?.remove = { _ in false }
         #expect(open?.discard() == true)
-        // The extension ends: the kernel frees its lock.
         open = nil
         #expect(await w.importRecords() == 0)
         #expect(w.waiting == 0)
@@ -485,8 +457,8 @@ import Testing
         await w.stop()
     }
 
-    /// Bug audit D6: a send that fails before its record is written (the session file cannot be
-    /// read) keeps nothing, so nothing can go with Send Later, and Send Later says so (0).
+    /// The session file cannot be read, so no record is written and Send Later has nothing to hand
+    /// on (0).
     @Test func aFailureBeforeTheRecordKeepsNothingForSendLater() async throws {
         let w = try await Self.world()
         let file = w.files.session.path
@@ -498,7 +470,6 @@ import Testing
         #expect(result.kept.isEmpty)
         #expect(w.share.sendLater() == 0)
         #expect(w.waiting == 0)
-        // A record kept by a failed try is one Send Later hands on.
         await w.pair.ana.engine.setActive(false)
         await w.pair.server.fail("/devices", times: 1, by: Self.sheet)
         let offline = await w.share.send(.init(url: nil, text: "later"), to: [w.ben])
@@ -510,15 +481,14 @@ import Testing
 
     // MARK: Failures
 
-    /// The server took the bundle and the answer was lost. Try Again posts the same bytes: one
-    /// message, and the server never sees the id with other bytes.
+    /// The server took the bundle: Try Again posts the same bytes.
     @Test func aLostAnswerThenTryAgainSendsOnce() async throws {
         let w = try await Self.world()
         await w.pair.server.loseAnswer("/v1/bundles", times: 1)
         let first = await w.share.send(Self.link, to: [w.ben])
         #expect(first.failed == [.init(target: w.ben, reason: .offline)])
         #expect(ShareTargets.outcome(first) == "No connection. Not sent to ben.")
-        // Still the sheet's: Plain cannot take it while Try Again is on offer.
+        // Still the sheet's while Try Again is on offer.
         #expect(await w.importRecords() == 0)
         let second = await w.share.send(Self.link, to: [w.ben])
         #expect(second == ShareResult(sent: [w.ben], failed: []))
@@ -531,9 +501,8 @@ import Testing
         await w.stop()
     }
 
-    /// The same lost answer, then "Send Later from Plain": Plain's outbox holds the stored bytes.
-    /// It posts them again (the server answers with the first place) or its own copy from the
-    /// queue settles the row first; either way no second message and no second seal.
+    /// Plain's outbox holds the stored bytes. It posts them again, or its own copy from the queue
+    /// settles the row first.
     @Test func aLostAnswerThenSendLaterSendsOnce() async throws {
         let w = try await Self.world(activate: false)
         await w.pair.server.loseAnswer("/v1/bundles", times: 1)
@@ -551,13 +520,10 @@ import Testing
         await w.stop()
     }
 
-    /// No network at all: nothing left the phone. Send Later hands the record to Plain, which
-    /// sends it when it can; Cancel instead deletes it, and nothing is ever sent. The sheet's own
-    /// requests fail: a failure any client could take was sometimes taken by Ben's app under
-    /// load, and the sheet's send then went through.
+    /// Only the sheet's own requests fail: a failure any client could take was sometimes taken by
+    /// Ben's app, and the sheet's send then went through.
     @Test func offlineThenSendLaterOrCancel() async throws {
         let w = try await Self.world()
-        // Plain is in the background: only the sheet talks to the server.
         await w.pair.ana.engine.setActive(false)
         let posted = await w.pair.server.count("POST /v1/bundles", by: Self.sheet)
         await w.pair.server.fail("/devices", times: 1, by: Self.sheet)
@@ -582,9 +548,8 @@ import Testing
         await w.stop()
     }
 
-    /// A request Ben has not accepted takes one message. The share after it is refused by the
-    /// server with nothing accepted: the sheet says so, and Send Later gives it to Plain, which
-    /// holds it and sends it at the accept.
+    /// A request takes one message until Ben accepts, so the server refuses the share and Plain
+    /// holds it.
     @Test func aPendingRequestWaitsInPlain() async throws {
         let w = try await Self.world(requests: true)
         _ = await w.pair.ana.send("hi", in: w.pair.conversation)
@@ -606,11 +571,10 @@ import Testing
         await w.stop()
     }
 
-    /// Ben set Messages up again on a new phone: the server shows a key the snapshot does not
-    /// pin. The extension seals nothing to it; Plain, which can ask the person, gets the record.
+    /// The server shows a key the snapshot does not pin. The extension seals nothing to it; Plain,
+    /// which can ask the person, gets the record.
     @Test func aChangedKeySendsNothingFromTheSheet() async throws {
         let w = try await Self.world()
-        // Plain is closed, so the snapshot keeps the old pin.
         await w.pair.ana.engine.setActive(false)
         let before = await w.pair.server.count("POST /v1/bundles", by: Self.sheet)
         _ = try await w.pair.replaceKey(of: "ben")
@@ -625,8 +589,7 @@ import Testing
         await w.stop()
     }
 
-    /// A snapshot that marks the friend's key as changed (Plain waits for the person's Accept):
-    /// nothing is asked of the server at all.
+    /// Nothing is asked of the server at all.
     @Test func aKeyThePersonMustAcceptSendsNothing() async throws {
         // Plain is closed throughout: nothing writes the snapshot again under the test.
         let w = try await Self.world(activate: false)
@@ -637,7 +600,6 @@ import Testing
         let key = try #require(try w.pair.ana.secrets.read(.snapshotKey))
         try DurableFile.publish(try #require(snapshot.file(key: key)), at: w.files.trustSnapshot)
         let lists = await w.pair.server.count("/devices", by: Self.sheet), posts = await w.pair.server.count("POST /v1/bundles", by: Self.sheet)
-        // The pick was made before the change showed.
         let result = await w.share.send(Self.link, to: [w.ben])
         #expect(result.failed.map(\.reason) == [.keyChanged])
         #expect(await w.pair.server.count("/devices", by: Self.sheet) == lists)
@@ -646,12 +608,11 @@ import Testing
         await w.stop()
     }
 
-    /// The server shows an older list than the one this device accepted (a rollback, or a server
-    /// that would have the message sealed to a key since replaced): refused, nothing posted.
+    /// An older list than the one this device accepted.
     @Test func aServerThatRollsAListBackSendsNothing() async throws {
         let w = try await Self.world()
         await w.pair.server.rememberList(of: "ben")
-        // Ben moves to a new phone and key; Plain takes it (a friend nobody verified) and pins it.
+        // Plain takes the new key (a friend nobody verified) and pins it.
         let ben = try #require(ID16(uuidString: await w.pair.ben.accountID))
         _ = try await w.pair.replaceKey(of: "ben")
         let session = try #require(MessagesSessionFile.read(w.files.session))
@@ -671,9 +632,8 @@ import Testing
         await w.stop()
     }
 
-    /// The server shows a list two versions past the pinned one and then no history between
-    /// them. The pin cannot reach the list the server showed, so nothing is sealed on the old
-    /// devices either (Codex security round, 2026-12-07).
+    /// The list is two versions past the pinned one, and the pin cannot reach it: nothing is sealed
+    /// on the old devices either.
     @Test func aListWhoseHistoryIsWithheldSendsNothing() async throws {
         let w = try await Self.world()
         await w.pair.ana.engine.setActive(false)
@@ -690,8 +650,8 @@ import Testing
         await w.stop()
     }
 
-    /// The snapshot's pin is the head list alone. A device the snapshot says left stays left: a
-    /// pin made from it refuses a list that brings the id back, as the app's full pin does.
+    /// The snapshot's pin is the head list alone, so it must also refuse a list that brings a
+    /// removed id back.
     @Test func aDeviceThatLeftIsStillRemovedInTheSnapshotsPin() async throws {
         let w = try await Self.world()
         let session = try #require(MessagesSessionFile.read(w.files.session))
@@ -700,16 +660,12 @@ import Testing
         let gone = ID16.random()
         let pin = try ContactTrust(snapshotHead: ben.list, state: ben.keyState, removed: [gone])
         #expect(pin.removed[gone] != nil)
-        // The older init kept only ids a list in its chain names: with one list, none.
         #expect(try ContactTrust(storedChain: [ben.list], state: ben.keyState, removed: [gone]).removed[gone] == nil)
-        // A snapshot that names a live device as removed is not one of ours.
         let live = try #require(ben.list.list.devices.first?.deviceID)
         #expect(throws: (any Error).self) { try ContactTrust(snapshotHead: ben.list, state: ben.keyState, removed: [live]) }
         await w.stop()
     }
 
-    /// Someone Ana blocked is in a group: the sheet seals nothing to them and leaves the group's
-    /// send to Plain.
     @Test func aGroupWithSomeoneBlockedIsPlainsToSend() async throws {
         let w = try await Self.world()
         let benID = await w.pair.ben.accountID
@@ -729,8 +685,7 @@ import Testing
         await w.stop()
     }
 
-    /// A snapshot that cannot be read says nothing about the chat: the pick is not "gone", and
-    /// its record is kept for Plain.
+    /// It says nothing about the chat, so the pick is not "gone".
     @Test func anUnreadableSnapshotKeepsTheRecord() async throws {
         // Plain is closed throughout: nothing writes the snapshot again under the test.
         let w = try await Self.world(activate: false)
@@ -743,17 +698,14 @@ import Testing
         await w.stop()
     }
 
-    /// The extension's Keychain view cannot read the account key, and the send never asks for it.
     @Test func theExtensionNeverReadsTheAccountKey() async throws {
         let w = try await Self.world()
         let account = try #require(ID16(uuidString: await w.pair.ana.accountID))
         #expect(throws: (any Error).self) { try w.pair.ana.secrets.view(as: .appExtension).read(.accountKey(account)) }
-        // The send works through that same view.
         #expect(await w.share.send(.init(url: nil, text: "no account key"), to: [w.ben]).failed.isEmpty)
         await w.stop()
     }
 
-    /// A sign-out while the sheet is open: nothing is sealed, no record is left.
     @Test func aSignOutSendsNothing() async throws {
         let w = try await Self.world()
         try await w.pair.ana.engine.signOut()
@@ -767,8 +719,7 @@ import Testing
 
     // MARK: The session's end and a ban (the sheet and Plain agree)
 
-    /// Another phone ended this session while Plain ran: Plain's file says "Sign in again", the
-    /// sheet offers nothing, and a send already picked asks the server nothing.
+    /// Plain heard it: the sheet offers nothing, and a send already picked asks the server nothing.
     @Test func aSessionEndedElsewhereStopsTheSheet() async throws {
         let w = try await Self.world()
         let generation = try #require(MessagesSessionFile.read(w.files.session)).generation
@@ -784,8 +735,7 @@ import Testing
         await w.stop()
     }
 
-    /// A ban Plain hears of: the sheet says so; once it is lifted, the sheet lists again under the
-    /// same generation.
+    /// Once it is lifted, the sheet lists again under the same generation.
     @Test func aBanPlainHearsOfStopsTheSheetUntilLifted() async throws {
         let w = try await Self.world()
         let generation = try #require(MessagesSessionFile.read(w.files.session)).generation
@@ -803,8 +753,7 @@ import Testing
         await w.stop()
     }
 
-    /// Plain closed, the account banned: the sheet hears it first. It sends nothing, keeps
-    /// nothing, says so from then on, and Plain, at its next activation, asks and agrees.
+    /// Plain is closed. At its next activation it asks and agrees.
     @Test func aBanTheSheetHearsFirstReachesPlain() async throws {
         let w = try await Self.world(activate: false)
         await w.pair.server.ban("ana", rule: 3)
@@ -815,7 +764,6 @@ import Testing
         #expect(w.waiting == 0)
         #expect(MessagesSessionEndMark.read(w.files.sessionEndMark)?.ended == .banned)
         #expect(w.share.state() == .ended(.banned))
-        // A second try asks the server nothing.
         let asked = await w.pair.server.count("", by: Self.sheet)
         #expect(await w.share.send(Self.link, to: [w.ben]).isSignedOut)
         #expect(await w.pair.server.count("", by: Self.sheet) == asked)
@@ -829,8 +777,7 @@ import Testing
         await w.stop()
     }
 
-    /// Plain closed, the session ended on the server: the sheet's send meets `session_invalid`,
-    /// says "Sign in again", and Plain takes the same answer at its next activation.
+    /// Plain is closed; it takes the same answer at its next activation.
     @Test func aSessionEndTheSheetHearsFirstReachesPlain() async throws {
         let w = try await Self.world(activate: false)
         await w.pair.server.expireSessions(of: "ana")
@@ -849,8 +796,7 @@ import Testing
         await w.stop()
     }
 
-    /// A ban met at the card picture's upload, the first request: nothing more is asked, the
-    /// mark is written, and no bundle goes.
+    /// The upload is the send's first request.
     @Test func aBanMetAtThePicturesUploadStopsTheSend() async throws {
         let w = try await Self.world(activate: false)
         await w.pair.server.ban("ana", rule: 3)
@@ -865,7 +811,6 @@ import Testing
         await w.stop()
     }
 
-    /// Another sheet heard the session's end: this one asks the server nothing under it.
     @Test func aMarkAnotherSheetWroteStopsThisOne() async throws {
         let w = try await Self.world(activate: false)
         let session = try #require(MessagesSessionFile.read(w.files.session))
@@ -878,8 +823,7 @@ import Testing
         await w.stop()
     }
 
-    /// Plain heard the ban but could not write its session file (a full disk): the sheet's mark
-    /// stays, so the sheet keeps refusing, until a later pass writes the file.
+    /// Plain heard the ban but could not write its session file (a full disk).
     @Test func aMarkStaysUntilTheSessionFileSaysIt() async throws {
         let w = try await Self.world(activate: false)
         await w.pair.server.ban("ana", rule: 3)
@@ -900,7 +844,6 @@ import Testing
         await w.stop()
     }
 
-    /// A send under way when another sheet hears the session's end: its next request is not made.
     @Test func aSendUnderWayNoticesAnotherSheetsMark() async throws {
         let w = try await Self.world(activate: false)
         let session = try #require(MessagesSessionFile.read(w.files.session))
@@ -918,9 +861,8 @@ import Testing
         await w.stop()
     }
 
-    /// The app removes only the mark it read: one written since stays. A mark's lock held by a
-    /// process that died is free at once (the kernel releases a `flock`); one held by a live
-    /// process is waited on briefly, never for good.
+    /// A mark written since stays. A lock held by a process that died is free at once (the kernel
+    /// releases a `flock`); one held by a live process is waited on briefly.
     @Test func theMarksLockNeverBlocksAndOnlyTheReadMarkGoes() async throws {
         let files = ShareSnapshotTests.folder()
         defer { try? FileManager.default.removeItem(at: files.root.deletingLastPathComponent()) }
@@ -934,20 +876,17 @@ import Testing
         #expect(MessagesSessionEndMark.read(files.sessionEndMark) == nil)
 
         #if os(macOS)
-        // Another process takes the lock and keeps it.
         let holder = Process()
         holder.executableURL = URL(fileURLWithPath: "/usr/bin/lockf")
         holder.arguments = ["-k", files.sessionEndMark.path + ".lock", "/bin/sleep", "30"]
         try holder.run()
         defer { if holder.isRunning { holder.terminate() } }
         try await eventually("held by the other process", seconds: 5) { MessagesSessionEndMark.withLock(files, wait: .zero, {}) == nil }
-        // Alive: the wait ends, and nothing is written, removed or blocked.
         let start = ContinuousClock.now
         #expect(!older.publish(in: files))
         #expect(!MessagesSessionEndMark.remove(in: files, ifStill: newer))
         #expect(ContinuousClock.now - start < .seconds(2))
         #expect(MessagesSessionEndMark.read(files.sessionEndMark) == nil, "nothing written without the lock")
-        // Killed: the lock is free at once.
         kill(holder.processIdentifier, SIGKILL)
         holder.waitUntilExit()
         #expect(newer.publish(in: files))
@@ -955,12 +894,12 @@ import Testing
         #endif
     }
 
-    /// The mark could not be written (another process held its lock): the sheet that heard the
-    /// end still stops, for this and every later pick.
+    /// Another process held its lock: the sheet that heard the end still stops, for every later
+    /// pick too.
     @Test func aSheetThatHeardTheEndStopsWithoutTheMark() async throws {
         let w = try await Self.world(activate: false)
         await w.pair.server.ban("ana", rule: 3)
-        // The mark's place is taken by a folder: no mark can be written there.
+        // A folder takes the mark's place, so no mark can be written there.
         try FileManager.default.createDirectory(at: w.files.sessionEndMark.appending(path: "x"), withIntermediateDirectories: true)
         let first = await w.share.send(Self.link, to: [w.ben])
         #expect(first.failed.map(\.reason) == [.banned])
@@ -972,8 +911,7 @@ import Testing
         await w.stop()
     }
 
-    /// A mark for another token (an earlier sign-in) says nothing: the sheet lists, and Plain
-    /// removes it without asking the server.
+    /// From an earlier sign-in: Plain removes it without asking the server.
     @Test func aMarkOfAnotherSessionIsIgnoredAndRemoved() async throws {
         let w = try await Self.world(activate: false)
         let session = try #require(MessagesSessionFile.read(w.files.session))
@@ -986,8 +924,8 @@ import Testing
         await w.stop()
     }
 
-    /// The file a build before `ended` wrote reads as a working session; a value this build
-    /// does not know reads as ended.
+    /// A file without `ended` reads as a working session; a value this build does not know reads as
+    /// ended.
     @Test func theSessionFileReadsOldAndUnknownEnds() throws {
         let files = ShareSnapshotTests.folder()
         defer { try? FileManager.default.removeItem(at: files.root.deletingLastPathComponent()) }
@@ -998,9 +936,7 @@ import Testing
         #expect(MessagesSessionFile.read(files.session)?.ended == .signInAgain)
     }
 
-    /// Design §13 [r25]: a Share extension record written under session generation N is refused
-    /// once another account has signed in at a later generation — both by the service's importer
-    /// (returns 0) and by the engine's `enqueueHandoff` directly — leaving nothing in B's outbox.
+    /// Refused by the service's importer and by the engine's `enqueueHandoff`.
     @MainActor @Test func aRecordFromAnEarlierSessionIsNotImportedIntoTheNext() async throws {
         let files = ShareSnapshotTests.folder()
         defer { try? FileManager.default.removeItem(at: files.root.deletingLastPathComponent()) }
@@ -1037,7 +973,6 @@ import Testing
             try await benOther.engine.accept(requestID: group)
         }
 
-        // Record written under Ana's session generation N targeting the shared group.
         let anaSession = try #require(MessagesSessionFile.read(files.session))
         let record = HandoffRecord(
             clientID: Identifiers.makeClientID(nowMs: clock.now),
@@ -1050,7 +985,6 @@ import Testing
         )
         try HandoffStore(files: files).publish(record)
 
-        // Switch the device from Ana to Ben (advancing the session file generation).
         try await within("ana sign out") { try await device.engine.signOut() }
         try await within("ana leaving") { _ = await device.engine.leavingTask?.value }
         try await eventually("signed out") { await device.probe.account == .signedOut }
@@ -1067,7 +1001,7 @@ import Testing
         let benSession = try #require(MessagesSessionFile.read(files.session))
         #expect(benSession.signedIn && benSession.generation > anaSession.generation)
 
-        // Direct engine call with the earlier generation must refuse (even though Ben knows `group`).
+        // Even though Ben knows `group`.
         let direct = await device.engine.enqueueHandoff(
             clientID: record.clientID.uuidString,
             message: record.content.message,
@@ -1079,7 +1013,6 @@ import Testing
         )
         #expect(!direct)
 
-        // Full service import must also import 0 records.
         let service = MessagesService(backend: device.engine)
         try await eventually("service ready") { await MainActor.run { service.account.isReady } }
         let imported = await service.importHandoff(environment: Self.environment(files), outbox: device.engine, cards: nil)
@@ -1098,10 +1031,8 @@ import Testing
         }
     }
 
-    /// C7 (design §2, §13 [r25]): when `Messages/session` is deleted and recreated so account B
-    /// receives the same generation number as account A's pending handoff targeting a shared group,
-    /// B rejects A's record (and any old-format record lacking provenance) on both `enqueueHandoff`
-    /// overloads and in `MessagesService.importHandoff`.
+    /// `Messages/session` is deleted and recreated, so B gets the same generation number as A's
+    /// pending record: the generation alone must not decide.
     @MainActor @Test(.timeLimit(.minutes(2)))
     func aRecordFromAccountAWithRecreatedMatchingGenerationIsNotImportedByB() async throws {
         let files = ShareSnapshotTests.folder()
@@ -1140,8 +1071,7 @@ import Testing
             try await benOther.engine.accept(requestID: group)
         }
 
-        // Write A's handoff record at A's generation (1) with A's account and device provenance,
-        // plus an old-format record (no `account_id`/`device_id`) at that same generation.
+        // Plus a record without `account_id` and `device_id`, at the same generation.
         let anaSession = try #require(MessagesSessionFile.read(files.session))
         let anaAccountID = try #require(anaSession.accountID)
         let anaDeviceID = try #require(anaSession.deviceID)
@@ -1170,7 +1100,7 @@ import Testing
         try legacyJSON.write(to: legacyDir.appending(path: HandoffStore.recordName))
         try Data().write(to: legacyDir.appending(path: HandoffStore.lockName))
 
-        // Sign out A, then delete the shared session file so B recreates it starting again at generation 1.
+        // So B recreates it starting again at generation 1.
         try await within("ana sign out") { try await device.engine.signOut() }
         try await within("ana leaving") { _ = await device.engine.leavingTask?.value }
         try await eventually("signed out") { await device.probe.account == .signedOut }
@@ -1195,7 +1125,6 @@ import Testing
         #expect(benSession.accountID != anaAccountID)
         #expect(benSession.deviceID != anaDeviceID)
 
-        // Both `enqueueHandoff` overloads reject A's provenance even when generation matches B's.
         let directNoPicture = try await within("enqueueHandoff without picture rejects A") {
             await device.engine.enqueueHandoff(
                 clientID: record.clientID.uuidString,
@@ -1223,7 +1152,7 @@ import Testing
                 picture: nil
             )
         }
-        // Missing provenance (old-format) and mismatched device on B's own account are also rejected.
+        // No provenance, and another device on B's own account.
         let missingNoPicture = try await within("enqueueHandoff without picture rejects missing provenance") {
             await device.engine.enqueueHandoff(
                 clientID: legacyID.uuidString,
@@ -1271,8 +1200,7 @@ import Testing
         #expect(!missingWithPicture)
         #expect(!wrongDevice)
 
-        // Full service import rejects and deletes A's mismatched-provenance record while keeping
-        // the legacy record unimported on disk until normal expiry (C7, A6).
+        // The record without provenance stays on disk until it expires.
         let service = MessagesService(backend: device.engine)
         try await eventually("service ready") { await MainActor.run { service.account.isReady } }
         let imported = try await within("service import rejects matching-generation foreign handoff") {
@@ -1291,7 +1219,6 @@ import Testing
         #expect(!benTexts.contains { $0.contains("same gen from ana") })
         #expect(!benTexts.contains { $0.contains("legacy unknown provenance") })
 
-        // Once the legacy record reaches expiry, the next import pass removes it without sending.
         clock.advance(31 * 86_400)
         let expiredImport = try await within("expired legacy record removed at expiry") {
             await service.importHandoff(environment: Self.environment(files), outbox: device.engine, cards: nil, nowMs: clock.now)
@@ -1333,13 +1260,11 @@ import Testing
         }
     }
 
-    /// Legacy (no-provenance) pre-update records are NEVER imported and NEVER deleted at import —
-    /// for the same account, a different account, or while signed out — and are removed only when
-    /// normal 30-day record expiry elapses. Known-provenance mismatches are still deleted immediately.
+    /// A record without provenance is never imported and never deleted at import, whoever is signed
+    /// in; only its 30-day expiry removes it.
     @MainActor @Test(.timeLimit(.minutes(2)))
     func legacyHandoffRecordIsNotImportedOrDeletedUntilExpiry() async throws {
-        // 1. Same account (Ana upgrades), signed out, then other account (Ben in shared group),
-        // then expiry on the ready import path.
+        // 1. The same account, signed out, then another account in the shared group, then expiry.
         do {
             let directory = FileManager.default.temporaryDirectory.appending(path: "plain-legacy-ready-\(UUID().uuidString)")
             defer { try? FileManager.default.removeItem(at: directory) }
@@ -1352,7 +1277,7 @@ import Testing
 
             let carla = await TestDevice.make(transport: server, baseURL: Pair.base, secret: "x", now: { clock.now })
             let benOther = await TestDevice.make(transport: server, baseURL: Pair.base, secret: "x", now: { clock.now })
-            // Keep `shared: nil` during setup so no engine boots on `files` before the upgraded build.
+            // `shared: nil` during setup, so no engine boots on `files` before the upgraded build.
             let preUpdate = await TestDevice.make(
                 transport: server, baseURL: Pair.base, secret: "x", secrets: phoneSecrets, directory: directory,
                 now: { clock.now }, shared: nil, cloud: phoneCloud
@@ -1389,9 +1314,8 @@ import Testing
             await preUpdate.engine.closeStore()
             await preUpdate.probe.stop()
 
-            // Construct genuinely pre-update App Group storage directly without any prior engine
-            // boot on `files`: A's persisted shared session file, A's no-provenance legacy record,
-            // and NO historical `legacy-handoff-owner` marker (R4-C2/A2).
+            // The App Group as a build before provenance left it: A's session file, A's record, and
+            // no `legacy-handoff-owner` marker.
             let preUpdateGeneration: UInt64 = 1
             try MessagesSessionFile(
                 signedIn: true, generation: preUpdateGeneration, accountID: anaAccount, deviceID: anaDevice
@@ -1400,7 +1324,6 @@ import Testing
             try? FileManager.default.removeItem(at: legacyOwnerMarker)
             #expect(!FileManager.default.fileExists(atPath: legacyOwnerMarker.path))
 
-            // Pre-update legacy record (no `account_id`, no `device_id`) waiting in `Handoff/`.
             let handoffStore = HandoffStore(files: files)
             let legacyID = Identifiers.makeClientID(nowMs: clock.now)
             let legacyJSON = Data(
@@ -1412,7 +1335,6 @@ import Testing
             try Data().write(to: legacyDir.appending(path: HandoffStore.lockName))
             #expect(handoffStore.waitingCount == 1)
 
-            // Same account (Ana) launches the updated build: legacy record is neither imported nor deleted.
             let upgraded = await TestDevice.make(
                 transport: server, baseURL: Pair.base, secret: "x", secrets: phoneSecrets, directory: directory,
                 now: { clock.now }, shared: files, cloud: phoneCloud
@@ -1432,7 +1354,6 @@ import Testing
             #expect(anaOutbox == 0)
             #expect(!(await upgraded.texts(in: group).contains("ana legacy")))
 
-            // Add a known-provenance record from Ana, sign out Ana, and verify signed-out keeps both unexpired records.
             try handoffStore.publish(HandoffRecord(
                 clientID: Identifiers.makeClientID(nowMs: clock.now),
                 generation: anaSession.generation, accountID: anaAccount, deviceID: anaDevice,
@@ -1450,8 +1371,6 @@ import Testing
             #expect(handoffStore.waitingCount == 2)
             #expect(FileManager.default.fileExists(atPath: legacyDir.path))
 
-            // Other account (Ben) signs in on the shared group: known-provenance Ana record is
-            // deleted immediately; legacy record is neither imported nor deleted until expiry.
             let benKey = try #require(try benOther.secrets.accountKey(benAccount))
             try phoneCloud.store(benKey, account: benAccount)
             try await within("sign in Ben") { try await upgraded.engine.signInForDevelopment(name: "ben") }
@@ -1472,7 +1391,6 @@ import Testing
             #expect(!(await upgraded.texts(in: group).contains("ana legacy")))
             #expect(!(await upgraded.texts(in: group).contains("ana known")))
 
-            // Removed only at expiry on the ready path.
             clock.advance(31 * 86_400)
             let expiredImport = try await within("expired legacy record removed after 30 days") {
                 await service.importHandoff(environment: Self.environment(files), outbox: upgraded.engine, cards: nil, nowMs: clock.now)
@@ -1487,7 +1405,7 @@ import Testing
             }
         }
 
-        // 2. Signed-out before and past expiry: never imported, removed only at expiry.
+        // 2. Signed out, before and past expiry.
         do {
             let directory = FileManager.default.temporaryDirectory.appending(path: "plain-legacy-signed-out-\(UUID().uuidString)")
             defer { try? FileManager.default.removeItem(at: directory) }
@@ -1532,10 +1450,8 @@ import Testing
         }
     }
 
-    /// R3-C2 / R3-A1: after switching accounts A -> B on a shared group and cold-restarting as B
-    /// on the same folder, Keychain, and shared App Group container, pre-update legacy (no-provenance)
-    /// handoff records — whether carrying A's generation or B's current generation — are NEVER
-    /// claimed/migrated to B or imported on restart, and are removed only at 30-day expiry.
+    /// B cold-restarts on the same folder, Keychain and App Group: a record without provenance is
+    /// never claimed for B, whether it carries A's generation or B's.
     @MainActor @Test(.timeLimit(.minutes(2)))
     func legacyHandoffRecordNeverImportedByAccountBAfterSwitchAndRestart() async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: "plain-r3-c2-switch-restart-\(UUID().uuidString)")
@@ -1549,8 +1465,8 @@ import Testing
 
         let carla = await TestDevice.make(transport: server, baseURL: Pair.base, secret: "x", now: { clock.now })
         let benOther = await TestDevice.make(transport: server, baseURL: Pair.base, secret: "x", now: { clock.now })
-        // Keep `shared: nil` through A's launch and direct switch A -> B so no prior engine boot
-        // ever publishes a historical `legacy-handoff-owner` marker into `files` before B restarts.
+        // `shared: nil` through A's launch and the switch, so no engine writes a
+        // `legacy-handoff-owner` marker into `files` before B restarts.
         let phone = await TestDevice.make(
             transport: server, baseURL: Pair.base, secret: "x", secrets: phoneSecrets, directory: directory,
             now: { clock.now }, shared: nil, cloud: phoneCloud
@@ -1582,7 +1498,6 @@ import Testing
             try await benOther.engine.accept(requestID: group)
         }
 
-        // Direct account switch A -> B on the same device.
         let benKey = try #require(try benOther.secrets.accountKey(benAccount))
         try phoneCloud.store(benKey, account: benAccount)
         await #expect(throws: MessagesError.differentAccount) {
@@ -1601,11 +1516,9 @@ import Testing
         await phone.engine.closeStore()
         await phone.probe.stop()
 
-        // Construct genuinely pre-update App Group storage directly before B cold-restarts:
-        // B's persisted shared session at generation 2, A's no-provenance record at generation 1,
-        // a no-provenance record matching B's generation 2, and NO historical `legacy-handoff-owner`
-        // marker (R4-C2/A2: restoring the removed owner-marker migration would claim ownership for B
-        // and import the matching-generation record on restart).
+        // The App Group as a build before provenance left it: B's session at generation 2, a record
+        // at generation 1, another at generation 2, and no `legacy-handoff-owner` marker. A marker
+        // migration would claim them for B and import the second one.
         let anaGeneration: UInt64 = 1
         let benGeneration: UInt64 = 2
         try MessagesSessionFile(
@@ -1633,7 +1546,6 @@ import Testing
         try Data().write(to: legacyBenGenDir.appending(path: HandoffStore.lockName))
         #expect(handoffStore.waitingCount == 2)
 
-        // Cold restart as B on the same folder, Keychain, and pre-update App Group container.
         let restarted = await TestDevice.make(
             transport: server, baseURL: Pair.base, secret: "x", secrets: phoneSecrets, directory: directory,
             now: { clock.now }, shared: files, cloud: phoneCloud
@@ -1659,7 +1571,6 @@ import Testing
         #expect(!(await carla.texts(in: group).contains("ana legacy gen")))
         #expect(!(await carla.texts(in: group).contains("matching gen legacy")))
 
-        // Removed only once the normal 30-day expiry elapses.
         clock.advance(31 * 86_400)
         let expiredImport = try await within("expired legacy records removed after 30 days on restarted B") {
             await service.importHandoff(environment: Self.environment(files), outbox: restarted.engine, cards: nil, nowMs: clock.now)
@@ -1675,10 +1586,9 @@ import Testing
         }
     }
 
-    /// C3 / A2: a duplicate handoff import for an already-committed message must NEVER register
-    /// early cancellable ownership in `pendingAdmissions`. While the duplicate import is held before
-    /// durable identity resolution, Undo Send and Delete Locally each act on the real committed row,
-    /// and resuming the duplicate import neither resurrects the row nor enqueues a send.
+    /// The message is already committed, so the held duplicate must not register a cancellable
+    /// admission: Undo Send and Delete act on the stored row, and the resumed import does not bring
+    /// it back.
     @Test(.timeLimit(.minutes(2)))
     func heldDuplicateHandoffImportDoesNotInterceptUndoSendOrDelete() async throws {
         let w = try await Self.world(activate: false)
@@ -1693,7 +1603,6 @@ import Testing
         let store = try #require(await engine.store)
         let handoffStore = HandoffStore(files: files)
 
-        // 1. Held duplicate handoff import + Undo Send.
         do {
             let nowMs = clock.now
             let undoID = Identifiers.makeClientID(nowMs: nowMs)
@@ -1702,7 +1611,7 @@ import Testing
                 conversationID: dmID, content: .init(url: nil, text: "dup-undo"), createdAt: nowMs
             )
             try handoffStore.publish(undoRecord)
-            // First commit succeeds, leaving the handoff folder on disk (simulating a crash before delete).
+            // The handoff folder stays on disk, as after a crash before its delete.
             let committed = try await within("first commit of undo handoff") {
                 await MessagesService.enqueue(undoRecord, into: engine, builder: nil)
             }
@@ -1760,7 +1669,6 @@ import Testing
             #expect(afterResume.0 == 0 && afterResume.1 == 0, "resumed duplicate import must not resurrect an undone message")
         }
 
-        // 2. Held duplicate handoff import + Delete Locally.
         do {
             let nowMs = clock.now + 1
             let deleteID = Identifiers.makeClientID(nowMs: nowMs)
@@ -1829,9 +1737,8 @@ import Testing
         await w.stop()
     }
 
-    /// C5: transient I/O read failures of `record.json` must preserve the handoff folder on BOTH
-    /// the ready import path and the signed-out expiry-pruning path; once readable again, valid
-    /// records import, malformed records are removed, and expired records are pruned.
+    /// A read that fails is no verdict on the record, on the ready import path and on the
+    /// signed-out expiry path.
     @MainActor @Test(.timeLimit(.minutes(2)))
     func handoffReadFailurePreservesFolderOnReadyAndSignedOutPathsUntilReadable() async throws {
         struct InjectedReadError: Error {}
@@ -1855,7 +1762,6 @@ import Testing
         }
         let fm = FileManager.default
 
-        // 1. Ready path: valid known-provenance, unexpired legacy, and malformed JSON folders.
         let validID = Identifiers.makeClientID(nowMs: clock.now)
         try injectableStore.publish(HandoffRecord(
             clientID: validID, generation: session.generation, accountID: accountID, deviceID: deviceID,
@@ -1888,7 +1794,6 @@ import Testing
         #expect(fm.fileExists(atPath: legacyDir.path))
         #expect(fm.fileExists(atPath: badReadyDir.path))
 
-        // Recover reads on the ready path: valid imports, malformed is deleted, unexpired legacy stays.
         failReads.fails = false
         let readyAfterRecover = try await within("ready import imports valid and removes malformed once readable") {
             await service.importHandoff(
@@ -1902,8 +1807,8 @@ import Testing
         #expect(fm.fileExists(atPath: legacyDir.path))
         #expect(await w.pair.ana.texts(in: conversation).contains("survives-read-err"))
 
-        // 2. Signed-out path: advance clock past expiry of `legacyDir`, add one fresh record and one
-        // malformed record; injected read failure must keep ALL folders until readable again.
+        // 2. Signed out: the clock is past the expiry of `legacyDir`, with one fresh and one
+        // malformed record added.
         try await within("sign out Ana for signed-out C5 check") { try await engine.signOut() }
         try await within("Ana leaving finishes") { _ = await engine.leavingTask?.value }
         try await eventually("service signed out") { await MainActor.run { service.account == .signedOut } }
@@ -1933,7 +1838,6 @@ import Testing
         #expect(fm.fileExists(atPath: freshDir.path))
         #expect(fm.fileExists(atPath: badSignedOutDir.path))
 
-        // Recover reads while signed out: expired and malformed are pruned, unexpired stays intact.
         failReads.fails = false
         let signedOutAfterRecover = try await within("signed-out pruning removes expired and malformed once readable") {
             await service.importHandoff(
@@ -1949,8 +1853,7 @@ import Testing
         await w.stop()
     }
 
-    /// Transport wrapper for Q6 that records every `POST /v1/bundles` request body while
-    /// forwarding all requests to `FakeServer`.
+    /// Records the body of every `POST /v1/bundles`.
     actor RecordingBundleTransport: MessagesTransport {
         private let server: FakeServer
         private(set) var bundleBodies: [Data] = []
@@ -1971,15 +1874,13 @@ import Testing
         }
     }
 
-    /// Round 6 Q6: a kept-handoff retry whose stored `bundle.bin` or `picture-ref.json` is
-    /// unreadable must return `.needsPlain` with the original files untouched (never resealing,
-    /// replacing, or posting different bytes); once readable again, retry sends the identical
-    /// bundle bytes / reuses the existing picture reference.
+    /// The files stay untouched: never resealed, replaced or posted with different bytes. Once
+    /// readable, the retry sends the identical bundle or uses the kept picture reference.
     @Test(.timeLimit(.minutes(2)))
     func keptHandoffRetryWithUnreadableBundleOrPictureRefReturnsNeedsPlainAndPreservesBytes() async throws {
         defer { FileRead.FaultSeam.clearAll() }
 
-        // Part 1: unreadable `bundle.bin` on a kept record whose earlier POST outcome is unknown.
+        // 1. `bundle.bin`, after a POST whose outcome is unknown.
         let w = try await Self.world(activate: false)
         let recorder = RecordingBundleTransport(server: w.pair.server)
         let clock = w.pair.clock
@@ -2006,7 +1907,6 @@ import Testing
         let bodiesAfterFirst = await recorder.bundleBodies
         #expect(bodiesAfterFirst == [originalBundle])
 
-        // Fault `bundle.bin`: retry must return `.needsPlain`, keep bytes unchanged, and send no POST.
         FileRead.FaultSeam.fail(bundleURL)
         let retryWhileBundleUnreadable = await share.send(Self.link, to: [ben])
         #expect(retryWhileBundleUnreadable.sent.isEmpty)
@@ -2015,7 +1915,6 @@ import Testing
         let bodiesWhileBundleUnreadable = await recorder.bundleBodies
         #expect(bodiesWhileBundleUnreadable.count == 1)
 
-        // Recover `bundle.bin`: retry posts the exact identical bundle bytes.
         FileRead.FaultSeam.clear(bundleURL)
         let retryAfterBundleRecovery = await share.send(Self.link, to: [ben])
         #expect(retryAfterBundleRecovery == ShareResult(sent: [ben], failed: []))
@@ -2024,7 +1923,7 @@ import Testing
         #expect(bodiesAfterBundleRecovery[1] == originalBundle)
         await w.stop()
 
-        // Part 2: unreadable `picture-ref.json` when resealing a kept post card.
+        // 2. `picture-ref.json`, when resealing a kept post card.
         let w2 = try await Self.world(activate: false)
         let recorder2 = RecordingBundleTransport(server: w2.pair.server)
         let clock2 = w2.pair.clock
@@ -2040,8 +1939,8 @@ import Testing
 
         let jpeg = try CardBuilderPlatformTests.picture(width: 360, height: 640)
         let postContent = HandoffRecord.Content(url: Self.post, title: "Reel", text: "look", picture: jpeg, card: Self.postCard)
-        // Refuse the first bundle post with 400 so `bundle.bin` is removed while `picture-ref.json`
-        // and the kept record remain for retry.
+        // A 400 on the first post removes `bundle.bin`, while `picture-ref.json` and the record
+        // stay for the retry.
         await w2.pair.server.refuse("/v1/bundles", times: 1, status: 400, code: "malformed")
         let firstPic = await share2.send(postContent, to: [ben2])
         #expect(firstPic.sent.isEmpty)
@@ -2057,8 +1956,6 @@ import Testing
         let reservedAfterFirst = await w2.pair.server.reservedKinds
         #expect(reservedAfterFirst == ["card_image"])
 
-        // Fault `picture-ref.json`: retry returns `.needsPlain`, keeps bytes unchanged, uploads no
-        // replacement picture, and sends no new bundle POST.
         FileRead.FaultSeam.fail(pictureRefURL)
         let retryWhilePicUnreadable = await share2.send(postContent, to: [ben2])
         #expect(retryWhilePicUnreadable.sent.isEmpty)
@@ -2069,7 +1966,6 @@ import Testing
         #expect(reservedWhileFaulted == ["card_image"])
         #expect(bodiesWhilePicFaulted.count == 1)
 
-        // Recover `picture-ref.json`: retry reuses the preserved picture reference and succeeds.
         FileRead.FaultSeam.clear(pictureRefURL)
         let retryAfterPicRecovery = await share2.send(postContent, to: [ben2])
         #expect(retryAfterPicRecovery == ShareResult(sent: [ben2], failed: []))
@@ -2108,7 +2004,6 @@ import Testing
             let a = await ana.probe.connection, b = await ben.probe.connection
             return a == .connected && b == .connected
         }
-        // Friends first: Ana asks, Ben accepts.
         let found = try await ana.engine.lookUp(handle: "shben\(run)")
         let conversation = try await ana.engine.openConversation(withAccount: found.id)
         _ = await ana.send("hi", in: conversation)
@@ -2118,7 +2013,6 @@ import Testing
             await ana.probe.conversations.first { $0.id == conversation }?.isWaitingForAccept == false
         }
 
-        // Plain goes to the background; the share sheet opens in another app.
         await ana.engine.setActive(false)
         let share = ShareSession(
             environment: ShareSendTests.environment(files, api: url), secrets: ana.secrets.view(as: .appExtension), transport: URLSessionTransport()
@@ -2131,7 +2025,6 @@ import Testing
             await ben.texts(in: conversation).last == "card:https://example.com/share-\(run):from the sheet"
         }
 
-        // Plain opens: the record, then its own copy from the queue. One message, sent.
         let session = try #require(MessagesSessionFile.read(files.session))
         let accountID = try #require(session.accountID)
         let deviceID = try #require(session.deviceID)

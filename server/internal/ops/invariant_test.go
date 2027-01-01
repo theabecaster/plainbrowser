@@ -10,12 +10,11 @@ import (
 	"testing"
 )
 
-// The owner's invariant (2026-12-09: "only ban on my command from the
-// TUI, never automated"; docs/terms.md: "Only a person ends an account,
-// never a machine."): nothing in the server bans an account except the
-// operator's ban command, and the restore step that re-applies bans the
-// operator already made. This walks every non-test source file of the
-// server and fails on any other path to a ban.
+// The owner's invariant (docs/terms.md: "Only a person ends an account, never a
+// machine."): nothing in the server bans an account except the operator's ban
+// command, and the restore step that re-applies bans the operator already made.
+// This walks every non-test source file of the server and fails on any other
+// path to a ban.
 func TestOnlyTheOperatorBans(t *testing.T) {
 	root := filepath.Join("..", "..")
 	type rule struct {
@@ -27,11 +26,9 @@ func TestOnlyTheOperatorBans(t *testing.T) {
 		"ApplyBanObject": {"a call of auth.Service.ApplyBanObject", map[string]bool{"internal/auth/restore.go": true}},
 	}
 	// SQL that makes a ban: only the ban itself and the restore step. The
-	// reconcile_bans job inserts tombstones too, but makes no ban: it
-	// re-writes only tags an operator's standing ban already wrote (an
-	// account banned now, read under the ban's locks; only that account's own
-	// sign-in methods' tags), the rows the tag-only key lost before migration
-	// 0044. TestSharedTombstoneTag (flowtest) pins both limits.
+	// reconcile_bans job inserts tombstones too, but makes no ban: it re-writes
+	// only tags an operator's standing ban already wrote.
+	// TestSharedTombstoneTag (flowtest) pins that.
 	sql := map[string]rule{
 		"set banned_at = coalesce": {"a write of banned_at", map[string]bool{"internal/auth/moderation.go": true}},
 		"insert into tombstones":   {"a tombstone insert", map[string]bool{"internal/auth/moderation.go": true, "internal/auth/banreconcile.go": true}},

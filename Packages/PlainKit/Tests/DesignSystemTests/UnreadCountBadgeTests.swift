@@ -3,8 +3,7 @@
 import Testing
 import UIKit
 
-/// The unread count's digits sit in the middle of their circle or capsule, by what is drawn
-/// (owner, 2026-12-23: the number in the chat list was off center).
+/// By what is drawn.
 @MainActor
 @Suite struct UnreadCountBadgeTests {
     @Test(arguments: ["2", "3", "7", "11", "28", "99+"], [UIContentSizeCategory.large, .accessibilityExtraExtraExtraLarge])
@@ -21,7 +20,7 @@ import UIKit
         print("BADGE \(text) \(category.rawValue) \(size) left \(gaps.left) right \(gaps.right) top \(gaps.top) bottom \(gaps.bottom) px at 3x")
         #expect(abs(gaps.left - gaps.right) <= 1, "left \(gaps.left), right \(gaps.right) px")
         #expect(abs(gaps.top - gaps.bottom) <= 1, "top \(gaps.top), bottom \(gaps.bottom) px")
-        // A circle or a capsule: nothing in the corners, the middle of each edge filled.
+        // Nothing in the corners, the middle of each edge filled.
         let image = UIGraphicsImageRenderer(bounds: badge.bounds).image { badge.layer.render(in: $0.cgContext) }
         let filled = try #require(Self.filled(image))
         #expect(!filled(0.02, 0.02) && !filled(0.98, 0.02) && !filled(0.02, 0.98) && !filled(0.98, 0.98), "a corner is filled")
@@ -29,7 +28,7 @@ import UIKit
         #expect(min(gaps.left, gaps.right) >= 6, "the digits keep clear of the edge")
     }
 
-    /// The digits read on their fill by day, by night and in private, as drawn: 4.5:1 or more.
+    /// 4.5:1 or more.
     @Test(arguments: ["light", "dark", "private"], [UIAccessibilityContrast.normal, .high])
     func theDigitsRead(look: String, contrast: UIAccessibilityContrast) throws {
         let badge = UnreadCountBadge(color: Palette.accentOnPaper, digits: Palette.onAccentOnPaper)
@@ -76,7 +75,7 @@ import UIKit
         return (max(x, y) + 0.05) / (min(x, y) + 0.05)
     }
 
-    /// Whether the image has something at a place, from 0 to 1 across and down.
+    /// From 0 to 1 across and down.
     private static func filled(_ image: UIImage) -> ((CGFloat, CGFloat) -> Bool)? {
         guard let source = image.cgImage else { return nil }
         let width = source.width, height = source.height
@@ -89,7 +88,7 @@ import UIKit
         return { x, y in alpha[Int(y * CGFloat(height)) * width + Int(x * CGFloat(width))] > 128 }
     }
 
-    /// White ink's distance to each edge, in pixels at 3x.
+    /// In pixels at 3x.
     private static func gaps(_ badge: UIView) -> (left: Int, right: Int, top: Int, bottom: Int)? {
         let width = Int((badge.bounds.width * 3).rounded()), height = Int((badge.bounds.height * 3).rounded())
         var pixels = [UInt8](repeating: 0, count: width * height)

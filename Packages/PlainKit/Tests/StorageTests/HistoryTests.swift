@@ -11,14 +11,13 @@ func visit(_ url: String, _ title: String? = nil, at offset: TimeInterval = 0) -
 }
 
 extension HistoryPlace {
-    /// Every stored page, ordered by its URL; for tests.
     static func all(in db: PlainSQLite.Database) throws -> [HistoryPlace] {
         try fetchAll(db, sql: "SELECT \(table.projection) FROM \(Schema.historyPlace) ORDER BY url")
     }
 }
 
-/// An in-memory database migrated only up to one release, to fill as that release left it, then
-/// migrated the rest of the way.
+/// Migrated only up to one release, to fill as that release left it, then migrated the rest of the
+/// way.
 struct SteppedMigration {
     let writer: any PlainSQLite.DatabaseWriter
 
@@ -27,7 +26,6 @@ struct SteppedMigration {
         try AppDatabase.migrator.migrate(writer, upTo: identifier)
     }
 
-    /// Runs every migration after the one it stopped at.
     func finish() throws {
         try AppDatabase.migrator.migrate(writer)
     }
@@ -35,7 +33,6 @@ struct SteppedMigration {
 
 @Suite struct MigrationTests {
     @Test func v1VisitsAreCarriedIntoSearchablePlaces() async throws {
-        // Build the database as the first release left it.
         let migration = try SteppedMigration(upTo: "v1.history")
         let writer = migration.writer
         try await writer.write { db in
@@ -67,7 +64,6 @@ struct SteppedMigration {
         let folder = FileManager.default.temporaryDirectory.appending(path: "plain-migrate-\(UUID())")
         defer { try? FileManager.default.removeItem(at: folder) }
         _ = try await AppDatabase.open(at: folder.appending(path: "Plain.sqlite"))
-        // Reopening an up-to-date database is a no-op.
         let database = try await AppDatabase.open(at: folder.appending(path: "Plain.sqlite"))
         let applied = try await database.writer.read { db in try AppDatabase.migrator.appliedMigrations(db) }
         #expect(applied == AppDatabase.migrator.identifiers)
@@ -97,7 +93,6 @@ struct SteppedMigration {
 
         #expect(try await database.knownHosts()
             == ["www.github.com", "developer.apple.com", "localhost", "actual.com", "example.org"])
-        // Bounded by frecency: the favorites still come with it.
         #expect(try await database.knownHosts(limit: 0) == ["example.org"])
     }
 
@@ -136,12 +131,10 @@ struct SteppedMigration {
         #expect(try await urls("zzz").isEmpty)
         #expect(try await urls("  ").isEmpty)
         #expect(try await urls("\"*:(") .isEmpty)
-        // One character matches only addresses that start with it, never title words.
         #expect(try await urls("s") == ["https://www.swift.org/documentation/"])
         #expect(try await urls("G") == ["https://github.com/apple/swift-testing"])
         #expect(try await urls("c").isEmpty)
         #expect(try await urls("/").isEmpty)
-        // Typed schemes and www. are dropped, as the index holds addresses without them.
         #expect(try await urls("https://www.swift.org/doc") == ["https://www.swift.org/documentation/"])
         #expect(try await urls("HTTP://github.com/apple") == ["https://github.com/apple/swift-testing"])
     }
@@ -158,7 +151,6 @@ struct SteppedMigration {
         #expect(found.first?.url.absoluteString == "https://github.com/")
         #expect(found.count == 4)
 
-        // End to end through the merge: github.com is the top hit.
         let candidates = try await database.addressBarCandidates(for: "git")
         let merged = AddressBarSuggestions.merge(
             query: "git", history: candidates.history, favorites: candidates.favorites, searches: []
@@ -169,7 +161,6 @@ struct SteppedMigration {
     @Test func urlVariantsDoNotShortenTheMergedList() async throws {
         let database = try AppDatabase.inMemory()
         var changes: [HistoryChange] = []
-        // Twenty well-visited variants of one page outrank everything else.
         for index in 0..<20 {
             for _ in 0..<5 { changes.append(.visit(visit("https://top.example/news#section-\(index)"))) }
         }
@@ -250,13 +241,13 @@ struct SteppedMigration {
             .visit(HistoryVisit(url: url, title: "Second Title", visitedAt: t0)),
             .visit(HistoryVisit(url: url, title: "Later Cleared", visitedAt: t0.addingTimeInterval(60))),
         ])
-        // Clearing the newer visit triggers `HistoryPlace.rebuild`; the equal-timestamp tie-breaker
-        // matches the prior `ORDER BY visitedAt DESC LIMIT 1` (lowest id wins).
+        // Clearing the newer visit triggers `HistoryPlace.rebuild`: among equal timestamps the
+        // lowest id wins.
         try await database.clearHistory(since: t0.addingTimeInterval(30))
         let places = try await database.writer.read { db in try HistoryPlace.all(in: db) }
         #expect(places.map(\.title) == ["First Title"])
 
-        // When the lowest-id tied visit has no title, the other tied visit's non-empty title still wins.
+        // Unless it has no title: the other tied visit's non-empty title then wins.
         let untitledURL = URL(string: "https://tie-null.example/page")!
         try await database.apply([
             .visit(HistoryVisit(url: untitledURL, title: nil, visitedAt: t0)),
@@ -284,7 +275,7 @@ struct SteppedMigration {
         #expect(try await database.searchHistory("example").map(\.title) == ["Example Domain"])
     }
 
-    /// Waits up to 5 s for `count` visits to be on disk, without calling `flush()`.
+    /// Up to 5 s, without calling `flush()`.
     func waitForVisits(_ count: Int, in database: AppDatabase) async throws -> Int {
         let deadline = ContinuousClock.now + .seconds(5)
         var found = 0
@@ -314,7 +305,6 @@ struct SteppedMigration {
     @Test func clearDropsBufferedAndInFlightVisits() async throws {
         let database = try AppDatabase.inMemory()
         let recorder = HistoryRecorder(database: database, interval: .seconds(60), batchSize: 2)
-        // The first two start writing; the third waits in the buffer.
         for index in 0..<3 { await recorder.record(visit("https://e.example/\(index)")) }
         try await recorder.clearHistory()
         await recorder.flush()
@@ -342,13 +332,10 @@ struct SteppedMigration {
     }
 }
 
-/// A stored value of the wrong type (text in `frecency`) at the address bar's reads. What Plain
-/// should do with such a cell is undecided: the reads that took copied rows trap (strict
-/// conversion, as GRDB did), the lead walk's scan takes SQLite's conversion. The exit tests that
-/// pinned the traps only because GRDB trapped were removed; a decision (skip the row, or recover
-/// the file) gets its own test here.
+/// A stored value of the wrong type (text in `frecency`). What Plain should do with such a cell is
+/// undecided: reads that take copied rows trap (strict conversion, as GRDB did), the lead walk's
+/// scan takes SQLite's conversion.
 @Suite struct MalformedHistoryValueTests {
-    /// One root page, `https://github.com/`, picked once for "gith", then broken by `sql`.
     static func database(breaking sql: String) async throws -> AppDatabase {
         let database = try AppDatabase.inMemory()
         let page = URL(string: "https://github.com/")!
@@ -375,7 +362,6 @@ struct SteppedMigration {
         #expect(found == (1, true, 1))
     }
 
-    /// `siteMatch`'s row, read from a cursor on `sql` (url, title, frecency).
     static func siteCandidate(_ sql: String) async throws -> PageCandidate? {
         try await AppDatabase.inMemory().writer.read { db in
             guard let row = try Row.fetchCursor(db, sql: sql).next() else { return nil }
@@ -393,12 +379,13 @@ struct SteppedMigration {
         #expect(whole.frecency == 2)
     }
 
-    /// The URL is checked before the other columns are read: values that would trap are never touched.
+    /// The URL is checked before the other columns are read: values that would trap are never
+    /// touched.
     @Test func theSiteMatchPassesOverARowWhoseURLIsNoURL() async throws {
         #expect(try await Self.siteCandidate("SELECT '', 5, 'abc'") == nil)
     }
 
-    /// The scan read rows on its cursor before too: text reads as SQLite converts it, 0.
+    /// SQLite converts the text to 0.
     @Test func theLeadWalksScanStillReadsTextInFrecencyAsZero() async throws {
         let database = try await Self.database(breaking: Self.textFrecency)
         let rows = try await database.writer.read { db in

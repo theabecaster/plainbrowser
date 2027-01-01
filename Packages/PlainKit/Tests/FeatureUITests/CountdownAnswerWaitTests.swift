@@ -7,9 +7,8 @@ import MessagesCore
 import Testing
 import UIKit
 
-/// An answer tapped in the chat waits visibly until the bubble shows it (countdown-answer-pending,
-/// owner 2026-12-19): the tapped button waits from the tap, taps meanwhile do nothing, the bubble's
-/// answer ends the wait, and an answer never shown goes back with the failed cue.
+/// The tapped button waits from the tap, taps meanwhile do nothing, and an answer never shown goes
+/// back with the failed cue.
 @MainActor
 struct CountdownAnswerWaitTests {
     private func setUp() throws -> (MessagesFixtureModel, ConversationViewController, () throws -> ChatMessage) {
@@ -24,14 +23,12 @@ struct CountdownAnswerWaitTests {
 
     @Test func theTappedAnswerWaitsAtOnceAndRepeatTapsDoNothing() throws {
         let (model, controller, anas) = try setUp()
-        // The made-up server holds the answer: the bubble has not shown it yet.
         model.countdownAnswerRefuses = true
         let open = try anas()
         #expect(open.countdown?.myAnswer == nil)
         controller.answerCountdown(.late, on: open)
         #expect(controller.countdownAnswersWaiting[open.id]?.answer == .late, "waiting from the tap")
         #expect(controller.countdownAnswerWaiting(on: try anas()) == .late, "a row drawn now shows it waiting")
-        // The same again and another answer, while it waits: nothing changes.
         model.countdownAnswerRefuses = false
         controller.answerCountdown(.late, on: open)
         controller.answerCountdown(.going, on: open)
@@ -56,7 +53,6 @@ struct CountdownAnswerWaitTests {
         model.countdownAnswerRefuses = true
         let open = try anas()
         controller.answerCountdown(.out, on: open)
-        // The limit passes with no answer on the bubble.
         controller.endCountdownAnswerWait(on: open.id, shown: false)
         #expect(controller.countdownAnswersWaiting[open.id] == nil, "the answers came back")
         #expect(controller.countdownAnswerWaiting(on: try anas()) == nil)

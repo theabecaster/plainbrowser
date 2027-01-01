@@ -1,7 +1,6 @@
 import os
 
-// Update intros (lane msg-update-intro, docs/research/update-intro.md §12.1). Every message
-// starts with the intro's id.
+// Update intros. Every message starts with the intro's id.
 extension Signposts {
     /// Event: before the first frame, an update intro might show (`UpdateIntroRules.mightShow`).
     public static let updateIntroEligible: StaticString = "updateIntro.eligible"

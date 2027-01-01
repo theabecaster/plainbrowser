@@ -1,6 +1,6 @@
 import Foundation
 
-/// Package tracking codes (docs/research/tracking-codes.md).
+/// Package tracking codes.
 extension Signposts {
     /// Interval: Plain's rules over one message's text, in the measurer (off the main thread).
     public static let packageRecognize: StaticString = "package.recognize"

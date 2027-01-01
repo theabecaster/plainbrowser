@@ -1,39 +1,36 @@
 # Moderation CLI: machine-readable output
 
-Status: 2026-12-09, branches `report-alerts` and `mod-notices`. The contract between
+The contract between
 `plain-server` (the moderation commands, `server/internal/ops`) and a client that runs them over
-`railway ssh -- plain-server …` and reads their JSON. The human output of every command stays as
-it was; `--json` is additive. `mod-notices` adds decisions, appeals, an account's history, the
-target checks and repeat guards on every change, `capabilities` and `comments sites`
-(docs/research/mod-notices-design.md).
+`railway ssh -- plain-server …` and reads their JSON. `--json` is additive to the human output.
 
-Changes for a client after the third code review (2026-12-09): every `Report` has `rev`, and
+What a client must know: every `Report` has `rev`, and
 `reports close` needs `--rev` (capability `report_rev`); `appeals reverse` of a comment's
 decision no longer needs the bucket; `notices backfill` is safe at any time and also runs daily.
 
-Changes for a client after the fourteenth code review (2026-12-10): a `Report`'s `rev` comes
+A `Report`'s `rev` comes
 from one sequence for every report (still rising, no longer starting at 1); a hold or removal of
 a comment with no active decision, and a ban of an account not banned now, need `--rev` when the
 target had a decision before: `comments show --json`'s `target_rev`, `account history --json`'s
 `ban_rev` (capability `target_rev`); `notices backfill` also gives reporters the entries of
 reports a previous build closed during a deploy.
 
-Changes for a client after the ninetieth code review (2026-12-11, capability `generation`):
+With capability `generation`:
 `account history` gives the account's `generation`, and `ban` and `unban` take
 `--generation <token>` (`invite` and `moderators` refuse it); `comments restore` takes
 `--incarnation`; `reports hold` takes `--rev`. Each refuses a stale value and, without it, acts
 and warns on stderr. The `incarnation` and `generation` tokens are opaque: pass the one the last
 `comments show` or `account history` printed; any change of the comment or account, or of its
 decisions, makes it stale. An appeal answer with `--note` writes the note's warning and the note as
-the person will read it to stderr before it is sent, no longer to stdout.
+the person will read it to stderr before it is sent.
 
-Changes for a client with capability `write_json` (migrations 0033 and 0034): the moderation writes
+With capability `write_json`: the moderation writes
 (`reports close`, `comments hold|remove|restore`, `ban`, `unban`, `appeals uphold|reverse`) take
 `--json --op <token>` and print one JSON object, errors included; `log --op` says whether an op
 ran, and `ops cancel` makes sure a lost one never runs ("Writes with `--json`" below). Without
 `--json` every command prints and behaves as before.
 
-Changes for a client with capability `dry_run`: each of those writes takes `--json --dry-run`,
+With capability `dry_run`: each of those writes takes `--json --dry-run`,
 which runs it and keeps nothing, and says what it would do to people (`effects`, with its
 `effects_digest`); the write's own object has the same two members, and the write takes
 `--expect-effects <digest>`, refused `wrong_effects` when it would do anything else ("Dry runs"
@@ -199,7 +196,7 @@ ai: {
 ```
 
 An item with `verified: false`, `sender: null` and `lines` that are not empty is what the reporter's app
-showed as Plain Team's answer (moderation §6.3; team-report, 2026-12-29). Its first line says that it is
+showed as Plain Team's answer (moderation §6.3). Its first line says that it is
 not proven. Show the lines; never show it as a message Plain Team is known to have sent.
 
 ## `reports summary [--json]`
@@ -411,8 +408,7 @@ History = {"event_id", "kind", "phase", "rule", "at", "silent", "auto", "state",
 
 ## `account history <account_id|@handle> [--json]`
 
-What moderation did to one account (owner, 2026-12-09: "I do want to be able to see when a user
-keeps getting these so I can ban them"). It informs; nothing acts on it.
+What moderation did to one account. It informs; nothing acts on it.
 
 ```json
 {"v": 1, "now": "<time>", "account": Account, "deleted": false, "banned": true,
@@ -455,7 +451,7 @@ Nothing changed` on stderr with exit 1. Every change below:
   target's last decision's revision (`target_rev`, `ban_rev`) when it had one: a delayed command
   never decides again after a reversal it did not see. A wrong account, a missing `--rev` where a
   decision exists or existed, a `--rev` where none ever existed, or a stale one changes nothing;
-- **names what was read** (the sweep, 2026-12-11), so a command replayed after its target
+- **names what was read** (the sweep), so a command replayed after its target
   changed, was used again or was forgotten by retention is refused: a comment by its
   `--incarnation` (hold, remove, restore; unsilence needs `--rev`, of a decision that keeps the
   id from being used again), a decision or a report by its `--rev` (appeals, `reports close`,
@@ -802,7 +798,7 @@ resume of it that sends `--expect-effects` has its own effects checked against t
 
 The alert email is optional. The address can be any inbox, including a personal one, with no DNS
 work. For an address at `plainbrowser.com`, the domain's DNS is on Cloudflare (nameservers
-`micah` and `perla.ns.cloudflare.com`), and on 2026-12-09 the apex already has Cloudflare Email
+`micah` and `perla.ns.cloudflare.com`), and the apex has Cloudflare Email
 Routing's records: `MX` `route1`, `route2`, `route3.mx.cloudflare.net` and the `TXT`
 `v=spf1 include:_spf.mx.cloudflare.net ~all`. Resend's sending records are on
 `send.plainbrowser.com` and `resend._domainkey`, so routing does not touch sending. What is
@@ -822,11 +818,10 @@ missing is a rule that delivers an address somewhere. The lead, in the Cloudflar
 Forwarded alerts pass DMARC on Resend's DKIM signature (`d=plainbrowser.com`); if one lands in
 spam, mark it not spam once.
 
-## Plain Team: `plain-team` (2026-12-09, team-friend-bot)
+## Plain Team: `plain-team`
 
 The Feedback queue lives in the Plain Team bot's own service, not in `plain-server`: reports and
-messages to Abe arrive end-to-end encrypted, so only the bot can read them
-(`docs/research/team-friend-design.md` §9). The commands run on the bot's service, next to the
+messages to Abe arrive end-to-end encrypted, so only the bot can read them. The commands run on the bot's service, next to the
 running bot, over `railway ssh --service plain-team -- plain-team …`. They read and write the
 bot's SQLite file; anything they send (a reply, a "fixed" line) is queued, and the running bot
 sends it on its next pass (within a second).
@@ -939,10 +934,10 @@ whose `known` is true in a file (one a line), and on dev run
 commit `tools/plain-friends/eval/last-known.json` and deploy. Until then production leaves those
 titles out of every answer; the dev bot tells every open title.
 
-### Reading and answering chats: `plain-team chats …` (2026-12-10, tfd-chat-access)
+### Reading and answering chats: `plain-team chats …`
 
-Abe reads every Plain Team chat and may answer in it himself (owner, 2026-12-10). Always on:
-there is no switch (lead ruling 2026-12-15).
+Abe reads every Plain Team chat and may answer in it himself. Always on:
+there is no switch.
 
 What the bot keeps (`chat_log`, 30 days by the maintenance pass, deleted at once with the
 account): each question a person asks after their device showed the welcome that says Abe can
@@ -955,7 +950,7 @@ before stay on the phone. Nothing kept for reading is given to the assistant: on
 replies are, and only for a person who said yes to AI answers.
 
 Every command writes an audit row (`chat_audit`: time, `--operator`, account, `list` | `who` |
-`show` | `reply`), kept 30 days, as the reading log (owner, 2026-12-15); a deleted account's rows
+`show` | `reply`), kept 30 days, as the reading log; a deleted account's rows
 stay without its id until then. At most 60 `show`, 30 `reply` and 30 `who` (a list with
 handles) an hour, refused with `<n> shows in the last hour, the most allowed: try again later`
 (`replies`, `lists with handles`). There is no export. Each command first deletes what is past
@@ -973,7 +968,7 @@ Metadata only, newest first, at most 50: no text.
 {"v": 1, "now": "…", "ok": true, "chats": [{"account": "1f0c2a9e", "last_at": "…", "turns": 6, "report": false}]}
 ```
 
-With `--who` (2026-12-18, for the moderation terminal app's Team view) each row also has
+With `--who` (for the moderation terminal app's Team view) each row also has
 `"handle"`: the account's handle as the server gives it now (lowercase, no `@`), or `null` when it
 has none or could not be read. The bot reads them at the time of the command, with its own
 session, from the server's device-list answer (`GET /v1/accounts/{id}/devices`, at most 8 at a
@@ -1010,7 +1005,7 @@ for `feedback reply`.
 ```
 
 What deletes a kept chat: the account's deletion (at once, with its reports), the 30 days, and
-the person deleting the chat on a phone (owner, 2026-12-10, "Delete my copy too"). Not "AI answers
+the person deleting the chat on a phone ("Delete my copy too"). Not "AI answers
 off": that forgets the AI's turns (`assist_turns`), not the reading log.
 
 When the person deletes the chat, their phone sends `team_forget`, and the bot deletes at once,
@@ -1030,7 +1025,7 @@ from then on. A person who blocked Plain Team cannot reach the bot: their phone 
 once they unblock it, and until then the kept chat goes after its 30 days. Blocking alone deletes
 nothing.
 
-### One message to everybody: `plain-team announce` (2026-12-22, team-announce)
+### One message to everybody: `plain-team announce`
 
 #### `plain-team announce --id <slug> --text <base64url> --welcomed-before <RFC 3339> (--dry-run | --expect <n>) [--operator <name>] --json`
 
@@ -1057,7 +1052,7 @@ blocked Plain Team is counted and queued, and the server drops the message.
  "note": "people who blocked Plain Team are counted but get nothing"}
 ```
 
-### Flagged AI answers: `plain-team flags`, `plain-team eval add-from` (2026-12-10, tfd-guard)
+### Flagged AI answers: `plain-team flags`, `plain-team eval add-from`
 
 The bot flags an AI answer that went wrong (`team_flags.go`; docs/decisions.md, "The flag log"):
 
@@ -1142,7 +1137,7 @@ not gated off, 1 when the variables turn the AI on in production but the eval re
 image (`last-smoke.json`, `last-retrieval.json`, `gates.json`) keep it off, 2 when a variable is
 wrong (one line on stderr). Exit 2 also when the bot's `PLAIN_TEAM_AI_PROVIDER` is set and is not
 the provider the server's privacy policy names (`GET /v1/team/provider` on `PLAIN_TEAM_SERVER`),
-when that server has no provider, or when it cannot be read (audit B3, 2026-12-20): deploy the
+when that server has no provider, or when it cannot be read: deploy the
 server first. The text ends with `provider: the one the privacy policy names`; the JSON has
 `"policy_provider": "same"`.
 

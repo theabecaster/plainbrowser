@@ -2,12 +2,9 @@
 import DesignSystem
 import UIKit
 
-/// A bar button whose menu reports its opening and its end to `MenuPresence`, so what pops up on
-/// its own (the Page Appearance offer) waits while the menu is open instead of showing behind it.
-/// The bar's buttons with a menu (Tabs, New Tab, Back, Forward, More; the pill's Reload and Page
-/// Appearance) are these, on top as below.
+/// Reports its menu's opening and end to `MenuPresence`, so what pops up on its own waits instead of showing behind the menu.
 class MenuReportingButton: UIButton {
-    /// This button's menu shows or is still shrinking away (until its dismissal has finished).
+    /// Until the menu's dismissal has finished.
     private(set) var showsMenu = false
 
     override func contextMenuInteraction(
@@ -19,8 +16,7 @@ class MenuReportingButton: UIButton {
         MenuPresence.opened(configuration)
     }
 
-    /// The end counts once the dismissal has finished: until then the menu still holds the keys,
-    /// and what waits for it would find it still there.
+    /// The end counts once the dismissal has finished: until then the menu still holds the keys.
     override func contextMenuInteraction(
         _ interaction: UIContextMenuInteraction, willEndFor configuration: UIContextMenuConfiguration,
         animator: (any UIContextMenuInteractionAnimating)?

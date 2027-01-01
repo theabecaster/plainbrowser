@@ -1,10 +1,5 @@
 import XCTest
 
-/// Safari's gestures and keys in Plain (docs/research/gestures.md): the hardware keyboard's
-/// shortcuts, the history list on a long press of Back and Forward, Close All Tabs from the tabs
-/// button, the system's undo for a close, pull to refresh, the pinch in that summarizes a page
-/// (every screen), and on the Duo's inner screen the trailing edge going forward before it opens
-/// the side pane.
 @MainActor
 final class GestureTests: XCTestCase {
     private var server: TestServer!
@@ -34,7 +29,6 @@ final class GestureTests: XCTestCase {
         XCTAssertEqual(fastWait(for: [expectation], timeout: timeout), .completed, message, file: file, line: line)
     }
 
-    /// Page A, then its link to B: one page back.
     private func openAThenB(_ app: XCUIApplication) {
         app.go(to: server.address("/a"), heading: "Page A")
         app.webViews.links["Go to B"].tap()
@@ -43,26 +37,24 @@ final class GestureTests: XCTestCase {
 
     // MARK: Keys
 
-    /// A hardware key typed right after a bar swipe lands on the page now on screen, never on the
-    /// page that left (perf pass 2026-12-18; docs/decisions.md, "Safari's gestures and keys"), as
-    /// the app sees the key's holder when UIKit dispatches it (`ev:keyToPageOnScreen`).
-    /// The keyboard is a stand-in (`-PlainTestHardwareKeyboard`), here and in the next test: they
-    /// prove where the keys go with a keyboard attached, not that the app sees a real one in time.
+    /// Never on the page that left (docs/decisions.md, "Safari's gestures and keys"), as the app
+    /// sees the key's holder when UIKit dispatches it (`ev:keyToPageOnScreen`). The keyboard is a
+    /// stand-in (`-PlainTestHardwareKeyboard`), here and in the next test: they prove where the
+    /// keys go with a keyboard attached, not that the app sees a real one in time.
     func testAKeyRightAfterABarSwipeReachesThePageOnScreen() throws {
         let app = try launch(["-PlainTestHardwareKeyboard"])
         try keyRightAfterABarSwipe(app)
     }
 
-    /// The same key while the switch's key hand-off still waits (held 8 s by
-    /// `-PlainTestSlowKeyHandoff`): the key itself runs the hand-off before UIKit dispatches it
-    /// (`ev:keyHandoffBeforeKey`), so it goes to the page on screen, not the one that left.
+    /// The hand-off is held 8 s by `-PlainTestSlowKeyHandoff`: the key itself runs it before UIKit
+    /// dispatches the key (`ev:keyHandoffBeforeKey`).
     func testAKeyWhileTheKeyHandOffWaitsReachesThePageOnScreen() throws {
         let app = try launch(["-PlainTestHardwareKeyboard", "-PlainTestSlowKeyHandoff"])
         try keyRightAfterABarSwipe(app, handOffWaits: true)
     }
 
-    /// The keyboard connects only after the swipe: the browser held the keys through it, for want of
-    /// one, and the page now on screen takes them as it connects.
+    /// The browser held the keys through the swipe, for want of a keyboard; the page now on screen
+    /// takes them as one connects.
     func testAKeyboardConnectedAfterABarSwipeGivesThePageOnScreenTheKeys() throws {
         let app = try launch(["-PlainTestKeyboardConnects"])
         try keyRightAfterABarSwipe(app, connectsAfter: true)
@@ -109,9 +101,8 @@ final class GestureTests: XCTestCase {
         XCTAssertEqual(app.noted("keyToPageLeft") ?? 0, 0, "a key went to the page that left")
     }
 
-    /// A hardware keyboard connected with a page already open: the page takes the keys at once, so
-    /// Space and the arrows scroll it without a tab switch first. The keyboard is a stand-in the
-    /// test connects (`-PlainTestKeyboardConnects`), not a real one.
+    /// At once, so Space and the arrows scroll it without a tab switch first. The keyboard is a
+    /// stand-in the test connects (`-PlainTestKeyboardConnects`).
     func testAKeyboardConnectedOnAnOpenPageGivesThePageTheKeys() throws {
         let app = try launch(["-PlainTestKeyboardConnects"])
         app.go(to: server.address("/tally"), heading: "Key Count Two")
@@ -120,8 +111,8 @@ final class GestureTests: XCTestCase {
         XCTAssertEqual(app.noted("keysClaimedByPage"), 1, "the page did not take the keys")
     }
 
-    /// A keyboard connected before Plain starts: the last tab's page has the keys as soon as it is
-    /// there, with nothing touched. The app looks for a keyboard only after its first frame.
+    /// As soon as it is there, with nothing touched. The app looks for a keyboard only after its
+    /// first frame.
     func testAKeyboardConnectedBeforeTheLaunchGivesTheLastPageTheKeys() throws {
         let first = try launch(["-PlainTestStore", "-PlainResetStore"])
         first.go(to: server.address("/tally"), heading: "Key Count Two")
@@ -134,7 +125,6 @@ final class GestureTests: XCTestCase {
         XCTAssertTrue(app.waitForNote("keysClaimedByPage", after: 0, timeout: 5), "the page did not take the keys")
     }
 
-    /// The same keyboard while an address is typed: the field keeps the keys and what was typed.
     func testAKeyboardConnectedWhileTypingLeavesTheFieldTheKeys() throws {
         let app = try launch(["-PlainTestKeyboardConnects"])
         app.go(to: server.address("/tally"), heading: "Key Count Two")
@@ -148,10 +138,9 @@ final class GestureTests: XCTestCase {
         XCTAssertTrue((field.value as? String)?.hasPrefix("plain") == true, "the typing went on: \(String(describing: field.value))")
     }
 
-    /// Command-F: the find bar has the keys from the moment it is asked for, though a keyboard connects
-    /// as it opens (XCTest's own comes with each typed key, as one that slept wakes with it): what is
-    /// typed goes into it.
-    /// Plain's bar stays away until Find closes; the page has the keys then.
+    /// The find bar has the keys from the moment it is asked for, though a keyboard connects as it
+    /// opens (XCTest's own comes with each typed key). Plain's bar stays away until Find closes;
+    /// the page has the keys then.
     func testCommandFKeepsTheBarAwayUntilFindCloses() throws {
         let app = try launch(["-PlainTestHardwareKeyboard"])
         try openFindWithCommandF(app)
@@ -166,7 +155,7 @@ final class GestureTests: XCTestCase {
         XCTAssertGreaterThan(app.noted("keyToPageOnScreen") ?? 0, before, "the page has the keys again")
     }
 
-    /// The same where Plain knows of no keyboard yet, and the stand-in connects over the open Find.
+    /// Plain knows of no keyboard yet, and the stand-in connects over the open Find.
     func testAKeyboardConnectedOverFindLeavesItTheKeys() throws {
         let app = try launch(["-PlainTestKeyboardConnects"])
         try openFindWithCommandF(app)
@@ -177,7 +166,7 @@ final class GestureTests: XCTestCase {
         closeFind(app)
     }
 
-    /// A tab switch ends Find: it opens over neither tab again, and the bar is back.
+    /// It opens over neither tab again, and the bar is back.
     func testATabSwitchEndsFind() throws {
         let app = try launch(["-PlainTestHardwareKeyboard"])
         openAThenB(app)
@@ -191,7 +180,6 @@ final class GestureTests: XCTestCase {
         checkFindStaysClosed(app)
     }
 
-    /// Find closed by hand stays closed, also right after a keyboard connected.
     func testFindClosedWithAKeyboardConnectedStaysClosed() throws {
         let app = try launch(["-PlainTestKeyboardConnects"])
         try openFindWithCommandF(app)
@@ -229,7 +217,7 @@ final class GestureTests: XCTestCase {
         XCTAssertFalse(findBarClose(app).exists, "Find is gone", file: file, line: line)
     }
 
-    /// The same keyboard with something in front of the page: no key may act on a page out of sight.
+    /// No key may act on a page out of sight.
     func testAKeyboardConnectedOverMessagesOrASheetLeavesThePageWithout() throws {
         for sheet in [false, true] {
             let app = try launch(["-PlainTestKeyboardConnects", "-PlainMessagesDesign", "standard"])
@@ -244,7 +232,7 @@ final class GestureTests: XCTestCase {
         }
     }
 
-    /// Connects the stand-in and waits until the app has made its claim for it.
+    /// Waits until the app has made its claim for the stand-in.
     private func connectKeyboard(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
         CFNotificationCenterPostNotification(
             CFNotificationCenterGetDarwinNotifyCenter(),
@@ -294,8 +282,8 @@ final class GestureTests: XCTestCase {
         try app.typeKeyReachingPlain("t", modifierFlags: [.command, .shift])
         app.waitForPage("Page C")
 
-        // ⌘L: the field; ⌘. (iOS's Cancel): back to the page. Escape in the field is the search
-        // sheet's own (AddressField); the simulator's typed Escape doesn't reach a focused field.
+        // ⌘L: the field; ⌘. (iOS's Cancel): back to the page. The simulator's typed Escape doesn't
+        // reach a focused field.
         try app.typeKeyReachingPlain("l", modifierFlags: .command)
         wait({ field.exists && field.hasKeyboardFocus }, "⌘L opens the field")
         try app.typeKeyReachingPlain(".", modifierFlags: .command)
@@ -308,14 +296,13 @@ final class GestureTests: XCTestCase {
         XCTAssertTrue(gallery.waitFor(timeout: 3), "⌘⇧\\ shows all tabs")
         try app.typeKeyReachingPlain("\\", modifierFlags: [.command, .shift])
         wait({ !gallery.exists }, "⌘⇧\\ again goes back to the page")
-        // Escape (the overview's and the field's) isn't checked here: the simulator's typed Escape
-        // never reaches a key command or a field; check it with a keyboard on the device.
+        // Escape isn't checked here: the simulator's typed Escape never reaches a key command or a
+        // field.
     }
 
-    /// Two quick ⌃Tab presses move two tabs, as in Safari: the second waits for the first's
-    /// slide instead of being dropped. `-PlainHoldTabSwitch` holds the first slide at its end
-    /// until another press queues (up to `TestIsolation.tabSwitchHoldLimit`), so the overlap is
-    /// deterministic even on a loaded simulator or under Reduce Motion.
+    /// As in Safari: the second waits for the first's slide. `-PlainHoldTabSwitch` holds the first
+    /// slide at its end until another press queues (up to `TestIsolation.tabSwitchHoldLimit`), so
+    /// the overlap is deterministic even on a loaded simulator or under Reduce Motion.
     func testTwoQuickNextTabPressesMoveTwoTabs() throws {
         let app = try launch(["-PlainHoldTabSwitch"])
         try openNotedPage(app, to: "/a", heading: "Page A")
@@ -335,9 +322,7 @@ final class GestureTests: XCTestCase {
         app.waitForPage("Page C")
     }
 
-    /// Starting on the first tab, ⌃Tab then ⌃⇧Tab while the slide runs still queues Previous
-    /// instead of rejecting it against the outgoing tab's neighbours, so the browser returns to
-    /// the first tab.
+    /// Previous is queued, not rejected against the outgoing tab's neighbours.
     func testNextThenPreviousDuringSlideReturnsToFirstTab() throws {
         let app = try launch(["-PlainHoldTabSwitch"])
         try openNotedPage(app, to: "/a", heading: "Page A")
@@ -364,16 +349,16 @@ final class GestureTests: XCTestCase {
         app.waitForPage("Load 2")
     }
 
-    /// The search sheet has finished closing (it keeps the keys while it shrinks into the pill),
-    /// so the next key reaches the browser. The Duo's inner screen takes longest.
+    /// It keeps the keys while it shrinks into the pill, so the next key would miss the browser.
+    /// The Duo's inner screen takes longest.
     private func settleForKeys(_ app: XCUIApplication) {
         let field = app.textFields["searchField"]
         wait({ !(field.exists && field.hasKeyboardFocus) }, timeout: 6, "the search field closed")
         RunLoop.current.run(until: Date().addingTimeInterval(0.6))
     }
 
-    /// Submits `path` and waits for the app's `pageLoaded` note before checking `heading`, so
-    /// setup does not rely on a 10 s screen wait alone under simulator load.
+    /// Waits for the app's `pageLoaded` note first, so setup does not rely on a 10 s screen wait
+    /// alone under simulator load.
     private func openNotedPage(_ app: XCUIApplication, to path: String, heading: String,
                                file: StaticString = #filePath, line: UInt = #line) throws {
         let loads = try XCTUnwrap(app.noted("pageLoaded"), "the test marker notes page loads", file: file, line: line)
@@ -382,7 +367,7 @@ final class GestureTests: XCTestCase {
         app.waitForPage(heading, file: file, line: line)
     }
 
-    /// ⌘T, then `path` in the new tab's field once it has the keys.
+    /// ⌘T, then `path` once the field has the keys.
     private func newTabWithKeys(_ app: XCUIApplication, to path: String, heading: String,
                                 waitForLoadNote: Bool = false) throws {
         settleForKeys(app)
@@ -445,8 +430,6 @@ final class GestureTests: XCTestCase {
         let confirm = app.buttons["confirm.closeAllTabs"].firstMatch
         XCTAssertTrue(confirm.waitFor(timeout: 3), "it asks first")
         confirm.tap()
-        // Nothing left: the start screen with no tabs, at rest (owner, 2026-12-07), and Reopen
-        // brings both back.
         XCTAssertTrue(app.otherElements["emptyTab"].waitFor(timeout: 3), "the start screen with no tabs")
         let field = app.textFields["searchField"]
         XCTAssertFalse(field.exists && field.hasKeyboardFocus, "no field opens by itself")
@@ -456,9 +439,8 @@ final class GestureTests: XCTestCase {
 
     // MARK: Pull to refresh
 
-    /// One fast drag from part way down the page past its top: the pull reloads, and the page comes
-    /// back at its top, not where WebKit last saw it mid-drag (docs/decisions.md, "A pull to
-    /// refresh lands at the top").
+    /// One fast drag from part way down past the top: the page comes back at its top, not where
+    /// WebKit last saw it mid-drag (docs/decisions.md, "A pull to refresh lands at the top").
     func testAPullFromPartWayDownLandsAtTheTop() throws {
         let app = try launch()
         app.go(to: server.address("/long-count"), heading: "Long Count")
@@ -466,14 +448,13 @@ final class GestureTests: XCTestCase {
         heading.waitForStableFrame()
         let top = heading.frame.minY
         let page = app.webViews.firstMatch
-        // Down the page by a few paragraphs, resting there.
         let low = page.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
         low.press(forDuration: 0.05, thenDragTo: low.withOffset(CGVector(dx: 0, dy: -260)), withVelocity: .slow, thenHoldForDuration: 0.3)
         heading.waitForStableFrame()
         XCTAssertGreaterThan(top - heading.frame.minY, 150, "the page left its top")
         let back = app.buttons["back"].firstMatch
         let couldGoBack = back.exists && back.isEnabled
-        // Back past the top in one quick drag, released while pulled.
+        // Released while pulled.
         let high = page.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2))
         high.press(forDuration: 0.05, thenDragTo: high.withOffset(CGVector(dx: 0, dy: 520)), withVelocity: .fast, thenHoldForDuration: 0)
         app.waitForPage("Load 2")
@@ -487,8 +468,7 @@ final class GestureTests: XCTestCase {
 
     // MARK: Pinch in: summarize (every screen)
 
-    /// A pinch in on an article at its smallest zoom summarizes it, on a phone and on a wide
-    /// screen alike (it no longer opens the tab overview there).
+    /// At its smallest zoom, on a phone and on a wide screen alike.
     func testPinchInOnAnArticleSummarizesIt() throws {
         let app = try launch(["-PlainTestSummaries"])
         app.go(to: server.address("/pinch-article"), heading: "Pinch Article")
@@ -504,7 +484,7 @@ final class GestureTests: XCTestCase {
         XCTAssertFalse(app.scrollViews["tabGallery"].exists, "no tab overview from a pinch")
     }
 
-    /// A page with no article: the pinch is WebKit's bounce and nothing else.
+    /// The pinch is WebKit's bounce and nothing else.
     func testPinchInOnAPageWithoutAnArticleDoesNothing() throws {
         let app = try launch(["-PlainTestSummaries"])
         app.go(to: server.address("/pinch"), heading: "Pinch")
@@ -515,8 +495,7 @@ final class GestureTests: XCTestCase {
         XCTAssertFalse(app.scrollViews["tabGallery"].exists)
     }
 
-    /// In Reader the pinch in summarizes the article too: Summarize Page is in the menu there, and
-    /// the reader's page is the one at its smallest zoom.
+    /// Summarize Page is in the menu there, and the reader's page is the one at its smallest zoom.
     func testPinchInOnTheReaderSummarizesIt() throws {
         let app = try launch(["-PlainTestSummaries"])
         app.go(to: server.address("/pinch-article"), heading: "Pinch Article")
@@ -539,10 +518,9 @@ final class GestureTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["The short answer"].waitFor(timeout: 15))
     }
 
-    /// The pinch article in the first pane and The Quiet Page in the second, focused, both checked
-    /// by Reader. Upright only: on a turned simulator XCUITest's pinch lands a finger off its
-    /// element (on the bar). So a screen whose portrait fits two panes (a 13-inch iPad); skips
-    /// where a split can't show.
+    /// The Quiet Page is in the second pane, focused, and Reader has checked both. Upright only: on
+    /// a turned simulator XCUITest's pinch lands a finger off its element (on the bar). So a screen
+    /// whose portrait fits two panes (a 13-inch iPad); skips where a split can't show.
     private func launchSplitOfTwoArticles() throws -> XCUIApplication {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "a split needs a wide screen (iPad)")
         let app = try launch(["-PlainTestSummaries", "-PlainInMemoryStore"])
@@ -569,9 +547,8 @@ final class GestureTests: XCTestCase {
         return app
     }
 
-    /// In a split, a pinch with both fingers on the focused pane's page summarizes it: the first
-    /// pane's, once a tap gave it the focus (XCUITest finds no hit point inside the second pane's
-    /// page for a pinch).
+    /// The first pane's page, once a tap gave it the focus: XCUITest finds no hit point inside the
+    /// second pane's page for a pinch.
     func testPinchInASplitSummarizesTheFocusedPane() throws {
         let app = try launchSplitOfTwoArticles()
         app.webViews.staticTexts["Pinch Article"].tap()
@@ -585,8 +562,7 @@ final class GestureTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["The short answer"].waitFor(timeout: 15))
     }
 
-    /// In a split, a pinch with a finger in each pane summarizes nothing: only the focused pane's
-    /// page counts, with every finger on it.
+    /// Only the focused pane's page counts, with every finger on it.
     func testPinchAcrossASplitsPanesDoesNothing() throws {
         let app = try launchSplitOfTwoArticles()
         // XCUITest's pinch on the window puts its two fingers on a diagonal through the middle:
@@ -595,8 +571,7 @@ final class GestureTests: XCTestCase {
         XCTAssertFalse(app.staticTexts["Summary"].waitFor(timeout: 3), "a finger in each pane summarizes nothing")
     }
 
-    /// A pinch that starts zoomed in stays WebKit's zoom, even when it closes past the smallest
-    /// zoom on the way.
+    /// Even when it closes past the smallest zoom on the way.
     func testPinchStartingZoomedInStaysZoom() throws {
         let app = try launch(["-PlainTestSummaries"])
         app.go(to: server.address("/pinch-article"), heading: "Pinch Article")
@@ -610,8 +585,8 @@ final class GestureTests: XCTestCase {
         XCTAssertFalse(app.staticTexts["Summary"].waitFor(timeout: 2), "a zoom out is not a summary")
     }
 
-    /// The leading edge swipe on a link-opened tab's first page closes it and shows its opener,
-    /// as Back does there; a short swipe let go goes back to the page and closes nothing.
+    /// On a link-opened tab's first page, as Back does there; a short swipe let go goes back to the
+    /// page and closes nothing.
     func testLeadingEdgeSwipeReturnsToTheOpener() throws {
         let app = try launch()
         app.go(to: server.address("/opener"), heading: "Opener Page")
@@ -641,15 +616,15 @@ final class GestureTests: XCTestCase {
         XCTAssertEqual(fastWait(for: [one], timeout: 4), .completed, "the link's tab closed")
     }
 
-    /// An edge swipe whose end the system never delivers holds the page, its scrolls and taps and
+    /// The system never delivers the swipe's end, so it holds the page, its scrolls and taps and
     /// Plain's own bar. Leaving Plain and returning ends it, before any touch (`StaleTouches`).
     func testASwipeThatLostItsEndFreezesNothingAfterAReturn() throws {
         try checkALostSwipeBackToTheOpener(leaving: true)
     }
 
-    /// The same with Plain left open: the next touch it holds ends it. That is one on the bar where the
-    /// swipe holds the bar too (iPhone 17), and one on the page where the bar is beside the page and
-    /// still works (the closed Duo).
+    /// Plain is left open: the next touch the swipe holds ends it. That is one on the bar where the
+    /// swipe holds the bar too (iPhone 17), and one on the page where the bar is beside the page
+    /// and still works (the closed Duo).
     func testASwipeThatLostItsEndIsEndedByTheNextTouch() throws {
         try checkALostSwipeBackToTheOpener(leaving: false)
     }
@@ -662,7 +637,7 @@ final class GestureTests: XCTestCase {
         let heading = app.webViews.staticTexts["Long Read"].firstMatch
         let window = app.windows.firstMatch
         // The web view's own frame: the heading's comes from the web process and can still say "at
-        // rest" while the page is held off its place (seen on the Duo).
+        // rest" while the page is held off its place.
         let page = app.webViews.containing(.staticText, identifier: "Long Read").firstMatch
         let rest = page.frame.minX
         let edge = window.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5)).withOffset(CGVector(dx: 1, dy: 0))
@@ -680,12 +655,11 @@ final class GestureTests: XCTestCase {
         }
         // The bar first: a scroll tucks it away, and a tap then only brings it back.
         checkBarWorks(app, "the bar")
-        // The page's own gestures had the lost touch too, and UIKit keeps it for them until the next
-        // touch on the page ends: that one can do nothing. Without the reset none does.
+        // UIKit keeps the lost touch for the page's own gestures until the next touch on the page
+        // ends: that one can do nothing. Without the reset none does.
         window.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.5)).tap()
         wait({ abs(page.frame.minX - rest) < 2 }, "the page is back in its place")
         checkScroll(of: heading, at: CGVector(dx: 0.4, dy: 0.65), in: window, "the page")
-        // The top bar's strip, where the screen has one: the opener's tab comes at a tap.
         let strip = app.otherElements["tabStrip"].descendants(matching: .any).matching(identifier: "stripTab")
         if strip.count > 1 {
             window.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.4)).press(
@@ -698,8 +672,8 @@ final class GestureTests: XCTestCase {
         }
     }
 
-    /// The side pane's divider is a pan on the browser's view: a drag of it that loses its end holds
-    /// the page and Messages' lists, not Plain's bar. The next touch ends it.
+    /// The divider is a pan on the browser's view: it holds the page and Messages' lists, not
+    /// Plain's bar.
     func testADividerDragThatLostItsEndIsEndedByTheNextTouch() throws {
         let app = try launch([
             "-PlainTestLoseSwipeEnd", "-PlainMessagesDesign", "standard", "-PlainMessagesOpen", "list",
@@ -725,12 +699,11 @@ final class GestureTests: XCTestCase {
         checkChatScroll(chat, "Messages")
     }
 
-    /// Reader's edge swipe is the other such pan: it takes only touches from the edge's zone.
+    /// Reader's edge swipe takes only touches from the edge's zone.
     func testAReaderSwipeThatLostItsEndFreezesNothingAfterAReturn() throws {
         try checkALostReaderSwipe(leaving: true)
     }
 
-    /// The same with Plain left open: the next touch ends it, here one on Reader.
     func testAReaderSwipeThatLostItsEndIsEndedByTheNextTouch() throws {
         try checkALostReaderSwipe(leaving: false)
     }
@@ -759,10 +732,10 @@ final class GestureTests: XCTestCase {
         XCTAssertGreaterThan(reader.frame.minX, rest + 10, "the swipe still holds Reader")
         if leaving {
             leaveAndSettle(app)
-            // Before any touch: the next one ends the swipe too.
+            // The next touch would end the swipe too.
             XCTAssertEqual(reader.frame.minX, rest, accuracy: 2, "Reader is back in its place after the return")
             // UIKit keeps the lost touch for Reader's own gestures until the next touch there ends:
-            // that one can do nothing, as in the opener's case above.
+            // that one can do nothing.
             window.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.5)).tap()
         } else {
             let lines = app.noted("heldTouch") ?? 0
@@ -773,7 +746,6 @@ final class GestureTests: XCTestCase {
         checkScroll(of: line, at: CGVector(dx: 0.6, dy: 0.65), in: window, "Reader")
     }
 
-    /// Drags up from `from` and checks whether `element` went with it.
     private func checkScroll(of element: XCUIElement, at from: CGVector, in window: XCUIElement, _ what: String,
                              file: StaticString = #filePath, line: UInt = #line) {
         let top = element.frame.minY
@@ -783,7 +755,7 @@ final class GestureTests: XCTestCase {
         wait({ element.frame.minY < top - 50 }, "\(what): it scrolls", file: file, line: line)
     }
 
-    /// The chat opens at its end: drags down in it and checks whether a message in its middle moved.
+    /// The chat opens at its end: drags down in it.
     private func checkChatScroll(_ chat: XCUIElement, _ what: String,
                                  file: StaticString = #filePath, line: UInt = #line) {
         let middle = chat.frame.insetBy(dx: 0, dy: chat.frame.height * 0.25)
@@ -798,13 +770,12 @@ final class GestureTests: XCTestCase {
         wait({ !message.exists || abs(message.frame.minY - top) > 50 }, "\(what): it scrolls", file: file, line: line)
     }
 
-    /// Leaves Plain and returns. A tap while the app still grows back into place is lost.
+    /// A tap while the app still grows back into place is lost.
     private func leaveAndSettle(_ app: XCUIApplication) {
         leaveAppAndReturn(app)
         pause(1.5)
     }
 
-    /// More opens the page's sheet, which goes again.
     private func checkBarWorks(_ app: XCUIApplication, _ what: String, file: StaticString = #filePath, line: UInt = #line) {
         let sheet = app.buttons["pageSheet.address"].firstMatch
         app.buttons["more"].firstMatch.tap()
@@ -814,10 +785,9 @@ final class GestureTests: XCTestCase {
         XCTAssertTrue(sheet.waitForNonExistence(timeout: 3), "\(what): the sheet closes", file: file, line: line)
     }
 
-    /// In a right-to-left layout the edges mirror with the reading direction: the swipe back to
-    /// the opener and WebKit's swipe back come from the right edge (the leading one, where the
-    /// system's swipe back is), and the bar swipe's previous tab is a swipe to the left. The side
-    /// pane takes the left edge (SidePaneDividerTests' right-to-left case), so none share one.
+    /// The swipe back to the opener and WebKit's swipe back come from the right edge, and the bar
+    /// swipe's previous tab is a swipe to the left. The side pane takes the left edge
+    /// (SidePaneDividerTests' right-to-left case), so none share one.
     func testEdgesAndTheBarSwipeMirrorRightToLeft() throws {
         let app = try launch(SidePaneDividerTests.rightToLeft)
         let window = app.windows.firstMatch
@@ -828,15 +798,13 @@ final class GestureTests: XCTestCase {
                 withVelocity: .default, thenHoldForDuration: 0.05
             )
         }
-        // A link-opened tab's first page: the swipe from the right returns to its opener.
         app.go(to: server.address("/opener"), heading: "Opener Page")
         app.webViews.links["Open B in a new tab"].tap()
         app.waitForPage("Page B")
         swipeFromRight()
         app.waitForPage("Opener Page")
-        // A page with history: WebKit's swipe back, from the right too. WebKit's own swipe did not
-        // answer synthesized edge drags on the iPhone simulator (from either edge), as on the Duo
-        // (`testTrailingEdgeGoesForwardBeforeItOpensTheSidePane`): checked on the device.
+        // WebKit's swipe back, from the right too. It does not answer synthesized edge drags on the
+        // simulator: checked on the device.
         app.go(to: server.address("/a"), heading: "Page A")
         app.webViews.links["Go to B"].tap()
         app.waitForPage("Page B")

@@ -23,9 +23,9 @@ func shownItem(role string, sender *person, sd *device, recipient, conv ids.ID, 
 	return item(role, h, body, ed25519.Sign(sd.key, append(append([]byte{14}, "plain.shown.v1"...), h...)))
 }
 
-// Plain Team's answers can be reported (App Review 1.2, team-report): an
-// answer it sent, by its own envelope; a line the app made itself, as the
-// word of the reporter's own device, never as proof of anything.
+// Plain Team's answers can be reported: an answer it sent, by its own envelope;
+// a line the app made itself, as the word of the reporter's own device, never
+// as proof of anything.
 func TestReportPlainTeamAnswers(t *testing.T) {
 	e, team, td := teamEnv(t)
 	ana, _, atok := e.signUp("ana")

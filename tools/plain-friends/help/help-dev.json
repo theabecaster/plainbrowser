@@ -16743,6 +16743,379 @@
    "order": 2612290901,
    "version": "1.1.0",
    "lines": []
+  },
+  {
+   "build": 2612300028,
+   "order": 2612300028,
+   "version": "1.1.0",
+   "lines": []
+  },
+  {
+   "build": 2612301301,
+   "order": 2612301301,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "messages",
+     "text": "One message Plain cannot read or store no longer stops the ones after it."
+    }
+   ]
+  },
+  {
+   "build": 2612301345,
+   "order": 2612301345,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "edit-unsend",
+     "text": "A message you unsend while it is still sending no longer goes out when the server asks Plain to send it again."
+    },
+    {
+     "kind": "Fixed",
+     "article": "chat-list",
+     "text": "A message sent just before you delete its chat on another device no longer stays on this one."
+    }
+   ]
+  },
+  {
+   "build": 2612301452,
+   "order": 2612301452,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "address-suggestions",
+     "text": "Email addresses, logins and long numbers you type in the address bar are no longer sent for search suggestions."
+    },
+    {
+     "kind": "Fixed",
+     "article": "not-secure",
+     "text": "VoiceOver now says Not Secure when it reads the address of a page that is not secure."
+    },
+    {
+     "kind": "Fixed",
+     "article": "address-suggestions",
+     "text": "While you search from the address bar, VoiceOver no longer reads the page behind it."
+    }
+   ]
+  },
+  {
+   "build": 2612301649,
+   "order": 2612301649,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "hide-messages",
+     "text": "A file you open from a hidden message in a chat stays open until you close it."
+    }
+   ]
+  },
+  {
+   "build": 2612301826,
+   "order": 2612301826,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "groups",
+     "text": "A group message that arrives while the server has a short problem is no longer lost."
+    }
+   ]
+  },
+  {
+   "build": 2612301901,
+   "order": 2612301901,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "groups",
+     "text": "A group chat catches up by itself after someone changes the group from a new phone."
+    }
+   ]
+  },
+  {
+   "build": 2612301953,
+   "order": 2612301953,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "groups",
+     "text": "A new group no longer goes missing when a friend starts it from a new phone."
+    },
+    {
+     "kind": "Fixed",
+     "article": "messages",
+     "text": "A message is no longer lost when the connection drops just as it arrives."
+    }
+   ]
+  },
+  {
+   "build": 2612302044,
+   "order": 2612302044,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "groups",
+     "text": "When someone you haven't accepted adds you back to a group, it asks you first again."
+    },
+    {
+     "kind": "Fixed",
+     "article": "groups",
+     "text": "A group you left shows again when someone adds you back."
+    }
+   ]
+  },
+  {
+   "build": 2612302207,
+   "order": 2612302207,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "groups",
+     "text": "A group no longer stops working when you take more than 30 days to accept a friend's changed identity."
+    }
+   ]
+  },
+  {
+   "build": 2612310004,
+   "order": 2612310004,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "messages",
+     "text": "A message you send just before you leave Plain now has time to go out."
+    },
+    {
+     "kind": "Fixed",
+     "article": "messages",
+     "text": "Waiting messages now arrive on a very slow connection, a few at a time."
+    },
+    {
+     "kind": "Fixed",
+     "article": "messages",
+     "text": "An album of many detailed photos sends again."
+    }
+   ]
+  },
+  {
+   "build": 2612310038,
+   "order": 2612310038,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "messages",
+     "text": "Photos now get through on slow connections that used to cut them off."
+    }
+   ]
+  },
+  {
+   "build": 2612310301,
+   "order": 2612310301,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "messages",
+     "text": "A message you receive on a weak connection now shows as soon as it is on your phone."
+    }
+   ]
+  },
+  {
+   "build": 2612310348,
+   "order": 2612310348,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "messages",
+     "text": "Long messages and group messages now get through on a very weak connection."
+    }
+   ]
+  },
+  {
+   "build": 2612310428,
+   "order": 2612310428,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "messages",
+     "text": "After the connection drops, a message now goes out much sooner."
+    },
+    {
+     "kind": "Fixed",
+     "article": "messages",
+     "text": "Reacting to a message is now smooth, and the reaction shows as soon as you tap."
+    }
+   ]
+  },
+  {
+   "build": 2612310502,
+   "order": 2612310502,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "messages",
+     "text": "Messages that waited for a connection go as soon as it is back."
+    },
+    {
+     "kind": "Fixed",
+     "article": "messages",
+     "text": "New messages keep arriving after you leave Plain and come right back."
+    }
+   ]
+  },
+  {
+   "build": 2612310541,
+   "order": 2612310541,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "messages",
+     "text": "Messages keeps its place in order when you sign in again on the same phone."
+    }
+   ]
+  },
+  {
+   "build": 2612310627,
+   "order": 2612310627,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Changed",
+     "article": "messages",
+     "text": "On a slow connection, your messages go before read receipts and typing signals."
+    }
+   ]
+  },
+  {
+   "build": 2612310848,
+   "order": 2612310848,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "messages",
+     "text": "Your chat settings now reach your other devices reliably."
+    }
+   ]
+  },
+  {
+   "build": 2612310932,
+   "order": 2612310932,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Changed",
+     "article": "messages",
+     "text": "On a slow connection, your texts go before your message history is saved."
+    }
+   ]
+  },
+  {
+   "build": 2612311104,
+   "order": 2612311104,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Changed",
+     "article": "messages",
+     "text": "On a slow connection, new messages appear sooner."
+    }
+   ]
+  },
+  {
+   "build": 2612311311,
+   "order": 2612311311,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "groups",
+     "text": "A message that arrives before its group is ready shows as soon as the group is there."
+    },
+    {
+     "kind": "Fixed",
+     "article": "chat-list",
+     "text": "A group you left goes from the list when you delete it."
+    }
+   ]
+  },
+  {
+   "build": 2612311342,
+   "order": 2612311342,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Changed",
+     "article": "messages",
+     "text": "Photos, videos and files you receive continue where they stopped when the connection drops."
+    }
+   ]
+  },
+  {
+   "build": 2612311423,
+   "order": 2612311423,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "messages",
+     "text": "On a weak connection, photos and files are tried again more reliably instead of showing Not Delivered."
+    }
+   ]
+  },
+  {
+   "build": 2612311624,
+   "order": 2612311624,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "messages",
+     "text": "A chat you delete on one device no longer stays behind on another."
+    }
+   ]
+  },
+  {
+   "build": 2612311727,
+   "order": 2612311727,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Changed",
+     "article": "messages",
+     "text": "Messages repairs itself if one of its files on your iPhone gets damaged."
+    }
+   ]
+  },
+  {
+   "build": 2612311932,
+   "order": 2612311932,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "message-not-sent",
+     "text": "In a group, \"Not delivered\" stays until your message has gone out, and it goes by itself if that friend is back within 7 days."
+    },
+    {
+     "kind": "Fixed",
+     "article": "messages",
+     "text": "Messages reach a friend's new phone more reliably when your phones' clocks differ."
+    }
+   ]
   }
  ]
 }

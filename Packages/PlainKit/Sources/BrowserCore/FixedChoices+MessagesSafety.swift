@@ -5,12 +5,9 @@ import Foundation
 extension FixedChoices {
     // MARK: Who can reach you
 
-    /// There is no "who can add me" setting. Anyone with your handle or your link can send one
-    /// request (one text message until you accept), and a group add by someone you have not
-    /// accepted becomes a request too (wire §8). A request gets one quiet notification at most,
-    /// once per person and never past a block or a report (owner, 2026-12-07), and Block stops a
-    /// person for good. That already keeps strangers quiet without a choice to make (lead,
-    /// 2026-12-05).
+    /// There is no "who can add me" setting: a stranger can send one request (one text message
+    /// until you accept), a group add by someone you have not accepted becomes a request too, and a
+    /// request gets one quiet notification at most. That already keeps strangers quiet.
     public static let messagesRequestsFromAnyone = true
 
     // MARK: Reports (moderation §5.1)
@@ -19,8 +16,8 @@ extension FixedChoices {
     public static let messagesReportChosenMax = 10
     /// At most 5 people named per report: the server refuses more.
     public static let messagesReportAccountsMax = 5
-    /// Context: up to 20 messages around each chosen one, 10 before and 10 after, so the owner
-    /// reads it as it was said (plan §10).
+    /// Context: up to 20 messages around each chosen one, 10 before and 10 after, so it
+    /// is read as it was said.
     public static let messagesReportContextEachSide = 10
     /// At most 40 context messages per report (50 items in all with the chosen ones).
     public static let messagesReportContextMax = 40
@@ -30,16 +27,12 @@ extension FixedChoices {
     /// "Report sent. Thank you." stays this long before the sheet closes: long enough to read, short
     /// enough not to wait on.
     public static let messagesReportDoneHold: Duration = .milliseconds(900)
-    /// Where the ban notice sends people with a question or an appeal (moderation §7.4, §11): the
-    /// support page on the web host of the build's own server, so Plain Dev never sends a dev
-    /// account to production (review M16).
+    /// Where the ban notice sends people with a question or an appeal: the support page on the web
+    /// host of the build's own server, so Plain Dev never sends a dev account to production.
     public static func messagesSupportURL(webHost: String) -> URL { URL(string: "https://\(webHost)/support")! }
-    /// The privacy policy and the terms of use (docs/privacy.md, docs/terms.md, served by the web
-    /// host as `/privacy` and `/terms`): linked from Settings > About and under the sign-in buttons,
-    /// where creating an account agrees to the terms (App Store guidelines 1.2 and 5.1.1(i);
-    /// docs/app-store-readiness.md). The build's own web host, as for support. In Spanish they
-    /// open the Spanish courtesy translation (`?lang=es`; the English governs, owner 2026-12-10);
-    /// a server without it ignores the query and serves the English.
+    /// The privacy policy and the terms of use (docs/privacy.md, docs/terms.md, served as
+    /// `/privacy` and `/terms` by the build's own web host). `?lang=es` opens the Spanish courtesy
+    /// translation; the English governs.
     public static func privacyPolicyURL(webHost: String, language: String? = appLanguage) -> URL {
         legalURL("https://\(webHost)/privacy", language: language)
     }

@@ -2,10 +2,8 @@ import Foundation
 import Network
 import Observation
 
-/// The phone's network path: the app's one watcher, for Messages' connection line ("You're
-/// offline." only when there is no network; with one, a gone connection means the server can't be
-/// reached) and for what waits on the connection coming back (the banned Passport's
-/// acknowledgment).
+/// The phone's network path, the app's one watcher: for Messages' connection line ("You're offline."
+/// only when there is no network) and for what waits on the connection coming back.
 @Observable
 @MainActor
 public final class NetworkPath {
@@ -14,8 +12,8 @@ public final class NetworkPath {
     public static let shared = NetworkPath()
 
     public private(set) var state = State.unknown
-    /// A path that may carry a request: online, or not known yet (no answer is not "offline").
-    /// Read in a view's body, it is observed.
+    /// A path that may carry a request: online, or not known yet. Read in a view's body, it is
+    /// observed.
     public var isUsable: Bool { state == .online || state == .unknown }
     /// Online where a large load costs nobody anything: not cellular, not a phone's hotspot (iOS
     /// calls both expensive), not Low Data Mode.
@@ -45,9 +43,8 @@ public final class NetworkPath {
         for continuation in all.values { continuation.resume(returning: true) }
     }
 
-    /// Returns true once the network comes back after being gone (a usable path after an
-    /// unusable one, the change seen after this call); false when cancelled. A path that stays
-    /// usable never returns: a server that can't be reached is asked again at the next activation.
+    /// Returns true once the network comes back after being gone, both seen after this call; false when
+    /// cancelled. A path that stays usable never returns.
     public func returns() async -> Bool {
         guard !Task.isCancelled else { return false }
         let id = UUID()

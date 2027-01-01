@@ -2,22 +2,17 @@ import BrowserCore
 import Foundation
 import MessagesCore
 
-/// Site Comments' calls (docs/research/site-comments.md, sections 5 and 11).
+/// Site Comments' calls.
 ///
 /// **Reads carry no account, even when signed in.** They go over this client's own ephemeral
-/// `URLSession`, which has no cookies, no credentials and no cache, so a read never shares a
-/// connection with Messages' signed-in stream and never has an `Authorization` header. The host
-/// goes in the request's body, never in its path or query, so no edge log holds it.
-///
-/// Posting, replying, liking, deleting and reporting are signed in: they go through
-/// `SiteCommentsSession.authorizedData`.
-///
-/// Created on the first tap on Site Comments; nothing here runs at launch or on a page load.
+/// `URLSession`, with no cookies, credentials or cache, so a read never shares a connection with
+/// Messages' signed-in stream and never has an `Authorization` header. The host goes in the
+/// request's body, never in its path or query, so no edge log holds it. Everything else is signed
+/// in, through `SiteCommentsSession.authorizedData`.
 public actor CommentsClient {
     private let session: any SiteCommentsSession & Sendable
     private let reads: URLSession
 
-    /// - Parameter readProtocols: tests answer the reads with a `URLProtocol`.
     public init(session: any SiteCommentsSession & Sendable, readProtocols: [AnyClass]? = nil) {
         self.session = session
         let configuration = URLSessionConfiguration.ephemeral
@@ -41,7 +36,7 @@ public actor CommentsClient {
 
     // MARK: Reads (no account)
 
-    /// A page of a host's top-level comments, newest first. An off thread answers its mode alone.
+    /// A page of a host's top-level comments, newest first.
     public func read(host: String, cursor: String?) async throws(CommentsError) -> CommentsReadAnswer {
         var body: [String: Any] = ["host": host, Self.siteTools: true]
         if let cursor { body["cursor"] = cursor }
@@ -55,12 +50,11 @@ public actor CommentsClient {
         )
     }
 
-    /// This build shows what a site's owner did (site claims): the thread comes without the
-    /// comments the owner hid, and says how many there are. Without it the server answers the
-    /// whole thread, as for a build that has no hidden list to show.
+    /// Asks for the thread without the comments the site's owner hid, and how many there are.
+    /// Without it the server answers the whole thread.
     private static let siteTools = "site_tools"
 
-    /// A page of what a site's owner hid, newest first. Everyone may read it, with no account.
+    /// A page of what a site's owner hid, newest first.
     public func hidden(host: String, cursor: String?) async throws(CommentsError) -> (entries: [CommentHiddenEntry], next: String?) {
         var body: [String: Any] = ["host": host]
         if let cursor { body["cursor"] = cursor }
@@ -79,8 +73,8 @@ public actor CommentsClient {
         return (answer.replies.compactMap(\.value), answer.next)
     }
 
-    /// The live top-level comments among exactly `FixedChoices.commentFriendsLookup` ids (the
-    /// friends lookup, section 5).
+    /// The live top-level comments among exactly `FixedChoices.commentFriendsLookup` ids
+    /// (`CommentFriends`).
     public func get(host: String, ids: [UUID]) async throws(CommentsError) -> [Comment] {
         let answer: CommentsWire.Get = try await read("/v1/comments/get", [
             "host": host, "ids": ids.map { $0.uuidString.lowercased() }, Self.siteTools: true,
@@ -93,7 +87,7 @@ public actor CommentsClient {
         try await oneAnswer(host: host, id: id).map { ($0.comment, $0.parent) }
     }
 
-    /// `one`, with the thread's mentions mark (comment mentions, design §1.1).
+    /// `one`, with the thread's mentions mark.
     public func oneAnswer(host: String, id: UUID) async throws(CommentsError) -> CommentsOneAnswer? {
         do {
             let answer: CommentsWire.One = try await read("/v1/comments/one", [
@@ -111,9 +105,8 @@ public actor CommentsClient {
     // MARK: Writes (signed in)
 
     /// Posts a comment or a reply. `id` is the retry key: the same id and words sent again answer
-    /// the stored comment, so a post whose answer was lost is never stored twice.
-    /// - Parameter mentions: the friends the words mention (comment mentions, design §1.1): each
-    ///   one's range of `@handle` in `text` as sent, in UTF-16 units. None sends no member.
+    /// the stored comment.
+    /// - Parameter mentions: each friend's range of `@handle` in `text` as sent, in UTF-16 units.
     public func post(
         id: UUID, host: String, parent: UUID?, replyTo: String?, body text: String, mentions: [CommentMentionOut] = []
     ) async throws(CommentsError) -> Comment {
@@ -130,21 +123,19 @@ public actor CommentsClient {
         _ = try await write("DELETE", "/v1/comments/\(id.uuidString.lowercased())", nil)
     }
 
-    /// Remove My Name (design §1.4): this account's mention leaves the comment, for good. The
-    /// server answers 204 also when there was none, so a repeat is harmless.
+    /// This account's mention leaves the comment, for good. The server answers 204 also when there
+    /// was none, so a repeat is harmless.
     public func removeMention(_ id: UUID) async throws(CommentsError) {
         _ = try await write("DELETE", "/v1/comments/\(id.uuidString.lowercased())/mention", nil)
     }
 
-    /// Whether this account's own comment still stands with its words (design §2.2 step 5): false
-    /// for a deleted one, for a Delete of a held one, and for anyone else's.
+    /// Whether this account's own comment still stands with its words.
     public func mine(_ id: UUID) async throws(CommentsError) -> Bool {
         let data = try await send(try request("GET", "/v1/comments/\(id.uuidString.lowercased())/mine", nil))
         guard let answer = try? JSONDecoder().decode(CommentsWire.Mine.self, from: data) else { throw .server }
         return answer.present
     }
 
-    /// Likes or unlikes, and answers the server's truth.
     public func setLiked(_ liked: Bool, comment id: UUID) async throws(CommentsError) -> (isLiked: Bool, count: Int) {
         let data = try await write(liked ? "PUT" : "DELETE", "/v1/comments/\(id.uuidString.lowercased())/like", nil)
         guard let answer = try? JSONDecoder().decode(CommentsWire.Like.self, from: data) else { throw .server }
@@ -152,15 +143,14 @@ public actor CommentsClient {
     }
 
     /// Hide or Pin (or its undoing) by the site's owner; answers how many comments are hidden now.
-    /// The server refuses anyone else.
     public func setOwnerAct(_ act: CommentOwnerAct, _ on: Bool, comment id: UUID) async throws(CommentsError) -> Int {
         let data = try await write(on ? "PUT" : "DELETE", "/v1/comments/\(id.uuidString.lowercased())/\(act.rawValue)", nil)
         guard let answer = try? JSONDecoder().decode(CommentsWire.OwnerActed.self, from: data) else { throw .server }
         return max(0, answer.hidden_count)
     }
 
-    /// A page of the comments this account likes, newest like first (api §16a, `GET
-    /// /v1/comments/liked`): signed in, and it names no host, so the reads stay without an account.
+    /// A page of the comments this account likes, newest like first. It names no host, so the reads
+    /// stay without an account.
     public func liked(cursor: String?) async throws(CommentsError) -> (ids: [UUID], next: String?) {
         var request = try request("GET", "/v1/comments/liked", nil)
         if let cursor, var parts = request.url.flatMap({ URLComponents(url: $0, resolvingAgainstBaseURL: false) }) {
@@ -215,7 +205,6 @@ public actor CommentsClient {
         return try await send(request)
     }
 
-    /// A signed-in call.
     private func send(_ request: URLRequest) async throws(CommentsError) -> Data {
         let data: Data
         let response: HTTPURLResponse
@@ -236,7 +225,7 @@ public actor CommentsClient {
         return data
     }
 
-    /// No route to the server is "offline"; anything else (a timeout, TLS) is the server's side.
+    /// Only no route to the server is "offline"; a timeout or TLS is the server's side.
     private static func transport(_ error: any Error) -> CommentsError {
         guard let error = error as? URLError else { return .server }
         switch error.code {

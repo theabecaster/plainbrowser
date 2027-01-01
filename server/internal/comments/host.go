@@ -1,6 +1,6 @@
-// Package comments is Site Comments (docs/research/site-comments.md): one
-// public comment thread per host, on the Messages server. Reads carry no
-// account; posting, replying, liking and reporting need a bound session.
+// Package comments is Site Comments: one public comment thread per host, on the
+// Messages server. Reads carry no account; posting, replying, liking and
+// reporting need a bound session.
 package comments
 
 import (
@@ -15,23 +15,20 @@ import (
 	"plainbrowser.com/server/internal/handles"
 )
 
-// The host key (§4). The phone computes the key from the page's URL and
-// sends only the key; the server accepts a key only when the same steps
-// leave it unchanged (ValidKey), so one site has one thread however its
-// name was typed. KeyOfURL runs the whole table from a URL: the link
-// parser needs it, and the shared fixture tests it.
+// The host key. The phone computes it from the page's URL and sends only the
+// key; the server accepts a key only when the same steps leave it unchanged
+// (ValidKey), so one site has one thread however its name was typed.
 
 // maxHostBytes is the longest host name DNS allows.
 const maxHostBytes = 253
 
-// privateSuffixes name a private machine or network. Most are not
-// delegated top-level domains and the TLD check would refuse them anyway;
-// they are listed so the rule does not rest on the list's contents.
+// privateSuffixes name a private machine or network. The TLD check would refuse
+// most of them anyway; listed so the rule does not rest on the list's contents.
 var privateSuffixes = []string{".localhost", ".local", ".internal", ".lan", ".home.arpa", ".arpa",
 	".onion", ".test", ".example", ".invalid", ".ts.net"}
 
-// KeyOfURL returns the thread key of a page URL, or false when the page
-// has no Site Comments (steps 1 to 5).
+// KeyOfURL returns the thread key of a page URL, or false when the page has no
+// Site Comments.
 func KeyOfURL(raw string) (string, bool) {
 	host, ok := hostOfURL(raw)
 	if !ok {
@@ -40,18 +37,17 @@ func KeyOfURL(raw string) (string, bool) {
 	return keyOfHost(host)
 }
 
-// ValidKey reports whether host is a key as a device sends it: the fixed
-// point of steps 3 to 5. Anything those steps would change or refuse is
-// 400 bad_host.
+// ValidKey reports whether host is already a key: anything the steps would
+// change or refuse is 400 bad_host.
 func ValidKey(host string) bool {
 	key, ok := keyOfHost(host)
 	return ok && key == host
 }
 
-// hostOfURL is steps 1 and 2: the host of an http or https URL that has no
-// user name or password and no port other than its scheme's default. It
-// reads the URL by hand, not with net/url, so the app can run the same
-// few rules: the authority ends at the first '/', '?' or '#'.
+// hostOfURL is steps 1 and 2: the host of an http or https URL that has no user
+// name or password and no port other than its scheme's default. It reads the
+// URL by hand, not with net/url, so the app can run the same few rules: the
+// authority ends at the first '/', '?' or '#'.
 func hostOfURL(raw string) (string, bool) {
 	rest, defaultPort := "", ""
 	switch {
@@ -66,10 +62,10 @@ func hostOfURL(raw string) (string, bool) {
 	if i := strings.IndexAny(rest, "/?#"); i >= 0 {
 		authority = rest[:i]
 	}
-	// An '@' means a user name; a '[' an IPv6 literal; a backslash is a
-	// path separator to browsers and never part of a host. A '%' is an
-	// escape: decoded, it could name another host (exa%2emple.com) or end
-	// one early (%00), so a host with one has no thread (never decoded).
+	// An '@' means a user name; a '[' an IPv6 literal; a backslash is a path
+	// separator to browsers. A '%' is an escape: decoded, it could name another
+	// host (exa%2emple.com) or end one early (%00), so it is refused, never
+	// decoded.
 	if authority == "" || strings.ContainsAny(authority, "@[]\\%") {
 		return "", false
 	}
@@ -93,8 +89,8 @@ func hasPrefixFold(s, prefix string) bool {
 
 // keyOfHost is steps 3 to 5 for a host name.
 func keyOfHost(host string) (string, bool) {
-	// No '%' anywhere: an escape is refused, never decoded (hostOfURL says
-	// why). A '%' the mapping makes (from '％') fails labelToASCII.
+	// An escape is refused, never decoded (hostOfURL says why). A '%' the
+	// mapping makes (from '％') fails labelToASCII.
 	if strings.ContainsRune(host, '%') {
 		return "", false
 	}
@@ -133,14 +129,10 @@ func keyOfHost(host string) (string, bool) {
 	return strings.Join(labels, "."), true
 }
 
-// toASCII is step 3's mapping: the URL Standard's "domain to ASCII" (UTS
-// 46 ToASCII, nontransitional, CheckBidi and CheckJoiners on, CheckHyphens
-// and UseSTD3ASCIIRules off, no DNS length check), which is what a browser
-// does to the host it loads; then the key's own ASCII label rules
-// (labelToASCII). docs/messages-api.md §16a pins it, and the shared
-// vectors in docs/messages-fixtures/comment-host-idna.json hold the app
-// and the server to it. An ASCII host never goes through the Unicode
-// mapping, so every key stored before 2026-12-08 keeps its answer.
+// toASCII is step 3's mapping, pinned by docs/messages-api.md §16a: the URL
+// Standard's "domain to ASCII", which is what a browser does to the host it
+// loads, then the key's own ASCII label rules (labelToASCII). An ASCII host
+// never goes through the Unicode mapping, so stored keys keep their answer.
 func toASCII(host string) (string, bool) {
 	if !utf8.ValidString(host) {
 		return "", false
@@ -177,8 +169,8 @@ func toASCII(host string) (string, bool) {
 
 // domainToASCII is the URL Standard's domain to ASCII with beStrict false
 // (https://url.spec.whatwg.org/#concept-domain-to-ascii). Options apply in
-// order: MapForLookup turns CheckHyphens and STD3 on, so they are turned
-// off after it.
+// order: MapForLookup turns CheckHyphens and STD3 on, so they are turned off
+// after it.
 var domainToASCII = idna.New(idna.MapForLookup(), idna.BidiRule(), idna.Transitional(false),
 	idna.CheckHyphens(false), idna.StrictDomainName(false), idna.VerifyDNSLength(false))
 
@@ -202,12 +194,10 @@ func labelToASCII(l string) (string, bool) {
 			return "", false
 		}
 		if strings.HasPrefix(l, "xn--") {
-			// An xn-- label must be the encoding of a mapped non-ASCII
-			// label, or it would be a second name for the same host. Two
-			// rules, either one enough: the one every key before
-			// 2026-12-08 met (so no stored key is refused now), and the
-			// browser's (so every label a browser loads has a thread, a
-			// ZWJ after a virama among them).
+			// An xn-- label must be the encoding of a mapped non-ASCII label,
+			// or it would be a second name for the same host. Either rule is
+			// enough: the legacy one, so no stored key is refused, or the
+			// browser's, so every label a browser loads has a thread.
 			return l, legacyPunyLabel(l) || browserPunyLabel(l)
 		}
 		// Hyphens in the third and fourth places are kept for xn--.
@@ -226,9 +216,8 @@ func labelToASCII(l string) (string, bool) {
 	return "xn--" + p, true
 }
 
-// legacyPunyLabel is the xn-- rule of the server's own mapping before
-// 2026-12-08 (NFKC, lowercase, Punycode): kept so the set of keys the server
-// accepts never shrinks.
+// legacyPunyLabel is the server's first xn-- rule (NFKC, lowercase, Punycode):
+// kept so the set of keys the server accepts never shrinks.
 func legacyPunyLabel(l string) bool {
 	u, ok := punyDecode(l[len("xn--"):])
 	if !ok || !unicodeLabelOK(u) || norm.NFKC.String(strings.ToLower(u)) != u {

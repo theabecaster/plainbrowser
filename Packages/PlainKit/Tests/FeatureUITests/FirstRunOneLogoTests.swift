@@ -12,17 +12,15 @@ private extension Collection where Element: Comparable {
     var isSorted: Bool { zip(self, dropFirst()).allSatisfy { $0 <= $1 } }
 }
 
-/// The first run has one logo from the launch screen to the first page (docs/decisions.md, "First run:
-/// one logo"): how the icon's paper opens, what is felt with it, and that the mark is never drawn twice
-/// nor gone.
+/// docs/decisions.md, "First run: one logo".
 @Suite struct FirstRunOneLogoTests {
     private static let phone = SplashLayout(size: CGSize(width: 402, height: 874), scale: 3)
     private static let screens = [phone, SplashLayout(size: CGSize(width: 375, height: 667), scale: 2),
                                   SplashLayout(size: CGSize(width: 951, height: 669), scale: 3),
                                   SplashLayout(size: CGSize(width: 1032, height: 1376), scale: 2)]
 
-    /// A circle from the first frame to the last (owner, 2026-12-26: no shape may shift): hidden whole behind
-    /// the mark, soon past the stem's foot, off every screen in the end.
+    /// A circle from the first frame to the last, no shape shifts: hidden whole behind the mark,
+    /// soon past the stem's foot, off every screen in the end.
     @Test func theHoleIsACircleFromBehindTheMarkThatClearsEveryScreen() {
         for layout in Self.screens {
             let opening = IntroSheetOpening(layout: layout), u = layout.unit, c = layout.center, n = SplashGeometry.normal
@@ -52,7 +50,7 @@ private extension Collection where Element: Comparable {
         }
     }
 
-    /// The hole's shadow falls from the light at the top left, and never fills the new paper round the mark.
+    /// The light is at the top left.
     @Test func theHolesShadowFollowsTheLight() {
         let opening = IntroSheetOpening(layout: Self.phone)
         #expect(opening.shade(at: 0).opacity == 0 && opening.shade(at: 0).width == 0)
@@ -64,7 +62,7 @@ private extension Collection where Element: Comparable {
         }
     }
 
-    /// A build-up: closer and stronger, the last as the hole passes the farthest edge, none after it.
+    /// Closer and stronger, the last as the hole passes the farthest edge, none after it.
     @Test func theOpeningIsFeltUntilTheHolePassesTheEdge() throws {
         for layout in Self.screens {
             let opening = IntroSheetOpening(layout: layout)
@@ -81,8 +79,6 @@ private extension Collection where Element: Comparable {
     }
 
     #if os(iOS)
-    /// The dawn comes out as a band all round the mark's window, stays round it while it is small, and
-    /// shows no second sun until it is clearly larger than the mark.
     @Test @MainActor func theDawnComesOutOfTheMarksWindow() {
         // The areas inside the safe area of an iPhone 17, an SE, a phone on its side and the closed Duo; and a wide iPad.
         let phones = [CGRect(x: 0, y: 62, width: 402, height: 778), CGRect(x: 0, y: 20, width: 375, height: 647),
@@ -128,7 +124,7 @@ private extension Collection where Element: Comparable {
         return (window, intro)
     }
 
-    /// Back as soon as `condition` holds; the deadline only guards against a hang.
+    /// The deadline only guards against a hang.
     @MainActor private func until(_ what: String, _ condition: () -> Bool) async {
         let deadline = ContinuousClock.now + .seconds(30)
         while !condition() {
@@ -149,7 +145,6 @@ private extension Collection where Element: Comparable {
         intro.view.subviews.compactMap { $0 as? StemMarkView }.first
     }
 
-    /// From the splash's last frame to the first page: the same mark, there all the time, never written.
     @Test @MainActor func theMarkStaysAndIsNeverDrawnAgain() async throws {
         let (window, intro) = try await waiting()
         defer { window.isHidden = true }
@@ -165,7 +160,6 @@ private extension Collection where Element: Comparable {
         }
     }
 
-    /// The splash was missed or skipped: the mark is written on empty paper, once, as before.
     @Test @MainActor func withoutTheSplashesMarkItIsWritten() async throws {
         let (window, intro) = try await waiting()
         defer { window.isHidden = true }
@@ -174,7 +168,7 @@ private extension Collection where Element: Comparable {
         #expect(!mark.isHidden && !mark.pending.isEmpty)
     }
 
-    /// The window changed as the paper opened (the Duo folded): the mark is still there, whole.
+    /// As when the Duo is folded: the mark is still there, whole.
     @Test @MainActor func aNewSizeKeepsTheMark() async throws {
         let (window, intro) = try await waiting()
         defer { window.isHidden = true }
@@ -188,7 +182,6 @@ private extension Collection where Element: Comparable {
         await until("the first page") { intro.model.step == .promise }
     }
 
-    /// The intro refuses a mark laid out for another window.
     @Test @MainActor func anotherSizeIsRefused() async throws {
         let (window, intro) = try await waiting()
         defer { window.isHidden = true }
@@ -196,7 +189,7 @@ private extension Collection where Element: Comparable {
         #expect(!intro.takeMark(SplashHandover(art: art, layout: SplashLayout(size: CGSize(width: 300, height: 600), scale: art.scale))))
     }
 
-    /// The intro's picture as it takes the mark is the splash's: no jump in size, place, color or shadow.
+    /// No jump in size, place, color or shadow.
     @Test(arguments: ["dawn", "paper", "night"]) @MainActor func theTwoPicturesAreTheSame(_ icon: String) async throws {
         let theme: SplashTheme = icon == "dawn" ? .dawn : icon == "paper" ? .paper : .night
         let (window, intro) = try await waiting()

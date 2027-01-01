@@ -1,10 +1,9 @@
 import XCTest
 
-/// A change of the window's size keeps the line the reader is on: a turn of the phone or iPad, and
-/// the Duo's fold and unfold. The text reflows, so the scroll position says nothing: the page
-/// (`PlacePage`) marks the first whole line under the bar and reports how far below its top edge
-/// that line is afterwards, and on every frame on the way.
-///
+/// A turn of the phone or iPad, and the Duo's fold and unfold, keep the line the reader is on. The
+/// text reflows, so the scroll position says nothing: the page (`PlacePage`) marks the first whole
+/// line under the bar and reports how far below its top edge that line is afterwards, and on every
+/// frame on the way.
 /// The Duo folds only with Device Hub: with `TEST_RUNNER_PLAIN_DUO_STEPS=1` the test prints
 /// `DUOSTEP <n> O` (Open) or `C` (Closed) and the job presses it (`scripts/duo-fold.sh`).
 @MainActor
@@ -18,7 +17,7 @@ final class ReadingPlaceTests: XCTestCase {
         let height: Double
         let scroll: Double
         let range: Double
-        /// How far the marked line is below the page's top edge.
+        /// The marked line below the page's top edge.
         let line: Double?
         let text: String
         /// The frames since the change began that differed from the one before: ms, width, height, scroll, line.
@@ -34,7 +33,7 @@ final class ReadingPlaceTests: XCTestCase {
         server.places.compactMap { try? JSONDecoder().decode(Note.self, from: Data($0.utf8)) }
     }
 
-    /// The next report after `count` of them, of this kind.
+    /// After `count` of them, of this kind.
     private func note(after count: Int, _ kind: String, timeout: TimeInterval = 45) throws -> Note {
         let came = waitUntil(timeout: timeout) { self.notes().dropFirst(count).contains { $0.kind == kind } }
         XCTAssertTrue(came, "the page never reported \(kind) (\(notes().count) of \(server.places.count) reports read, \(count) before)")
@@ -117,9 +116,9 @@ final class ReadingPlaceTests: XCTestCase {
         }
     }
 
-    /// The controls are hidden: a fold holds the line as with them, and brings none of them back. Hiding them and
-    /// getting them back is Plain's own change of the page's width where they have a column: the line keeps its
-    /// height on the screen, and only one of the two keepers moves the page.
+    /// A fold brings none of the hidden controls back. Hiding them and getting them back is Plain's
+    /// own change of the page's width where they have a column: the line keeps its height on the
+    /// screen, and only one of the two keepers moves the page.
     func testAFoldKeepsTheLineFrameless() throws {
         try XCTSkipUnless(isDuoDevice && ProcessInfo.processInfo.environment["PLAIN_DUO_STEPS"] == "1", "the Duo, folded by the job through Device Hub")
         let app = XCUIApplication.introSeen()
@@ -145,7 +144,7 @@ final class ReadingPlaceTests: XCTestCase {
         }
     }
 
-    /// `change` leaves the line being read at its height on the screen. A page whose width stays says nothing.
+    /// The line being read keeps its height on the screen. A page whose width stays says nothing.
     private func inPlace(_ app: XCUIApplication, _ name: String, _ change: () -> Void) throws {
         let edge = { app.webViews.images["Place edge"].firstMatch.frame.minY }
         let before = try read(app, .nearTop), was = edge() + (before.line ?? .nan), count = notes().count

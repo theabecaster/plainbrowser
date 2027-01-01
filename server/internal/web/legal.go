@@ -10,18 +10,16 @@ import (
 	"strings"
 )
 
-// The privacy policy and the terms of use (docs/app-store-readiness.md): the
-// App Store's privacy policy URL, the terms the app links before sign-in
-// (guideline 1.2), and the rules moderation §3 cites. The texts are copies
-// of docs/privacy.md and docs/terms.md, kept equal by TestLegalCopies, and
-// rendered once at start from a small Markdown subset (renderDoc).
+// The privacy policy and the terms of use: the App Store's privacy policy URL,
+// the terms the app links before sign-in (guideline 1.2), and the rules
+// moderation §3 cites. The texts are copies of docs/privacy.md and
+// docs/terms.md, kept equal by TestLegalCopies, and rendered once at start from
+// a small Markdown subset (renderDoc).
 //
-// Spanish has a courtesy translation (owner, 2026-12-10): privacy.es.md and
-// terms.es.md, served for `?lang=es`, each saying at its top that the
-// English governs. The app asks for it when it runs in Spanish; a server
-// without it ignores the query and serves the English. legal-es.sha256
-// records the English each translation follows: scripts/l10n.py lint fails
-// when an English page changes and its Spanish does not.
+// Spanish has a courtesy translation, served for `?lang=es`, which says at its
+// top that the English governs. legal-es.sha256 records the English each
+// translation follows: scripts/l10n.py lint fails when an English page changes
+// and its Spanish does not.
 
 //go:embed privacy.md
 var privacyText string
@@ -36,9 +34,9 @@ var privacyTextES string
 var termsTextES string
 
 // fillPolicy puts the server's Plain Team processor and its retention in the
-// policy's placeholders. The app never names them (owner, 2026-12-10): this
-// page, which the consent card links, does. With none configured (a server
-// with no Plain Team) it says so in general words, never a bare "{".
+// policy's placeholders. The app never names them; this page, which the consent
+// card links, does. With none configured it says so in general words, never a
+// bare "{".
 func fillPolicy(text, processor string, days int) string {
 	if processor == "" {
 		processor = "the AI provider Plain Team uses"

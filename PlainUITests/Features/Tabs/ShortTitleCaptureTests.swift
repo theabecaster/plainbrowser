@@ -1,9 +1,9 @@
 import XCTest
 
-/// Short tab titles (docs/decisions.md, "Short tab titles"): four pages with real sites' long title
-/// shapes, in the switcher's cards and, where the window is wide enough for one, the sidebar's
-/// titled rows. The rows show the rules' short forms (UI tests never run the model). Capture only:
-/// it skips unless `PLAIN_CAPTURE=1`.
+/// docs/decisions.md, "Short tab titles": four pages with real sites' long title shapes, in the
+/// switcher's cards and, where the window is wide enough for one, the sidebar's titled rows. The
+/// rows show the rules' short forms (UI tests never run the model). Capture only: it skips unless
+/// `PLAIN_CAPTURE=1`.
 @MainActor
 final class ShortTitleCaptureTests: XCTestCase {
     func testCaptureShortTitles() throws {
@@ -35,8 +35,8 @@ final class ShortTitleCaptureTests: XCTestCase {
         XCTAssertTrue(card.exists, "the card's label is the full title")
     }
 
-    /// The tab strip (Tab Layout Above, wide windows: the Duo's inner screen, iPad): the same short
-    /// titles in its tabs. Skips where the window has no strip (a phone).
+    /// Tab Layout Above, wide windows: the Duo's inner screen, iPad. Skips where the window has no
+    /// strip (a phone).
     func testCaptureShortTitlesInTheStrip() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         continueAfterFailure = true

@@ -5,19 +5,14 @@ import SQLite3
 import Synchronization
 import Testing
 
-/// Concurrency stress (lane Z): readers against a writer, cancellation at every point of an
-/// operation, `close()` and `releaseMemory()` racing work, observations starting and stopping
-/// under writes, and a reader pool with more callers than readers.
-///
-/// Tests also check the backend's own state (reader slots, registered observers). A hang (a
-/// deadlock, or a continuation never resumed) stops the process with a message; a continuation
-/// resumed twice traps by itself.
+/// Concurrency stress. Tests also check the backend's own state (reader slots, registered
+/// observers). A hang (a deadlock, or a continuation never resumed) stops the process with a
+/// message; a continuation resumed twice traps by itself.
 ///
 ///     swift test --filter FuzzStressTests
 ///     swift test --sanitize=thread --filter FuzzStressTests
 ///     PLAIN_STRESS_SCALE=20 swift test --filter FuzzStressTests
 @Suite struct FuzzStressTests {
-    /// A database, with the native pool's or connection's internals at hand.
     final class Stress: Sendable {
         let writer: any DatabaseWriter
         let nativePool: NativeDatabasePool?
@@ -40,8 +35,8 @@ import Testing
 
         deinit { try? writer.close() }
 
-        /// Native pool: no reader is handed out, none is opening, nobody waits, and every open
-        /// reader is idle. Polls briefly: a release may still be on its way on a reader's queue.
+        /// No reader is handed out or opening, nobody waits, and every open reader is idle. Polls
+        /// briefly: a release may still be on its way on a reader's queue.
         func expectNoLeakedReaders(_ what: String, sourceLocation: SourceLocation = #_sourceLocation) async {
             guard let nativePool else { return }
             let deadline = Date().addingTimeInterval(5)
@@ -57,7 +52,6 @@ import Testing
             #expect(snapshot.opened <= nativePool.readers.maximumCount, "\(what)", sourceLocation: sourceLocation)
         }
 
-        /// Native: no observer is left registered on the writer.
         func expectNoRegisteredObservers(_ what: String, sourceLocation: SourceLocation = #_sourceLocation) async {
             guard let nativeWriter else { return }
             let deadline = Date().addingTimeInterval(5)
@@ -73,7 +67,7 @@ import Testing
         }
     }
 
-    /// Keeps SQLite busy for a few milliseconds, so a cancel can land inside the statement.
+    /// A few milliseconds, so a cancel can land inside the statement.
     static let slowSQL = "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c LIMIT 150000) SELECT count(*) FROM c"
 
     static func isExpectedEnd(_ error: any Error) -> Bool { error is CancellationError || error is DatabaseError }
@@ -82,8 +76,7 @@ import Testing
 
     /// Readers run against one writer whose transactions move money between accounts. A read sees
     /// each transaction wholly or not at all: the total never changes, ledger entries come in
-    /// pairs, and one reader never goes back in time. Transactions that throw, or are cancelled
-    /// before they return, leave nothing behind.
+    /// pairs, and one reader never goes back in time.
     @Test(arguments: WriterKind.allCases)
     func readsSeeWholeTransactions(_ kind: WriterKind) async throws {
         let database = try Stress(kind, schema: """
@@ -159,7 +152,6 @@ import Testing
                 done.store(true, ordering: .relaxed)
                 try await group.waitForAll()
 
-                // Exactly the writes that returned are in the database.
                 let (committed, version) = try await writer.read { db in
                     (try Int.fetchSet(db, sql: "SELECT DISTINCT attempt FROM ledger"), try Int.fetchOne(db, sql: "SELECT value FROM version")!)
                 }
@@ -173,10 +165,8 @@ import Testing
     // MARK: Cancellation
 
     /// A write cancelled before its turn, inside a statement, between statements, at its COMMIT or
-    /// during its commit callback either commits whole and returns, or leaves nothing and throws
-    /// `CancellationError`. Its `afterNextTransaction` callback runs exactly once, on the side
-    /// that happened, and the SQL inside a commit callback is never interrupted. The next operation is
-    /// never affected.
+    /// during its commit callback. Its `afterNextTransaction` callback runs exactly once, on the
+    /// side that happened, and the SQL inside a commit callback is never interrupted.
     @Test(arguments: WriterKind.allCases)
     func cancelledWritesCommitWhollyOrNotAtAll(_ kind: WriterKind) async throws {
         let database = try Stress(kind, schema: "CREATE TABLE t (attempt INTEGER, part TEXT); CREATE TABLE callbackLog (attempt INTEGER, what TEXT)")
@@ -240,7 +230,6 @@ import Testing
                     #expect(error is CancellationError, "attempt \(attempt), mode \(mode): unexpected \(error)")
                     #expect(mode != 6 && mode != 7, "attempt \(attempt), mode \(mode): cancelled after its commit, or never cancelled, yet it threw")
                 }
-                // The next operations are never interrupted by a late cancel.
                 do {
                     try await writer.write { db in try db.execute(sql: "INSERT INTO t VALUES (-1, 'probe'); DELETE FROM t WHERE attempt = -1") }
                     _ = try await writer.read { db in try Int.fetchOne(db, sql: "SELECT count(*) FROM t") }
@@ -258,21 +247,18 @@ import Testing
         }
         #expect(rows.allSatisfy { $0.1 == "ab" }, "half a transaction was committed: \(rows.filter { $0.1 != "ab" })")
         #expect(Set(rows.map(\.0)) == returned, "committed and returned writes differ: \(Set(rows.map(\.0)).symmetricDifference(returned).sorted())")
-        // Each callback hears of its own write's end: a cancelled write never has its callback
-        // run by a later write's commit (deviation K13).
+        // A cancelled write never has its callback run by a later write's commit.
         let commitCounts = commits.withLock { $0 }, rollbackCounts = rollbacks.withLock { $0 }
         for attempt in registered.withLock({ $0 }) {
             let expected = returned.contains(attempt) ? (1, 0) : (0, 1)
             let actual = (commitCounts[attempt] ?? 0, rollbackCounts[attempt] ?? 0)
             #expect(actual == expected, "attempt \(attempt): callbacks ran (commit, rollback) = \(actual), expected \(expected)")
         }
-        // What the commit callbacks wrote: one row per committed write.
         #expect(Set(logged.map(\.0)) == returned && logged.count == returned.count, "SQL in a commit callback was lost or interrupted")
         await database.expectNoLeakedReaders("after cancelled writes")
     }
 
-    /// Reads cancelled at random points return their value or throw `CancellationError`; the reader
-    /// goes back to the pool, and an in-memory database is never left read-only.
+    /// An in-memory database is never left read-only either.
     @Test(arguments: WriterKind.allCases)
     func cancelledReadsReleaseTheirReader(_ kind: WriterKind) async throws {
         let database = try Stress(kind, schema: "CREATE TABLE t (x); INSERT INTO t VALUES (1)")
@@ -291,7 +277,6 @@ import Testing
                                 try await writer.read { db in
                                     let count = try Int.fetchOne(db.cachedStatement(sql: "SELECT count(*) FROM t"))!
                                     if index % 3 == 0 { _ = try Int.fetchOne(db, sql: Self.slowSQL) }
-                                    // A cursor left half-read when the cancel arrives.
                                     let cursor = try Row.fetchCursor(db, sql: "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c LIMIT 5000) SELECT x FROM c")
                                     var steps = 0
                                     while try cursor.next() != nil, steps < 200 { steps += 1 }
@@ -312,7 +297,6 @@ import Testing
                         }
                     }
                 }
-                // Not read-only, not interrupted, statements reset.
                 do {
                     try await writer.write { db in try db.execute(sql: "INSERT INTO t VALUES (?)", arguments: [round]) }
                     let count = try await writer.read { db in try Int.fetchOne(db, sql: "SELECT count(*) FROM t")! }
@@ -327,9 +311,7 @@ import Testing
 
     // MARK: Reader pool
 
-    /// Far more callers than readers: async reads (many cancelled while they wait) and blocking
-    /// bootstrap reads together. Every caller gets a value or `CancellationError`, and when the
-    /// dust settles no slot is held.
+    /// Async reads (many cancelled while they wait) and blocking bootstrap reads together.
     @Test(arguments: [1, 2, 3])
     func readerPoolExhaustion(_ readerCount: Int) async throws {
         let database = try Stress(.pool, readerCount: readerCount, schema: "CREATE TABLE t (x); INSERT INTO t VALUES (1)")
@@ -373,7 +355,6 @@ import Testing
                             }
                         }
                     }
-                    // Memory pressure in the middle of it.
                     group.addTask { await pool.releaseMemory() }
                 }
                 await withCheckedContinuation { continuation in syncReads.notify(queue: .global()) { continuation.resume() } }
@@ -385,8 +366,8 @@ import Testing
 
     // MARK: Memory release
 
-    /// `releaseMemory()` over and over while readers use cached statements and cursors and a
-    /// writer inserts: no read fails, none sees the count go down, and no slot leaks.
+    /// Readers use cached statements and cursors while a writer inserts: no read fails, and none
+    /// sees the count go down.
     @Test(arguments: WriterKind.allCases)
     func releaseMemoryRacesReadsAndWrites(_ kind: WriterKind) async throws {
         let database = try Stress(kind, schema: "CREATE TABLE t (id INTEGER PRIMARY KEY, x TEXT)")
@@ -436,9 +417,8 @@ import Testing
 
     // MARK: Observation
 
-    /// Observations start and stop (break, drop, cancel) at random while a writer writes. One
-    /// observation lives through it all: its values never go back and its last value is the final
-    /// state. Every stopped observation ends, and none stays registered.
+    /// One observation lives through it all: its values never go back, and its last value is the
+    /// final state. Every stopped one ends.
     @Test(arguments: WriterKind.allCases)
     func observationsStartAndStopUnderWrites(_ kind: WriterKind) async throws {
         let database = try Stress(kind, schema: "CREATE TABLE counter (id INTEGER PRIMARY KEY, value INTEGER NOT NULL); INSERT INTO counter VALUES (1, 0); CREATE TABLE other (x)")
@@ -465,8 +445,8 @@ import Testing
                                     #expect(value >= last, "an observation went back in time")
                                     last = value
                                     seen += 1
-                                    // Nothing changes after the final value: a deduplicating
-                                    // observation yields no more, so waiting would never end.
+                                    // A deduplicating observation yields no more after the final
+                                    // value, so waiting would never end.
                                     if seen >= limit || value == writes || done.load(ordering: .relaxed) { break }
                                 }
                             case 1: // make an iterator, read one value, drop it
@@ -478,7 +458,6 @@ import Testing
                                 let consumer = Task { for try await _ in observation {} }
                                 try await Task.sleep(for: .microseconds(rng.below(2_000)))
                                 consumer.cancel()
-                                // "Observations end on cancel": this await returns.
                                 try await consumer.value
                             }
                         }
@@ -489,10 +468,10 @@ import Testing
                     if Int.random(in: 0..<10) == 0 { try await writer.write { db in try db.execute(sql: "INSERT INTO other VALUES (1)") } }
                 }
                 done.store(true, ordering: .relaxed)
-                // Commits keep coming while the workers stop: an update that changes nothing
-                // still notifies, so a worker that removes no duplicates gets one more value.
-                // One that removes duplicates gets none, which is why workers stop at the final
-                // value (`removeDuplicatesStaysQuietThroughNoOpCommits`).
+                // Commits keep coming while the workers stop: an update that changes nothing still
+                // gives one more value to a worker that removes no duplicates. One that removes
+                // them gets none, which is why workers stop at the final value
+                // (`removeDuplicatesStaysQuietThroughNoOpCommits`).
                 let kicker = Task {
                     while !Task.isCancelled {
                         try await writer.write { db in try db.execute(sql: "UPDATE counter SET value = value") }
@@ -505,7 +484,6 @@ import Testing
                 _ = await kicker.result
             }
 
-            // No lost update: the last value is the final state.
             let values = try await longLived.wait(timeout: 10) { $0.last == writes }
             #expect(values.last == writes, "the observation stopped at \(values.last ?? -1) of \(writes)")
             #expect(zip(values, values.dropFirst()).allSatisfy { $0 <= $1 }, "values went back")
@@ -522,9 +500,8 @@ import Testing
 
     // MARK: Close
 
-    /// `close()` lands in the middle of reads, writes, memory releases and observations. Nothing
-    /// crashes or hangs; every operation returns a value or throws a `DatabaseError` or a
-    /// `CancellationError`; no write is half done; afterwards every entry point throws.
+    /// Nothing crashes or hangs, every operation returns a value or throws a `DatabaseError` or a
+    /// `CancellationError`, and no write is half done.
     @Test(arguments: WriterKind.allCases)
     func closeRacesOperations(_ kind: WriterKind) async throws {
         let rounds = 40 * FuzzConfig.stressScale
@@ -581,14 +558,13 @@ import Testing
                         }
                     }
                 }
-                // An observation waiting for a change that can no longer come ends when cancelled.
+                // It waits for a change that can no longer come.
                 for consumer in observers.withLock({ $0 }) {
                     consumer.cancel()
                     await consumer.value
                 }
                 #expect(unexpected.withLock { $0 }.isEmpty, "round \(round): \(unexpected.withLock { $0 })")
 
-                // Closed for good (K7): every entry point throws, and close stays idempotent.
                 try writer.close()
                 await #expect(throws: DatabaseError.self) { try await writer.read { db in try Int.fetchOne(db, sql: "SELECT 1") } }
                 await #expect(throws: DatabaseError.self) { try await writer.write { db in try db.execute(sql: "SELECT 1") } }
@@ -604,8 +580,7 @@ import Testing
         }
     }
 
-    /// The file a closed pool leaves behind holds whole transactions only, whatever was in flight
-    /// when `close()` landed.
+    /// Whatever was in flight when `close()` landed.
     @Test func closedFilesHoldWholeTransactions() async throws {
         let rounds = 30 * FuzzConfig.stressScale
         try await fuzzDeadline(120 + Double(rounds) * 2, "closedFilesHoldWholeTransactions") {

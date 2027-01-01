@@ -12,8 +12,8 @@ import (
 	"plainbrowser.com/plain-friends/proto"
 )
 
-// The consent card's wire (team-ai-consent, 2026-12-20): nothing reaches the
-// provider without the account's yes, and every device hears the choice.
+// The consent card's wire: nothing reaches the provider without the account's
+// yes, and every device hears the choice.
 
 func cardQuestion(id string, expires int64, lang string) string {
 	return fmt.Sprintf(`{"t":"team_q","v":1,"id":%q,"text":"how do I make sites dark","build":2612200000,"lang":%q,"provider":"auto","epoch":0,"expires":%d,"can":["device-rows","consent"]}`, id, lang, expires)
@@ -72,8 +72,8 @@ func TestNoYesQuestionFromACardBuildGetsTheState(t *testing.T) {
 	}
 }
 
-// An older build (no card, 2026-12-17 to 12-20) without a yes gets the
-// update line with Send to the Team, in its language; never the provider.
+// An older build with no card, without a yes, gets the update line with Send to
+// the Team, in its language; never the provider.
 func TestNoYesQuestionFromAnOldBuildGetsTheUpdateLine(t *testing.T) {
 	for _, c := range []struct{ lang, want string }{{"en", lineUpdateForAI}, {"es", lineUpdateForAIES}} {
 		fx := newTeamFixture(t)
@@ -302,9 +302,9 @@ func mustDeliver(t *testing.T, fx *teamFixture, p *testPerson, body string) {
 	}
 }
 
-// Not Now after Allow turns Plain's AI off for the account (owner,
-// 2026-12-27), whatever the phones' clocks say: the waiting question goes,
-// every device hears the no, and no question is asked any more.
+// Not Now after Allow turns Plain's AI off for the account, whatever the
+// phones' clocks say: the waiting question goes, every device hears the no, and
+// no question is asked any more.
 func TestNotNowAfterAllowTurnsItOff(t *testing.T) {
 	fx, _ := withRealConsent(t)
 	p := fx.fs.person()

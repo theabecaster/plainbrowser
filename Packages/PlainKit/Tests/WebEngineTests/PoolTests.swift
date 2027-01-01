@@ -27,7 +27,7 @@ struct PoolTests {
         try await harness.load("/b", in: tab)
         try await waitUntil("title B") { tab.title == "B" }
         #expect(tab.canGoBack)
-        // Loads the shell started are not Back or Forward (Codex code round 3, item 2).
+        // Loads the shell started are not Back or Forward.
         #expect(harness.pool.historyNavigations == 0)
         tab.goBack()
         try await waitUntil("back to A") { tab.title == "A" && tab.canGoForward }
@@ -47,11 +47,9 @@ struct PoolTests {
         #expect(tab.canGoBack == false)
     }
 
-    /// A relaunch: the saved tab takes the warm web view while its empty warm-up page may still
-    /// be loading, and its restore waits (session data, cookies) before it applies history. From
-    /// the take until the web view has loaded the restored page, the tab keeps its own address:
-    /// never the warm page's `about:blank`, never none (gate b105: the bar read "about:blank",
-    /// then the start screen showed over the last tab). Every change of `tab.url` is recorded.
+    /// A saved tab takes the warm web view while its warm-up page may still be loading, and its
+    /// restore waits before it applies history. Until the restored page has loaded the tab keeps
+    /// its own address: never the warm page's `about:blank`, never none.
     @Test func aRestoredTabNeverShowsTheWarmPagesAddress() async throws {
         let harness = try await Harness()
         defer { harness.cleanUp() }
@@ -78,7 +76,7 @@ struct PoolTests {
         }
     }
 
-    /// Each value `tab.url` takes, as it is set (Observation, re-armed after every change).
+    /// As it is set (Observation, re-armed after every change).
     @MainActor private final class URLChanges {
         private(set) var seen: [URL?] = []
         private weak var tab: Tab?
@@ -121,8 +119,7 @@ struct PoolTests {
         #expect(agent.contains("iPhone"))
     }
 
-    /// On an iPhone (the Duo's inner screen included) a wide pane still gets the mobile site, as
-    /// in Safari; Desktop Site, chosen for the site, still gives the desktop one.
+    /// The Duo's inner screen included, as in Safari.
     @Test func anIPhoneGetsMobileSitesInAWidePane() async throws {
         let harness = try await Harness(paneSize: CGSize(width: 951, height: 669), widePanesGetDesktop: false)
         defer { harness.cleanUp() }
@@ -136,7 +133,7 @@ struct PoolTests {
         try await waitUntil("desktop reload") { tab.contentMode == .desktop && !tab.isLoading }
         let desktop = try #require(try await harness.evaluate("navigator.userAgent", in: tab) as? String)
         #expect(desktop.contains("Macintosh"))
-        // Mobile is the automatic choice here, so choosing it forgets the override.
+        // Mobile is the automatic choice here.
         tab.setContentModeOverride(.mobile)
         try await waitUntil("mobile reload") { tab.contentMode == .mobile && !tab.isLoading }
         try await harness.load("/a", in: tab)
@@ -205,11 +202,9 @@ struct PoolTests {
         #expect(typed == "typed")
         #expect(harness.host.alerts == ["sure?", "name?"])
 
-        // An alert loop is cut off after the limit.
         _ = try await harness.evaluate("for (let i = 0; i < 10; i++) alert('spam ' + i); 0", in: tab)
         #expect(harness.host.alerts.count == EngineChoices.dialogLimit)
 
-        // A hidden tab's dialog gets the dismissed answer without reaching the shell.
         let hidden = harness.pool.makeTab()
         try await harness.load("/a", in: hidden)
         let answer = try await harness.evaluate("confirm('hidden?')", in: hidden) as? Bool
@@ -217,8 +212,7 @@ struct PoolTests {
         #expect(!harness.host.alerts.contains("hidden?"))
     }
 
-    /// A `pushState` page is a visit once per new back-forward item; `replaceState`, an anchor on
-    /// the page and a reload add none, and a title set after the push renames that visit.
+    /// A title set after the push renames that visit.
     @Test func sameDocumentNavigationsAreVisits() async throws {
         let harness = try await Harness()
         defer { harness.cleanUp() }
@@ -241,7 +235,7 @@ struct PoolTests {
         try await waitUntil("replaced address") { tab.url == harness.server.url("/a?three") }
         _ = try await harness.evaluate("location.hash = 'here'; 0", in: tab)
         try await waitUntil("anchor") { tab.url?.fragment() == "here" }
-        // The anchor's own item counts as seen: a `replaceState` on it is no visit either.
+        // The anchor's own item counts as seen.
         _ = try await harness.evaluate("history.replaceState({}, '', '/a?four'); 0", in: tab)
         try await waitUntil("replaced after the anchor") { tab.url == harness.server.url("/a?four") }
         let webView = try #require(harness.pool.existingWebView(for: tab))
@@ -252,14 +246,12 @@ struct PoolTests {
         #expect(visits.count == 2, "replaceState, an anchor and a reload are no new visits: \(visits)")
     }
 
-    /// An iframe loaded before location went off for Plain is watched at once, not only from its
-    /// next load: its request reaches the shell.
+    /// Not only from its next load.
     @Test func framesAlreadyLoadedAreWatchedWhenAFeatureGoesOff() async throws {
         let harness = try await Harness()
         defer { harness.cleanUp() }
         harness.pool.warmUp()
-        // The monitor's first read (the simulator's own answers) lands before the change below,
-        // so it can't overwrite it.
+        // So the monitor's first read can't overwrite the change below.
         try await waitUntil("first system access read") { !harness.pool.systemAccess.access.isEmpty }
         try #require(!harness.pool.systemAccess.access(.location).isBlocked, "location must start on for this test")
         let tab = harness.pool.makeTab()
@@ -278,13 +270,11 @@ struct PoolTests {
             harness.host.deniedRequests.contains { $0.features == [.location] }
         }
 
-        // A new document starts with no frames of the old one.
         try await harness.load("/a", in: tab)
         #expect(harness.pool.slot(for: tab)?.subframes.isEmpty == true)
     }
 
-    /// Each pane's auxiliary slot holds one web view of the pool's until it is released; a new
-    /// view in a slot replaces the one it held, and the panes never share one.
+    /// The panes never share one.
     @Test func auxiliarySlotsHoldAndReleaseTheirWebView() async throws {
         let harness = try await Harness()
         defer { harness.cleanUp() }

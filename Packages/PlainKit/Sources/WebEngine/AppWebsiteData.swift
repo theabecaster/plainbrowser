@@ -5,15 +5,12 @@ import UIKit
 import WebKit
 
 /// The website data store every regular tab shares: the default one, or in an isolated test run
-/// (`TestIsolation`) a separate store of its own (`WKWebsiteDataStore(forIdentifier:)`), so tests
-/// never read or change the owner's cookies, logins or site storage. Clearing browsing data clears
-/// this store, never `.default()` directly.
+/// (`TestIsolation`) a separate store, so tests never touch the user's cookies, logins or site
+/// storage. Clearing browsing data clears this store, never `.default()` directly.
 ///
 /// The test store is persistent, not `.nonPersistent()`: WebKit keeps no session state for an
-/// ephemeral store, so tabs would restore differently from the real app. An in-memory run gets a
-/// new store each launch; the test store keeps one across relaunches until `-PlainResetStore`.
-/// Every store an isolated run makes is recorded, and older ones are removed in the background
-/// at the next isolated launch; stores the app did not record are never touched.
+/// ephemeral store, so tabs would restore differently from the real app. It lasts across relaunches
+/// until `-PlainResetStore`; an in-memory run gets a new store each launch.
 public enum AppWebsiteData {
     public static let store: WKWebsiteDataStore = {
         guard let id = isolatedBase else { return .default() }
@@ -22,8 +19,7 @@ public enum AppWebsiteData {
         return store
     }()
 
-    /// This isolated run's own store id (and the start of pruning older runs' stores); nil when
-    /// not isolated.
+    /// Nil when not isolated. Reading it also starts removing older runs' stores.
     private static let isolatedBase: UUID? = {
         guard TestIsolation.isActive else { return nil }
         let ledger = IsolatedStores()
@@ -32,15 +28,14 @@ public enum AppWebsiteData {
         return id
     }()
 
-    /// Profiles' stores made this launch, so each profile has one store object.
+    /// Each profile has one store object per launch.
     @MainActor private static var profileStores: [ProfileID: WKWebsiteDataStore] = [:]
 
-    /// Each store's session cookie keeper (`SessionCookieKeeper`), made the first time a pool
-    /// uses the store, which starts its launch check.
+    /// Made the first time a pool uses the store, which starts the keeper's launch check.
     @MainActor private static var keepers: [ObjectIdentifier: SessionCookieKeeper] = [:]
 
-    /// The keeper of `store`'s session cookies: Personal's and each profile's store only, never a
-    /// private or hidden page's, and none outside the app (package tests make their own).
+    /// For Personal's and each profile's store only: never a private or hidden page's, and none
+    /// outside the app (package tests make their own).
     @MainActor
     public static func sessionCookies(for store: WKWebsiteDataStore) -> SessionCookieKeeper? {
         guard BackgroundWork.isInApp, store.isPersistent else { return nil }
@@ -58,18 +53,16 @@ public enum AppWebsiteData {
         return keeper
     }
 
-    /// Where a store's session cookies are kept: Application Support/Plain/SessionCookies, beside
-    /// the database, or the isolated run's own folder.
+    /// Application Support/Plain/SessionCookies, beside the database, or the isolated run's own
+    /// folder.
     private static func sessionCookiesFile(_ name: String) -> URL {
         let folder = TestIsolation.folder(EngineChoices.sessionCookiesFolderName)
             ?? URL.applicationSupportDirectory.appending(path: "Plain/" + EngineChoices.sessionCookiesFolderName, directoryHint: .isDirectory)
         return folder.appending(path: name + ".cookies", directoryHint: .notDirectory)
     }
 
-    /// The saved cookies of `profile`'s store go (Clear History and Data, the profile deleted)
-    /// while `clear` removes the store's own data: nothing is saved or put back in between
-    /// (`SessionCookieKeeper.forget`). A profile whose store was not used this launch has its
-    /// file removed directly.
+    /// The saved cookies of `profile`'s store go while `clear` removes the store's own data:
+    /// nothing is saved or put back in between (`SessionCookieKeeper.forget`).
     @MainActor
     private static func forgetSessionCookies(
         ofProfile profile: ProfileID, permanently: Bool = false, while clear: () async -> Void = {}
@@ -85,12 +78,10 @@ public enum AppWebsiteData {
         }
     }
 
-    /// The website data store of a profile (docs/decisions.md, "Profiles, no tab groups"):
-    /// Personal's is `store`; every other profile has a store of its own, named by an identifier
-    /// (`WKWebsiteDataStore(forIdentifier:)`), so its cookies, logins, caches and site storage
-    /// never meet another profile's. Normally the identifier is the profile's id. An isolated run
-    /// maps each profile to a fresh identifier recorded with its own store, removed with it, so a
-    /// test's profiles never reach a store the owner's profiles use.
+    /// Personal's is `store`; every other profile has a store of its own, normally named by the
+    /// profile's id, so its cookies, logins, caches and site storage never meet another profile's.
+    /// An isolated run maps each profile to a fresh identifier, so a test's profiles never reach a
+    /// real profile's store.
     @MainActor
     public static func store(forProfile id: ProfileID) -> WKWebsiteDataStore {
         if id == Profile.defaultID { return store }
@@ -105,10 +96,9 @@ public enum AppWebsiteData {
         return IsolatedStores().profileStore(for: id, base: base)
     }
 
-    /// Deletes a deleted profile's website data store with everything in it. Call it once no web
-    /// view uses the store. WebKit refuses while a web view is still letting go of it, so it is
-    /// tried again a moment later, and a store it still can't remove waits in a list for the next
-    /// launch (`removeLeftoverProfileData(keeping:)`).
+    /// Call it once no web view uses the store. WebKit refuses while a web view is still letting go
+    /// of it, so it is tried again a moment later, and a store it still can't remove waits for the
+    /// next launch (`removeLeftoverProfileData(keeping:)`).
     @MainActor
     public static func removeProfileData(_ id: ProfileID) async {
         guard id != Profile.defaultID else { return }
@@ -123,9 +113,9 @@ public enum AppWebsiteData {
         }
     }
 
-    /// Finishes the store removals an earlier launch could not, never for a profile in
-    /// `profiles` (the saved list, read): a deletion that never reached the disk left its profile
-    /// in place, and its store with it. Run after launch settles.
+    /// Finishes the store removals an earlier launch could not, never for a profile in `profiles`:
+    /// a deletion that never reached the disk left its profile in place, and its store with it. Run
+    /// after launch settles.
     @MainActor
     public static func removeLeftoverProfileData(keeping profiles: [ProfileID]) async {
         let live = Set(profiles.filter { $0 != Profile.defaultID }.map(identifier(forProfile:)))
@@ -138,7 +128,7 @@ public enum AppWebsiteData {
         }
     }
 
-    /// Removes the store; true when it is gone (or never existed). Drops it from the list then.
+    /// True when the store is gone (or never existed); it then leaves the list.
     @MainActor
     private static func remove(_ store: UUID) async -> Bool {
         do {
@@ -151,8 +141,8 @@ public enum AppWebsiteData {
         return true
     }
 
-    /// Clear History and Data: every cookie, cache and storage entry of Personal and of each of
-    /// `profiles`. An isolated run clears its own stores only.
+    /// Clear History and Data: Personal and each of `profiles`. An isolated run clears its own
+    /// stores only.
     @MainActor
     public static func removeAllData(profiles: [ProfileID]) async {
         let types = WKWebsiteDataStore.allWebsiteDataTypes()
@@ -165,8 +155,7 @@ public enum AppWebsiteData {
     }
 }
 
-/// Stores of deleted profiles that WebKit has not removed yet, in the app's defaults (the
-/// isolated suite in a test run).
+/// Stores of deleted profiles that WebKit has not removed yet, in the app's defaults.
 private enum PendingRemovals {
     private static let key = "plain.profileStoresToRemove"
 
@@ -185,14 +174,14 @@ private enum PendingRemovals {
     }
 }
 
-/// The record of website data stores isolated runs made, in a defaults suite of its own that no
-/// isolated run empties.
+/// The record of the stores isolated runs made, in a defaults suite of its own that no isolated run
+/// empties.
 private struct IsolatedStores {
     private static let suiteName = "plain.isolated-tests.website-data"
     private static let madeKey = "made"
     private static let testStoreKey = "testStore"
-    /// Profile stores, "<run's store>|<profile>" to the store's identifier: kept while that run's
-    /// store is kept (the test store keeps its profiles across relaunches), removed with it.
+    /// "<run's store>|<profile>" to the store's identifier: kept while that run's store is kept,
+    /// removed with it.
     private static let profileStoresKey = "profileStores"
 
     private var defaults: UserDefaults {
@@ -208,8 +197,7 @@ private struct IsolatedStores {
         defaults.dictionary(forKey: Self.profileStoresKey) as? [String: String] ?? [:]
     }
 
-    /// The identifier of `profile`'s store in the run whose own store is `base`; made and
-    /// recorded on first use.
+    /// Made and recorded on first use. `base`: the run's own store.
     func profileStore(for profile: UUID, base: UUID) -> UUID {
         let key = "\(base.uuidString)|\(profile.uuidString)"
         var stores = profileStores
@@ -220,7 +208,6 @@ private struct IsolatedStores {
         return id
     }
 
-    /// A profile store was removed (its profile deleted in a test): no run needs it any more.
     static func forgetProfileStore(_ store: UUID) {
         guard TestIsolation.isActive else { return }
         let ledger = IsolatedStores()
@@ -228,7 +215,7 @@ private struct IsolatedStores {
         ledger.defaults.set(stores, forKey: profileStoresKey)
     }
 
-    /// The test store's own store until a reset; a new one for an in-memory run or after a reset.
+    /// The test store's own until a reset; a new one for an in-memory run or after a reset.
     func storeForThisLaunch() -> UUID {
         if TestIsolation.mode == .testStore, !TestIsolation.resetRequested,
            let saved = defaults.string(forKey: Self.testStoreKey).flatMap(UUID.init(uuidString:)) {
@@ -240,8 +227,8 @@ private struct IsolatedStores {
         return id
     }
 
-    /// Removes the recorded stores no run uses any more: all but this launch's and the test
-    /// store's. Only stores this ledger recorded, so nothing else in the app is ever removed.
+    /// All but this launch's and the test store's. Only stores this ledger recorded, so nothing
+    /// else in the app is ever removed.
     @MainActor
     func prune(keeping current: UUID) async {
         let keep = Set([current.uuidString, defaults.string(forKey: Self.testStoreKey)].compactMap { $0 })
@@ -273,8 +260,8 @@ private struct IsolatedStores {
 }
 
 extension UIPasteboard {
-    /// Where Copy Link and Copy Image write: the general pasteboard, or in an isolated test run a
-    /// private one (`TestIsolation.pasteboardName`), so tests never replace the owner's clipboard.
+    /// The general pasteboard, or in an isolated test run a private one, so tests never replace the
+    /// user's clipboard.
     public static var plain: UIPasteboard {
         guard TestIsolation.isActive else { return .general }
         return UIPasteboard(name: UIPasteboard.Name(TestIsolation.pasteboardName), create: true) ?? .withUniqueName()

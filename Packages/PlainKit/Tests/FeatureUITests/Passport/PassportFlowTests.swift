@@ -4,7 +4,6 @@ import Messages
 import Testing
 @testable import FeatureUI
 
-/// A scripted system sheet.
 @MainActor
 final class ScriptedAuthorizer: PassportAuthorizing {
     var appleCancels = false
@@ -20,7 +19,7 @@ final class ScriptedAuthorizer: PassportAuthorizing {
 }
 
 extension UserDefaults {
-    /// A defaults suite of its own, empty: the Passport's kept names never cross tests.
+    /// Empty, so the Passport's kept names never cross tests.
     static func passportTest() -> UserDefaults {
         let name = "PassportTests.\(UUID().uuidString)"
         let made = UserDefaults(suiteName: name)!
@@ -54,8 +53,7 @@ final class RecordedMusic: PassportMusic {
         for _ in 0..<400 where !condition() { try? await Task.sleep(for: .milliseconds(5)) }
     }
 
-    /// The music glyph shows only on a sign-up with music (an intro's Messages step); the sheet
-    /// from the browser has none (owner, 2026-12-05: music only in the intros).
+    /// Music plays only in an intro's Messages step; the sheet from the browser has none.
     @Test func theGlyphFollowsTheMusic() {
         #expect(flow().hasMusic)
         let quiet = PassportFlow(service: service, authorizer: authorizer, environment: .dev, isOnline: { true }, defaults: .passportTest())
@@ -106,7 +104,7 @@ final class RecordedMusic: PassportMusic {
         #expect(other.handleText == "kaiboat")
     }
 
-    /// The one page's parts follow the flow, and an address being sent to stays as it was sent.
+    /// An address being sent to stays as it was sent.
     @Test func formPhasesAndTheAddressWhileSending() async {
         let flow = flow()
         #expect(flow.formPhase == .start)
@@ -254,7 +252,7 @@ final class RecordedMusic: PassportMusic {
         #expect(online.stage == .offer)
         #expect(online.failure == .signUpsClosed)
         #expect(online.failure?.line == "New accounts are paused for now.")
-        // The server's daily account limit (review N19): honest, with when to come back.
+        // The server's daily account limit: honest, with when to come back.
         service.script.signUpsClosed = false
         service.script.nextFailure = .server(code: "signups_paused")
         await online.continueWithApple()
@@ -291,9 +289,8 @@ final class RecordedMusic: PassportMusic {
         #expect(flow.handleText.count == 20)
     }
 
-    /// Return on the username (docs/ui-reference.md, "The Return key"): while the name is being
-    /// checked it continues once the check says it is free; on a taken or short name it does
-    /// nothing (the line says why); after a failed check it checks again, then continues.
+    /// docs/ui-reference.md, "The Return key". On a taken or short name it does nothing (the line
+    /// says why); after a failed check it checks again, then continues.
     @Test func returnOnTheUsernameContinuesWhenItCan() async {
         let flow = flow()
         await flow.continueWithApple()
@@ -305,7 +302,6 @@ final class RecordedMusic: PassportMusic {
         await settle { flow.handleStatus != .checking }
         await flow.submitHandle()
         #expect(flow.stage == .handle, "a taken name never continues")
-        // Pressed during the check: it continues by itself once the name is free.
         flow.setHandleText("anabel")
         #expect(flow.handleStatus == .checking)
         await flow.submitHandle()
@@ -314,8 +310,7 @@ final class RecordedMusic: PassportMusic {
         #expect(flow.stage == .print)
     }
 
-    /// A change to the username after Return drops the pending Continue: only what was there when
-    /// Return was pressed may continue.
+    /// Only what was there when Return was pressed may continue.
     @Test func returnDuringTheCheckIsDroppedByAnEdit() async {
         let flow = flow()
         await flow.continueWithApple()
@@ -356,7 +351,7 @@ final class RecordedMusic: PassportMusic {
     }
 
     private func settle(_ condition: @MainActor () -> Bool) async {
-        // Up to 10 s: the test Macs run many lanes at once.
+        // Up to 10 s, for a loaded test Mac.
         for _ in 0..<2000 where !condition() { try? await Task.sleep(for: .milliseconds(5)) }
     }
 
@@ -391,9 +386,8 @@ final class RecordedMusic: PassportMusic {
         #expect(home.scan == nil)
     }
 
-    /// A finger on the card issues a code to be renewed (`prepareCodeForShow`), once: touches that
-    /// become a scroll or are cancelled issue nothing more while it lives, and the back that then
-    /// comes up shows that same code, its life counted from the touch.
+    /// Once: touches that become a scroll or are cancelled issue nothing more while the code lives,
+    /// and the back that then comes up shows that same code, its life counted from the touch.
     @Test func aTouchIssuesTheCodeOnceAndTheBackShowsIt() async throws {
         let home = home()
         #expect(home.codeRenewsOnShow)
@@ -403,8 +397,7 @@ final class RecordedMusic: PassportMusic {
         #expect(!home.codeRenewsOnShow)
         let left = try #require(home.codeLifeLeft)
         #expect(left > .seconds(FixedChoices.metCodeLife - 5) && left <= .seconds(FixedChoices.metCodeLife))
-        // More touches (scrolls, cancelled): no new code. The guard is synchronous: nothing is
-        // started for a live code.
+        // The guard is synchronous: nothing is started for a live code.
         for _ in 0..<5 { home.prepareCodeForShow() }
         for _ in 0..<20 { await Task.yield() }
         #expect(home.code == first)
@@ -441,8 +434,7 @@ final class RecordedMusic: PassportMusic {
         #expect(service.account == .signedOut)
     }
 
-    /// Sign Out that could not keep what it must (auth §7.8: the Keychain refused an ended
-    /// token) erased nothing: the account stays and the line says so.
+    /// The Keychain refused an ended token: the account stays and the line says so.
     @Test func aSignOutThatFailsSaysSo() async {
         let home = home()
         service.script.failOn["signOut"] = .server(code: "keychain")
@@ -462,7 +454,7 @@ final class RecordedMusic: PassportMusic {
         #expect(service.calls.suffix(4) == ["deleteAccount", "appleNonce:reauth", "reauthApple", "deleteAccount"])
     }
 
-    /// N16: a limited Delete says the server's real wait, never "a few minutes".
+    /// Never "a few minutes".
     @Test func deleteAccountLimitedSaysTheRealWait() async {
         let home = home()
         service.script.nextFailure = .rateLimited(retryAfter: 39_300)
@@ -496,14 +488,14 @@ final class RecordedMusic: PassportMusic {
         let before = home.incomingRequests.count
         let request = home.incomingRequests[0]
         #expect(await home.accept(request))
-        // The sample has a DM request and a group invite (safety, 2026-12-06): only the accepted one goes.
+        // The sample has a DM request and a group invite: only the accepted one goes.
         #expect(!home.incomingRequests.contains { $0.id == request.id })
         #expect(home.incomingRequests.count == before - 1)
     }
 
-    // MARK: Delete Account's fresh sign-in (owner, 2026-12-09: the code alert could not be answered)
+    // MARK: Delete Account's fresh sign-in
 
-    /// An email account, as App Review's is: signed in by a code.
+    /// Signed in by a code.
     private func emailHome(code: String = "123456") -> PassportHomeModel {
         if let account = service.account.account { service.show(.ready(account), method: .email) }
         service.script.emailCode = code
@@ -575,8 +567,7 @@ final class RecordedMusic: PassportMusic {
         #expect(deleteCalls() == 1)
     }
 
-    /// A slow network: Cancel (or closing the Passport) while the code is being sent ends it at
-    /// once, with no alert after and no line.
+    /// With no alert after and no line.
     @Test func cancelWhileTheCodeIsSentEndsAtOnce() async throws {
         let home = emailHome()
         service.script.delayOn["emailReauthStart"] = .seconds(30)
@@ -593,8 +584,7 @@ final class RecordedMusic: PassportMusic {
         #expect(service.account.isReady)
     }
 
-    /// Closing the Passport while the code is checked: the account stays; nothing is deleted
-    /// without the person still there.
+    /// Nothing is deleted without the person still there.
     @Test func closingWhileTheCodeIsCheckedNeverDeletes() async throws {
         let home = emailHome()
         let run = Task { await home.deleteAccount() }
@@ -618,7 +608,6 @@ final class RecordedMusic: PassportMusic {
         #expect(home.leaveLine == "Messages can't be reached right now.")
         #expect(home.leaving == nil)
         #expect(!home.asksForEmailCode)
-        // Again, with the network back: it asks for the code.
         let run = Task { await home.deleteAccount() }
         await settle { home.asksForEmailCode }
         try #require(home.asksForEmailCode)
@@ -628,8 +617,7 @@ final class RecordedMusic: PassportMusic {
         #expect(service.account == .signedOut)
     }
 
-    /// Closed before Delete Account began (the Passport went as the confirmation was tapped):
-    /// nothing is asked of the server.
+    /// The Passport went as the confirmation was tapped: nothing is asked of the server.
     @Test func closedBeforeItBeginsAsksNothing() async throws {
         let home = home()
         service.script.needsReauth = false
@@ -640,7 +628,7 @@ final class RecordedMusic: PassportMusic {
         #expect(home.leaving == nil)
     }
 
-    /// Set Up on This iPhone and Delete Account share the code alert: one at a time.
+    /// One at a time.
     @Test func setUpAndDeleteNeverShareTheAlert() async throws {
         let home = emailHome()
         service.script.setUpNeedsReauth = true
@@ -657,7 +645,6 @@ final class RecordedMusic: PassportMusic {
         #expect(!home.asksForEmailCode)
     }
 
-    /// Closing while a wrong code is about to be asked again: no alert comes up for no one.
     @Test func closingWhileAskingAgainEndsTheStep() async throws {
         let home = emailHome()
         service.script.setUpNeedsReauth = true
@@ -698,8 +685,7 @@ final class RecordedMusic: PassportMusic {
         PassportFoundModel(code: PassportCode(handle: handle, k: k), source: source, service: service, isOnline: { true })
     }
 
-    /// A scan still verifies underneath (no seal on the card: add-friends-redesign §3.4); a link
-    /// never does.
+    /// No seal shows on the card; a link never verifies.
     @Test func aScanVerifies_aLinkNever() async {
         let scan = found("ben", .scan)
         await scan.check()
@@ -717,9 +703,8 @@ final class RecordedMusic: PassportMusic {
         #expect(!bare.isVerified)
     }
 
-    /// Every verdict in plain words with its one next step: a code that doesn't match offers Scan
-    /// Again and never Add; a key change is the conversation's to show, except the scan that
-    /// matched the new key.
+    /// A code that doesn't match offers Scan Again and never Add; a key change is the
+    /// conversation's to show, except the scan that matched the new key.
     @Test func everyVerdictHasItsWordsAndAction() async {
         let cases: [(String, PassportFoundModel.Source, String?, String?)] = [
             ("ana", .scan, "Message", nil),
@@ -765,8 +750,8 @@ final class RecordedMusic: PassportMusic {
         #expect(!limited.canRetry)
     }
 
-    /// Add answers on the card (owner, 2026-12-07: no jump into the chat): "Requested", then
-    /// Message opens the conversation. The number goes back only from a scan.
+    /// No jump into the chat: "Requested", then Message opens the conversation. The number goes
+    /// back only from a scan.
     @Test func addStaysOnTheCard_andSendsTheNumberOnlyFromAScan() async {
         let scan = found("ben", .scan)
         await scan.check()
@@ -781,7 +766,6 @@ final class RecordedMusic: PassportMusic {
         #expect(service.calls.filter { $0.hasPrefix("add") } == ["add:ben:n", "add:eve:-"])
     }
 
-    /// Someone who already asked: the card accepts their request, then says Friends with Message.
     @Test func theirRequestIsAcceptedOnTheCard() async {
         let model = found("leo", .link, k: nil)
         await model.check()
@@ -808,7 +792,6 @@ final class RecordedMusic: PassportMusic {
         #expect(bare.line == "Mia's identity changed.")
     }
 
-    /// Accept on a scanned code of someone who asked still verifies them.
     @Test func aScannedAcceptStillVerifies() async {
         service.script.people["leo"]?.verified = true
         let model = found("leo", .scan)
@@ -835,7 +818,6 @@ final class RecordedMusic: PassportMusic {
     }
 }
 
-/// The fences the code review asked for.
 @MainActor
 @Suite struct PassportFlowFenceTests {
     let service = PassportFixtureService()

@@ -3,20 +3,15 @@ import DesignSystem
 import PerfSignposts
 import UIKit
 
-/// Plain's Stem mark, drawn in the app (Brand/identity.md): a thick paper ring around a dawn (a
-/// coral sun rising over the rim of a deep-blue planet), a short paper stem down its left side so a
-/// P hides in it, and the ring's top-right edge folded in, coral side up. Layers only, built once
-/// per size, so showing it costs nothing. With `isSpinnable`, a finger spins it around the ring and
-/// it keeps turning with the flick's momentum: the start screen answers a touch.
-/// Private (`isPrivate`), its window is Coal with a closed eye in place of the dawn.
+/// Plain's Stem mark, drawn in the app (Brand/identity.md). Layers only, built once per size. With
+/// `isSpinnable`, a finger spins it and it keeps turning with the flick's momentum.
 public final class MarkView: UIView {
-    /// Whether a finger can spin it.
     public var isSpinnable = false {
         didSet { spinGesture.isEnabled = isSpinnable }
     }
 
-    /// The private mark: the same paper and fold, with Coal and a closed eye in the window (Plain
-    /// isn't looking), as the private symbol has (Brand/tools/gen_private_symbol.swift).
+    /// Coal and a closed eye in the window, as the private symbol has
+    /// (Brand/tools/gen_private_symbol.swift).
     public var isPrivate = false {
         didSet {
             guard isPrivate != oldValue else { return }
@@ -29,13 +24,11 @@ public final class MarkView: UIView {
     private let dawn = CALayer()
     private let dawnMask = CAShapeLayer()
     private let sky = CAGradientLayer()
-    /// The sun's haze along the horizon, and the sun with its corona (`SunArt`).
     private let haze = CAGradientLayer()
     private let sun = CAGradientLayer()
     private let planet = CAGradientLayer()
     private let planetMask = CAShapeLayer()
     private let atmosphere = CAShapeLayer()
-    /// The private window: Coal, the closed lid and its lashes. Made the first time it is asked for.
     private lazy var eye = PrivateWindow()
     private var hasEye = false
     private let fold = CAGradientLayer()
@@ -46,7 +39,6 @@ public final class MarkView: UIView {
     private let foldShadows = MarkGeometry.foldShadows.map { _ in CALayer() }
     private let spinGesture = UIPanGestureRecognizer()
     private var laidOutSize: CGSize = .zero
-    /// The ring's center in this view, the spin's pivot.
     private var ringCenter: CGPoint = .zero
 
     private var angle: CGFloat = 0
@@ -54,10 +46,9 @@ public final class MarkView: UIView {
     private var lastTouchAngle: CGFloat = 0
     private var link: UIUpdateLink?
     private var lastTime: TimeInterval?
-    /// How much spin is left after one second: a flick turns for about two seconds.
+    /// How much spin is left after one second.
     private static let spinFriction: CGFloat = 0.12
 
-    /// The mark's proportions, from the icon (Brand/tools/gen_icon.py): width over height.
     public static let aspect = MarkGeometry.aspect
 
     override public init(frame: CGRect) {
@@ -166,7 +157,7 @@ public final class MarkView: UIView {
         func inFlap(_ q: CGPoint) -> CGPoint { CGPoint(x: (q.x - flapBox.minX) / flapBox.width, y: (q.y - flapBox.minY) / flapBox.height) }
         fold.startPoint = inFlap(MarkGeometry.creasePoint(center: center, unit: unit))
         fold.endPoint = inFlap(MarkGeometry.freeEdge(center: center, unit: unit))
-        // Its shadow, down and right from the light at the top left. None in the window: the dawn is far behind the ring.
+        // None in the window: the dawn is far behind the ring.
         foldShade.frame = CGRect(origin: .zero, size: size)
         foldShadeMask.frame = foldShade.bounds
         foldShadeMask.path = cut
@@ -178,7 +169,6 @@ public final class MarkView: UIView {
             layer.shadowOpacity = Float(shadow.opacity)
         }
 
-        // The dawn inside the ring.
         let disc = CGRect(x: center.x - inner, y: center.y - inner, width: inner * 2, height: inner * 2)
         dawn.frame = disc
         let local = CGRect(origin: .zero, size: disc.size)
@@ -267,7 +257,6 @@ public final class MarkView: UIView {
     }
 }
 
-/// The private mark's window: Coal, lighter at the top, with the closed eye in Coal's ink.
 private final class PrivateWindow {
     let layer = CALayer()
     fileprivate let ground = CAGradientLayer()
@@ -285,7 +274,6 @@ private final class PrivateWindow {
         }
     }
 
-    /// Draws for a window of radius `r`, in the generator's proportions.
     func fit(_ r: CGFloat) {
         layer.frame = CGRect(x: 0, y: 0, width: 2 * r, height: 2 * r)
         for part in [ground, lid, lashes] { part.frame = layer.bounds }
@@ -313,8 +301,8 @@ extension MarkView {
     /// Standing as drawn: a mark a finger has turned has no imprint of itself.
     var isUpright: Bool { angle == 0 && link == nil }
 
-    /// What the mark presses into the paper, in its own points (`StartReliefArt`): the window low
-    /// with the dawn in it, the ring over it, the fold highest.
+    /// What the mark presses into the paper, in its own points: the window low with the dawn in it,
+    /// the ring over it, the fold highest.
     var reliefStamps: [StartReliefArt.Stamp] {
         guard let cut = paper.path, let window = dawnMask.path, let hill = planetMask.path, let flap = foldMask.path else { return [] }
         func placed(_ path: CGPath, _ origin: CGPoint) -> CGPath {
@@ -324,7 +312,6 @@ extension MarkView {
         let disc = placed(window, dawn.frame.origin)
         let inner = dawn.bounds.width / 2
         if isPrivate {
-            // The closed eye, drawn in the window's own points.
             let strokes = [(eye.lid, CGFloat(0.72)), (eye.lashes, 0.66)].compactMap { line, level in
                 line.path.map { StartReliefArt.Stamp.stroke(placed($0, dawn.frame.origin), width: line.lineWidth, level: level) }
             }

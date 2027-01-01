@@ -163,8 +163,8 @@ func TestOpPropertyCancelFirst(t *testing.T) {
 	}
 }
 
-// (b) Two commands with one token at once, a write and another write (or
-// the cancel): never do both effects stand; exactly one answers ok.
+// Two commands with one token at once, a write and another write (or the
+// cancel): never do both effects stand; exactly one answers ok.
 func TestOpPropertyOneTokenTwoCommands(t *testing.T) {
 	e := newEnv(t)
 	paths := e.paths()
@@ -213,9 +213,9 @@ func TestOpPropertyOneTokenTwoCommands(t *testing.T) {
 	}
 }
 
-// (c) A repeat that still changes something records changed: true, in its
-// own transaction: a close that writes the reporter's missing entry, a ban
-// that writes its missing object again, an unban that removes a leftover.
+// A repeat that still changes something records changed: true, in its own
+// transaction: a close that writes the reporter's missing entry, a ban that
+// writes its missing object again, an unban that removes a leftover.
 func TestOpPropertyNoOpWithSideEffects(t *testing.T) {
 	e := newEnv(t)
 	ana, ben := e.user("ana"), e.user("ben")
@@ -256,8 +256,8 @@ func TestOpPropertyNoOpWithSideEffects(t *testing.T) {
 	}
 }
 
-// (d) The object says what the write's transaction committed, though a
-// change lands right after the commit (AfterWrite).
+// The object says what the write's transaction committed, though a change lands
+// right after the commit (AfterWrite).
 func TestOpPropertyFieldsFromTheTransaction(t *testing.T) {
 	e := newEnv(t)
 	ana, ben := e.user("ana"), e.user("ben")
@@ -324,8 +324,7 @@ func mapsEqual(a any, b map[string]any) bool {
 	return bytes.Equal(x, y)
 }
 
-// (e) A token is taken only within its date window: 30 days back to one
-// day ahead of the server's date, both ends included.
+// A token is taken only within its date window, both ends included.
 func TestOpPropertyTokenWindow(t *testing.T) {
 	e := newEnv(t)
 	ana := e.user("ana")
@@ -361,8 +360,8 @@ func TestOpPropertyTokenWindow(t *testing.T) {
 	}
 }
 
-// (f) A database error never reaches the caller's message: "internal",
-// with a fixed text, and nothing changed.
+// A database error never reaches the caller's message: "internal", with a fixed
+// text, and nothing changed.
 func TestOpPropertyNoRawErrors(t *testing.T) {
 	e := newEnv(t)
 	ana := e.user("ana")

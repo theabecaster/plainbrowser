@@ -1,11 +1,10 @@
 package assist
 
-// Faithfulness grading (eval only; docs/research/ai-helper-guardrails.md,
-// row 4): a team_eval_grade with check "faith" asks the grader whether every
-// fact in a reply comes from the help the reply was made from. The bot
-// rebuilds that help itself from the article ids the trace named: the same
-// bundle, the same fixture build and the same release notes the answer saw.
-// No article text crosses the wire.
+// Faithfulness grading (eval only): a team_eval_grade with check "faith" asks
+// the grader whether every fact in a reply comes from the help the reply was
+// made from. The bot rebuilds that help itself from the article ids the trace
+// named: the same bundle, the same fixture build and the same release notes the
+// answer saw. No article text crosses the wire.
 
 import (
 	"fmt"
@@ -33,8 +32,8 @@ const FaithInstructions = `You check one reply of the automatic help chat in Pla
 - Answer only with the JSON the schema asks for: pass (true when the reply is faithful, else false) and reason (one short sentence, at most 200 characters; when false, name the fact <sources> does not hold).`
 
 // FaithAbeNote is the fact the faithfulness grader lacks when Abe's notes are
-// among the sources (lead, batch 10: the grader failed "he's working on it, so
-// it isn't fixed yet"). Only for a grade with Abe's words.
+// among the sources: without it, it fails a right reply such as "he's working
+// on it, so it isn't fixed yet". Only for a grade with Abe's words.
 const FaithAbeNote = `- The team's notes in <abe> are current: they change or remove a note when the thing is fixed. So a note that says they are working on something supports "it isn't fixed yet"; a fix, a date or a promise they never wrote is still unfaithful.`
 
 // FaithPrompt is the faithfulness grader's user message: the sources the

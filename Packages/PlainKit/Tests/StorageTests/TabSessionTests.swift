@@ -43,8 +43,7 @@ import Testing
         #expect(restored.windows[0].tabIDs == [b, a, child, closed])
     }
 
-    /// Splits are list entries with their id and focus (docs/research/tab-model-2026-11-30.md,
-    /// section 4): one on screen with an empty half and one parked come back as the same entries.
+    /// One on screen with an empty half and one parked come back as the same entries.
     @Test func splitEntriesRoundTripThroughTheDatabase() async throws {
         let database = try AppDatabase.inMemory()
         let store = try await makeStore(database)
@@ -66,8 +65,7 @@ import Testing
         #expect(restored.emptyHalfTabIDs == [empty])
     }
 
-    /// A closed split's own focused half is written with it: reopened after a relaunch, a parked
-    /// split comes back focused on that half, not the left one.
+    /// A parked split must come back focused on that half, not the left one.
     @Test func aClosedSplitsFocusRoundTripsThroughTheDatabase() async throws {
         let database = try AppDatabase.inMemory()
         let store = try await makeStore(database)
@@ -101,7 +99,6 @@ import Testing
         #expect(loaded.tabs.isEmpty)
         #expect(loaded.recentlyClosed.count == 2)
 
-        // Reopening pops the newest batch: Close All's [c, a].
         let restored = TabStore(session: loaded, persistence: database.tabSession)
         #expect(restored.reopenLastClosed() == [c, a])
         restored.clearRecentlyClosed()
@@ -140,7 +137,6 @@ import Testing
             _ = try TabSessionWriter.apply([.session(after)], written: before, archiveLimit: 10, in: db)
             return (full, db.totalChangesCount - start)
         }
-        // One row, plus the full-text index triggers that follow it, against 100 rows and more.
         #expect(full >= 100)
         #expect(diff > 0 && diff < 10)
     }
@@ -218,7 +214,6 @@ import Testing
         database.tabSession.enqueue(.archive([old], at: t0))
         database.tabSession.enqueue(.archive([kept], at: t0.addingTimeInterval(2 * 86_400)))
 
-        // A minute short of 30 days: nothing goes.
         clock.advance(lifetime - 60)
         store.pruneArchive()
         #expect(try await database.archivedTabCount() == 2)
@@ -281,7 +276,6 @@ import Testing
         #expect(try await database.archivedTabCount() == 0)
         #expect(try await database.loadTabSession().recentlyClosed.first?.tabs.first?.entry.id == entry.id)
 
-        // Even when nothing about it is left in the session.
         let other = TabEntry(url: url("other"), createdAt: t0)
         database.tabSession.enqueue(.archive([other], at: t0))
         await database.tabSession.flush()
@@ -383,7 +377,6 @@ import Testing
     }
 }
 
-/// A date the test moves by hand.
 final class TestDate: @unchecked Sendable {
     private let lock = NSLock()
     private var date = t0

@@ -244,7 +244,6 @@ func hasArray(v Value) bool {
 	return false
 }
 
-// text returns the value of a map's text key.
 func (v Value) text(key string) (Value, bool) {
 	for _, e := range v.Map {
 		if e.Key.Kind == KindText && e.Key.Text == key {
@@ -254,7 +253,6 @@ func (v Value) text(key string) (Value, bool) {
 	return Value{}, false
 }
 
-// label returns the value of a map's integer key.
 func (v Value) label(key int64) (Value, bool) {
 	for _, e := range v.Map {
 		if n, ok := e.Key.Int(); ok && e.Key.Kind != KindText && n == key {

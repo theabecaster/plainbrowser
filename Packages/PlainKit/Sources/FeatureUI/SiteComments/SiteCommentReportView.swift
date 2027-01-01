@@ -3,9 +3,6 @@ import BrowserCore
 import DesignSystem
 import SwiftUI
 
-/// Report a comment: what is being sent, one category, an optional note, Send. A sheet over the
-/// thread with the sheets' pinned header (Cancel, the title, Send). Once the server accepts the
-/// report the sheet closes and the comment leaves the reporter's view.
 struct SiteCommentReportView: View {
     let comment: SiteComment
     let model: SiteCommentsModel
@@ -22,7 +19,6 @@ struct SiteCommentReportView: View {
         NavigationStack {
             ScrollViewReader { scroll in
                 List {
-                    // What Plain will read: the comment, as it is now.
                     Section {
                         VStack(alignment: .leading, spacing: Spacing.xxs) {
                             Text("@\(comment.handle ?? "")").font(.footnote.weight(.semibold))
@@ -48,7 +44,6 @@ struct SiteCommentReportView: View {
                             .accessibilityAddTraits(category == item ? .isSelected : [])
                         }
                     } header: {
-                        // Send stays dimmed until a reason is picked: the question says what to do.
                         Text(String(localized: "Why are you reporting this?"))
                     }
                     .paperRows()
@@ -63,7 +58,6 @@ struct SiteCommentReportView: View {
                             .accessibilityIdentifier("siteCommentReport.note")
                             .focused($noteFocused)
                             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { noteHeight = $0 }
-                            // The note and its line under it above the keyboard.
                             .id(NoteField.note)
                             .revealsAboveKeyboard(NoteField.note, in: scroll, when: noteFocused, growth: noteHeight)
                     } footer: {
@@ -96,7 +90,6 @@ struct SiteCommentReportView: View {
         isSending = true
         failed = false
         Task {
-            // On success the model closes this sheet and the comment collapses out of view.
             if await !model.sendReport(comment, category: category, note: note) {
                 isSending = false
                 failed = true

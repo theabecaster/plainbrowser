@@ -5,11 +5,8 @@ import (
 	"testing"
 )
 
-// The built-in list loads: 249 entries, sorted, and it passes every check
-// a configured list passes (Check: none folds to nothing or duplicates
-// another once folded, every entry is refused in its three forms, no
-// innocent sentence is refused). The test names no entry, so the list stays
-// in one file.
+// The built-in list loads and passes every check a configured list passes. The
+// test names no entry, so the list stays in one file.
 func TestBuiltinListPassesCheck(t *testing.T) {
 	entries := Builtin()
 	if len(entries) != 249 {
@@ -30,9 +27,7 @@ func TestBuiltinListPassesCheck(t *testing.T) {
 	}
 }
 
-// Every built-in entry is refused inside a sentence, shouted, with accents
-// and as its plural, and every innocent sentence passes. Check runs the same
-// on any list; this names the forms in the failure.
+// Check runs the same on any list; this names the forms in the failure.
 func TestBuiltinRefusesEveryEntry(t *testing.T) {
 	entries := Builtin()
 	f := NewFilter(entries)

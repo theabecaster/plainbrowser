@@ -4,9 +4,8 @@ import DesignSystem
 import Testing
 import UIKit
 
-/// Leaving-page covers played when a tab on screen closes outside the gallery (`PageCloseCovers`):
-/// at most two covers stay in flight, interruption removes every cover and its animations at once,
-/// and the leaving page animates as an opaque rounded card with a late fade.
+/// At most two covers stay in flight, and an interruption removes every cover and its animations at
+/// once.
 @MainActor
 struct PageCloseCoversTests {
     @Test func playingThreeCoversCapsAtTwoAndDropsTheOldest() {
@@ -124,7 +123,6 @@ struct PageCloseCoversTests {
         #expect(covers.count == 1)
         #expect(cover.isDescendant(of: clip))
 
-        // Calling skip after play already consumed the interval does nothing.
         pending.skip()
         #expect(covers.count == 1)
     }

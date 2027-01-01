@@ -3,8 +3,7 @@ import PlainSQLite
 import SQLite3
 import Testing
 
-/// GRDB's binding algorithm (design section 5): named and positional values, a name used twice,
-/// missing names, leftovers, multi-statement consumption and `?NNN`, with GRDB's error texts.
+/// GRDB's binding algorithm, with GRDB's error texts.
 @Suite struct ArgumentTests {
     // MARK: extractBindings alone
 
@@ -119,7 +118,6 @@ import Testing
             let error = error as! DatabaseError
             return error.resultCode == SQLITE_MISUSE && error.message == "wrong number of statement arguments: 2"
         }
-        // The write rolled back.
         #expect(try await database.writer.read { db in try db.tableExists("t") } == false)
     }
 

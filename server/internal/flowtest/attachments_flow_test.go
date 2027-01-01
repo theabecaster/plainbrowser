@@ -314,10 +314,9 @@ func TestAttachmentNotReady(t *testing.T) {
 	e.want(e.call("GET", get, btok, nil), 410, "gone")
 }
 
-// Wire §8, §9 (owner, 2026-12-07): a DM request's one message may carry its
-// link card's picture. One card_image per request generation, before the
-// message; every other attachment in a request stays refused, and a blocked
-// pair gets nothing.
+// Wire §8, §9: a DM request's one message may carry its link card's picture.
+// One card_image per request generation, before the message; every other
+// attachment in a request stays refused, and a blocked pair gets nothing.
 func TestRequestCardImage(t *testing.T) {
 	e := newDeviceEnv(t)
 	e.gateOff()
@@ -616,8 +615,8 @@ func TestAttachmentFinalizeAndCleanup(t *testing.T) {
 		t.Fatalf("%s, object %v", state(done), e.bucket.Has("final/"+done))
 	}
 
-	// The sweep: by LastModified only. An orphan final object goes after 31
-	// days, a staging one after 1 day; a live final row spares its object.
+	// The sweep, by LastModified only. An orphan final object goes after 31 days, a
+	// staging one after 1 day; a live final row spares its object.
 	e.bindAlive(atok)
 	_ = e.bucket.Put(ctx, "final/"+ids.NewV4().String(), []byte("orphan"))
 	_ = e.bucket.Put(ctx, "final/not-an-id", []byte("orphan"))
@@ -668,9 +667,9 @@ func (h *hookBucket) Delete(ctx context.Context, key string) error {
 	return h.Store.Delete(ctx, key)
 }
 
-// Regression: attachment cleanup workers recover panics instead of crashing the
-// process, leave affected rows eligible for retry, persist already-completed
-// deletions when ctx is cancelled, and sweep final candidates in bounded chunks.
+// Attachment cleanup workers recover panics instead of crashing the process,
+// leave affected rows eligible for retry, persist already-completed deletions
+// when ctx is cancelled, and sweep final candidates in bounded chunks.
 func TestAttachmentWorkersPanicAndCancellation(t *testing.T) {
 	e := newDeviceEnv(t)
 	e.gateOff()

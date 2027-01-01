@@ -7,13 +7,10 @@ import UIKit
 
 // MARK: - Find an open tab from the address bar ("Switch to Tab")
 
-/// Typing in the address bar offers the open tabs that match as "Switch to Tab" rows
-/// (docs/decisions.md, "Find an open tab"; docs/state-rules.md, "Search field").
+/// The address bar's "Switch to Tab" rows (docs/decisions.md, "Find an open tab").
 extension BrowserViewController {
-    /// The open tabs the field may offer: private tabs of this window in a private field;
-    /// otherwise the regular tabs of this window's profile, in every window of that profile. Never
-    /// another profile's (its history is its own, and the window's profile changes only by a pick
-    /// in the switcher), never an empty tab, never a tab on screen in this window.
+    /// Private tabs of this window in a private field; otherwise the regular tabs of this window's
+    /// profile, in every window. Never another profile's, an empty tab or a tab on screen here.
     func openTabCandidates(isPrivate: Bool) -> [OpenTabSearch.Candidate] {
         let store = session.tabs.store
         let here = session.tabs.windowID
@@ -35,11 +32,8 @@ extension BrowserViewController {
         return result
     }
 
-    /// Folds, off the main thread, the words of the open tabs that have none or out-of-date ones:
-    /// as the field takes focus (500 tabs in about 10 ms on a Mac in Debug), and whenever a tab
-    /// opens, closes or changes its title or address in any window while the field is up. When
-    /// the words land and the field's typed text now matches other tabs, its rows follow at
-    /// once: a keystroke never folds (`OpenTabSearch.Index.matches(foldsMissing: false)`).
+    /// Folds, off the main thread, the words of the open tabs that have none or out-of-date ones. The
+    /// rows follow when they land: a keystroke never folds.
     func warmOpenTabSearch(stale known: [OpenTabSearch.Candidate]? = nil) {
         // One fold at a time; a change during it is folded right after.
         guard !focusUI.isFoldingOpenTabs else {
@@ -62,8 +56,7 @@ extension BrowserViewController {
         }
     }
 
-    /// The typed text's rows again when the open tabs that match it are no longer the ones shown
-    /// (a tab closed, opened, renamed, or its words just folded), comparing folded words only.
+    /// Redraws the rows only when the tabs that match are not the ones shown.
     private func refreshShownTabRows() {
         guard isEditingAddress, let shown = focusUI.shownTabMatches else { return }
         let now = focusUI.openTabs.matches(
@@ -73,8 +66,7 @@ extension BrowserViewController {
         if now != shown { queryChanged() }
     }
 
-    /// A tab opened, closed or changed its page in this window or another: the field's rows follow
-    /// at once for what is already folded, the rest folds off the main thread; Search Tabs too.
+    /// Called for a change in this window or another.
     func openTabsChanged() {
         if isEditingAddress {
             refreshShownTabRows()
@@ -83,9 +75,7 @@ extension BrowserViewController {
         tabsUI.tabSearch?.tabsChanged()
     }
 
-    /// The open tabs matching `query`, best first, at most `FixedChoices.maxTabSuggestions`. Only
-    /// compares words already folded; tabs without current words are folded off the main thread
-    /// now (`warmOpenTabSearch`) and the rows follow when they land.
+    /// Best first, at most `FixedChoices.maxTabSuggestions`. Compares only words already folded.
     func openTabMatches(for query: String, isPrivate: Bool) -> [OpenTabSearch.Match] {
         let signposter = Signposts.signposter
         let interval = signposter.beginInterval(Signposts.tabSearchMatch)
@@ -102,9 +92,8 @@ extension BrowserViewController {
         return matches
     }
 
-    /// The sheet's rows while typing: the open tabs first, then the suggestions left once the
-    /// tabs took their places (`OpenTabSuggestions`). `leading`: the address key of the field's
-    /// inline completion, whose row (a page or a tab) goes nearest the field.
+    /// The open tabs first, then the suggestions. `leading`: the address key of the field's inline
+    /// completion, whose row goes nearest the field.
     static func rows(tabs: [OpenTabSearch.Match], suggestions: [AddressBarSuggestion], leading: String? = nil) -> [SheetItem] {
         let merged = OpenTabSuggestions.merge(tabs: tabs, suggestions: suggestions)
         var items = merged.tabs.map { match in
@@ -119,8 +108,7 @@ extension BrowserViewController {
         return items
     }
 
-    /// A "Switch to Tab" row picked: the tab shows, in this window (as a strip or sidebar tap
-    /// would show it) or in its own window, which comes forward. Checked again first: a tab that
+    /// Shows the tab here or in its own window, which comes forward. Checked again first: a tab that
     /// closed, moved or changed list since the row showed bumps and the field stays.
     func switchToOpenTab(_ id: TabID) {
         let signposter = Signposts.signposter
@@ -134,9 +122,8 @@ extension BrowserViewController {
             signposter.emitEvent(Signposts.tabSearchSwitch, "here")
             let windowID = session.tabs.windowID
             let window = store.window(windowID)
-            // As Safari, a switch that started from an untouched New Tab closes it; a tab with
-            // content stays as it was. A split's empty half stays with its split (TabStore keeps
-            // the split as a pair off screen, or replaces the empty half itself).
+            // A switch that started from an untouched New Tab closes it. A split's empty half stays
+            // with its split.
             let left = currentTab.flatMap { tab in
                 session.tabs.isEmpty(tab.id)
                     && window != nil
@@ -170,9 +157,8 @@ extension BrowserViewController {
         }
     }
 
-    /// Another window picked one of this window's tabs ("Switch to Tab"): whatever is up here
-    /// (the field, the switcher, a sheet) gives way and the tab shows as a strip tap shows it.
-    /// The store's guard still applies: a tab of another profile than this window's is refused.
+    /// Another window picked one of this window's tabs: whatever is up here gives way. The store
+    /// refuses a tab of another profile than this window's.
     func showRequestedTab(_ id: TabID, cause: PaneCause) -> Bool {
         let store = session.tabs.store
         guard let entry = store.tabs[id], !entry.isPrivate, store.windowID(of: id) == session.tabs.windowID,
@@ -182,9 +168,8 @@ extension BrowserViewController {
         if presentedViewController != nil { closeSheet() }
         if isShowingGallery { dismissGalleryFading() }
         sideTabsSelect(id)
-        // A page asked for from outside this window: Messages over it gives way, as for a link
-        // from another app (second round 9), once the tab has its pane (a split's covered half
-        // closes the side pane; second round 11).
+        // Messages over the page gives way only once the tab has its pane: a split's covered half
+        // closes the side pane.
         guard store.selectedTabID(in: session.tabs.windowID) == id else { return false }
         givePageItsRoom(for: .requestedTab, cause: cause)
         return true
@@ -196,8 +181,7 @@ extension BrowserViewController {
 extension BrowserViewController {
     var galleryCanSearchTabs: Bool { sheets.isReady }
 
-    /// The switcher's list as Search Tabs reads it: `profile`'s regular tabs of this window, or
-    /// its private ones; only tabs with a page (an empty tab has nothing to find).
+    /// Only tabs with a page: an empty tab has nothing to find.
     func switcherSearchCandidates(private isPrivate: Bool, profile: ProfileID) -> [OpenTabSearch.Candidate] {
         session.tabs.entries(private: isPrivate, profile: isPrivate ? nil : profile).compactMap { entry in
             guard let url = entry.url else { return nil }
@@ -205,9 +189,8 @@ extension BrowserViewController {
         }
     }
 
-    /// More → Search Tabs or ⌘F in the switcher: a sheet over it for the list it shows. A pick
-    /// closes the sheet, then the card zooms into its page as a tap on it would (the pick of that
-    /// list's profile); an archived tab comes back into the list first, as from Archived Tabs.
+    /// Search Tabs, a sheet over the switcher for the list it shows. An archived tab comes back into
+    /// the list first.
     func galleryShowTabSearch(private isPrivate: Bool, profile: ProfileID) {
         guard isShowingGallery else { return }
         let built = sheets.tabSearch(
@@ -221,10 +204,7 @@ extension BrowserViewController {
                     tabsUI.tabSearch?.tabsChanged()
                     return Haptic.nothingThere.play()
                 }
-                // The sheet slides away at once (the tap's answer), then the card zooms into its
-                // page the moment the sheet is gone: the two never overlap, as the switcher's
-                // and the page's bars hand over apart (docs/decisions.md, "Motion that answers
-                // at once").
+                // The card zooms into its page the moment the sheet is gone: the two never overlap.
                 afterSheetLeaves { [weak self] in
                     guard let self, session.tabs.entry(id) != nil else { return }
                     galleryOpenTab(id)
@@ -234,12 +214,10 @@ extension BrowserViewController {
                 guard let self else { return }
                 let restore = session.tabs.restoreArchived(archived)
                 guard case .here(let tab) = restore else {
-                    // Another window restored it first and shows it there; or it left the archive
-                    // meanwhile: its row went, nothing opens.
+                    // Another window restored it first and shows it there; or it left the archive meanwhile.
                     if case .elsewhere = restore { closeSheet() } else { Haptic.nothingThere.play() }
                     return
                 }
-                // Back in the list at once, then the same zoom as an open tab's once the sheet is gone.
                 if isShowingGallery { tabsUI.gallery?.reloadTabs(animated: false) }
                 afterSheetLeaves { [weak self] in
                     guard let self, session.tabs.entry(tab.id) != nil else { return }
@@ -253,11 +231,9 @@ extension BrowserViewController {
         present(controller, signpost: Signposts.tabSearchOpen)
     }
 
-    /// Dismisses the sheet and runs `then` as the sheet clears the screen
-    /// (`Motion.sheetToZoomHandoff`), so the next motion follows the sheet without a pause and
-    /// without overlapping it. Under Reduce Motion the sheet's crossfade is shorter still.
-    /// The pick lapses when the switcher it was made in is gone or another sheet came up
-    /// meanwhile: it never opens a tab over what the user did since.
+    /// Dismisses the sheet and runs `then` as it clears the screen (`Motion.sheetToZoomHandoff`). The
+    /// pick lapses when the switcher is gone or another sheet came up meanwhile: it never opens a tab
+    /// over what the user did since.
     private func afterSheetLeaves(_ then: @escaping () -> Void) {
         let gallery = tabsUI.gallery.map(ObjectIdentifier.init)
         closeSheet()

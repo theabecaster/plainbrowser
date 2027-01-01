@@ -2,13 +2,12 @@ import BrowserCore
 import Foundation
 import simd
 
-/// The ink that fills the window as private comes, and drains as it is left: plain numbers, the same for
-/// the render server (which carries the picture and the ink), the renderer's thread (which draws the
-/// surface), the clock and the haptics (docs/decisions.md, "Private pours in as ink").
+/// The ink that fills the window as private comes, and drains as it is left (docs/decisions.md,
+/// "Private pours in as ink"). The render server, the renderer's thread, the clock and the haptics
+/// all read these same numbers.
 ///
-/// One number says where a change is, its `share`: 0 regular, 1 private, the way between them the
-/// surface's height. The way is a little longer than the window at both ends, so the surface leaves it
-/// moving and never comes to rest in sight.
+/// A change's `share` says where it is: 0 regular, 1 private, the way between them the surface's
+/// height. The way is a little longer than the window at both ends, so the surface leaves it moving.
 nonisolated enum InkFill {
     /// The band round the surface that the GPU draws, in points from its top: what the ink casts on the
     /// page and the crests, then ink that is one color to the band's foot. Everything else is plain layers.
@@ -20,7 +19,6 @@ nonisolated enum InkFill {
         static let seam: CGFloat = 96
     }
 
-    /// The ways of one window: where the surface is for a share.
     struct Path: Equatable, Sendable {
         var height: CGFloat
 
@@ -71,7 +69,6 @@ nonisolated enum InkFill {
         var rocked: Double?
 
         var to: Double { toPrivate ? 1 : 0 }
-        /// The whole change, or the shorter time of a shorter way.
         var duration: TimeInterval {
             let whole = toPrivate ? FixedChoices.inkPour : FixedChoices.inkDrain
             return whole * max(0.5, min(1, abs(to - from) / 0.8)).squareRoot() / pace
@@ -115,7 +112,6 @@ nonisolated enum InkFill {
 
     // MARK: Surface
 
-    /// Black lacquer, lit only at its surface.
     struct Look: Equatable, Sendable {
         var wave = FixedChoices.inkWave
         var second = FixedChoices.inkSecondWave
@@ -165,13 +161,11 @@ nonisolated enum InkFill {
         )
     }
 
-    /// The surface's height over its resting place at `x`, as the shader works it out (tests, pictures).
     static func height(at x: CGFloat, _ u: InkFillUniforms) -> CGFloat {
         let half = u.view.x / 2, x = Float(x)
         return CGFloat(u.wave.x * sin(u.wave.y * x - u.wave.z) + u.second.x * sin(u.second.y * x + u.second.z) + u.wave.w * (x - half) / half)
     }
 
-    /// sRGB, 0 to 1.
     struct Colors: Equatable, Sendable {
         var ink: SIMD3<Float>
         var light: SIMD3<Float>

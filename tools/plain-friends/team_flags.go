@@ -1,34 +1,36 @@
 package main
 
-// The flag log (owner, 2026-12-10, option A; docs/decisions.md, "The flag
-// log"): which AI answers went wrong, for the owner to read and to turn into
-// eval cases. No new text is kept and nothing new is kept longer.
+// The flag log (docs/decisions.md, "The flag log"): which AI answers went
+// wrong, for the owner to read and to turn into eval cases. No new text is kept
+// and nothing new is kept longer.
 //
 // A flag is one of:
-//   - reply: the answer check or the moderation refused the model's reply,
-//     or the moderation flagged the question (the assistant's Outcome.Flag:
+//
+//   - reply: the answer check or the moderation refused the model's reply, or
+//     the moderation flagged the question (the assistant's Outcome.Flag:
 //     checks:<category>, refusal, malformed, moderation_flag_reply,
 //     moderation_question:<line>);
-//   - wrong: the person's next message, within flagWindow of an AI answer,
-//     says it was wrong (the "wrong" phrases, docs/help/phrases.json);
-//   - abe: the person taps Send to Abe (a team_report) within flagWindow of
-//     an AI answer.
+//   - wrong: the person's next message, within flagWindow of an AI answer, says
+//     it was wrong (the "wrong" phrases, docs/help/phrases.json);
+//   - abe: the person taps Send to Abe (a team_report) within flagWindow of an
+//     AI answer.
 //
 // Where it goes:
-//   - the question is in the reading log: its row there gets the flag, the reason and the answer's
-//     metadata. It lives and dies with the row: 30 days, the account's
-//     deletion, "delete my copy too".
-//   - otherwise: a flag_log row with metadata only (when, the flag and
-//     reason, article ids, build, language, prompt hash, moderation
-//     categories). No words and no account, so nothing links it to a
-//     person; it goes after 30 days (flagPrune).
+//
+//   - the question is in the reading log: its row there gets the flag, the
+//     reason and the answer's metadata. It lives and dies with the row: 30
+//     days, the account's deletion, "delete my copy too".
+//   - otherwise: a flag_log row with metadata only (when, the flag and reason,
+//     article ids, build, language, prompt hash, moderation categories). No
+//     words and no account, so nothing links it to a person; it goes after 30
+//     days (flagPrune).
 //
 // The last AI answer to each account (for wrong and abe) is held in memory
 // only, for flagWindow: a restart forgets it.
 //
 // The operator commands: plain-team flags (metadata only, audited) and
 // plain-team eval add-from <id> (a draft eval case with metadata only,
-// audited; a reading-log flag only while reading is on).
+// audited).
 
 import (
 	"bufio"
@@ -50,7 +52,7 @@ import (
 
 const (
 	// flagWindow is how long after an AI answer a "that's wrong" or a Send to
-	// Abe flags it (owner, 2026-12-10).
+	// Abe flags it.
 	flagWindow = 10 * time.Minute
 	// flagDays is how long a metadata-only flag is kept: the reading log's 30 days.
 	flagDays = chatLogDays
@@ -84,7 +86,6 @@ type recentAnswers struct {
 	m  map[string]*recentAnswer
 }
 
-// note records an AI answer to account.
 func (r *recentAnswers) note(account string, a recentAnswer) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -348,16 +349,15 @@ func cliOperator(c cliArgs) (string, error) {
 	return operator, nil
 }
 
-// cmdEval is plain-team eval add-from <id> [--cases <dir>]: one flag as a
-// draft eval case. It prints the case and the file it belongs in; with
-// --cases (a checkout's tools/plain-friends/eval/cases) it appends it there
-// with the file's next id. The case files are in a public repository, so a
-// draft never holds a person's words: only the flag's metadata and an empty
-// question, which the owner fills with a made-up reproduction (owner's
-// lead, 2026-12-11). He reads the real words, while they exist, through the
-// audited chats show. The draft carries a "draft" member, which
-// check_cases.py refuses, so it cannot be committed before it is edited. A
-// reading-log flag is read only while reading is on.
+// cmdEval is plain-team eval add-from <id> [--cases <dir>]: one flag as a draft
+// eval case. It prints the case and the file it belongs in; with --cases (a
+// checkout's tools/plain-friends/eval/cases) it appends it there with the
+// file's next id. The case files are in a public repository, so a draft never
+// holds a person's words: only the flag's metadata and an empty question, which
+// the owner fills with a made-up reproduction. He reads the real words, while
+// they exist, through the audited chats show. The draft carries a "draft"
+// member, which check_cases.py refuses, so it cannot be committed before it is
+// edited.
 func (t *Team) cmdEval(o *cliOut, c cliArgs) error {
 	if len(c.pos) != 3 || c.pos[1] != "add-from" {
 		return errors.New("eval add-from <flag id> [--cases <dir>] [--operator <name>]")

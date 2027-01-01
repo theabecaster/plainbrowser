@@ -14,14 +14,10 @@ import (
 	"plainbrowser.com/server/internal/ops"
 )
 
-// The fixes after the third code review: each test failed before its fix.
-
-// A removal the person was shown, restored by a previous build during a
-// deploy with no appeal waiting: the backfill reverses its decision and
-// tells the person as comments restore would (a push: they saw the
-// removal), exactly once however often it runs. A hold a previous build
-// removed while its appeal waited is answered by the removal with a push,
-// as appeals uphold does.
+// A removal the person was shown, restored by a previous build: the backfill
+// reverses its decision and tells the person as comments restore would, exactly
+// once however often it runs. A hold a previous build removed while its appeal
+// waited is answered by the removal with a push, as appeals uphold does.
 func TestBackfillRepairTellsShownRemoval(t *testing.T) {
 	e := newEnv(t)
 	ana := e.user("ana")
@@ -70,11 +66,10 @@ func (e *env) blockers(pid int) int {
 		AND $1 = ANY(pg_blocking_pids(pid))`, pid)
 }
 
-// notices backfill beside an unban: it takes the account's row as unban
-// does, so an unban in flight is waited for, and the ban it lifts never
-// gets a decision written from what the backfill read before (the person
-// would read "account closed" on an open account). Then the two race
-// freely: whichever goes first, a ban and its decision always agree.
+// The backfill takes the account's row as unban does, so an unban in flight is
+// waited for, and the ban it lifts never gets a decision (the person would read
+// "account closed" on an open account). Then the two race freely: whichever
+// goes first, a ban and its decision always agree.
 func TestBackfillWaitsForUnban(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
@@ -254,8 +249,8 @@ func TestReportCloseNeedsRev(t *testing.T) {
 }
 
 // Revisions come from one sequence: no two reports share one, so a report
-// purged and sent again under its id never takes the revision an operator
-// read of the old one (review 14), in any of the three tables.
+// purged and sent again under its id never takes the revision an operator read
+// of the old one, in any of the three tables.
 func TestReportRevisionsAreNeverShared(t *testing.T) {
 	e := newEnv(t)
 	ana, ben := e.user("ana"), e.user("ben")
@@ -287,9 +282,8 @@ func TestReportRevisionsAreNeverShared(t *testing.T) {
 	}
 }
 
-// The previous build's expire_reports, copied from origin/server-prod
-// (server/internal/devices/reports.go and comments/account.go): it runs
-// during the deploy overlap and knows nothing of report_holds.
+// The previous build's expire_reports: it runs during the deploy overlap and
+// knows nothing of report_holds.
 const (
 	oldPurgeReports = `DELETE FROM reports WHERE NOT hold AND received_at < $1
 		AND (hold_released_at IS NULL OR hold_released_at < $2)`
@@ -304,11 +298,9 @@ func (e *env) oldPurge() {
 	e.exec(oldPurgeCommentReports, now.Add(-90*day), now.Add(-7*day))
 }
 
-// A report a decision rests on outlives the previous build's retention
-// while the decision can be appealed: a comment report behind a removal,
-// and a Messages report behind a ban that build made (kept by the
-// backfill). Once nothing rests on them, both builds delete them as
-// before, and the operator's own hold flag is never touched.
+// A report a decision rests on outlives the previous build's retention while
+// the decision can be appealed. Once nothing rests on it, both builds delete it
+// as before, and the operator's own hold flag is never touched.
 func TestOldBuildPurgeKeepsHeldReports(t *testing.T) {
 	e := newEnv(t)
 	ana, ben := e.user("ana"), e.user("ben")

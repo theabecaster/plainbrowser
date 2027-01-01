@@ -1,15 +1,12 @@
 import XCTest
 
-/// Frame strips of every tab-close path for design review (docs/ui-motion.md §7: "30 fps strips
-/// show no pop, no blank frame"): closing the page on screen from the tabs menu, closing a tab in
-/// the strip (wide windows), closing a card in the switcher, and closing a row in the expanded
-/// sidebar (wide windows). Each close's spring is 0.3-0.32 s; at `-PlainAnimationSpeed 0.05` it
-/// runs ~6.4 s, so 10 shots 0.6 s apart cover the spring and its rest. XCUITest's tap waits for
-/// the app to go idle (including slowed animations like menu dismissal), so `-PlainTabCloseAfter 10`
-/// delays each close by 10 s in Debug builds; the test measures from the tap and pauses for the
-/// remaining delay so the first shot lands just after the close starts. For design review, not a
-/// test of behavior: skips itself unless `PLAIN_CAPTURE=1` reaches the runner
-/// (`TEST_RUNNER_PLAIN_CAPTURE=1`). Run with:
+/// Every way to close a tab, for design review (docs/ui-motion.md §7). Each close's spring is
+/// 0.3-0.32 s; at `-PlainAnimationSpeed 0.05` it runs ~6.4 s, so 10 shots 0.6 s apart cover the
+/// spring and its rest. XCUITest's tap waits for the app to go idle (slowed animations like the
+/// menu's dismissal included), so `-PlainTabCloseAfter 10` delays each close by 10 s in Debug
+/// builds; the test measures from the tap and pauses for the rest, so the first shot lands just
+/// after the close starts. Skips itself unless `PLAIN_CAPTURE=1` reaches the runner
+/// (`TEST_RUNNER_PLAIN_CAPTURE=1`).
 /// `scripts/matrix.sh --rows 17,duo-inner,ipad-pro-land,17-motion -only-testing:PlainUITests/TabCloseCaptureTests`.
 @MainActor
 final class TabCloseCaptureTests: XCTestCase {
@@ -29,8 +26,7 @@ final class TabCloseCaptureTests: XCTestCase {
         try captureCloses(private: false)
     }
 
-    /// The same closes in private tabs, shot for shot (`<tag>-private-…`), with one regular tab
-    /// open: the two strips side by side show the same motion on Coal (owner, 2026-12-22).
+    /// Shot for shot the same closes (`<tag>-private-…`), with one regular tab open.
     func testCapturePrivateTabCloseStrips() throws {
         try captureCloses(private: true)
     }
@@ -49,8 +45,8 @@ final class TabCloseCaptureTests: XCTestCase {
             + (isPrivate ? ["-PlainOpen", "http://" + server.address("/a"), "-PlainOpenPrivate", openURLs] : ["-PlainOpen", openURLs])
 
         var app = launch(baseArguments)
-        // Let the four -PlainOpen pages settle before capturing. Five pages open one at a time, and
-        // the slowed change into private (0.35 s, 7 s here) has to end too.
+        // The four -PlainOpen pages settle first: pages open one at a time, and the slowed change
+        // into private (0.35 s, 7 s here) has to end too.
         let settling: TimeInterval = isPrivate ? 14 : 3
         pause(settling)
         var openTabs = 4
@@ -58,7 +54,6 @@ final class TabCloseCaptureTests: XCTestCase {
         let strip = app.otherElements["tabStrip"]
         let hasStrip = strip.exists
 
-        // Path 1: closing the page on screen from the tabs menu (every screen).
         // The tabs menu's owner: Tabs, or More on the phone bar.
         let tabsButton = app.hasPhoneBar() ? app.buttons["more"].firstMatch : app.tabsButton
         if tabsButton.waitFor(timeout: 5) {
@@ -78,7 +73,6 @@ final class TabCloseCaptureTests: XCTestCase {
             recordMissing("1-page-missing", detail: "tabs button did not appear")
         }
 
-        // Path 2: closing a tab in the strip (wide windows only).
         if hasStrip {
             shot("2-strip-before")
             let stripTabClose = strip.descendants(matching: .any).matching(identifier: "stripTab")
@@ -108,8 +102,7 @@ final class TabCloseCaptureTests: XCTestCase {
             }
         }
 
-        // Path 3: closing a card in the switcher (every screen).
-        // Reopen tabs so at least 3 exist before entering the slowed switcher zoom.
+        // At least 3 tabs must exist before the slowed switcher zoom.
         while openTabs < 3 {
             guard reopenTab(in: app, path: "/c", heading: "Page C", private: isPrivate) else { break }
             openTabs += 1
@@ -132,13 +125,12 @@ final class TabCloseCaptureTests: XCTestCase {
             recordMissing("3-card-missing", detail: "tabs button did not appear for gallery")
         }
 
-        // Path 4: closing the focused row in the expanded sidebar (wide windows only): the last
-        // page opened, so the page on screen leaves with its row.
+        // The last page opened, so the page on screen leaves with its row.
         if hasStrip {
             app.terminate()
             app = launch(baseArguments + ["-PlainTabLayout", "left", "-PlainSidebar", "expanded"])
-            // Let the pages and expanded sidebar settle: a tap sent before they do waits for the
-            // app to idle, and the close then lands after the last shot.
+            // A tap sent before the pages and the sidebar settle waits for the app to idle, and the
+            // close then lands after the last shot.
             pause(max(settling, 14))
             let sidebarCloses = app.buttons.matching(identifier: "sideTab.close")
             if sidebarCloses.firstMatch.waitFor(timeout: 3), let closeRow = lastTappable(in: sidebarCloses, of: app) {

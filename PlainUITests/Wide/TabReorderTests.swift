@@ -1,12 +1,9 @@
 import XCTest
 
-/// Drag to reorder in the Duo's tab strip: across other tabs and quick drags one after another,
-/// among the regular tabs and then among the private ones. The strip lists one mode's tabs
-/// (docs/state-rules.md, "Tab Layout Above, private (wide)"), so a drag never crosses the lists:
-/// each part checks that the strip still lists that mode's tabs, every one once.
-/// TestFlight 2611280102 crashed here ("holding a tab and moved it around").
-///
-/// Needs the iPhone Duo simulator unfolded (`scripts/duo-fold.sh <sim> Open`); elsewhere it skips.
+/// Drag to reorder in the Duo's tab strip: quick drags one after another must not crash. The strip
+/// lists one mode's tabs (docs/state-rules.md, "Tab Layout Above, private (wide)"), so a drag never
+/// crosses the lists. Needs the iPhone Duo simulator unfolded (`scripts/duo-fold.sh <sim> Open`);
+/// elsewhere it skips.
 @MainActor
 final class TabReorderTests: XCTestCase {
     private var server: TestServer!
@@ -40,7 +37,7 @@ final class TabReorderTests: XCTestCase {
         stripTabs(app).matching(NSPredicate(format: "label == %@", title)).firstMatch
     }
 
-    /// The strip's titles left to right, once all `count` tabs are where they settle.
+    /// Left to right, once all `count` tabs are where they settle.
     private func order(_ app: XCUIApplication, count: Int) -> [String] {
         var last: [String] = []
         for _ in 0..<15 {
@@ -53,8 +50,8 @@ final class TabReorderTests: XCTestCase {
         return last
     }
 
-    /// Holds `title`'s tab, then moves it past `target`'s middle, to its far edge, and lets go.
-    /// Resting on a tab's middle would make one split with it (`StripSplitDragTests`).
+    /// Past `target`'s middle, to its far edge: resting on a tab's middle would make one split with
+    /// it (`StripSplitDragTests`).
     private func drag(_ app: XCUIApplication, _ title: String, onto target: String, hold: TimeInterval = 0.8,
                       velocity: XCUIGestureVelocity = .default, settle: TimeInterval = 0.4) {
         let from = tab(app, title), to = tab(app, target)
@@ -70,10 +67,9 @@ final class TabReorderTests: XCTestCase {
     }
 
     private let regular = ["Plain Test A", "Plain Test B", "Plain Test C"]
-    /// A private tab's label says so ("Private, <title>").
     private let privateTitles = ["Private, Plain Long Read", "Private, Plain Files", "Private, Plain Test A"]
 
-    /// The strip lists exactly `titles` (one mode's tabs), every tab once, in any order.
+    /// One mode's tabs, every tab once, in any order.
     private func assertLists(_ app: XCUIApplication, _ titles: [String], _ step: String, file: StaticString = #filePath, line: UInt = #line) {
         let shown = order(app, count: titles.count)
         XCTAssertEqual(shown.sorted(), titles.sorted(), "after \(step): \(shown)", file: file, line: line)
@@ -102,7 +98,6 @@ final class TabReorderTests: XCTestCase {
         waitForStrip(app, toList: regular)
         XCTAssertEqual(order(app, count: regular.count), regular)
 
-        // Across the others, to the end of the list, and back.
         drag(app, "Plain Test A", onto: "Plain Test C")
         assertAlive(app, "A onto C")
         assertLists(app, regular, "A onto C")

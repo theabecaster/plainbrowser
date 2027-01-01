@@ -9,12 +9,11 @@ import (
 	"plainbrowser.com/server/internal/ids"
 )
 
-// The review code never reaches the Plain Team account (lead, 2026-12-16):
-// while PLAIN_TEAM_ACCOUNT names it, only POST /v1/auth/team signs in to it.
-// A code asked for its address is answered as for an address nobody reads
-// (204, nothing sent), and no code, right or stored before, signs in, for a
-// sign-in (a new device) or a re-check (Start Fresh, Delete Account). The
-// reviewer's own code works as before.
+// The review code never reaches the Plain Team account: while
+// PLAIN_TEAM_ACCOUNT names it, only POST /v1/auth/team signs in to it. A code
+// asked for its address is answered as for an address nobody reads (204,
+// nothing sent), and no code, right or stored before, signs in, for a sign-in
+// or a re-check. The reviewer's own code works as before.
 func TestReviewCodeNeverReachesPlainTeam(t *testing.T) {
 	e := newEnv(t)
 	code, teamCode := e.withReview()

@@ -5,9 +5,8 @@ import Synchronization
 import Testing
 @testable import Listen
 
-/// MediaPlayer does not promise the main thread for a remote command (the lock screen's play and
-/// pause): the handler runs anywhere without Swift's isolation check ending the app, and carries
-/// the command on (b91's tilt crash shape).
+/// MediaPlayer does not promise the main thread for a remote command: the handler must run anywhere
+/// without Swift's isolation check ending the app.
 @Suite struct RemoteCommandHandlerTests {
     @MainActor @Test func aRemoteCommandOffTheMainThreadIsCarriedOn() async {
         let got = Mutex<[ListenRemoteCommand]>([])

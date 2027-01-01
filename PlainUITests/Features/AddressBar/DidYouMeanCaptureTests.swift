@@ -1,12 +1,9 @@
 import XCTest
 
-/// A typed address whose site can't be found is never a dead end (docs/decisions.md, "An address
-/// that can't be found: correct, suggest or search"): a mistyped ending goes straight to the site
-/// with a note, a likely site is offered on the "Did you mean" page, anything else searches, and
-/// offline keeps the offline page. These look names up for real (the test Mac's network):
-/// `developer.apple.clm` and `developer.apple.co` don't exist, `developer.apple.com` does.
-/// Shots for the device matrix: `did-you-mean-corrected`, `did-you-mean-page`,
-/// `did-you-mean-search`, `did-you-mean-offline`.
+/// docs/decisions.md, "An address that can't be found: correct, suggest or search". These look
+/// names up for real (the test Mac's network): `developer.apple.clm` and `developer.apple.co` don't
+/// exist, `developer.apple.com` does. Shots for the device matrix: `did-you-mean-corrected`,
+/// `did-you-mean-page`, `did-you-mean-search`, `did-you-mean-offline`.
 @MainActor
 final class DidYouMeanCaptureTests: XCTestCase {
     override func setUp() {
@@ -52,7 +49,7 @@ final class DidYouMeanCaptureTests: XCTestCase {
     }
 
     func testCaptureOffline() {
-        // The network path reports offline: a name that can't be found says so, never a guess.
+        // A name that can't be found says so, never a guess.
         let app = launch(["-PlainNetworkPath", "offline"])
         app.submit("developer.apple.clm")
         XCTAssertTrue(app.staticTexts[L("You're offline.")].waitFor(timeout: 15))

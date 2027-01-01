@@ -8,7 +8,7 @@ import XCTest
 final class PaperTextureTests: XCTestCase {
     private let side = PaperTexture.side
 
-    /// Luminance of every pixel, in 8-bit levels.
+    /// In 8-bit levels.
     private func luma(_ sheet: PaperTexture.Sheet) -> [Double] {
         let p = PaperTexture.pixels(sheet)
         return (0 ..< side * side).map { 0.2126 * Double(p[$0 * 4]) + 0.7152 * Double(p[$0 * 4 + 1]) + 0.0722 * Double(p[$0 * 4 + 2]) }
@@ -20,26 +20,23 @@ final class PaperTextureTests: XCTestCase {
         }
     }
 
-    /// The sheet averages to the flat Paper color, so it matches the launch screen.
+    /// So it matches the launch screen.
     func testAveragesToThePaperColor() {
         for (sheet, base) in [(PaperTexture.Sheet.day, (255.0, 246.0, 230.0)), (.night, (10.0, 33.0, 51.0)), (.coal, (18.0, 18.0, 18.0))] {
             let p = PaperTexture.pixels(sheet)
             let count = Double(side * side)
             let mean = (0 ..< 3).map { c in (0 ..< side * side).reduce(0.0) { $0 + Double(p[$1 * 4 + c]) } / count }
-            // Red on day paper is already 255, so lighter specks clip there; red moves least on
-            // day paper (`channel`), which keeps it within the same half level.
+            // Red on day paper is already 255, so lighter specks clip there; red moves least on day
+            // paper (`channel`), which keeps it within the same half level.
             XCTAssertEqual(mean[0], base.0, accuracy: 0.5, "\(sheet) red")
             XCTAssertEqual(mean[1], base.1, accuracy: 0.5, "\(sheet) green")
             XCTAssertEqual(mean[2], base.2, accuracy: 0.5, "\(sheet) blue")
         }
     }
 
-    /// Visible as paper, never as dirt: the spread sits inside the "material, not dirt" band
-    /// (docs/decisions.md, "Paper texture"), night weaker than day, black between them
-    /// (a level is seen less there). The owner found the first
-    /// recipe (σ 1.2 / 0.8 levels, about 1.6 % / 1.0 % noise opacity) barely visible, so the
-    /// lower bounds keep it from sliding back there; the upper bounds keep the strongest strands
-    /// a shade, not a mark, and secondary text's contrast within a few percent of the flat paper.
+    /// The spread sits inside the "material, not dirt" band (docs/decisions.md, "Paper texture").
+    /// The lower bounds keep it visible; the upper bounds keep the strongest strands a shade, not a
+    /// mark, and secondary text's contrast within a few percent of the flat paper.
     func testVisibleButFaint() {
         for sheet in PaperTexture.Sheet.allCases {
             let l = luma(sheet)
@@ -53,15 +50,13 @@ final class PaperTextureTests: XCTestCase {
         }
     }
 
-    /// Black paper has no hue: every grain is the same in all three channels.
     func testCoalIsNeutral() {
         let p = PaperTexture.pixels(.coal)
         XCTAssertTrue(stride(from: 0, to: p.count, by: 4).allSatisfy { p[$0] == p[$0 + 1] && p[$0 + 1] == p[$0 + 2] })
     }
 
-    /// No repeat: what is left after an arm's-length blur (about 4 pt) is the part of the sheet
-    /// that would show the 85 pt tile as a grid. The formation stays small and the strands are
-    /// high-passed, so that part stays a fraction of the texture.
+    /// What is left after an arm's-length blur (about 4 pt) is the part of the sheet that would
+    /// show the 85 pt tile as a grid.
     func testNoTileScaleCloud() {
         for sheet in PaperTexture.Sheet.allCases {
             let l = luma(sheet)
@@ -87,11 +82,9 @@ final class PaperTextureTests: XCTestCase {
         }
     }
 
-    /// Tiles meet without a seam: the step across the wrap edge is one more step like those inside
-    /// the tile. Every layer wraps, so the edge pair is statistically one of 256; with hundreds of
-    /// strands it can come out the largest by chance (night's does, about 3 standard deviations), so
-    /// the bound is 4.5 standard deviations above the mean inside step. A real seam (two unrelated
-    /// columns side by side) measures 6 to 8.
+    /// The step across the wrap edge is one more step like those inside the tile, and with hundreds
+    /// of strands it can come out the largest by chance (about 3 standard deviations), so the bound
+    /// is 4.5 above the mean inside step. A real seam measures 6 to 8.
     func testTilesWithoutASeam() {
         for sheet in PaperTexture.Sheet.allCases {
             let l = luma(sheet)
@@ -119,9 +112,9 @@ final class PaperTextureTests: XCTestCase {
         XCTAssertEqual(image.alphaInfo, .noneSkipLast)
     }
 
-    /// With `PLAIN_PAPER_PREVIEW=<dir>`, writes previews for review: each tile, a phone screen of
-    /// tiles (1206 × 2622, iPhone 17 at 3x), a 3x zoom of a corner where four tiles meet, and the
-    /// same corner with the contrast raised 12 times to show any seam.
+    /// With `PLAIN_PAPER_PREVIEW=<dir>`: each tile, a phone screen of tiles (1206 × 2622), a 3x
+    /// zoom of a corner where four tiles meet, and the same corner with the contrast raised 12
+    /// times to show any seam.
     func testWritesPreviewsOnRequest() throws {
         guard let dir = ProcessInfo.processInfo.environment["PLAIN_PAPER_PREVIEW"] else {
             throw XCTSkip("set PLAIN_PAPER_PREVIEW to write previews")

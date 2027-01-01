@@ -8,8 +8,7 @@ import UIKit
 import WebKit
 @testable import WebEngine
 
-/// Stop before a page begins ends the load in what the person sees, always, and gives back the
-/// page that is on screen as they left it (docs/state-rules.md §7).
+/// docs/state-rules.md §7.
 @Suite(.serialized) @MainActor
 struct StopTests {
     /// `/field` is a page with a text field and a link; `/slow` never answers.
@@ -34,8 +33,8 @@ struct StopTests {
         harness.server.requests.filter { $0.path == path }.count
     }
 
-    /// A tab on `/field` with text typed in and scrolled down, on its way to `/slow`. `otherSite`:
-    /// at another site, whose page has a process of its own.
+    /// Text typed in and scrolled down, on its way to `/slow`. `otherSite`: at another site, whose
+    /// page has a process of its own.
     static func onItsWay(_ harness: Harness, otherSite: Bool) async throws -> (tab: Tab, webView: WKWebView) {
         let tab = harness.pool.makeTab()
         harness.pool.attach(tab, to: harness.container)
@@ -48,7 +47,6 @@ struct StopTests {
         return (tab, try #require(harness.pool.existingWebView(for: tab)))
     }
 
-    /// The slow page's site is alive: a Stop leaves the page on screen untouched, nothing loads.
     @Test(arguments: [false, true])
     func aStopOnASlowPageReloadsNothing(otherSite: Bool) async throws {
         let harness = try await Self.harness()
@@ -69,8 +67,8 @@ struct StopTests {
 
     // MARK: - WebKit never hears of the end
 
-    /// `/slow` at another site, on its way from the page on screen; its process is gone before the
-    /// page began, which WebKit tells no one.
+    /// `/slow` at another site; its process is gone before the page began, which WebKit tells no
+    /// one.
     private static func hang(_ harness: Harness, _ tab: Tab) async throws -> WKWebView {
         let webView = try #require(harness.pool.existingWebView(for: tab))
         let before = count("/slow", harness)
@@ -88,7 +86,6 @@ struct StopTests {
         URL(string: "http://localhost:\(harness.server.port)/slow")!
     }
 
-    /// A tab on `path` with text typed in and scrolled down, its next page hung.
     private static func hung(_ harness: Harness, at path: String = "/field") async throws -> (tab: Tab, webView: WKWebView) {
         let tab = harness.pool.makeTab()
         harness.pool.attach(tab, to: harness.container)
@@ -98,8 +95,7 @@ struct StopTests {
         return (tab, try await hang(harness, tab))
     }
 
-    /// The bar goes in the same turn, the page on screen keeps its text and its place, and the web
-    /// view is free again.
+    /// The bar goes in the same turn.
     @Test(arguments: ["/field", "/field#place"])
     func aStopWebKitCannotDoEndsTheLoadAndKeepsThePage(path: String) async throws {
         let harness = try await Self.harness()
@@ -125,7 +121,6 @@ struct StopTests {
 
     enum Next: CaseIterable { case address, sameAddress, link, back, close }
 
-    /// What a person does next works from the hung load, before and after Stop.
     @Test(arguments: Next.allCases, [false, true])
     func theNextThingWorks(_ next: Next, afterStop: Bool) async throws {
         let harness = try await Self.harness()
@@ -161,7 +156,7 @@ struct StopTests {
         if next != .close { #expect(!tab.isLoading) }
     }
 
-    /// Stop in the same turn as the load, before WebKit has said that it started.
+    /// WebKit has not said yet that it started.
     @Test func aStopBeforeTheStartStands() async throws {
         let harness = try await Self.harness()
         defer { harness.cleanUp() }
@@ -184,7 +179,6 @@ struct StopTests {
         try await harness.load("/b", in: tab)
     }
 
-    /// Another address in the same turn as Stop, on a living site: its load is shown.
     @Test func aLoadRightAfterStopIsShown() async throws {
         let harness = try await Self.harness()
         defer { harness.cleanUp() }
@@ -199,7 +193,7 @@ struct StopTests {
         try await waitUntil("stopped") { !tab.isLoading && tab.url == harness.server.url("/field") }
     }
 
-    /// The very first page's process dies as Stop is tapped: back to Start, nothing loads again.
+    /// Back to Start.
     @Test func aFirstPageThatDiesUnderStopGoesBackToStart() async throws {
         let harness = try await Self.harness()
         defer { harness.cleanUp() }
@@ -223,7 +217,7 @@ struct StopTests {
         try await waitUntil("its title") { tab.title == "B" }
     }
 
-    /// The page moved within itself just before: Stop goes back to where it was, not to before.
+    /// Stop goes back to where it was, not to before.
     @Test func aStopGoesBackToThePagesOwnMove() async throws {
         let harness = try await Self.harness()
         defer { harness.cleanUp() }
@@ -241,8 +235,7 @@ struct StopTests {
         #expect(try await harness.evaluate("window.marker", in: tab) as? Int == 1)
     }
 
-    /// What the way out costs and leaves: one GET of the page on screen, and the history as it was,
-    /// both ways.
+    /// One GET of the page on screen, and the history as it was, both ways.
     @Test func theHistoryIsAsItWas() async throws {
         let harness = try await Self.harness()
         defer { harness.cleanUp() }
@@ -275,7 +268,6 @@ struct StopTests {
         #expect(!tab.canGoBack)
     }
 
-    /// The private tabs locked right after Stop: nothing is asked for behind the lock.
     @Test func aLockedPrivateTabAsksForNothing() async throws {
         let harness = try await Self.harness()
         defer { harness.cleanUp() }
@@ -294,14 +286,13 @@ struct StopTests {
         try await harness.load("/b", in: tab)
     }
 
-    /// A command that starts nothing (a history entry that is gone) while Plain's own load ends
-    /// the stopped one: that load is still stopped, never shown.
+    /// A history entry that is gone starts nothing; the load stays stopped, never shown.
     @Test func aCommandThatStartsNothingKeepsThePage() async throws {
         let harness = try await Self.harness()
         defer { harness.cleanUp() }
         let (tab, webView) = try await Self.hung(harness)
-        // Plain's load is stopped as it starts, about 5 ms after it was asked for: a look now and then
-        // misses it on a busy Mac. The web view tells its new address as the load is asked for, so the
+        // Plain's load is stopped about 5 ms after it was asked for, which a look now and then
+        // misses on a busy Mac. The web view tells its new address as the load is asked for, so the
         // command comes right then.
         var commands = 0
         let watch = webView.observe(\.url) { _, _ in
@@ -319,7 +310,6 @@ struct StopTests {
         #expect(try await harness.evaluate("window.marker", in: tab) as? Int == 1)
     }
 
-    /// The load a form replaces ends after the form was sent: the result is still a form's.
     @Test func aFormSentOverALoadIsStillAForm() async throws {
         let harness = try await Self.harness()
         defer { harness.cleanUp() }
@@ -335,8 +325,7 @@ struct StopTests {
         #expect(tab.isFormResult)
     }
 
-    /// A form's result is not asked for again, by any method; the tab still says it stopped, and
-    /// works. `returned`: the person went on from the result and came Back to it.
+    /// By any method. `returned`: the person went on from the result and came Back to it.
     @Test(arguments: [false, true])
     func aStopOverAFormsResultAsksForNothing(returned: Bool) async throws {
         let harness = try await Self.harness()

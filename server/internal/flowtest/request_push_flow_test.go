@@ -42,9 +42,10 @@ func openRequest(t *testing.T, secret []byte, sealed string) map[string]any {
 	return out
 }
 
-// Friend-request notifications (decisions.md, 2026-12-07; they alert since 2026-12-28): one push
-// per request, with a message's level and sound, its payload names nobody in the clear, the request's message never pushes, and the pair never
-// pushes again: not on a second message, a new generation or a group add.
+// Friend-request notifications: one push per request, with a message's level
+// and sound; its payload names nobody in the clear, the request's message never
+// pushes, and the pair never pushes again: not on a second message, a new
+// generation or a group add.
 func TestRequestPush(t *testing.T) {
 	e := newDeviceEnv(t)
 	e.gateOff()
@@ -179,9 +180,9 @@ func TestRequestPushGroupAdd(t *testing.T) {
 	}
 }
 
-// As a message's (notifications spec §5): only the first attempt sounds. A retry may follow a push
-// that was delivered, so it is passive and silent, in the same row. A job an older server queued
-// says quiet, and stays so.
+// As for a message, only the first attempt sounds. A retry may follow a push
+// that was delivered, so it is passive and silent, in the same row. A job an
+// older server queued says quiet, and stays so.
 func TestRequestPushRetryIsSilent(t *testing.T) {
 	e := newDeviceEnv(t)
 	e.gateOff()
@@ -306,8 +307,8 @@ func TestRequestPushNever(t *testing.T) {
 	}
 }
 
-// Review round (Codex): a report keeps the pair quiet after the report itself expires, and
-// deleting an account that asked never frees its recipient's daily cap.
+// A report keeps the pair quiet after the report itself expires, and deleting
+// an account that asked never frees its recipient's daily cap.
 func TestRequestPushReportAndDeletion(t *testing.T) {
 	e := newDeviceEnv(t)
 	e.gateOff()

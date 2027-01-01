@@ -11,11 +11,11 @@ import (
 	"plainbrowser.com/server/internal/ratelimit"
 )
 
-// delivery is what blocks, requests and mutes decide for one bundle (wire
-// §7, §8; the notifications spec's precedence table).
+// delivery is what blocks, requests and mutes decide for one bundle (wire §7,
+// §8).
 type delivery struct {
 	// blocked: recipient accounts with a block between them and the sender.
-	// No envelope row is inserted for their devices.
+	// They get no envelope row.
 	blocked map[ids.ID]bool
 	// request: recipient accounts for whom the conversation is a request.
 	// Their rows are queued; nothing is pushed or counted.
@@ -25,11 +25,11 @@ type delivery struct {
 	// notify: each recipient account's strongest notify, after the ping cap.
 	notify map[ids.ID]uint8
 	muted  map[ids.ID]bool
-	// passive: devices that get a countdown's push-to-start; their message
-	// push is passive (countdowns.go).
+	// passive: devices that get a countdown's push-to-start; their message push
+	// is passive.
 	passive map[ids.ID]bool
-	// pending, when > 0, is the DM request generation this message is the
-	// one pending message of.
+	// pending, when > 0, is the DM request generation this is the one pending
+	// message of.
 	pending int64
 }
 
@@ -37,9 +37,9 @@ type delivery struct {
 var notifyRank = map[uint8]int{protocol.NotifyNone: 0, protocol.NotifyRetract: 1, protocol.NotifyQuiet: 2, protocol.NotifyNormal: 3, protocol.NotifyPing: 4}
 
 // planDelivery runs the request and block rules for a bundle the caller is
-// about to accept. It holds lock 2 and lock 3 for every member, and the
-// sender's account_guard. It may write request state; any later refusal
-// rolls the transaction back.
+// about to accept. The caller holds lock 2, lock 3 for every member, and the
+// sender's account_guard. It may write request state; any later refusal rolls
+// the transaction back.
 func (s *Service) planDelivery(ctx context.Context, tx pgx.Tx, c *conversation, b *bundle, sender, device ids.ID,
 	accounts []ids.ID, owner map[ids.ID]ids.ID, capped bool, now time.Time) (*delivery, error) {
 	d := &delivery{request: map[ids.ID]bool{}, counts: map[ids.ID]bool{}, notify: map[ids.ID]uint8{}, muted: map[ids.ID]bool{}}
@@ -54,9 +54,8 @@ func (s *Service) planDelivery(ctx context.Context, tx pgx.Tx, c *conversation, 
 		return nil, err
 	}
 	// Lock 5 for the whole set this bundle may write to, in id order, before
-	// the first row: state rows go to devices no envelope names, and a
-	// reply that accepts writes to the requester's devices, who may have
-	// left the conversation since.
+	// the first row: state rows go to devices no envelope names, and a reply
+	// that accepts writes to the requester's devices.
 	queues := append([]ids.ID(nil), accounts...)
 	if own := states[sender]; own.State != "accepted" && own.RequestedBy != nil {
 		queues = append(queues, *own.RequestedBy)
@@ -68,8 +67,8 @@ func (s *Service) planDelivery(ctx context.Context, tx pgx.Tx, c *conversation, 
 		return nil, err
 	}
 	// A DM request its recipient deleted dmRequestMax times starts no new
-	// request: every bundle of the sender's, of any class, is dropped for the
-	// recipient as a block drops it, and the sender sees no difference.
+	// request: every bundle of the sender's is dropped for the recipient as a
+	// block drops it, and the sender sees no difference.
 	if c.Kind == "dm" && len(others) == 1 && !d.blocked[others[0]] {
 		other := others[0]
 		if st := states[other]; st.State == "deleted" && st.Generation != nil && *st.Generation >= dmRequestMax {
@@ -127,8 +126,8 @@ func (s *Service) planDelivery(ctx context.Context, tx pgx.Tx, c *conversation, 
 					if err := s.stateRow(ctx, tx, c.ID, other, nil, now); err != nil {
 						return nil, err
 					}
-					// Its notification: at most once per pair, so a request asked
-					// again after a delete is quiet.
+					// At most once per pair, so a request asked again after a
+					// delete is quiet.
 					if err := s.pushRequest(ctx, tx, c.ID, other, sender, now); err != nil {
 						return nil, err
 					}
@@ -150,11 +149,10 @@ func (s *Service) planDelivery(ctx context.Context, tx pgx.Tx, c *conversation, 
 			}
 		}
 	}
-	// The request's gate covers control bundles too (App Review 1.2, audit
-	// A11): an edit, a profile or a group_meta is something the person
-	// asked sees. A retract only takes the sender's own message back, so it
-	// always goes; only a real one, where every envelope to another device
-	// says retract (retract_seq alone may ride on any control bundle).
+	// The request's gate covers control bundles too: an edit, a profile or a
+	// group_meta is something the person asked sees. A retract only takes the
+	// sender's own message back, so it always goes; only a real one, as
+	// retract_seq alone may ride on any control bundle.
 	if b.class == protocol.ClassControl && !b.onlyRetracts() && c.Kind == "dm" && len(others) == 1 && !d.blocked[others[0]] {
 		if st := states[others[0]]; st.State == "request" || st.State == "deleted" {
 			gen := int64(0)
@@ -238,10 +236,10 @@ func (d *delivery) apply(ctx context.Context, tx pgx.Tx, c *conversation, b *bun
 	return nil
 }
 
-// checkAdds runs the rules for the accounts a group create or add names
-// (wire §5, §8; moderation 4.1). It returns the accounts whose membership
-// starts as a request. The caller holds the actor's and every added
-// account's account_guard, and lock 3 on all of them.
+// checkAdds runs the rules for the accounts a group create or add names (wire
+// §5, §8; moderation 4.1). It returns the accounts whose membership starts as a
+// request. The caller holds the actor's and every added account's
+// account_guard, and lock 3 on all of them.
 func checkAdds(ctx context.Context, tx pgx.Tx, actor ids.ID, create bool, added []ids.ID, now time.Time) (map[ids.ID]bool, error) {
 	var others []ids.ID
 	for _, a := range added {
@@ -284,8 +282,8 @@ func checkAdds(ctx context.Context, tx pgx.Tx, actor ids.ID, create bool, added 
 		if acc {
 			continue
 		}
-		// An account that deleted dmRequestMax of the actor's group requests
-		// is not asked again: "Couldn't add @ana.", as for a block.
+		// An account that deleted dmRequestMax of the actor's group requests is
+		// not asked again; the answer is the same as for a block.
 		var declined int
 		if err := tx.QueryRow(ctx, `SELECT coalesce((SELECT n FROM group_declines WHERE account_id = $1 AND requester = $2), 0)`,
 			a, actor).Scan(&declined); err != nil {

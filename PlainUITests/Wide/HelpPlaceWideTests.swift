@@ -1,8 +1,7 @@
 import XCTest
 
-/// Every Plain Team place opens with its mark on a wide screen (`HelpPlaceDriver`): Messages is
-/// the side pane, and the place opens beside it while the chat stays (the Wide plan, an iPad).
-/// One test per place: each is a launch.
+/// Messages is the side pane, and the place opens beside it while the chat stays. One test per
+/// place: each is a launch.
 @MainActor
 final class HelpPlaceWideTests: XCTestCase {
     private var driver: HelpPlaceDriver!
@@ -42,14 +41,12 @@ final class HelpPlaceWideTests: XCTestCase {
     func testPageCookieBanners() { driver.expectMarked("page.cookieBanners") }
     func testPageZoom() { driver.expectMarked("page.zoom") }
     func testPagePopups() { driver.expectMarked("page.popups") }
-    /// The page tried a pop-up: Pop-ups is in Site Settings, marked.
     func testPagePopupsHeld() { driver.expectMarked("page.popups+held") }
     func testPageDesktopSite() { driver.expectMarked("page.desktopSite") }
     func testPagePermissions() { driver.expectMarked("page.permissions") }
-    /// The site was answered for the camera: its row in Site Settings, marked.
     func testPagePermissionsAsked() { driver.expectMarked("page.permissions+asked") }
     func testPageAppearance() { driver.expectMarked("page.appearance") }
-    /// Dark picked for the site: the pill's own control, its current choice marked.
+    /// Dark picked for the site: its current choice is marked.
     func testPageAppearanceInThePill() { driver.expectMarked("page.appearance+pill") }
 
     func testTabsSwitcher() { driver.expectMarked("tabs.switcher") }
@@ -64,9 +61,8 @@ final class HelpPlaceWideTests: XCTestCase {
     func testMessages() { driver.expectMarked("messages") }
     func testMessagesNew() { driver.expectMarked("messages.new") }
     func testMessagesAddFriends() { driver.expectMarked("messages.addFriends") }
-    /// With no page the start screen's search is still open and Messages is beside it, never
-    /// at the whole width (the divider waits for the search): each place still opens, marked,
-    /// and closes the search on its way.
+    /// With no page the start screen's search is still open and Messages is beside it, never at the
+    /// whole width (the divider waits for the search): each place closes the search on its way.
     func testHistoryBesideSearch() { driver.expectMarked("history", fullWidth: false) }
     func testFavoritesBesideSearch() { driver.expectMarked("favorites", fullWidth: false) }
     func testMessagesBesideSearch() { driver.expectMarked("messages", fullWidth: false) }

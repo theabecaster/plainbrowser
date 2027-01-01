@@ -7,8 +7,7 @@ import Storage
 import Testing
 import UIKit
 
-/// The toast and the Page Appearance card stand in the middle of the page under a top bar, whose
-/// pill does not (owner, iPhone Duo's inner screen, 2026-12-22), and on a phone.
+/// Under a top bar the pill is not in the middle.
 @MainActor
 @Suite(.serialized)
 struct OverlayCenteringTests {
@@ -28,7 +27,7 @@ struct OverlayCenteringTests {
         }
     }
 
-    /// Upright the page beside the pane is narrower than the card's cap: the card keeps to the page.
+    /// Upright the page beside the pane is narrower than the card's cap.
     @Test(arguments: [CGSize(width: 951, height: 669), CGSize(width: 669, height: 951)], [UIContentSizeCategory.large, .accessibilityExtraLarge])
     func centeredOnThePageBesideTheSidePane(_ size: CGSize, _ text: UIContentSizeCategory) throws {
         let (browser, window) = try Self.host(size, wide: true)
@@ -45,8 +44,8 @@ struct OverlayCenteringTests {
         #expect(card.minX >= lane.minX && card.maxX <= lane.maxX)
     }
 
-    /// The owner's picture: the last tab closed on the Duo's inner screen, upright, beside the status
-    /// items. The start screen's "Tab closed  Reopen" is under the mark, not under the pill.
+    /// The Duo's inner screen, upright, beside the status items: "Tab closed Reopen" is under the
+    /// mark, not under the pill.
     @Test(arguments: [CGSize(width: 669, height: 951), CGSize(width: 951, height: 669)])
     func theLastTabClosed(_ size: CGSize) async throws {
         BrowserViewController.debugStatusCorner = CGRect(x: size.width - 124, y: 26, width: 124, height: 44)
@@ -54,14 +53,14 @@ struct OverlayCenteringTests {
         let (browser, window) = try Self.host(size, wide: true)
         defer { Self.tearDown(browser, in: window) }
         _ = await browser.session.tabs.restoreSession()
-        // Another suite's test may have run during the wait and put its own corner away or in place.
+        // Another suite's test may have changed the corner during the wait.
         BrowserViewController.debugStatusCorner = CGRect(x: size.width - 124, y: 26, width: 124, height: 44)
         browser.tabsUI.isLaunchDone = true
         let tab = browser.session.tabs.newTab(url: try #require(URL(string: "https://example.invalid/")), isPrivate: false)
         browser.show(tab)
         browser.view.layoutIfNeeded()
         browser.closeTab(tab, offer: .toast)
-        // The launch's field was still closing: a package test gets no frames to end its motion.
+        // A package test gets no frames to end the field's motion.
         browser.sheetUI.driver.complete()
         browser.view.setNeedsLayout()
         browser.view.layoutIfNeeded()
@@ -76,9 +75,8 @@ struct OverlayCenteringTests {
         #expect(abs(mark.convert(mark.bounds, to: browser.view).midX - toast.center.x) <= 0.5)
     }
 
-    /// The card follows the pill and the pill never the card: the pill and the open field are as wide
-    /// before the card, with it and after it, and a card that has gone holds no constraint. The
-    /// empty field shows its microphone each time, whole and inside the field.
+    /// The pill and the open field are as wide before the card, with it and after it, and a card
+    /// that has gone holds no constraint.
     @Test(.timeLimit(.minutes(1)), arguments: [
         CGSize(width: 951, height: 669), CGSize(width: 669, height: 951),
         CGSize(width: 744, height: 1133), CGSize(width: 1376, height: 1032),
@@ -96,7 +94,6 @@ struct OverlayCenteringTests {
         browser.closeSearchSheet(animated: false)
         browser.sheetUI.driver.stop()
         let field = width(open: true), rest = width(open: false)
-        /// Opens the field as the app does, looks for its microphone, and closes it again.
         func expectMicrophone(_ when: String) throws {
             browser.applyEditingLayout(true, animated: false)
             browser.updateFieldAccessory()
@@ -147,7 +144,6 @@ struct OverlayCenteringTests {
         }
     }
 
-    /// A phone, and the Duo folded, opened and folded again: over the pill, as before.
     @Test func overThePillOnThePhonesBar() throws {
         let phone = CGSize(width: 402, height: 874)
         let (browser, window) = try Self.host(phone, wide: false)
@@ -164,8 +160,8 @@ struct OverlayCenteringTests {
         }
     }
 
-    /// Over the open search a toast is low, clear of the field and the first rows under it, and
-    /// back above the pill once the search closes.
+    /// Clear of the field and the first rows under it, and back above the pill once the search
+    /// closes.
     @Test func lowOverTheOpenSearchOnAPhone() throws {
         let (browser, window) = try Self.host(CGSize(width: 375, height: 667), wide: false)
         defer { Self.tearDown(browser, in: window) }
@@ -184,8 +180,7 @@ struct OverlayCenteringTests {
         #expect(browser.duo.top.toastLow?.isActive != true, "nothing is tied to the keyboard at rest")
     }
 
-    /// Beside the status items the open search's panel is in the page's middle, and the toast in the
-    /// panel's; it stays there once the search closes.
+    /// It stays there once the search closes.
     @Test(arguments: [CGSize(width: 669, height: 951), CGSize(width: 951, height: 669)])
     func inTheMiddleOfTheOpenSearchPanel(_ size: CGSize) throws {
         BrowserViewController.debugStatusCorner = CGRect(x: size.width - 124, y: 26, width: 124, height: 44)
@@ -249,10 +244,10 @@ struct OverlayCenteringTests {
         let browser = BrowserViewController(
             session: session, data: data, sheets: FeatureSheets(addressBar: data), launch: .search, onLaunchReady: {}
         )
-        // Whether a simulator can recognise speech is its own affair: here the microphone can run.
+        // Whether a simulator can recognise speech is its own affair.
         browser.focusUI.dictation.script = FieldDictation.Script()
         browser.focusUI.dictation.prepare()
-        // Another test's side pane, remembered for the scene, is not this one's.
+        // Another test's side pane may be remembered for the scene.
         browser.sidePaneUI.didRestore = true
         let window = UIWindow(frame: CGRect(origin: .zero, size: size))
         window.rootViewController = browser

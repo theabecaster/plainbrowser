@@ -1,11 +1,7 @@
 import XCTest
 
-/// Page appearance (docs/decisions.md, "Page appearance"): Dark, Light or Off, a pick on a page
-/// for that site alone, the default set on purpose, separate from Plain's own Appearance; the one suggestion by
-/// the address bar (Dark on a light page in dark colors, Light on a dark page in light colors);
-/// the control in the pill and its menu; Site Settings; the Settings row. The conversion itself,
-/// both ways, is tested in WebEngineTests (DarkPagesTests).
-///
+/// docs/decisions.md, "Page appearance". The conversion itself, both ways, is tested in
+/// WebEngineTests (DarkPagesTests).
 /// `localhost` and `127.0.0.1` are two sites to Plain (the test server answers both).
 @MainActor
 final class DarkPagesUITests: XCTestCase {
@@ -23,7 +19,7 @@ final class DarkPagesUITests: XCTestCase {
         return app
     }
 
-    /// The other site: the same server by its address instead of `localhost`.
+    /// The same server by its address instead of `localhost`.
     private func otherSite(_ path: String) -> String {
         server.address(path).replacingOccurrences(of: "localhost", with: "127.0.0.1")
     }
@@ -49,16 +45,16 @@ final class DarkPagesUITests: XCTestCase {
         settings.tap()
     }
 
-    /// Settings > Appearance > `choice` (Plain's own colors), then Done.
+    /// Plain's own colors, in Settings > Appearance; then Done.
     private func chooseAppearance(_ app: XCUIApplication, _ choice: String) {
         openSettings(app)
         chooseInSettings(app, row: "settings.appearance", choice)
         app.buttons["Done"].tap()
     }
 
-    /// In open Settings, the picker row `row` > `choice`. The row is enabled once the settings
-    /// have loaded, and waiting for that also lets a popover (the Duo's inner screen) land: a tap
-    /// while it still moves misses the row.
+    /// The picker row `row` > `choice`, in open Settings. The row is enabled once the settings have
+    /// loaded, and waiting for that also lets a popover (the Duo's inner screen) land: a tap while
+    /// it still moves misses the row.
     private func chooseInSettings(_ app: XCUIApplication, row identifier: String, _ choice: String) {
         let row = app.buttons[identifier]
         XCTAssertTrue(row.waitFor(timeout: 3))
@@ -75,8 +71,8 @@ final class DarkPagesUITests: XCTestCase {
 
     private func pageAppearanceRow(_ app: XCUIApplication) -> XCUIElement { app.buttons["settings.pageAppearance"] }
 
-    /// Settings > Page Appearance > `choice` (the default for websites), then Done. On a short
-    /// screen (the Duo's inner screen) the row starts below the sheet's fold.
+    /// The default for websites, in Settings > Page Appearance; then Done. On a short screen (the
+    /// Duo's inner screen) the row starts below the sheet's fold.
     private func choosePageDefault(_ app: XCUIApplication, _ choice: String) {
         openSettings(app)
         chooseInSettings(app, row: "settings.pageAppearance", choice)
@@ -87,12 +83,12 @@ final class DarkPagesUITests: XCTestCase {
 
     private func suggestion(_ app: XCUIApplication) -> XCUIElement { app.buttons["darkPagesSuggestion.turnOn"] }
 
-    /// The card's sentence, as VoiceOver reads it.
+    /// As VoiceOver reads it.
     private func suggestionWords(_ app: XCUIApplication, _ beginning: String = "Page Appearance.") -> XCUIElementQuery {
         app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", beginning))
     }
 
-    /// The card whole: its glass where the container shows, else its sentence and buttons.
+    /// Its glass where the container shows, else its sentence and buttons.
     private func suggestionFrame(_ app: XCUIApplication) -> CGRect {
         let container = app.otherElements["darkPagesSuggestion"]
         return container.exists ? container.frame
@@ -101,10 +97,10 @@ final class DarkPagesUITests: XCTestCase {
     private func control(_ app: XCUIApplication) -> XCUIElement { app.buttons["pill.pageAppearance"] }
 
     /// The control, where it should show. The phone bar's narrow pill gives the glyph's room to a
-    /// host that would not fit beside it (the test server's "⚠ localhost:port" upright on most
-    /// phones; docs/state-rules.md, "A host too long for the pill"), and Site Settings keeps the
-    /// menu. These tests check the appearance rules, not the fit (PillReloadTests does): there the
-    /// phone turns on its side, where the pill has the room, and stays so for the test.
+    /// host that would not fit beside it (docs/state-rules.md, "A host too long for the pill"), and
+    /// Site Settings keeps the menu. These tests check the appearance rules, not the fit
+    /// (PillReloadTests does): there the phone turns on its side, where the pill has the room, and
+    /// stays so for the test.
     private func shown(_ app: XCUIApplication) -> XCUIElement {
         let glyph = control(app)
         if !glyph.waitFor(timeout: 3), XCUIDevice.shared.orientation == .portrait, app.onPhoneBar {
@@ -120,7 +116,7 @@ final class DarkPagesUITests: XCTestCase {
         return fastWait(for: [XCTNSPredicateExpectation(predicate: predicate, object: element)], timeout: timeout) == .completed
     }
 
-    /// Picks `appearance` ("dark", "light", "off") from the control's menu in the pill.
+    /// "dark", "light" or "off", from the control's menu in the pill.
     private func pick(_ app: XCUIApplication, _ appearance: String) {
         XCTAssertTrue(shown(app).waitFor(timeout: 8))
         control(app).tap()
@@ -129,8 +125,7 @@ final class DarkPagesUITests: XCTestCase {
         item.tap()
     }
 
-    /// Picks `appearance` from Site Settings > Page Appearance (the way in while the pill shows no
-    /// control: the page as the site made it).
+    /// The way in while the pill shows no control: the page as the site made it.
     private func pickFromSiteSettings(_ app: XCUIApplication, _ appearance: String) {
         app.buttons["more"].tap()
         let site = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Site Settings'")).firstMatch
@@ -174,10 +169,9 @@ final class DarkPagesUITests: XCTestCase {
         app.buttons["Done"].tap()
     }
 
-    /// The Duo's inner screen (TestFlight lane capture, 2026-11-28: the card never showed there,
-    /// as its light check let a full-width picture outvote the page): with two tabs the card shows
-    /// once, under the top bar and the tab strip, centered on the page, in the upper half.
-    /// Elsewhere (an iPhone, the outer screen) it skips.
+    /// With two tabs the card shows once, centered on the page, in the upper half: a full-width
+    /// picture must not outvote the page in its light check. Elsewhere (an iPhone, the outer
+    /// screen) it skips.
     func testInnerScreenSuggestionShowsOnceUnderTheTopBarAndStrip() throws {
         try skipUnlessAWideWindowIsPossible()
         let app = try launch()
@@ -209,10 +203,9 @@ final class DarkPagesUITests: XCTestCase {
         XCTAssertFalse(suggestion(app).waitFor(timeout: 6), "once a session")
     }
 
-    /// A page's card never shows over Messages (team-chat-polish, 2026-12-18: the dark-pages card
-    /// showed over the Plain Team chat in dark colors). Messages open over the window while the
-    /// page's moment comes: nothing; Done, the page in front: its whole moment, the card shows.
-    /// Phones only: beside the page (a wide window) the page stays in front.
+    /// The page's moment comes while Messages is open over the window: nothing shows; Done, the
+    /// page in front, and the card has its whole moment. Phones only: beside the page (a wide
+    /// window) the page stays in front.
     func testSuggestionWaitsWhileMessagesFillsTheWindow() throws {
         var app = try launch(["-PlainTestStore", "-PlainResetStore"])
         try XCTSkipIf(app.windows.firstMatch.frame.width >= 700, "Messages shows beside the page here")
@@ -232,9 +225,8 @@ final class DarkPagesUITests: XCTestCase {
         attachEveryScreen("dp-after-messages")
     }
 
-    /// A swipe that lands on the card is the page's: the card goes, the next swipes scroll, and the
-    /// bar is back at the page's end. At the accessibility sizes the card covers the page's middle
-    /// and kept every swipe there (2026-12-21).
+    /// The card goes, the next swipes scroll, and the bar is back at the page's end. At the
+    /// accessibility sizes the card covers the page's middle, where every swipe starts.
     func testASwipeOnTheCardGivesThePageBack() throws {
         let app = try launchDarkWithLargeText()
         app.textFields["searchField"].typeText(server.address("/footer") + "\n")
@@ -256,8 +248,8 @@ final class DarkPagesUITests: XCTestCase {
         attachMainScreen("card-3-page-end")
     }
 
-    /// Page Appearance at an accessibility text size: the card's answers take a tap, and Site
-    /// Settings and Settings both reach it, scrolled to where the larger rows push it down.
+    /// The card's answers take a tap, and Site Settings and Settings both reach it, scrolled to
+    /// where the larger rows push it down.
     func testPageAppearanceIsReachedAtALargeTextSize() throws {
         let app = try launchDarkWithLargeText()
         app.textFields["searchField"].typeText(server.address("/light-site") + "\n")
@@ -298,9 +290,9 @@ final class DarkPagesUITests: XCTestCase {
         XCTAssertTrue(row.label.contains("Dark"), "Use Dark is the default in Settings: \(row.label)")
     }
 
-    /// Plain in dark colors at the third accessibility text size, whatever the simulator is on. Dark
-    /// is Plain's own choice, made at the normal size and kept for the second launch: the simulator
-    /// does not always follow `XCUIDevice.appearance`, and in light colors no card is due (2026-12-22).
+    /// At the third accessibility text size. Dark is Plain's own choice, made at the normal size
+    /// and kept for the second launch: the simulator does not always follow
+    /// `XCUIDevice.appearance`, and in light colors no card is due.
     private func launchDarkWithLargeText() throws -> XCUIApplication {
         let first = try launch(["-PlainTestStore", "-PlainResetStore"])
         chooseAppearance(first, "Dark")
@@ -320,10 +312,9 @@ final class DarkPagesUITests: XCTestCase {
 
     // MARK: Light, the mirror
 
-    /// Plain in light colors over a site made only in dark suggests Light, the same way dark Plain
-    /// over a light site suggests Dark; Use Light makes it the default, and a site keeps its own.
-    /// On every screen: by the pill, inside the window (above it at the bottom, under the top bar
-    /// on the Duo's inner screen).
+    /// The same way dark Plain over a light site suggests Dark; Use Light makes it the default, and
+    /// a site keeps its own. On every screen: by the pill, inside the window (above it at the
+    /// bottom, under the top bar on the Duo's inner screen).
     func testLightIsSuggestedOnADarkOnlySiteAndBecomesTheDefault() throws {
         let app = try launch()
         chooseAppearance(app, "Light")
@@ -364,8 +355,7 @@ final class DarkPagesUITests: XCTestCase {
         XCTAssertTrue(waitForValue(shown(app), "Dark, this site"))
     }
 
-    /// Light from Site Settings on a dark site, with nothing suggested first on a page that is
-    /// dark for what it shows (a player), and the three choices in the menu worded as themes.
+    /// Nothing is suggested first on a page that is dark for what it shows (a player).
     func testLightOnADarkSiteFromSiteSettings() throws {
         let app = try launch()
         chooseAppearance(app, "Light")
@@ -389,8 +379,8 @@ final class DarkPagesUITests: XCTestCase {
         XCTAssertTrue(waitForValue(shown(app), "Light, this site"))
     }
 
-    /// A pick on a page is that site's alone, the first one too (owner, 2026-12-26): another site
-    /// shows as made, Settings keeps Original, and Use for All Sites is the menu's way to all.
+    /// Another site shows as made, Settings keeps Original, and Use for All Sites is the menu's way
+    /// to all.
     func testTheFirstPickStaysOnItsSite() throws {
         let app = try launch()
         // Plain light over a light page: no card.
@@ -413,9 +403,9 @@ final class DarkPagesUITests: XCTestCase {
         app.buttons["Done"].tap()
     }
 
-    /// The question beside a chat in the side pane, where the pill is narrowest: whole words, in
-    /// English and Spanish, at the normal and the largest text. Dark rows only.
-    /// Captures: scripts/matrix.sh --rows duo-inner-portrait-dark -only-testing:PlainUITests/DarkPagesUITests/testCaptureQuestionBesidePane
+    /// Beside a chat the pill is narrowest: whole words, in English and Spanish, at the normal and
+    /// the largest text. Dark rows only. Captures: scripts/matrix.sh --rows duo-inner-portrait-dark
+    /// -only-testing:PlainUITests/DarkPagesUITests/testCaptureQuestionBesidePane
     func testCaptureQuestionBesidePane() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         continueAfterFailure = true
@@ -440,12 +430,11 @@ final class DarkPagesUITests: XCTestCase {
         }
     }
 
-    /// Screenshots for review, before and after, in a light and a dark app: a dark-only site as
-    /// made and lightened, a light-only site as made and darkened, the Light suggestion, the menu
-    /// and Settings. Runs on request (`TEST_RUNNER_PLAIN_CAPTURE=1`).
+    /// In a light and a dark app: a dark-only site as made and lightened, a light-only site as made
+    /// and darkened, the Light suggestion, the menu and Settings. Runs on request
+    /// (`TEST_RUNNER_PLAIN_CAPTURE=1`).
     func testCapturePageThemes() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
-        // Capture: the pauses pace the shots.
         // A run's first launch on a slow simulator (the iPad Pro's) stays busy for minutes: every
         // action then waits 60 s for the app to idle, and the card (8 s) is gone before the test
         // looks. That launch is spent here, and the test runs on the next one.
@@ -499,10 +488,9 @@ final class DarkPagesUITests: XCTestCase {
         }
     }
 
-    /// Plain light, a light page darkened by Page Appearance, scrolled under its white sticky
-    /// header: the status area above follows the converted header, dark, as it does over a page
-    /// made dark (docs/decisions.md, "The status area over a darkened page"). Phones, where the
-    /// page runs under the status bar.
+    /// A light page darkened by Page Appearance in light Plain, scrolled under its white sticky
+    /// header: the status area above follows the converted header (docs/decisions.md, "The status
+    /// area over a darkened page"). Phones, where the page runs under the status bar.
     func testStatusAreaFollowsADarkenedPagesTop() throws {
         let app = try launch()
         let window = app.windows.firstMatch
@@ -542,10 +530,8 @@ final class DarkPagesUITests: XCTestCase {
         }
     }
 
-    /// The same, with the page darkened while it shows: a light page loaded, scrolled and back at
-    /// its top, then Page Appearance Dark (and then Plain dark) chosen over it, with no reload.
-    /// WebKit keeps its white fill there (dev: 1.0 at the top), so the shell draws the area
-    /// (`updateStatusGround`).
+    /// A light page loaded, scrolled and back at its top, then darkened with no reload. WebKit
+    /// keeps its white fill there, so the shell draws the area (`updateStatusGround`).
     func testStatusAreaFollowsAPageDarkenedInPlace() throws {
         let app = try launch()
         try XCTSkipIf(app.windows.firstMatch.frame.width >= 600, "the top bar covers the status area here")
@@ -601,10 +587,9 @@ final class DarkPagesUITests: XCTestCase {
         }
     }
 
-    /// A light page left for another on its site, Dark chosen there, then Back: the page comes
-    /// from the back-forward cache with its old choice and is darkened in place as it reports.
-    /// WebKit's fill above it is the page as it first showed (white); the shell draws the area
-    /// once its load ends (`reconcileDarkPages`).
+    /// The page comes from the back-forward cache with its old choice and is darkened in place as
+    /// it reports. WebKit's fill above it is the page as it first showed (white); the shell draws
+    /// the area once its load ends (`reconcileDarkPages`).
     func testStatusAreaOverAPageBackFromTheCacheDarkenedOnReturn() throws {
         let app = try launch()
         try XCTSkipIf(app.windows.firstMatch.frame.width >= 600, "the top bar covers the status area here")
@@ -632,10 +617,10 @@ final class DarkPagesUITests: XCTestCase {
         chooseAppearance(app, "Light")
     }
 
-    /// A bar swipe toward a tab whose page was darkened in place: its live preview slides in with
-    /// the shell's ground over its status area, not WebKit's stale white. The motion itself is
-    /// read from a screen recording made beside this test (`simctl io recordVideo`); the test
-    /// holds the preview a third of the way for it and checks the end state.
+    /// Its live preview slides in with the shell's ground over its status area, not WebKit's stale
+    /// white. The motion itself is read from a screen recording made beside this test
+    /// (`simctl io recordVideo`); the test holds the preview a third of the way for it and checks
+    /// the end state.
     func testBarSwipeTowardAPageDarkenedInPlace() throws {
         let app = try launch()
         let window = app.windows.firstMatch
@@ -679,8 +664,8 @@ final class DarkPagesUITests: XCTestCase {
         chooseAppearance(app, "Light")
     }
 
-    /// The median brightness (0 black, 1 white) of points across the status bar's band, clear of
-    /// its clock and icons: along its top edge.
+    /// The median (0 black, 1 white) of points along the band's top edge, clear of its clock and
+    /// icons.
     private func statusAreaBrightness(_ app: XCUIApplication) -> CGFloat {
         let screenshot = XCUIScreen.main.screenshot()
         guard let image = screenshot.image.cgImage, let data = image.dataProvider?.data, let bytes = CFDataGetBytePtr(data) else { return 1 }

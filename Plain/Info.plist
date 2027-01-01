@@ -13,7 +13,7 @@
 	</dict>
 	<!-- Web links: Apple's first requirement for the default-browser entitlement, granted
 	     2026-12-02 to the TestFlight app's id. Plain Dev lacks it, so iOS routes no http or https
-	     link to Plain Dev (docs/research/sign-in.md). -->
+	     link to Plain Dev. -->
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>
@@ -42,18 +42,17 @@
 		</dict>
 	</array>
 	<!-- Handoff: web pages continued from another device. iOS sends them to the default browser,
-	     so they reach Plain once it can be the default (docs/research/system-integration.md).
+	     so they reach Plain once it can be the default.
 	     "Open in New Window" asks for a scene with Plain's window activity (ShellUI's Windows). -->
 	<key>NSUserActivityTypes</key>
 	<array>
 		<string>NSUserActivityTypeBrowsingWeb</string>
 		<string>dev.abrahamgonzalez.plainbrowser.window</string>
 		<!-- Import from another browser (BrowserKit): the system launches Plain with another
-		     browser's data. Import only: Plain doesn't export (docs/research/import.md). -->
+		     browser's data. Import only: Plain doesn't export. -->
 		<string>BEBrowserDataExchangeImportActivity</string>
 		<!-- Communication notifications (the sender's name and avatar on a message's notification):
-		     the intent the Notification Service Extension donates
-		     (docs/research/messages-notifications.md §7). -->
+		     the intent the Notification Service Extension donates. -->
 		<string>INSendMessageIntent</string>
 	</array>
 	<!-- The App Group and the link scheme, from project.yml (they follow the bundle suffix):
@@ -86,7 +85,7 @@
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>PlainDevAuthSecret</key>
 	<string>$(PLAIN_DEV_AUTH_SECRET_DEBUG)</string>
-	<!-- Export compliance (docs/app-store-readiness.md, "Encryption"): Messages' end-to-end
+	<!-- Export compliance (docs/app-review-guide.md, "Export compliance"): Messages' end-to-end
 	     encryption and iCloud sync's use only the encryption in Apple's operating system
 	     (CryptoKit, Security, URLSession). Apple's table for that case: "No documentation required
 	     in App Store Connect". A crypto library of Plain's own, or a standard algorithm implemented
@@ -111,7 +110,7 @@
 	<string>Websites you allow can see your location, for maps and places nearby.</string>
 	<!-- Never NSBluetoothAlwaysUsageDescription: WebKit treats it as a prohibited usage string for
 	     a browser and turns off Plain's page scripts (Dark Pages, Reader, post frames). People
-	     Nearby finds phones over Wi-Fi with Bonjour instead (docs/research/nearby.md). -->
+	     Nearby finds phones over Wi-Fi with Bonjour instead. -->
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Pages on your network, such as a router or a printer, open when you go to them. People Nearby uses it to find people next to you.</string>
 	<!-- People Nearby's Bonjour service, advertised and browsed only while its drop-down is open. -->
@@ -183,8 +182,8 @@
 	<!-- Audio, AirPlay and Picture in Picture, as Safari has them: a page's sound goes on with the
 	     screen locked or in another app, a fullscreen video moves to picture in picture when the
 	     user leaves, and lock-screen controls work. WebKit sets the audio session itself and
-	     pauses a video (not in PiP or AirPlay) when the app leaves the screen
-	     (docs/research/media-playback.md). Listen to Page uses it too: the voice reading a page
+	     pauses a video (not in PiP or AirPlay) when the app leaves the screen.
+	     Listen to Page uses it too: the voice reading a page
 	     goes on with the screen locked, with its own Now Playing (docs/decisions.md, "Listen to
 	     Page"). -->
 	<!-- Countdowns on messages (docs/research/chat-timer-plan.md §5.2): a Live Activity on the

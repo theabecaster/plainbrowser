@@ -4,23 +4,19 @@ import MessagesCore
 import PlainShared
 import Synchronization
 
-/// What the app and its two extensions agree on (docs/research/messages.md §8, "The app"): the
-/// Keychain groups, the App Group folder and the server. Every value comes from the process's own
-/// Info.plist, which project.yml fills for the app, `PlainNotifications` and `PlainShare` alike, so
-/// Plain and Plain Dev never share a group, a Keychain item or a server.
+/// What the app and its two extensions agree on: the Keychain groups, the App Group folder and the
+/// server. Every value comes from the process's own Info.plist, filled by project.yml, so Plain and
+/// Plain Dev never share a group, a Keychain item or a server.
 public struct MessagesSharedEnvironment: Sendable {
-    /// Dependencies for the Notification Service Extension's countdown reminder removal
-    /// (`CountdownNSERemoval.remove`), injectable for end-to-end tests of
-    /// `NotificationPresenter.process`.
+    /// What the extension's countdown work needs, injectable for tests.
     public struct CountdownRemoval: Sendable {
         public let nseFiles: any CountdownNSEFilesLike
         public let lock: CountdownEffectLock
         public let remover: any CountdownPendingReminderRemoving
         public let wallNowMs: @Sendable () -> UInt64
-        /// The countdown card's record store (the App Group's), which the extension writes a
-        /// closed Plain's card record to (countdown-card-closed); nil: none written.
+        /// The App Group's countdown card records; nil: none written.
         public let recordStore: (any CountdownRecordStoreLike)?
-        /// Show Previews as iOS has it now for Plain: (Always, When Unlocked).
+        /// Show Previews as iOS has it now for Plain.
         public let previews: @Sendable () async -> CountdownNSERecord.Previews
 
         public init(
@@ -40,8 +36,6 @@ public struct MessagesSharedEnvironment: Sendable {
         }
 
         #if os(iOS)
-        /// Live extension dependencies over the App Group `countdowns/` directory and
-        /// `UNUserNotificationCenter.current()`.
         public static func live() -> CountdownRemoval {
             let countdownsDirectory = CountdownIntakeJournal.directoryURL(
                 fromRecordsFileURL: CountdownActivityRecords.fileURL
@@ -63,11 +57,11 @@ public struct MessagesSharedEnvironment: Sendable {
     public let keychain: KeychainConfiguration
     /// The App Group's `Messages/` folder (docs/messages-storage.md §3).
     public let files: MessagesSharedFiles
-    /// The server's base address, without `/v1`.
+    /// Without `/v1`.
     public let api: URL
-    /// `<bundle-prefix>`: the app's bundle id, which the extensions' ids extend.
+    /// The app's bundle id, which the extensions' ids extend.
     public let bundlePrefix: String
-    /// Countdown NSE removal dependencies; `nil` builds the live App Group / system defaults on demand.
+    /// Nil: the live ones, made on demand.
     public let countdownRemoval: CountdownRemoval?
 
     public init(
@@ -84,8 +78,7 @@ public struct MessagesSharedEnvironment: Sendable {
         self.countdownRemoval = countdownRemoval
     }
 
-    /// Info.plist keys. `PlainAppGroup` and `PlainKeychainGroup` are in the app's and both
-    /// extensions' Info.plists (project.yml: `PLAIN_APP_GROUP`, `PLAIN_KEYCHAIN_GROUP`). The
+    /// Info.plist keys. The first two are in the app's and both extensions' Info.plists; the
     /// extensions also carry the app's bundle id and the server, which the app knows by itself.
     public enum Key {
         public static let appGroup = "PlainAppGroup"
@@ -95,9 +88,8 @@ public struct MessagesSharedEnvironment: Sendable {
     }
 
     /// Nil when the process is not signed with the groups (unit tests on macOS, an unsigned build):
-    /// Messages' extensions then fail closed. An isolated test run gets a folder of its own.
-    /// `api` and `bundlePrefix`: what the app passes (it owns the server choice and its own id);
-    /// an extension passes nothing and reads its Info.plist.
+    /// Messages' extensions then fail closed. An isolated test run gets a folder of its own. The
+    /// app passes `api` and `bundlePrefix`; an extension reads its Info.plist.
     public static func current(bundle: Bundle = .main, api: URL? = nil, bundlePrefix: String? = nil) -> MessagesSharedEnvironment? {
         func value(_ key: String) -> String? {
             guard let s = bundle.object(forInfoDictionaryKey: key) as? String, !s.isEmpty else { return nil }
@@ -119,28 +111,27 @@ public struct MessagesSharedEnvironment: Sendable {
         )
     }
 
-    /// The app's own (default) Keychain group: the team prefix of the shared group, then the
-    /// app's bundle id. Only the app uses it, for the account key.
+    /// The app's own (default) Keychain group: the team prefix of the shared group, then the app's
+    /// bundle id. Only the app uses it, for the account key.
     static func appKeychainGroup(shared: String, bundlePrefix: String) -> String {
         guard let dot = shared.firstIndex(of: ".") else { return bundlePrefix }
         return String(shared[...dot]) + bundlePrefix
     }
 
     /// The Darwin notification the extension posts after it writes or redacts a countdown card's
-    /// record: a running Plain looks again and redraws the card (countdown-card-closed).
+    /// record: a running Plain redraws the card.
     public var countdownRecordNotification: String { Self.countdownRecordNotification(bundlePrefix: bundlePrefix) }
-    /// The same name from the app's side (its bundle id is the prefix; `current()` reads keys only
-    /// the extensions' Info.plists carry).
+    /// The same name from the app's side: `current()` reads keys only the extensions' Info.plists
+    /// carry.
     public static func countdownRecordNotification(bundlePrefix: String) -> String { bundlePrefix + ".countdown.record" }
     /// The Darwin notification the app posts after each snapshot write (protocol §14).
     public var trustNotification: String { bundlePrefix + ".messages.trust" }
-    /// The Darwin notification the Share extension posts after it publishes a handoff record, so a
-    /// running app imports it at once (docs/decisions.md, "Messages: extensions").
+    /// The Darwin notification the Share extension posts after it publishes a handoff record.
     public var handoffNotification: String { bundlePrefix + ".messages.handoff" }
 }
 
-/// The App Group files of docs/messages-storage.md §3. The app writes the snapshot, its avatars
-/// and the session file; the Share extension writes handoff records; the extensions read the rest.
+/// The App Group files of docs/messages-storage.md §3. The app writes the snapshot, its avatars and
+/// the session file; the Share extension writes handoff records; the extensions read the rest.
 public struct MessagesSharedFiles: Sendable {
     public let root: URL
 
@@ -149,21 +140,17 @@ public struct MessagesSharedFiles: Sendable {
     public var trustSnapshot: URL { root.appending(path: "trust.snapshot") }
     public var avatars: URL { root.appending(path: "avatars", directoryHint: .isDirectory) }
     public var session: URL { root.appending(path: "session") }
-    /// Present while this phone is signed in and still setting Messages up: the Share sheet says
-    /// "Finish setting up Messages in Plain." instead of asking to sign in.
+    /// Present while this phone is signed in and still setting Messages up: the Share sheet then
+    /// does not ask to sign in.
     public var settingUp: URL { root.appending(path: "setting-up") }
-    /// What the Share extension heard from the server about the session (`MessagesSessionEndMark`).
     public var sessionEndMark: URL { root.appending(path: "session-ended") }
-    /// Locally requested Sign Out while shared-session invalidation is in progress or owed (`MessagesSignOutMark`).
     public var signOutMark: URL { root.appending(path: "sign-out") }
     public var handoff: URL { root.appending(path: "Handoff", directoryHint: .isDirectory) }
 
     private static let sharedSnapshotCache = SnapshotCache(reuseKeyWithinInstance: false)
 
     /// The snapshot, verified against the Keychain's snapshot key and the ids the session token
-    /// carries; nil fails closed (protocol §14). Cached by POSIX file `stat` `(dev, ino, mtime, size)`,
-    /// session identity, and snapshot key so repeated checks on an unchanged file skip re-reading,
-    /// re-HMACing, and re-parsing the snapshot.
+    /// carries; nil fails closed (protocol §14). Cached: see `SnapshotCache`.
     public func snapshot(secrets: any SecretStore, session: MessagesSessionFile) -> TrustSnapshot? {
         snapshot(secrets: secrets, session: session, cache: nil)
     }
@@ -184,7 +171,6 @@ public struct MessagesSharedFiles: Sendable {
     }
 }
 
-/// POSIX file metadata identity for fail-closed snapshot caching.
 struct SnapshotFileStat: Equatable, Sendable {
     let dev: dev_t
     let ino: ino_t
@@ -205,9 +191,8 @@ struct SnapshotFileStat: Equatable, Sendable {
     }
 }
 
-/// Thread-safe cache of verified `TrustSnapshot` instances keyed by file `stat`
-/// `(dev, ino, mtime, size)` and `MessagesSessionFile`. Fails closed whenever `stat` fails, the
-/// file is missing, any `stat` field changed, or the snapshot key is unavailable.
+/// Verified snapshots keyed by the file's `stat` and the session. Fails closed whenever `stat`
+/// fails, the file is missing, any `stat` field changed, or the snapshot key is unavailable.
 public final class SnapshotCache: Sendable {
     private struct Entry: Sendable {
         let path: String
@@ -220,9 +205,9 @@ public final class SnapshotCache: Sendable {
     private let reuseKey: Bool
     private let state = Mutex<[String: Entry]>([:])
 
-    /// `reuseKeyWithinInstance`: true for a single-push cache in the NSE so repeated checks during
-    /// one push skip redundant `.snapshotKey` Keychain XPC calls while still re-checking `stat` and
-    /// `session` on every call. False for process-wide caches so `.snapshotKey` is verified live.
+    /// `reuseKeyWithinInstance`: true for the extension's single-push cache, which skips repeated
+    /// `.snapshotKey` Keychain reads but still checks `stat` and `session` on every call. False for
+    /// process-wide caches, so the key is read live.
     public init(reuseKeyWithinInstance: Bool = false) {
         self.reuseKey = reuseKeyWithinInstance
     }
@@ -294,19 +279,18 @@ public final class SnapshotCache: Sendable {
 }
 
 /// `Messages/session` (docs/messages-storage.md S11.6): signed in or out, a generation that grows
-/// at every sign-in and sign-out, and the ids this device is bound to (docs/messages-auth.md §7.6
-/// puts them with the token; the file is where an extension reads them without a Keychain query
-/// of attributes). UTF-8 JSON, published by durable rename, never written in place.
+/// at every sign-in and sign-out, and the ids this device is bound to, where an extension reads
+/// them without a Keychain query of attributes. Published by durable rename, never written in
+/// place.
 public struct MessagesSessionFile: Equatable, Sendable {
     public static let version: UInt64 = 1
 
-    /// Why a device that is still signed in cannot use Messages: the extensions send nothing
-    /// and say so. Not a sign-out: the session's generation stays, so what the Share extension
-    /// saved waits for the account instead of being dropped (a ban can be lifted).
+    /// Why a device that is still signed in cannot use Messages. Not a sign-out: the session's
+    /// generation stays, so what the Share extension saved waits for the account instead of being
+    /// dropped (a ban can be lifted).
     public enum Ended: String, Equatable, Sendable {
-        /// The server ended the session (another phone, an expiry, a removed device): "Sign in again".
+        /// The server ended the session (another phone, an expiry, a removed device).
         case signInAgain = "sign_in_again"
-        /// The account is banned.
         case banned
     }
 
@@ -314,12 +298,11 @@ public struct MessagesSessionFile: Equatable, Sendable {
     public var generation: UInt64
     public var accountID: ID16?
     public var deviceID: ID16?
-    /// Nil while the session works. Written by the app whenever its account state changes.
+    /// Nil while the session works.
     public var ended: Ended?
 
-    /// True when the generation counter has reached `UInt64.max` and cannot advance further
-    /// without wrapping or reusing an earlier generation. Extensions fail closed on exhausted
-    /// generations while the app can still write the signed-out file (round 17, item 4).
+    /// The generation counter cannot advance without reusing an earlier one: extensions fail
+    /// closed, while the app can still write the signed-out file.
     public var isGenerationExhausted: Bool { generation == .max }
 
     public init(signedIn: Bool, generation: UInt64, accountID: ID16?, deviceID: ID16?, ended: Ended? = nil) {
@@ -340,10 +323,8 @@ public struct MessagesSessionFile: Equatable, Sendable {
         var ended: String?
     }
 
-    /// Three-way read of `Messages/session` through `FileRead`: `.present(file)` when valid,
-    /// `.absent` ONLY on a confirmed missing file (`ENOENT` / `NSFileReadNoSuchFileError` /
-    /// `NSFileNoSuchFileError`), and `.unreadable(error)` for any I/O, permission, decode,
-    /// unsupported-version, or injected fault error.
+    /// `.absent` only on a confirmed missing file; `.unreadable` for any I/O, permission, decode or
+    /// unsupported-version error.
     public static func readThreeWay(_ url: URL) -> ThreeWayRead<MessagesSessionFile> {
         FileRead.read(at: url) { data in
             let f = try JSONDecoder().decode(File.self, from: data)
@@ -357,8 +338,7 @@ public struct MessagesSessionFile: Equatable, Sendable {
         }
     }
 
-    /// Throwing three-way read of `Messages/session`: returns `nil` ONLY when the file is
-    /// confirmed absent, and throws on any I/O, decode, unsupported-version, or fault error.
+    /// Nil only when the file is confirmed absent; throws on any other failure.
     public static func readChecked(_ url: URL) throws -> MessagesSessionFile? {
         try readThreeWay(url).valueOrAbsent()
     }
@@ -380,16 +360,14 @@ public struct MessagesSessionFile: Equatable, Sendable {
 }
 
 /// `Messages/session-ended`: the Share extension's word that the server answered its send with
-/// `session_invalid` or `account_banned`. Only the extension writes it, only the app deletes it.
-/// The extension stops offering to send at once; the app asks the server at its next activation
-/// (`MessagesEngine.checkSessionEndMark`), takes the answer as its own, and deletes the mark. It
-/// counts only for the session it was written under: the same generation and the same token
-/// (by its SHA-256, so the file holds nothing that signs in). UTF-8 JSON, durable rename.
+/// `session_invalid` or `account_banned`. Only the extension writes it, only the app deletes it,
+/// once it has asked the server (`MessagesEngine.checkSessionEndMark`). It counts only for the
+/// session it was written under: the same generation and the same token, by its SHA-256, so the
+/// file holds nothing that signs in.
 public struct MessagesSessionEndMark: Equatable, Sendable {
     public static let version: UInt64 = 1
 
     public var generation: UInt64
-    /// SHA-256 of the session token the server refused.
     public var tokenHash: Data
     public var ended: MessagesSessionFile.Ended
 
@@ -410,13 +388,11 @@ public struct MessagesSessionEndMark: Equatable, Sendable {
         var ended: String
     }
 
-    /// Whether the mark is about this session and this token.
     public func applies(to session: MessagesSessionFile, token: Data?) -> Bool {
         guard session.signedIn, session.generation == generation, let token else { return false }
         return Crypto.sha256(token).raw == tokenHash
     }
 
-    /// Three-way read of `Messages/session-ended` through `FileRead`.
     public static func readThreeWay(_ url: URL) -> ThreeWayRead<MessagesSessionEndMark> {
         FileRead.read(at: url) { data in
             let f = try JSONDecoder().decode(File.self, from: data)
@@ -434,18 +410,17 @@ public struct MessagesSessionEndMark: Equatable, Sendable {
         try? readThreeWay(url).valueOrAbsent()
     }
 
-    /// Publishes the mark under the mark's lock (`withLock`), so the app never removes a mark it
-    /// did not read.
-    /// Only under the lock: a mark written beside the app's compare-and-remove could be removed
-    /// unread. Without the lock in time nothing is written; the sheet that heard the end still
-    /// stops (`SessionEndLatch`), and Plain meets the same answer on its own next call.
+    /// Publishes the mark under the mark's lock: written beside the app's compare-and-remove, it
+    /// could be removed unread. Without the lock in time nothing is written; the sheet that heard
+    /// the end still stops (`SessionEndLatch`), and Plain meets the same answer on its own next
+    /// call.
     @discardableResult
     public func publish(in files: MessagesSharedFiles) -> Bool {
         Self.withLock(files) { (try? write(to: files.sessionEndMark)) != nil } ?? false
     }
 
-    /// Removes the mark only if it is still `expected` (any mark when nil), under the lock.
-    /// Without the lock in time nothing is removed: the mark stays for the next pass.
+    /// Removes the mark only if it is still `expected` (any mark when nil). Without the lock in
+    /// time the mark stays for the next pass.
     @discardableResult
     public static func remove(in files: MessagesSharedFiles, ifStill expected: MessagesSessionEndMark?) -> Bool {
         withLock(files) {
@@ -457,22 +432,19 @@ public struct MessagesSessionEndMark: Equatable, Sendable {
     }
 
     /// One writer or remover at a time across the app and the extension: an exclusive `flock` on
-    /// `session-ended.lock`, held for one small file write at most. `flock` belongs to the open
-    /// file, so the kernel releases it when its process dies (a Share extension iOS ends, killed
-    /// or crashed, never keeps it). A holder that is alive but suspended (iOS froze the extension
-    /// mid-write) is waited on for `lockWait` at most, never blocking: nil when the lock was not
-    /// had. Never called on the main thread (the engine's actor, the extension's detached send).
+    /// `session-ended.lock`, which the kernel releases when its process dies. A holder that is
+    /// alive but suspended is waited on for `lockWait` at most: nil when the lock was not had.
+    /// Never call it on the main thread.
     static func withLock<T>(_ files: MessagesSharedFiles, wait: Duration = lockWait, _ body: () -> T) -> T? {
         try? FileManager.default.createDirectory(at: files.root, withIntermediateDirectories: true)
         let fd = open(files.sessionEndMark.path + ".lock", O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
         guard fd >= 0 else { return nil }
         defer { close(fd) }
-        // Under a background assertion (SharedFileLock, 0xdead10cc): no time, no lock (nil).
         return SharedFileLock.withLock(fd: fd, reason: "Plain Messages mark", wait: wait, body)
     }
 
-    /// Long enough for the other process's one small write, short enough that a frozen holder
-    /// costs nothing anyone waits on.
+    /// Long enough for the other process's one small write, short enough that a frozen holder costs
+    /// nothing anyone waits on.
     static let lockWait: Duration = .milliseconds(300)
 
     public func write(to url: URL) throws {
@@ -483,19 +455,15 @@ public struct MessagesSessionEndMark: Equatable, Sendable {
     }
 }
 
-/// `Messages/sign-out`: the app's word that Sign Out was requested locally and shared-session
-/// invalidation is in progress or owed (round 16, item 4; round 17, item 1). Only the app writes
-/// and deletes it; extensions read it via `readThreeWay` and refuse access while it applies or is
-/// unreadable. Identifies the session by the owner's 16-byte token id
+/// `Messages/sign-out`: Sign Out was requested here and shared-session invalidation is in progress
+/// or owed. Only the app writes and deletes it; extensions refuse access while it applies or is
+/// unreadable. It names the session by the owner's 16-byte token id
 /// (`AccountLifecycle.tokenID(of:)`), so the app can publish it even while Keychain `.session` is
-/// temporarily unreadable. Generation `0` marks a sign-out recorded while `Messages/session` was
-/// unreadable or exhausted and applies to any signed-in generation carrying the exact same token id.
-/// UTF-8 JSON, durable rename.
+/// temporarily unreadable.
 public struct MessagesSignOutMark: Equatable, Sendable {
     public static let version: UInt64 = 1
 
     public var generation: UInt64
-    /// 16-byte id of the session token being signed out (`AccountLifecycle.tokenID(of:)`).
     public var tokenID: ID16
 
     public init(generation: UInt64, tokenID: ID16) {
@@ -514,23 +482,20 @@ public struct MessagesSignOutMark: Equatable, Sendable {
         var token_id: String
     }
 
-    /// Whether the mark is about this session and this token id. A mark written while
-    /// `Messages/session` was unreadable or exhausted carries generation `0` and applies to any
-    /// signed-in generation carrying the exact same token id.
+    /// Whether the mark is about this session and this token id. Generation `0`, written while
+    /// `Messages/session` was unreadable or exhausted, applies to any signed-in generation with the
+    /// same token id.
     public func applies(to session: MessagesSessionFile, tokenID: ID16) -> Bool {
         guard session.signedIn else { return false }
         guard session.generation == generation || generation == 0 else { return false }
         return tokenID == self.tokenID
     }
 
-    /// Whether the mark is about this session and this raw session token, deriving its token id
-    /// via `AccountLifecycle.tokenID(of:)`.
     public func applies(to session: MessagesSessionFile, token: Data?) -> Bool {
         guard let token, let id = AccountLifecycle.tokenID(of: token) else { return false }
         return applies(to: session, tokenID: id)
     }
 
-    /// Three-way read of `Messages/sign-out` through `FileRead`.
     public static func readThreeWay(_ url: URL) -> ThreeWayRead<MessagesSignOutMark> {
         FileRead.read(at: url) { data in
             let f = try JSONDecoder().decode(File.self, from: data)
@@ -545,13 +510,12 @@ public struct MessagesSignOutMark: Equatable, Sendable {
         try? readThreeWay(url).valueOrAbsent()
     }
 
-    /// Publishes the mark under `sign-out.lock`.
     @discardableResult
     public func publish(in files: MessagesSharedFiles) -> Bool {
         Self.withLock(files) { (try? write(to: files.signOutMark)) != nil } ?? false
     }
 
-    /// Removes the mark only if it is still `expected` (any mark when nil), under `sign-out.lock`.
+    /// Removes the mark only if it is still `expected` (any mark when nil).
     @discardableResult
     public static func remove(in files: MessagesSharedFiles, ifStill expected: MessagesSignOutMark?) -> Bool {
         withLock(files) {
@@ -562,13 +526,12 @@ public struct MessagesSignOutMark: Equatable, Sendable {
         } ?? false
     }
 
-    /// Exclusive `flock` on `sign-out.lock`, bounded by `lockWait` (same rules as `MessagesSessionEndMark.withLock`).
+    /// Same rules as `MessagesSessionEndMark.withLock`, on `sign-out.lock`.
     static func withLock<T>(_ files: MessagesSharedFiles, wait: Duration = lockWait, _ body: () -> T) -> T? {
         try? FileManager.default.createDirectory(at: files.root, withIntermediateDirectories: true)
         let fd = open(files.signOutMark.path + ".lock", O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
         guard fd >= 0 else { return nil }
         defer { close(fd) }
-        // Under a background assertion (SharedFileLock, 0xdead10cc): no time, no lock (nil).
         return SharedFileLock.withLock(fd: fd, reason: "Plain Messages mark", wait: wait, body)
     }
 
@@ -582,8 +545,8 @@ public struct MessagesSignOutMark: Equatable, Sendable {
     }
 }
 
-/// Durable rename (docs/messages-storage.md S3.7): write under a temporary name, `fsync` the
-/// file, rename, `fsync` the parent directory. Protection: until first unlock (S3.2).
+/// Durable rename: write under a temporary name, `fsync` the file, rename, `fsync` the parent
+/// directory. Protection: until first unlock.
 public enum DurableFile {
     public enum Failure: Error { case io(Int32) }
 
@@ -600,7 +563,6 @@ public enum DurableFile {
         try sync(directory: dir)
     }
 
-    /// Writes and `fsync`s one new file.
     public static func write(_ data: Data, to url: URL) throws {
         let fd = open(url.path, O_WRONLY | O_CREAT | O_EXCL, 0o600)
         guard fd >= 0 else { throw Failure.io(errno) }

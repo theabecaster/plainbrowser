@@ -1,9 +1,8 @@
 import XCTest
 
-/// The lost page on an error page (docs/decisions.md, "The lost page"): a page that could not be
-/// reached has a paper plane to fly while waiting. Only Play Instead starts, Reload always works,
-/// and the sentence is back when the round is over. Shots for the device matrix: `lost-page-1-start`,
-/// `-2-take-off`, `-3-flying`, `-4-over`.
+/// docs/decisions.md, "The lost page": a page that could not be reached has a paper plane to fly
+/// while waiting. Shots for the device matrix: `lost-page-1-start`, `-2-take-off`, `-3-flying`,
+/// `-4-over`.
 @MainActor
 final class LostPageTests: XCTestCase {
     /// `gaps`: how many the plane flies through by itself (`-PlainLostPagePilot`), then nobody taps.
@@ -35,7 +34,7 @@ final class LostPageTests: XCTestCase {
     private func play(_ app: XCUIApplication) -> XCUIElement { app.buttons["pageState.play"] }
     private func plane(_ app: XCUIApplication) -> XCUIElement { app.buttons["lostPage.plane"] }
 
-    /// Gaps passed so far in the run under way; none once it is over and the plane is no button.
+    /// In the run under way; none once it is over and the plane is no button.
     private func passed(_ app: XCUIApplication) -> Int {
         let plane = try? plane(app).snapshot()
         return (plane?.value as? String).flatMap(Int.init) ?? -1
@@ -72,8 +71,8 @@ final class LostPageTests: XCTestCase {
         XCTAssertTrue(app.staticTexts[L("You're offline.")].exists)
     }
 
-    /// One whole run for a film (`matrix.sh --record`): a few gaps, a loss, the words back, and a
-    /// second run that begins anew.
+    /// For `matrix.sh --record`: a few gaps, a loss, the words back, and a second run that begins
+    /// anew.
     func testFilmLostPage() {
         let app = launch(gaps: 4)
         play(app).tap()
@@ -87,7 +86,6 @@ final class LostPageTests: XCTestCase {
         wait("a passed gap of the second run", 30) { self.passed(app) >= 1 }
     }
 
-    /// Private's black paper, plane and all.
     func testCapturePrivateLostPage() {
         let app = launch(gaps: 3, ["-PlainPrivate"])
         shot("lost-page-private-1-start")
@@ -99,8 +97,8 @@ final class LostPageTests: XCTestCase {
         shot("lost-page-private-3-over")
     }
 
-    /// A tap, a swipe and a long press beside the buttons leave the page as it is; Play Instead flies,
-    /// and nobody tapping any more brings the buttons back.
+    /// A tap, a swipe and a long press beside the buttons leave the page as it is; nobody tapping
+    /// any more brings the buttons back.
     func testOnlyPlayInsteadStartsAndReloadComesBack() {
         let app = launch(gaps: 0)
         let from = point(app, 0.5, 0.3)
@@ -114,9 +112,9 @@ final class LostPageTests: XCTestCase {
         XCTAssertEqual(play(app).label, L("Play Again"))
     }
 
-    /// Every screen, named `<name>-<width>x<height>` when there is more than one (the Duo). On a
-    /// real Duo only the screen in use can be captured (the other is off), so a device run takes
-    /// the main screen alone; simulators keep both.
+    /// Named `<name>-<width>x<height>` when there is more than one screen (the Duo). On a real Duo
+    /// only the screen in use can be captured (the other is off), so a device run takes the main
+    /// screen alone; simulators keep both.
     private func shot(_ name: String) {
         #if targetEnvironment(simulator)
         let screens = XCUIScreen.screens

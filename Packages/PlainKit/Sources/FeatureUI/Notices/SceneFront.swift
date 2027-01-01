@@ -12,9 +12,7 @@ extension View {
     }
 }
 
-/// Tracks whether the view's own `UIWindowScene` is in front (`.foregroundActive` and uncovered),
-/// so on an iPad with two windows — or under a private shield or update intro — only an uncovered
-/// window in front acknowledges what it shows.
+/// `readsSceneFront`'s watch on the view's own `UIWindowScene`.
 private struct SceneFrontModifier: ViewModifier {
     @Binding var front: Bool
 
@@ -107,7 +105,7 @@ private struct SceneFrontModifier: ViewModifier {
                     watchCover(coverWatch)
                 }
                 isSceneActive = scene?.activationState == .foregroundActive
-                // After the pass that moved it: never a state change in the middle of a view update.
+                // Not in the middle of a view update.
                 syncTask?.cancel()
                 syncTask = Task { @MainActor [weak self] in
                     guard let self, !Task.isCancelled else { return }

@@ -4,11 +4,10 @@ import Foundation
 import Network
 import WebKit
 
-/// Debug builds, isolated runs only: `-PlainDemoProxy <port>` sends every page load through an
-/// HTTP CONNECT proxy on this Mac's loopback (`scripts/store-site/server.py`), which serves the
-/// App Store screenshots' made-up sites (`*.example`) over TLS with a certificate the simulator
-/// trusts (`scripts/store-shots.sh`). The pages then read as the real thing: a host in the field,
-/// a secure connection. Nothing in a Release build, and nothing without the argument.
+/// Debug builds, isolated runs only: `-PlainDemoProxy <port>` sends every page load through an HTTP
+/// CONNECT proxy on this Mac's loopback (`scripts/store-site/server.py`), which serves the App
+/// Store screenshots' made-up sites (`*.example`) over TLS with a certificate the simulator trusts
+/// (`scripts/store-shots.sh`).
 enum DemoProxy {
     static func apply(to store: WKWebsiteDataStore) {
         #if DEBUG

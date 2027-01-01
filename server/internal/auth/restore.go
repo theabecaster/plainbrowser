@@ -15,9 +15,9 @@ import (
 	"plainbrowser.com/server/internal/modevents"
 )
 
-// The restore step's parts that auth owns (operations 7.4 steps 2 to 5).
-// The deletion list is read from the bucket first; the database is then
-// made equal to it inside the restore transaction.
+// The restore steps auth owns (operations 7.4 steps 2 to 5): the deletion list
+// is read from the bucket first, then the database is made equal to it inside
+// the restore transaction.
 
 // DeletionList is the deletion list as read from the bucket.
 type DeletionList struct {
@@ -38,8 +38,8 @@ type RemovedObject struct {
 	Tag       []byte
 }
 
-// ReadDeletionList lists banned/, deleted/ and removed/ and reads the
-// objects whose bodies the restore needs. Any failure fails the restore.
+// ReadDeletionList reads banned/, deleted/ and removed/. Any failure fails the
+// restore.
 func (s *Service) ReadDeletionList(ctx context.Context) (*DeletionList, error) {
 	out := &DeletionList{}
 	objects, err := s.Bucket.List(ctx, "banned/")
@@ -99,8 +99,7 @@ func (s *Service) RestoreIdentities(ctx context.Context, tx pgx.Tx, list *Deleti
 		}
 		keep = append(keep, obj.AccountID)
 	}
-	// Every ban and tombstone with no object is cleared: an unban made
-	// after the restore point.
+	// A ban or tombstone with no object was lifted after the restore point.
 	if _, err := tx.Exec(ctx, `UPDATE accounts SET banned_at = NULL, ban_rule = NULL WHERE banned_at IS NOT NULL AND NOT (id = ANY($1))`, keep); err != nil {
 		return err
 	}
@@ -130,10 +129,8 @@ func (s *Service) RestoreIdentities(ctx context.Context, tx pgx.Tx, list *Deleti
 			return err
 		}
 	}
-	// The moderation decisions follow the restored accounts and bans
-	// (design §6): missing ban decisions are added, decisions of bans
-	// lifted after the restore point are reversed, those of accounts that
-	// are gone go.
+	// Missing ban decisions are added, those of bans lifted after the restore
+	// point are reversed, those of accounts that are gone go.
 	if _, err := modevents.Backfill(ctx, tx, now); err != nil {
 		return err
 	}

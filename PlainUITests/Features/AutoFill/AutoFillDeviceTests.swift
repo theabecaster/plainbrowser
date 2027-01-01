@@ -1,10 +1,10 @@
 import XCTest
 
-/// The Keychain's guard on a real phone (docs/research/autofill.md, "Device checks"). The
-/// simulator's Keychain skips access control, so this runs on hardware only: the app saves a test
-/// card (4242…) in the real Keychain, shows that it is listed but cannot be read while nobody
-/// answers the system's ask, and removes it. With no passcode on the phone it shows that a card
-/// is refused. Nothing of the phone's settings or the owner's data is touched.
+/// The Keychain's guard on a real phone. The simulator's Keychain skips access control, so this
+/// runs on hardware only: the app saves a test card (4242…) in the real Keychain, shows that it is
+/// listed but cannot be read while nobody answers the system's ask, and removes it. With no
+/// passcode on the phone it shows that a card is refused. Nothing of the phone's settings or data
+/// is touched.
 @MainActor
 final class AutoFillDeviceTests: XCTestCase {
     func testTheKeychainGuardsACardOnHardware() throws {

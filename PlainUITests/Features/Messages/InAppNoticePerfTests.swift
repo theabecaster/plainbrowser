@@ -1,10 +1,9 @@
 #if DEBUG
 import XCTest
 
-/// A message that arrives while a page is scrolled drops no frame of the scroll
-/// (docs/research/in-app-notices.md): the same flicks without a notice and with one that comes, is
-/// smoothed on and stays while they go on. Compare the two in one run. A phone only: the hitch
-/// metric reports nothing on a simulator.
+/// The same flicks without a notice and with one that comes, is smoothed on and stays while they go
+/// on: it drops no frame of the scroll. Compare the two in one run. A phone only: the hitch metric
+/// reports nothing on a simulator.
 @MainActor
 final class InAppNoticePerfTests: XCTestCase {
     func testScrollWithoutNotice() throws { try scroll(notice: false) }

@@ -2,15 +2,13 @@
 import CoreText
 import UIKit
 
-/// The system's unread red, as iOS draws an app icon's badge and a bar button's indicator: one
-/// red in both appearances and on Coal, never Plain's accent (it means "unread", nothing else).
+/// The system's unread red, in both appearances and on Coal; never Plain's accent.
 public enum UnreadMark {
     public static let color = UIColor.systemRed
 }
 
-/// A red dot on a glyph: something unread behind it (the pill's Messages glyph, More, the side
-/// pane's Messages segment). It takes no touches and no VoiceOver focus: the control it sits on
-/// says the count in words. Placed by its owner at the glyph's top trailing corner.
+/// A red dot on a glyph: something unread behind it. It takes no touches and no VoiceOver focus:
+/// the control it sits on says the count in words.
 public final class UnreadDot: UIView {
     public init(diameter: CGFloat) {
         super.init(frame: CGRect(x: 0, y: 0, width: diameter, height: diameter))
@@ -24,8 +22,7 @@ public final class UnreadDot: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    /// Shows or hides the dot: it scales in from nothing and fades out, quickly (Reduce Motion: a
-    /// fade). Outside a window, at once.
+    /// Outside a window, at once.
     public func setShown(_ shown: Bool, animated: Bool) {
         guard shown != isOn else { return }
         isOn = shown
@@ -53,12 +50,10 @@ public final class UnreadDot: UIView {
     public private(set) var isOn = false
 }
 
-/// A count, as an app icon's badge: digits on a circle, a capsule from two digits on ("3",
-/// "12", "99+"). The start screen's Messages shortcut wears it in red, a chat's row in the accent.
+/// A count, as an app icon's badge: digits on a circle, a capsule from two digits on.
 ///
-/// The digits are drawn as shapes, not set in a label: their ink sits in the exact middle. A label
-/// centers the line's box, whose room for descenders and each digit's own side room pull it off,
-/// and text is moved to a whole pixel as it is drawn.
+/// The digits are drawn as shapes: a label centers the line's box, not the ink, and text is moved
+/// to a whole pixel as it is drawn.
 public final class UnreadCountBadge: UIView {
     private var digits: CGPath?
     private var size = CGSize.zero
@@ -87,7 +82,6 @@ public final class UnreadCountBadge: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    /// The count to show, or nil for none.
     public var text: String? {
         didSet {
             isHidden = text == nil
@@ -99,8 +93,7 @@ public final class UnreadCountBadge: UIView {
 
     private func measure() {
         guard let text else { return digits = nil }
-        // The caption's size up to the largest standard text size: a badge never grows past what
-        // it sits beside.
+        // Up to the largest standard text size: a badge never grows past what it sits beside.
         let category = min(traitCollection.preferredContentSizeCategory, .extraExtraExtraLarge)
         let font = UIFontMetrics(forTextStyle: .caption2).scaledFont(
             for: .systemFont(ofSize: 12, weight: .semibold), compatibleWith: UITraitCollection(preferredContentSizeCategory: category)

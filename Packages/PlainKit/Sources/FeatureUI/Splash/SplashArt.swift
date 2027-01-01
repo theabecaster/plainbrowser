@@ -16,7 +16,7 @@ nonisolated final class SplashBitmap: @unchecked Sendable {
     let image: CGImage
     private let context: CGContext
 
-    /// The pixels, `bytesPerRow` apart, for as long as this object lives.
+    /// `bytesPerRow` apart, for as long as this object lives.
     var bytes: UnsafeRawPointer? { UnsafeRawPointer(context.data) }
     var bytesPerRow: Int { context.bytesPerRow }
 
@@ -38,8 +38,8 @@ nonisolated final class SplashBitmap: @unchecked Sendable {
         self.image = image
     }
 
-    /// Creates a bitmap from tightly packed premultiplied BGRA pixels (`width * height * 4` bytes,
-    /// top row first) in `SplashColor.space`, matching the layout produced by `init?(width:height:draw:)`.
+    /// From tightly packed premultiplied BGRA pixels (`width * height * 4` bytes, top row first)
+    /// in `SplashColor.space`.
     init?(width: Int, height: Int, pixels: UnsafeRawBufferPointer) {
         let (pixelCount, overflow1) = width.multipliedReportingOverflow(by: height)
         let (expectedBytes, overflow2) = pixelCount.multipliedReportingOverflow(by: 4)
@@ -66,7 +66,6 @@ nonisolated final class SplashBitmap: @unchecked Sendable {
         self.image = image
     }
 
-    /// One pixel as premultiplied (r, g, b, a) in 0...255, for tests.
     func pixel(x: Int, y: Int) -> (r: Int, g: Int, b: Int, a: Int) {
         guard let bytes, x >= 0, y >= 0, x < width, y < height else { return (0, 0, 0, 0) }
         let p = bytes.advanced(by: y * bytesPerRow + x * 4).assumingMemoryBound(to: UInt8.self)
@@ -74,30 +73,30 @@ nonisolated final class SplashBitmap: @unchecked Sendable {
     }
 }
 
-/// The launch splash's pictures: the chosen icon's world, drawn from the same shapes and colors
-/// as the icon (`StemGeometry`, `SplashTheme`; Brand/tools/gen_icon.py).
+/// The launch splash's pictures: the chosen icon's world, drawn from the same shapes and
+/// colors as the icon.
 ///
-/// - `field`: the icon's background gradient and bloom, a small square stretched over the screen
-///   (it has no detail, and the square is the icon's own shape).
+/// - `field`: the icon's background gradient and bloom, a small square stretched over the
+///   screen.
 /// - `mark`: the ring, the stem and the fold, with their shadow on the field, at the screen's
 ///   scale. The window is a real hole in it.
-/// - `view`: the dawn in the window, drawn a little past the window's edge so it lies under the
-///   ring.
+/// - `view`: the dawn in the window, drawn a little past the window's edge so it lies under
+///   the ring.
 ///
-/// They depend only on the theme and the screen's scale (`SplashLayout`), so they are drawn off
-/// the main thread from the moment the scene connects, before any window has a size.
+/// They depend only on the theme and the screen's scale (`SplashLayout`), so they are drawn
+/// off the main thread before any window has a size.
 nonisolated struct SplashArt: Sendable {
     let theme: SplashTheme
     let scale: CGFloat
     let field: SplashBitmap
     let mark: SplashBitmap
     let view: SplashBitmap
-    /// The paper's grain on the field (`SplashGrain`), made apart from the pictures, which never wait
-    /// for it; nil: flat, as Plain's paper is under Increase Contrast and Reduce Transparency.
+    /// The paper's grain on the field (`SplashGrain`), made apart from the pictures, which never
+    /// wait for it; nil: flat (Increase Contrast, Reduce Transparency).
     var grain: SplashBitmap?
 
-    /// The field's size in pixels. Its gradients turn slowly: stretched to the largest screen,
-    /// neighbouring pixels still differ by less than one 8-bit step.
+    /// The field's size in pixels. Stretched to the largest screen, neighbouring pixels still
+    /// differ by less than one 8-bit step.
     static let fieldSize = 256
     /// Bumped whenever the bitmap recipe changes so cached bitmaps regenerate cleanly.
     static let cacheRecipeVersion: UInt32 = 2
@@ -160,7 +159,7 @@ nonisolated struct SplashArt: Sendable {
 
     // MARK: Field
 
-    /// The icon's fill and bloom in the unit square (y down), as the icon document lays them out.
+    /// In the unit square (y down), as the icon document lays them out.
     static func drawField(_ ctx: CGContext, theme: SplashTheme) {
         linear(ctx, theme.field, [0, 1], from: CGPoint(x: 0.2, y: 0), to: CGPoint(x: 0.8, y: 1))
         radial(ctx, [theme.bloomNear, theme.bloomNear.alpha(0)], [0, 1], center: CGPoint(x: 150.0 / 1024, y: 120.0 / 1024), radius: 640.0 / 1024)
@@ -169,13 +168,11 @@ nonisolated struct SplashArt: Sendable {
 
     // MARK: Mark
 
-    /// The mark's shadow on the field: soft and low, so the paper sits on the field as it does in
-    /// the icon. Canvas units.
+    /// The mark's shadow on the field, in canvas units.
     static let markShadow = (drop: CGFloat(10), blur: CGFloat(16), alpha: 0.24)
 
-    /// The ring, the stem and the fold in the icon's canvas. `pixelsPerUnit` sizes the shadows,
-    /// which Core Graphics measures in pixels.
-    /// `cut`: the ring's paper ends there, along the crease's normal (the fold's strip goes on from it).
+    /// `pixelsPerUnit` sizes the shadows, which Core Graphics measures in pixels. `cut`: the
+    /// ring's paper ends there, along the crease's normal (the fold's strip goes on from it).
     static func drawMark(_ ctx: CGContext, theme: SplashTheme, pixelsPerUnit k: CGFloat, parts: MarkParts = .all, cut: CGFloat? = nil) {
         let g = StemGeometry()
         let c = StemGeometry.center, box = StemGeometry.box, outer = StemGeometry.outer, inner = StemGeometry.inner
@@ -196,8 +193,6 @@ nonisolated struct SplashArt: Sendable {
             ctx.restoreGState()
         }
 
-        // The paper: soft top-left light, warm lower right, and the flap's contact shadow (tight
-        // at the hinge, softer under the lift).
         guard parts.contains(.paper) || parts.contains(.flapShadow) || parts.contains(.flap) else { return }
         ctx.saveGState()
         ctx.addPath(g.paper)
@@ -207,8 +202,8 @@ nonisolated struct SplashArt: Sendable {
             ctx.clip()
         }
         if parts.contains(.paper) { drawPaper(ctx, theme: theme) }
-        // A blurred copy of the flap: the flap itself is drawn far off the picture and only its
-        // shadow, thrown back by the same distance, lands on the paper.
+        // The flap is drawn far off the picture and only its shadow, thrown back by the same
+        // distance, lands on the paper.
         let far: CGFloat = 8192
         for (dx, dy, deviation, opacity) in MarkGeometry.foldShadows where parts.contains(.flapShadow) {
             ctx.saveGState()
@@ -222,7 +217,6 @@ nonisolated struct SplashArt: Sendable {
         }
         ctx.restoreGState()
 
-        // The fold, its underside up: crease to free edge.
         guard parts.contains(.flap) else { return }
         ctx.saveGState()
         ctx.addPath(g.flap)
@@ -233,23 +227,18 @@ nonisolated struct SplashArt: Sendable {
         ctx.restoreGState()
     }
 
-    /// What `drawMark` draws: all of it for the splash, parts for the fold's pictures.
+    /// All of it for the splash, parts for the fold's pictures.
     struct MarkParts: OptionSet {
         let rawValue: Int
-        /// The mark's soft shadow on the field (the ring, the stem and the flap's).
         static let fieldShadow = MarkParts(rawValue: 1)
-        /// The ring's and the stem's paper.
         static let paper = MarkParts(rawValue: 2)
-        /// The flap's contact shadow on the paper.
         static let flapShadow = MarkParts(rawValue: 4)
-        /// The flap, underside up.
         static let flap = MarkParts(rawValue: 8)
         static let all: MarkParts = [.fieldShadow, .paper, .flapShadow, .flap]
     }
 
-    /// The paper's fill in whatever the context is clipped to: the body, its top-left light and
-    /// warm lower right, across the whole mark's box (so the ring and its flat corner are one
-    /// sheet).
+    /// The paper's fill in whatever the context is clipped to, across the whole mark's box, so
+    /// the ring and its flat corner are one sheet.
     static func drawPaper(_ ctx: CGContext, theme: SplashTheme) {
         let box = StemGeometry.box, outer = StemGeometry.outer
         linear(ctx, theme.paper, [0, 0.5, 1], from: CGPoint(x: box.minX, y: box.minY),
@@ -263,15 +252,14 @@ nonisolated struct SplashArt: Sendable {
 
     // MARK: View
 
-    /// The part of the canvas the dawn is drawn in: the window and its overscan, cut
-    /// where the ring's paper can bend: past the crease it is folded away and the field shows.
+    /// The window and its overscan, cut where the ring's paper can bend: past the crease it is
+    /// folded away and the field shows.
     static func viewClip() -> CGPath {
         let c = StemGeometry.center, r = StemGeometry.inner + SplashLayout.viewOverscan
         let side = StemGeometry.polygon(SplashGeometry.side(of: SplashFold.bendsFrom, outward: false))
         return CGPath(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r), transform: nil).intersection(side)
     }
 
-    /// The dawn seen through the ring, in the icon's canvas.
     static func drawView(_ ctx: CGContext, theme: SplashTheme) {
         let g = StemGeometry()
         let c = StemGeometry.center, r = StemGeometry.inner + 10
@@ -282,7 +270,6 @@ nonisolated struct SplashArt: Sendable {
         ctx.clip()
 
         linear(ctx, theme.sky, [0, 0.6, 1], from: CGPoint(x: c.x, y: top), to: CGPoint(x: c.x, y: horizon))
-        // The sun, its corona and its haze along the horizon: the icon's sun (`SunArt`).
         SunArt.draw(in: ctx, center: sun, radius: sunRadius, colors: theme.sunColors)
 
         // The planet's thin mint atmosphere: a soft line just outside its edge.
@@ -321,36 +308,29 @@ nonisolated struct SplashArt: Sendable {
     }
 }
 
-/// What only the Core Animation iris needs (`LaunchSplashView`, when the GPU dive isn't ready in
-/// time), drawn off the main thread once the window has its size:
-///
-/// - the field again, with a hole under the ring where the app will show through. Its soft edge
-///   lies under the ring's band and under the flap, never in sight;
-/// - the hole's depth: what makes the opening read as a hole whatever shows through it. The
-///   splash is a sheet with some thickness lying over the app, lit from the top left: it shades
-///   what is under it (a soft shadow inside the opening, under the top-left edge). No rim: it ran
-///   along the flap too, a white outline the renderer's dive never had. One bitmap, drawn once; it
-///   scales with the hole.
+/// What only the Core Animation iris needs, drawn off the main thread once the window has its
+/// size: the field again, with a hole whose soft edge lies under the ring's band and the
+/// flap, and the hole's depth, a soft shadow inside the opening that makes it read as a hole
+/// whatever shows through. No rim: it ran along the flap too, as a white outline.
 nonisolated struct SplashIrisArt: Sendable {
     let field: SplashBitmap
     let depth: SplashBitmap
     /// Where `depth` lies on the screen, in points.
     let depthRect: CGRect
 
-    /// Depth bitmap pixels per point: sharp up to a few times zoom; past that the edge moves fast.
+    /// Depth bitmap pixels per point: sharp up to a few times zoom.
     static let depthScale: CGFloat = 6
     /// The field's hole: a circle through the middle of the ring's band, cut straight under the
     /// flap (canvas units).
     static let fieldHoleRadius = (StemGeometry.inner + StemGeometry.outer) / 2
     static let fieldHoleCut = (SplashGeometry.flapReach + StemGeometry.creaseDistance) / 2 + 7
 
-    /// The sheet's shadow on the app, cast down and right, away from the light (points).
+    /// Cast down and right, away from the light (points).
     static let shadowAlpha: CGFloat = 0.28
     static let shadowBlur: CGFloat = 6
     static let shadowOffset = CGSize(width: 2.2, height: 3)
 
-    /// The opening in screen points: the window less the flap, drawn in by half a point so its
-    /// edge stays under the mark's own.
+    /// The opening in screen points, drawn in by half a point so its edge stays under the mark's own.
     static func opening(in layout: SplashLayout) -> CGPath {
         let g = StemGeometry()
         let u = layout.unit, box = StemGeometry.box
@@ -364,7 +344,6 @@ nonisolated struct SplashIrisArt: Sendable {
         return open.subtracting(edge)
     }
 
-    /// The field's hole in screen points: the grain on the field has it too.
     static func fieldHole(in layout: SplashLayout) -> CGPath {
         let u = layout.unit, c = layout.center, n = SplashGeometry.normal
         let r = fieldHoleRadius * u, cut = fieldHoleCut * u, far: CGFloat = 4000
@@ -388,7 +367,6 @@ nonisolated struct SplashIrisArt: Sendable {
                   ctx.scaleBy(x: CGFloat(size), y: CGFloat(size))
                   SplashArt.drawField(ctx, theme: theme)
                   ctx.restoreGState()
-                  // The hole, in screen points.
                   ctx.scaleBy(x: CGFloat(size) / layout.size.width, y: CGFloat(size) / layout.size.height)
                   ctx.addPath(fieldHole(in: layout))
                   ctx.setBlendMode(.clear)
@@ -419,36 +397,34 @@ nonisolated struct SplashIrisArt: Sendable {
     }
 }
 
-/// The fold's pictures (`SplashFold`), drawn off the main thread beside `SplashArt` and from the same
-/// shapes, so that once the corner has landed they compose to the mark's own picture:
+/// The fold's pictures (`SplashFold`), from the same shapes as `SplashArt`, so that once the
+/// corner has landed they compose to the mark's own picture:
 ///
-/// - `base`: the mark up to where its paper can bend (`SplashFold.bendsFrom`), without its fold: the field
-///   shadow, the ring's and the stem's paper;
-/// - `shadow`: the fold's resting shadow on the paper, alone (it comes in as the paper lands);
+/// - `base`: the mark up to where its paper can bend (`SplashFold.bendsFrom`), without its
+///   fold;
+/// - `shadow`: the fold's resting shadow on the paper, alone;
 /// - `front`: the rest of the ring's paper, lying flat, in `capFrame`;
-/// - `strips`: the same piece of paper turned so that the crease runs level, four times one under the
-///   other: its paper side, its coral underside, and what each turns to in the shade. Core Animation's strips are cut
-///   from it (`SplashFoldStrips`).
+/// - `strips`: the same piece turned so that the crease runs level, four times one under the
+///   other: its paper side, its coral underside, and what each turns to in the shade. Core
+///   Animation's strips are cut from it (`SplashFoldStrips`).
 ///
-/// Drawn only for a splash that folds (not under Reduce Motion), never on the main thread.
+/// Drawn only for a splash that folds, never on the main thread.
 nonisolated struct SplashFoldArt: Sendable {
     let base: SplashBitmap
     let shadow: SplashBitmap
     let front: SplashBitmap
     let strips: SplashBitmap
 
-    /// The ring's paper from `from` outward (canvas units along the crease's normal).
     static func corner(from: CGFloat) -> CGPath {
         StemGeometry.polygon(StemGeometry.clip(StemGeometry.circle(StemGeometry.center, StemGeometry.outer),
                                                through: StemGeometry.center + SplashGeometry.normal * from,
                                                normal: SplashGeometry.normal, keepPositive: true))
     }
 
-    /// The corner's box in the canvas, worked out once (the render thread asks for it every frame).
+    /// Worked out once: the render thread asks for it every frame.
     private static let cornerBox = corner(from: SplashFold.bendsFrom).boundingBoxOfPath
 
-    /// The corner's picture, from the mark's corner (points): the corner's box and two points' margin,
-    /// on whole pixels.
+    /// From the mark's corner (points): the corner's box and two points' margin, on whole pixels.
     static func capFrame(scale: CGFloat) -> CGRect {
         let box = cornerBox
         let a = SplashLayout.point(CGPoint(x: box.minX, y: box.minY)), b = SplashLayout.point(CGPoint(x: box.maxX, y: box.maxY))
@@ -467,7 +443,6 @@ nonisolated struct SplashFoldArt: Sendable {
     /// Empty rows under each of `strips`' pictures, so a strip's soft edge never takes in the next one's.
     static let stripGap = 2
 
-    /// The four pictures of the corner with its crease level, `scale` pixels to a length.
     static func drawStrips(theme: SplashTheme, unit: CGFloat, scale: CGFloat) -> SplashBitmap? {
         let cell = stripCell(unit: unit, pixel: 1 / scale)
         let width = Int((2 * cell.half * scale).rounded(.up)), height = Int(((cell.to - cell.from) * scale).rounded(.up))
@@ -480,7 +455,6 @@ nonisolated struct SplashFoldArt: Sendable {
                 ctx.translateBy(x: 0, y: CGFloat(part * (height + stripGap)))
                 ctx.scaleBy(x: CGFloat(width) / (2 * cell.half), y: CGFloat(height) / (cell.to - cell.from))
                 ctx.translateBy(x: cell.half, y: cell.to)
-                // Along the crease to the right, out of the ring upward.
                 ctx.concatenate(CGAffineTransform(a: axis.x * unit, b: -n.x * unit, c: axis.y * unit, d: -n.y * unit, tx: 0, ty: 0))
                 ctx.translateBy(x: -c.x, y: -c.y)
                 ctx.addPath(outline)
@@ -544,8 +518,8 @@ nonisolated struct SplashFoldArt: Sendable {
               }),
               let shadow = picture(tile, { SplashArt.drawMark($0, theme: theme, pixelsPerUnit: k, parts: .flapShadow) }),
               let front = picture(cap, { ctx in
-                  // A physical pixel into the ring: the two part-covered edges would otherwise leave a
-                  // faint seam on the flat corner (design review). That pixel never lifts.
+                  // A physical pixel into the ring: the two part-covered edges would otherwise leave a faint
+                  // seam on the flat corner. That pixel never lifts.
                   ctx.addPath(corner(from: max(SplashFold.bendsFrom - 1 / k, StemGeometry.inner)))
                   ctx.clip()
                   SplashArt.drawPaper(ctx, theme: theme)
@@ -563,26 +537,22 @@ nonisolated struct SplashFoldArt: Sendable {
     }
 }
 
-/// Isolation-safe disk cache for the splash's rendered bitmaps and compiled Metal pipeline archives.
-/// Lives in `TestIsolation.folder("SplashCache")` during isolated runs and in `Caches/SplashCache`
-/// otherwise; never touched on the main thread.
+/// Disk cache for the splash's rendered bitmaps and compiled Metal pipeline archives, never
+/// touched on the main thread. An isolated run has its own folder.
 nonisolated enum SplashDiskCache {
     private static let bitmapMagic: UInt32 = 0x4253_4C50 // "PLSB"
-    /// Format v2 adds a 64-bit FNV-1a payload checksum at bytes 16..<24.
     private static let bitmapFormatVersion: UInt32 = 2
     static let bitmapHeaderBytes = 24
-    /// Maximum cached bitmap files kept per kind (`art` / `fold`): covers all 4 icon choices across 2 scales.
+    /// Per kind (`art` / `fold`): covers all 4 icon choices across 2 scales.
     static let maxBitmapEntriesPerKind = 8
 
-    /// Skip persistent splash caching during `-PlainResetStore` launches so splash workers never
-    /// race async test-store deletion and cold-launch perf runs stay deterministic.
+    /// Off for `-PlainResetStore` launches, so splash workers never race the test store's deletion.
     static func isEnabled(arguments: [String]) -> Bool {
         !arguments.contains(TestIsolation.resetArgument)
     }
 
     private static let times = Mutex<[String]>([])
 
-    /// Whether a part was read back or made, and how long that took: for an isolated run's report.
     static func took(_ part: String, read: Bool, since: DispatchTime) {
         guard TestIsolation.isActive else { return }
         let ms = Double(DispatchTime.now().uptimeNanoseconds - since.uptimeNanoseconds) / 1_000_000
@@ -600,7 +570,7 @@ nonisolated enum SplashDiskCache {
             .appending(path: "SplashCache", directoryHint: .isDirectory)
     }
 
-    /// Deterministic FNV-1a 64-bit hash (stable across launches, unlike `Hasher`).
+    /// FNV-1a, 64-bit: stable across launches, unlike `Hasher`.
     struct FNV64 {
         private(set) var state: UInt64 = 0xCBF2_9CE4_8422_2325
 
@@ -670,8 +640,7 @@ nonisolated enum SplashDiskCache {
         return "\(prefix)-v\(recipeVersion)-s\(scaleKey)-\(hash.hex)"
     }
 
-    /// Hardware-accelerated SHA-256 (truncated to 64 bits) over raw bitmap payload bytes so
-    /// same-size pixel corruption is reliably detected on load with no linear XOR collisions.
+    /// SHA-256 (truncated to 64 bits) over the raw bitmap payload, so corruption is detected on load.
     static func payloadChecksum(_ buffer: UnsafeRawBufferPointer) -> UInt64 {
         let digest = SHA256.hash(data: buffer)
         return digest.withUnsafeBytes { raw in
@@ -806,8 +775,8 @@ nonisolated enum SplashDiskCache {
         }
     }
 
-    /// Removes superseded recipe-version bitmap files for `prefix` and caps current-version entries
-    /// to `maxEntries` most recently modified files so cache growth stays bounded.
+    /// Removes bitmap files of older recipes for `prefix` and keeps the `maxEntries` most
+    /// recently modified.
     static func pruneBitmapCache(
         in directory: URL,
         keeping keepName: String,

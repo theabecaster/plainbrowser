@@ -8,8 +8,7 @@ import PerfSignposts
 import SwiftUI
 import UIKit
 
-/// The scanner's viewfinder (docs/research/messages-share-profile.md §6.3): a square, sized and
-/// placed from the scanner's own bounds.
+/// The scanner's viewfinder: a square, sized and placed from the scanner's own bounds.
 enum ScannerLayout {
     static func viewfinder(in size: CGSize) -> CGRect {
         // A compact height (a phone on its side): the square is centered and takes more of it.
@@ -24,8 +23,7 @@ enum ScannerLayout {
 /// The session is configured, started and stopped on its own queue; the metadata delegate runs
 /// and filters there and hops to the main thread only with a string to handle.
 final class ScannerCameraView: UIView {
-    /// A code to handle, with its corners in this view. Called on the main thread, once while the
-    /// code stays in view.
+    /// With its corners in this view. Called on the main thread, once while the code stays in view.
     var onCode: ((String, CGRect?) -> Void)?
     /// The camera stopped for a reason of the system's (nil: it runs again).
     var onInterruption: ((String?) -> Void)?
@@ -46,7 +44,6 @@ final class ScannerCameraView: UIView {
     private var openInterval: OSSignpostIntervalState?
     private var fixtureTask: Task<Void, Never>?
     private var isFullyDimmed = false
-    /// The outline sits on a found code instead of the viewfinder.
     private var foundRect: CGRect?
 
     var viewfinder = CGRect.zero {
@@ -54,8 +51,7 @@ final class ScannerCameraView: UIView {
     }
 
     #if DEBUG
-    /// The phone check's proof that the camera delivers (`HardwareProbe.cameraFrames`), under
-    /// `-PlainHardwareProbe` only: every frame counted on the scanner's queue.
+    /// Counts every frame on the scanner's queue, under `-PlainHardwareProbe` only.
     private nonisolated final class FrameCounter: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, @unchecked Sendable {
         func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
             HardwareProbe.cameraFrames.add(1, ordering: .relaxed)
@@ -64,19 +60,17 @@ final class ScannerCameraView: UIView {
     private let frameCounter = FrameCounter()
     #endif
 
-    /// The metadata delegate's state, touched only on the scanner's queue.
     private nonisolated final class Reader: NSObject, AVCaptureMetadataOutputObjectsDelegate, @unchecked Sendable {
         var lastString: String?
         var lastSeen = Date.distantPast
         var handler: (@Sendable (String, AVMetadataMachineReadableCodeObject) -> Void)?
 
         func metadataOutput(_ output: AVCaptureMetadataOutput, didOutput objects: [AVMetadataObject], from connection: AVCaptureConnection) {
-            // Two codes in view: the first decoded wins.
             guard let object = objects.compactMap({ $0 as? AVMetadataMachineReadableCodeObject }).first(where: { $0.type == .qr }),
                   let string = object.stringValue else { return }
             let now = Date()
-            // A string is handled once while it stays in view, and again only after it has been
-            // out of the viewfinder for a moment.
+            // Handled once while it stays in view, and again only after it has been out of the viewfinder
+            // for a moment.
             let isNew = string != lastString || now.timeIntervalSince(lastSeen) > FixedChoices.scanRearmDelay
             lastString = string
             lastSeen = now
@@ -89,7 +83,6 @@ final class ScannerCameraView: UIView {
         super.init(frame: frame)
         backgroundColor = .black
         preview.videoGravity = .resizeAspectFill
-        // Black until the first frame, then the camera fades in.
         preview.opacity = 0
         layer.addSublayer(preview)
         dim.fillRule = .evenOdd
@@ -145,8 +138,7 @@ final class ScannerCameraView: UIView {
 
     // MARK: Running
 
-    /// Starts the camera (the scanner showed, a sheet over it closed). With `-PlainScanFixture`
-    /// there is no camera: the fixture's string is read a moment later.
+    /// With `-PlainScanFixture` there is no camera: the fixture's string is read a moment later.
     func start() {
         wantsRunning = true
         foundRect = nil
@@ -175,8 +167,6 @@ final class ScannerCameraView: UIView {
         }
     }
 
-    /// Stops the camera: the scanner is covered (the found card, My Code), the app left the
-    /// foreground, or the scanner closed.
     func stop() {
         wantsRunning = false
         fixtureTask?.cancel()
@@ -222,8 +212,7 @@ final class ScannerCameraView: UIView {
             #endif
             session.commitConfiguration()
         }
-        // The preview turns with the interface through the rotation coordinator, never the
-        // device's orientation.
+        // Turns with the interface, never the device's orientation.
         let coordinator = AVCaptureDevice.RotationCoordinator(device: device, previewLayer: preview)
         rotation = coordinator
         applyRotation(coordinator.videoRotationAngleForHorizonLevelPreview)
@@ -292,7 +281,7 @@ final class ScannerCameraView: UIView {
 
     // MARK: Found
 
-    /// The outline settles on the code that was read. Reduce Motion: it stays and takes the accent.
+    /// Reduce Motion: the outline stays and takes the accent.
     func settle(on rect: CGRect?) {
         guard let rect, !rect.isEmpty else { return }
         if Motion.prefersCrossfade {
@@ -355,9 +344,8 @@ private struct ScannerCamera: UIViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator() }
 }
 
-/// Scan a Code (share-profile §5.2, §6.3): the camera under the gallery's dim, a square
-/// viewfinder, glass Done and My Code capsules. A Plain code raises the found card; anything
-/// else gets one short line. No torch and no zoom: the codes are on lit screens.
+/// Scan a Code. A Plain code raises the found card; anything else gets one short line. No
+/// torch and no zoom: the codes are on lit screens.
 struct PassportScannerView: View {
     @Bindable var coordinator: PassportCoordinator
     /// Verify for one person (person info): another person's code only gets a line.
@@ -373,8 +361,8 @@ struct PassportScannerView: View {
     @State private var showsMyCode = false
     @State private var foundInterval: OSSignpostIntervalState?
     @Environment(\.dismiss) private var dismiss
-    /// Whether the app is in front. Read from the app's own notifications: a presented cover in a
-    /// hosting controller does not get a dependable `scenePhase`.
+    /// Read from the app's own notifications: a presented cover in a hosting controller does not
+    /// get a dependable `scenePhase`.
     @State private var isActive = UIApplication.shared.applicationState != .background
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -456,9 +444,8 @@ struct PassportScannerView: View {
         .accessibilityIdentifier(id)
     }
 
-    /// The first tap on Scan a Code: the scanner is up (black, its capsules shown) and iOS asks
-    /// over it. Allowed: the camera starts. Denied: the scanner closes and nothing more is said;
-    /// the user just chose.
+    /// The first tap on Scan a Code: iOS asks over the scanner. Denied, the scanner closes and
+    /// nothing more is said: the user just chose.
     private func askForCamera() async {
         switch PassportCamera.access {
         case .allowed:
@@ -477,7 +464,6 @@ struct PassportScannerView: View {
         Signposts.signposter.endInterval(Signposts.scannerDismiss, interval)
     }
 
-    /// Done on the found card: back to scanning.
     private func foundClosed() {
         foundRect = nil
         foundN = nil
@@ -495,10 +481,9 @@ struct PassportScannerView: View {
         }
     }
 
-    /// A decoded string, once while it stays in view.
     private func read(_ string: String, _ rect: CGRect?) {
         guard found == nil, !showsMyCode else { return }
-        // A new device's code (Use Another Device): its own question, not a person card.
+        // A new device's code: its own question, not a person card.
         if string.hasPrefix(DeviceJoinSample.prefix) {
             coordinator.scannedJoin(string)
             return

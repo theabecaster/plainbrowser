@@ -2,12 +2,10 @@ package notices_test
 
 import "testing"
 
-// The fixes after code reviews 82 and 83: each test failed before its fix.
-
-// Review 82-1: an operator's note never carries a link or a way to reach
-// someone, in any script: an internationalized domain, a full-width dot,
-// an IP address, or a scheme such as tel: are refused like an ASCII link,
-// and change nothing. A plain note still goes.
+// An operator's note never carries a link or a way to reach someone, in any
+// script: an internationalized domain, a full-width dot, an IP address, or a
+// scheme such as tel: are refused like an ASCII link, and change nothing. A
+// plain note still goes.
 func TestANoteWithAnyLinkIsRefused(t *testing.T) {
 	e := newEnv(t)
 	ben := e.user("ben")
@@ -22,7 +20,7 @@ func TestANoteWithAnyLinkIsRefused(t *testing.T) {
 		"See 192.0.2.1/path",
 		"Call tel:+15551234567",
 		"Write to mailto:someone",
-		// Review 83: marks in a label, IPv6, the ideographic full stop.
+		// Marks in a label, IPv6, the ideographic full stop.
 		"See example.भारत",
 		"See cafe\u0301.com",
 		"See [2001:db8::1]/path",
@@ -33,16 +31,16 @@ func TestANoteWithAnyLinkIsRefused(t *testing.T) {
 	e.mustOps("appeals", "uphold", ev.ID, "--account", "@ben", "--rev", itoa(ev.Rev), "--note", "The comment broke rule 6, e.g. repeated posts.")
 }
 
-// Review 83-2: plain sentences an operator writes are not links: a word
-// before a colon, a sentence in another script that ends with its own full
-// stop, a word that ends like a scheme, a time of day.
+// Plain sentences an operator writes are not links: a word before a colon, a
+// sentence in another script that ends with its own full stop, a word that ends
+// like a scheme, a time of day.
 func TestAPlainNoteInAnyScriptGoes(t *testing.T) {
 	e := newEnv(t)
 	for i, note := range []string{
 		"Please remove personal data: names and addresses.",
 		"We reviewed the file: no change.",
 		"请勿重复发布。请遵守规则。",
-		// Review 85-2: a short sentence after the full stop, and code.
+		// A short sentence after the ideographic full stop, and code.
 		"请勿刷屏。谢谢。",
 		"The code uses std::vector.",
 		"The hôtel: comment broke rule 6.",

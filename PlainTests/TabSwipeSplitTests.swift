@@ -6,9 +6,8 @@ import UIKit
 import WebEngine
 import XCTest
 
-/// A swipe from a page to a tab of a split ends with every pane at rest: the pane the swipe moved
-/// is the one put back, even when the split's focus lands on the other pane. Hosted in the app:
-/// a split needs a wide window in a scene.
+/// The pane the swipe moved is the one put back, even when the split's focus lands on the other
+/// pane. Hosted in the app: a split needs a wide window in a scene.
 @MainActor
 final class TabSwipeSplitTests: XCTestCase {
     func testASwitchIntoASplitsSecondPaneLeavesNoPaneOffset() async throws {
@@ -31,8 +30,8 @@ final class TabSwipeSplitTests: XCTestCase {
         browser.view.layoutIfNeeded()
         XCTAssertTrue(browser.canSplit, "a split can show at 951 pt, regular")
 
-        // B | C split, then A on its own, right after C in the order: a swipe back from A lands
-        // on C, the split's second pane, so the focus moves from pane 0 to pane 1 mid-switch.
+        // A sits right after C in the order, so a swipe back lands on C and the focus moves from
+        // pane 0 to pane 1 mid-switch.
         let b = browser.session.tabs.newTab()
         let c = browser.session.tabs.newTab()
         let a = browser.session.tabs.newTab()

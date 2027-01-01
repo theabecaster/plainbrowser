@@ -1,4 +1,4 @@
-// Readability extraction on saved pages. WebKit, so these run on an iOS simulator only
+// WebKit, so these run on an iOS simulator only
 // (`xcodebuild test -scheme PlainKit-Package -destination ... -only-testing:ReaderTests`).
 #if os(iOS)
 import Foundation
@@ -37,7 +37,7 @@ import WebKit
         #expect(!article.contentHTML.contains("<script"))
         #expect(article.url == FixtureServer.url(name))
 
-        // A second document, same extractor: Readability is installed again in the new page.
+        // Readability is installed again in the new page.
         let again = try await load(name)
         let warmStart = clock.now
         let second = try await extractor.article(in: again)
@@ -59,7 +59,7 @@ import WebKit
         #expect(article == nil)
     }
 
-    /// Only the small readerable check runs at document end; full Readability waits for a request.
+    /// Full Readability waits for a request.
     @Test(arguments: FixtureServer.articles + [FixtureServer.nonArticle])
     func reportsAvailabilityWithoutFullReadability(_ name: String) async throws {
         let extractor = ReaderExtractor()
@@ -83,9 +83,7 @@ import WebKit
         #if DEBUG
         #expect(extractor.extractions == 1, "the first read runs Readability")
         #endif
-        // The kept article, five times: every one is served from what was kept, never by running
-        // Readability again (asserted by the reads that went to the page, not by their time: a
-        // loaded host stretched the kept reads, batch b57).
+        // Checked by the reads that went to the page, not by their time.
         for _ in 0..<5 {
             let kept = try await extractor.article(in: webView)
             #expect(kept == article)
@@ -95,9 +93,7 @@ import WebKit
         #endif
     }
 
-    /// A page that finished before its controller had the check reports when asked, once; asking
-    /// again, or asking a page that reported by itself, brings no second report. The time limit is a
-    /// guard against a report that never comes.
+    /// The time limit is a guard against a report that never comes.
     @Test(.timeLimit(.minutes(1)), arguments: [FixtureServer.articles[0], FixtureServer.nonArticle])
     func aPageLoadedBeforeTheCheckReportsOnce(_ name: String) async throws {
         let extractor = ReaderExtractor()
@@ -116,7 +112,7 @@ import WebKit
         extractor.checkLoadedPage(in: webView)
         extractor.checkLoadedPage(in: webView)
         await arrived.next(isolation: #isolation)
-        // The page answers in order: this comes after both, so a second report would be in by now.
+        // The page answers in order, so a second report would be in by now.
         _ = try await webView.evaluateJavaScript("1")
         #expect(reports == [name != FixtureServer.nonArticle])
 
@@ -128,7 +124,7 @@ import WebKit
         #expect(reports.count == 2)
     }
 
-    /// Readability is not a sanitizer: active markup is stripped before the article leaves the page.
+    /// Readability is not a sanitizer.
     @Test func stripsActiveMarkup() async throws {
         let webView = try await load("hostile")
         let article = try #require(try await ReaderExtractor().article(in: webView))
@@ -143,8 +139,7 @@ import WebKit
         #expect(!html.contains(">#</a>"))
     }
 
-    /// Without any readerable report (the window between a reload's commit and its document end),
-    /// the kept article still isn't served for the new document.
+    /// The window between a reload's commit and its document end.
     @Test func keptArticleNeedsTheSameDocument() async throws {
         let extractor = ReaderExtractor()
         let webView = try await load("v8-blog")
@@ -156,7 +151,6 @@ import WebKit
         #expect(reloaded?.title != first.title)
     }
 
-    /// A reload of the same URL is a new document, so the kept article is dropped.
     @Test func reloadDropsTheKeptArticle() async throws {
         let extractor = ReaderExtractor()
         var reports = 0
@@ -168,7 +162,6 @@ import WebKit
 
         #expect(try await extractor.article(in: webView) == first)
 
-        // The same URL now serves another article: the reload must give the new one.
         server.replacements["v8-blog"] = "ars-1"
         try await waiter.run(in: webView) { webView.reload() }
         for _ in 0..<100 where reports < 2 { try await Task.sleep(for: .milliseconds(10)) }
@@ -180,8 +173,7 @@ import WebKit
         #expect(reloaded?.title != first.title)
     }
 
-    /// W17(c): a page that changes its article in place (no navigation, same address) is read
-    /// again; one that does not change keeps being served from what was kept.
+    /// No navigation, same address.
     @Test func aPageChangedInPlaceIsReadAgain() async throws {
         let extractor = ReaderExtractor()
         let webView = try await load("v8-blog")
@@ -203,7 +195,6 @@ import WebKit
         #endif
     }
 
-    /// W17(d): a summary's text keeps prose held in `div`s, and never reads script text.
     @Test func summaryTextKeepsDivProseAndSkipsScripts() async throws {
         // With the readerable check in the page, as in the app's web views.
         let webView = try await server.makeWebView(extractor: ReaderExtractor())
@@ -223,15 +214,14 @@ import WebKit
         #expect(!text.text.contains("Home About"), "navigation is left out")
         #expect(!text.text.contains("SCRIPT TEXT"))
 
-        // A page with no block of text but its divs, and a script.
         let bare = "<html><body><div>Only a div holds this text.</div><script>var x = 'SCRIPT TEXT';</script></body></html>"
         try await waiter.run(in: webView) { webView.loadHTMLString(bare, baseURL: nil) }
         let other = try #require(try await ReaderExtractor.text(in: webView, limit: 4_000))
         #expect(other.text == "Only a div holds this text.")
     }
 
-    /// Ars' "Biz & IT —" kicker and bold deck sit before the article: they come out of the body
-    /// as the eyebrow and the dek, so they no longer read as two extra headings.
+    /// Ars' "Biz & IT —" kicker and bold deck sit before the article; left in the body they read as
+    /// two extra headings.
     @Test func takesTheKickerAndDeckOutOfTheBody() async throws {
         let article = try #require(try await ReaderExtractor().article(in: try await load("ars-1")))
         #expect(article.eyebrow == "Biz & IT")
@@ -239,7 +229,6 @@ import WebKit
         #expect(!article.contentHTML.contains("Biz &amp; IT"), "the kicker left the body")
         #expect(!article.contentHTML.contains("Two-year-old bug exposes"), "the deck left the body")
         #expect(article.contentHTML.contains("<p"), "the body keeps its paragraphs")
-        // Articles without an opening block keep every heading and paragraph.
         for name in ["v8-blog", "dropbox-blog", "wikipedia"] {
             let other = try #require(try await ReaderExtractor().article(in: try await load(name)))
             #expect(other.eyebrow == nil, "\(name): \(other.eyebrow ?? "")")
@@ -247,7 +236,6 @@ import WebKit
         }
     }
 
-    /// Readability lives in the reader world: the page's own scripts cannot see it.
     @Test func runsOutsideThePageWorld() async throws {
         let webView = try await load("v8-blog")
         let extractor = ReaderExtractor()
@@ -261,7 +249,6 @@ import WebKit
         #expect(inReader == "function")
     }
 
-    /// A page that redefines globals in its own world cannot break extraction.
     @Test func ignoresPageTampering() async throws {
         let webView = try await load("v8-blog")
         _ = try await webView.evaluateJavaScript(

@@ -12,11 +12,11 @@ nonisolated struct MediaViewerItem: Hashable, Sendable {
     var message: UUID
     var sender: String
     var date: Date
-    /// From a hidden message shown in this visit: its video never goes to picture in picture,
-    /// which would outlive the visit (docs/state-rules.md, "Messages: hidden messages").
+    /// From a hidden message shown in this visit: its video never goes to picture in picture, which
+    /// would outlive the visit.
     var isHidden = false
-    /// Picked and not sent yet (the composer's tray): nobody sent it, and it is in the person's
-    /// photos already, so the viewer has no title, no Save and no Share (docs/state-rules.md).
+    /// Picked and not sent yet: nobody sent it, and it is in the person's photos already, so the viewer
+    /// has no title, no Save and no Share.
     var isPicked = false
 }
 
@@ -27,46 +27,38 @@ protocol MediaViewerSource: AnyObject {
     func viewerTile(for item: MediaViewerItem) -> ChatMediaTile?
     /// Hides `item`'s tile while the viewer owns its picture (nil shows every tile again).
     func viewerHide(_ item: MediaViewerItem?)
-    /// Where `item`'s file is now. An own photo or video on its way is made smaller first, and its
-    /// smaller file takes the picked one's place: a path from the opening can be gone by the tap.
+    /// Where `item`'s file is now: an own upload's smaller file takes the picked one's place, so a path
+    /// from the opening can be gone by the tap.
     func viewerFile(for item: MediaViewerItem) -> URL?
-    /// The conversation's own chrome (header, composer) leaves while the viewer's shows: two
-    /// sets of controls never show at once (ui-motion §4.1, step 4).
+    /// The conversation's own chrome leaves while the viewer's shows: never two sets of controls.
     func viewerSetChrome(visible: Bool)
 }
 
-/// The full-screen viewer (owner, 2026-12-07: "full screen carousel etc."): a photo zooms out of
-/// its bubble (ui-motion §4.1), pages sideways through the conversation's photos and videos,
-/// pinches and double-taps to zoom, and a swipe down shrinks it back into its bubble. Share and
-/// Save (add-only photo access) in its chrome; a video plays in its page, with one row of controls.
+/// The full-screen viewer: a photo zooms out of its bubble, pages sideways through the conversation's
+/// photos and videos, zooms, and a swipe down shrinks it back.
 final class MediaViewerController: UIViewController, UICollectionViewDataSource, UICollectionViewDelegateFlowLayout, UIGestureRecognizerDelegate {
     private var items: [MediaViewerItem]
-    /// The photos and videos the viewer can page to, by media id, kept as its items change (the
-    /// gallery's lease asks it at each landing; review code-15).
+    /// The media ids the viewer can page to, kept as its items change: the gallery's lease asks at each
+    /// landing.
     private(set) var mediaIDs: Set<String> = []
     private(set) var index: Int
-    /// The message of the photo or video on screen.
     var currentMessage: UUID? { items.indices.contains(index) ? items[index].message : nil }
-    /// Every message the viewer can page to.
     var messages: Set<UUID> { Set(items.map(\.message)) }
-    /// More items after the last, read as the paging nears the end (the gallery's pages); nil
-    /// when the list is whole (the conversation's). It answers nil at the end of the list, and
-    /// may answer none for now (the next swipe near the end asks again).
+    /// More items after the last, read as the paging nears the end; nil when the list is whole. It
+    /// answers nil at the end of the list, and none when the next swipe should ask again.
     var loadMore: (() async -> [MediaViewerItem]?)?
-    /// The gallery's gate for what leaves Plain (Save, Share): it holds them while the gallery
-    /// reads a change and refuses a photo gone or covered meanwhile (review code-10). Nil in the
-    /// conversation, whose list is the chat's own.
+    /// The gallery's gate for Save and Share: it holds them while the gallery reads a change and refuses a
+    /// photo gone or covered meanwhile. Nil in the conversation.
     var gate: (@MainActor (MediaViewerItem) async -> Bool)?
-    /// Where the opening flight starts, in the window, when the source moves as the viewer opens
-    /// (the tray, as the keyboard goes); nil: from the source's tile.
+    /// Where the opening flight starts, in the window, when the source moves as the viewer opens; nil:
+    /// from the source's tile.
     var origin: CGRect?
-    /// Called once it closed by itself (never when it was taken down).
     var onClosed: (() -> Void)?
     /// Called right before that takes it off the screen.
     var onLeaving: (() -> Void)?
-    /// The keyboard leaves as the viewer opens. UIKit takes it away with a presentation, in one
-    /// frame when that is not animated: this one is, by a transition that shows the viewer at once
-    /// and only says how long the keyboard has. Upright only: on its side UIKit still cuts it.
+    /// The keyboard leaves as the viewer opens. UIKit takes it away in one frame when a presentation is not
+    /// animated, so this one is, by a transition that only says how long the keyboard has. Upright only:
+    /// on its side UIKit still cuts it.
     var keyboardGoes = false {
         didSet { transitioningDelegate = keyboardGoes ? keyboardSlide : nil }
     }
@@ -91,8 +83,7 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
     private lazy var titles = UIStackView(arrangedSubviews: [titleLabel, detailLabel])
     private let pageGap: CGFloat = 20
     private var chromeHidden = false
-    /// A playing video's controls, at the foot: they show and hide with the top bar.
-    /// Made at the first Play: opening a photo pays nothing for it.
+    /// A playing video's controls, made at the first Play: opening a photo pays nothing for it.
     private var videoRow: VideoRow?
     private var videoRowWidth: NSLayoutConstraint?
     private lazy var titleMiddle = titles.centerXAnchor.constraint(equalTo: topBar.centerXAnchor)
@@ -100,13 +91,11 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
     private var chromeLeaves: Task<Void, Never>?
     private var didOpen = false
     private var closing = false
-    /// The opening flight owns the picture until it rests: a Close or a swipe meanwhile waits for
-    /// it (a tap's flight is 0.3 s), so two moves never fight over one picture.
+    /// The opening flight owns the picture until it rests: a Close or a swipe meanwhile waits for it.
     private var opening = false
     private var closeWhenOpen = false
     private var silenced = false
     private var videoRuns = false
-    /// The page whose video is open: stopped however the viewer goes, on screen or not.
     private var playingPage: MediaViewerPage?
     private let dismissPan = UIPanGestureRecognizer()
     private var dragLatched = false
@@ -130,10 +119,6 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
     override var preferredStatusBarUpdateAnimation: UIStatusBarAnimation { .fade }
 
     #if DEBUG
-    /// Reports exclusive main-thread CPU spent in each opening phase of the viewer
-    /// (`viewDidLoad`, `viewWillAppear`, first `viewDidLayoutSubviews`, first
-    /// `collectionView(_:cellForItemAt:)`). Nested phases pause the enclosing phase so summing
-    /// reported durations never double-counts.
     var onOpenPhaseCPUForTest: (@MainActor (_ phase: String, _ cpu: Duration) -> Void)?
     private var openPhaseStackForTest: [(phase: String, started: Duration, accumulated: Duration)] = []
     private var measuredViewWillAppearForTest = false
@@ -231,8 +216,6 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
             topBar.addSubview(view)
         }
         topBar.translatesAutoresizingMaskIntoConstraints = false
-        // One bar's height, whatever the text size: past this a held finger shows it large, as on
-        // the system's bars.
         topBar.maximumContentSizeCategory = .extraExtraLarge
         topBar.alpha = 0
         view.addSubview(topBar)
@@ -297,8 +280,8 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
         layout.sectionInset = UIEdgeInsets(top: 0, left: 0, bottom: 0, right: pageGap)
         layout.minimumLineSpacing = pageGap
         layout.invalidateLayout()
-        // A turn to the side: at its place before the cells are laid out. At the old offset another
-        // page showed for a moment, the playing one was reused, and its video stopped.
+        // At its place before the cells are laid out: at the old offset another page would show, and the
+        // playing one would be reused and stop.
         if turned { pages.contentOffset.x = CGFloat(index) * frame.width }
         pages.layoutIfNeeded()
         pages.contentOffset.x = CGFloat(index) * frame.width
@@ -342,7 +325,6 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
         source?.viewerHide(nil)
     }
 
-    /// VoiceOver or Switch Control came on: the controls are there for it, and stay.
     @objc private func assistanceChanged() {
         if UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning { showChrome(true) }
         stayAWhile()
@@ -359,8 +341,7 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
     /// `item`'s file as it is now (`MediaViewerSource.viewerFile`), else as it was at the opening.
     func file(of item: MediaViewerItem) -> URL? { source?.viewerFile(for: item) ?? item.media.file }
     private var current: MediaViewerItem? { items.indices.contains(index) ? items[index] : nil }
-    /// The item the title names: Save and Share act on it, so mid-swipe they act on what the
-    /// title says (Codex review).
+    /// The item the title names: Save and Share act on it, also mid-swipe.
     private var shown: MediaViewerItem? {
         let at = titled ?? index
         return items.indices.contains(at) ? items[at] : current
@@ -404,7 +385,6 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
         view.insertSubview(flight, belowSubview: topBar)
         source?.viewerHide(item)
         let target = Self.fit(aspect: item.media.aspect, in: view.bounds)
-        // The backdrop over the first part of the travel; the chrome once it is nearly home.
         let spring = Motion.zoomSpring
         UIView.animate(withDuration: spring.duration * 0.6) { self.backdrop.alpha = 1 }
         source?.viewerSetChrome(visible: false)
@@ -413,8 +393,8 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
             flight.frame = target
             flight.layer.cornerRadius = 0
         } completion: { _ in
-            // At rest the live page takes the flight's place in the same frame, and the bubble
-            // under the opaque viewer shows again (the carousel may page away from it).
+            // At rest the live page takes the flight's place in the same frame, and the bubble under it shows
+            // again.
             self.pages.alpha = 1
             flight.removeFromSuperview()
             self.source?.viewerHide(nil)
@@ -422,16 +402,14 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
         }
     }
 
-    /// Gone at once, with nothing flying back (its message covered): playback stops, the
-    /// conversation's chrome and the source tile come back.
-    /// Stops every page at once (their decodes and playback), before the close that follows when
-    /// UIKit allows it (the gallery's lease, revoked during a transition).
+    /// Stops every page's decodes and playback now, before the close that follows when UIKit allows it.
     func silenceNow() {
         silenced = true
         for case let page as MediaViewerPage in pages.visibleCells { page.silence() }
         loadMore = nil
     }
 
+    /// Gone at once, with nothing flying back (its message covered).
     func closeNow(then closed: (() -> Void)? = nil) {
         let page = pages.cellForItem(at: IndexPath(item: index, section: 0)) as? MediaViewerPage
         page?.stop()
@@ -474,7 +452,6 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
             videoRow?.isUserInteractionEnabled = false
         }
         let tile = item.flatMap { source?.viewerTile(for: $0) }
-        // The conversation's chrome comes back as the viewer's goes.
         source?.viewerSetChrome(visible: true)
         let finish = { [weak self] in
             guard let self else { return }
@@ -518,8 +495,7 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
                 finish()
             }
             if film != nil {
-                // Home once the spring's time is up (it settles unseen after that): the tile is
-                // there again, and the frame fades off its first picture and its play sign.
+                // Home once the spring's time is up: the tile is there again, and the frame fades off it.
                 DispatchQueue.main.asyncAfter(deadline: .now() + spring.duration) {
                     guard !self.goneAtOnce else { return finish() }
                     self.source?.viewerHide(nil)
@@ -530,8 +506,8 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
                 }
             }
             if velocity != 0 {
-                // A swipe's release: the finger's speed carries into the flight, as a share of
-                // the distance left (UIKit's spring velocity).
+                // The finger's speed carries into the flight, as a share of the distance left (UIKit's spring
+                // velocity).
                 let distance = max(1, hypot(target.midX - start.midX, target.midY - start.midY))
                 UIView.animate(
                     springDuration: spring.duration, bounce: spring.bounce, initialSpringVelocity: abs(velocity) / distance,
@@ -555,7 +531,6 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
 
     #if DEBUG
     var rowForTest: CGRect? { videoRow.map { $0.convert($0.bounds, to: view) } }
-    /// The top bar's controls and title that show, by identifier (the title is "title").
     var barForTest: [String] {
         [closeButton, saveButton, shareButton].filter { !$0.isHidden && $0.superview?.isHidden == false }.compactMap(\.accessibilityIdentifier)
             + (titles.isHidden ? [] : ["title"])
@@ -645,16 +620,12 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
         }
     }
 
-    /// The page the title names: it follows the swipe, once the next page is more than half in
-    /// (it changed only once the paging had stopped, ~0.2 s after the page landed: design review,
-    /// 2026-12-07).
+    /// The page the title names: it follows the swipe, once the next page is more than half in.
     private var titled: Int?
-    /// The pages are being sized and put back on `index` (`viewDidLayoutSubviews`).
     private var placingPages = false
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
-        // Any scroll of the pages once open (a finger, or the walk's animated page): the title
-        // names the page most on screen. Placing the pages (opening, a new size) is not a page turn.
+        // Placing the pages (opening, a new size) is not a page turn.
         guard scrollView === pages, didOpen, !placingPages else { return }
         let width = max(1, pages.bounds.width)
         let nearest = Int((scrollView.contentOffset.x / width).rounded())
@@ -663,20 +634,16 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
         swapTitle(to: nearest)
     }
 
-    /// Counts title swaps, so a swipe back mid-swap ends on the newest title only.
     private var titleSwaps = 0
-    /// The page a swap under way is bringing in.
     private var swappingTo: Int?
 
-    /// The title changes as one label: the outgoing name fades out completely, then the incoming
-    /// one fades in (the selection's label timing). A crossfade of the bar drew both names over
-    /// each other mid-swipe (media-polish strips, 2026-12-07). Reduce Motion: the same two fades.
+    /// The outgoing name fades out completely, then the incoming one fades in: a crossfade would draw both
+    /// over each other mid-swipe.
     private func swapTitle(to page: Int) {
         titleSwaps += 1
         let swap = titleSwaps
         let item = items[page]
         swappingTo = page
-        // Save and Share act on the page the title is turning to (`shown`) from now on.
         saveButton.isEnabled = item.media.file != nil
         shareButton.isEnabled = item.media.file != nil
         let labels = [titleLabel, detailLabel]
@@ -697,7 +664,6 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
         titled = index
         // Settled on the page a swap is bringing in: that swap finishes the title.
         if swappingTo == index { return }
-        // Settled elsewhere (a rotation, a swipe back): a swap under way ends here.
         titleSwaps += 1
         swappingTo = nil
         for label in [titleLabel, detailLabel] {
@@ -733,8 +699,8 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
         videoRow.alpha = topBar.alpha
         videoRow.used = { [weak self] in self?.stayAWhile() }
         view.addSubview(videoRow)
-        // Over the picture's middle, which is the window's: the Duo's clock corner takes from one
-        // side of the safe area only, and is far above the row.
+        // The window's middle, as the picture's: the Duo's clock corner takes from one side of the safe area
+        // only.
         let width = videoRow.widthAnchor.constraint(equalTo: view.widthAnchor)
         width.priority = .defaultHigh
         videoRowWidth = width
@@ -763,8 +729,8 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
         if titleMiddle.constant != shift { titleMiddle.constant = shift }
     }
 
-    /// How far the title goes from the bar's middle to be in the window's; 0 where it would come
-    /// against the buttons there (the closed Duo), so it stays between them.
+    /// How far the title goes from the bar's middle to the window's; 0 where it would come against the
+    /// buttons.
     static func titleShift(window: CGFloat, safe: UIEdgeInsets, title: CGFloat, isRightToLeft: Bool) -> CGFloat {
         let bar = (from: safe.left + Spacing.m, to: window - safe.right - Spacing.m)
         let one = Metrics.tapTarget + Spacing.s, two = 2 * (Metrics.tapTarget + Spacing.s)
@@ -773,7 +739,6 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
         return window / 2 - (bar.from + bar.to) / 2
     }
 
-    /// The row is up (its video is open), whether the chrome shows or not.
     private var rowIsUp: Bool { videoRow?.isHidden == false }
     private func isOnRow(_ gesture: UIGestureRecognizer, slack: CGFloat = 0) -> Bool {
         guard rowIsUp, let videoRow else { return false }
@@ -794,7 +759,6 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
         }
     }
 
-    /// The page's video started, stopped or moved.
     func playbackChanged(of changed: MediaViewerPage) {
         if changed.playback != nil {
             if playingPage !== changed { playingPage?.stop() }
@@ -814,8 +778,8 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
         stayAWhile()
     }
 
-    /// The controls leave a while after the last touch. Never under VoiceOver, under a finger on
-    /// the time line, or while nothing plays.
+    /// The controls leave a while after the last touch, but never under VoiceOver, under a finger on the
+    /// time line, or while nothing plays.
     private func stayAWhile() {
         chromeLeaves?.cancel()
         chromeLeaves = nil
@@ -828,7 +792,6 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
         }
     }
 
-    /// VoiceOver's two-finger double tap.
     override func accessibilityPerformMagicTap() -> Bool {
         guard let playback = page?.playback else { return false }
         playback.toggle()
@@ -858,8 +821,8 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
         Signposts.signposter.emitEvent(Signposts.messagesViewerAction, "save")
         let video = item.media.kind == .video
         Task { [weak self] in
-            // The viewer closed meanwhile (its message covered): nothing is saved.
-            // Photos' question can outlast the picked file: where it is then is what is saved.
+            // Nothing is saved once the viewer closed. Photos' question can outlast the picked file: where it is
+            // then is what is saved.
             let saved = await MediaSaving.save(
                 file, video: video, allowed: { [weak self] in await self?.saveAllowed(item) ?? false }, now: { [weak self] in self?.file(of: item) }
             )
@@ -870,14 +833,12 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
         }
     }
 
-    /// Save's permission, asked after Photos' answer: the viewer still up, and the gallery's gate
-    /// (held during its read, refused once the photo is gone).
+    /// Asked after Photos' answer: the viewer still up, and the gallery's gate.
     private func saveAllowed(_ item: MediaViewerItem) async -> Bool {
         guard isUp else { return false }
         guard let gate else { return true }
         let allowed = await gate(item)
-        // Closed while the gate read (a swipe down, Info closing): nothing is saved (review
-        // code-12).
+        // Closed while the gate read: nothing is saved.
         return allowed && isUp
     }
 
@@ -885,14 +846,12 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
     private var isUp: Bool { view.window != nil && !isBeingDismissed && presentingViewController != nil }
 
     #if DEBUG
-    /// What Save asks for the photo on show, as Save asks it.
     func saveAllowedForTest() async -> Bool {
         guard let shown else { return false }
         return await saveAllowed(shown)
     }
     #endif
 
-    /// One line over the viewer's foot.
     fileprivate func say(_ text: String) {
         toast.place(in: view, above: toastFoot)
         toast.show(Toast(text))
@@ -905,7 +864,6 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
 
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         if gestureRecognizer is UITapGestureRecognizer {
-            // A tap on the chrome's buttons is theirs.
             return chromeHidden || !topBar.bounds.contains(gestureRecognizer.location(in: topBar))
                 && !isOnRow(gestureRecognizer)
         }
@@ -946,7 +904,6 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
             if commits {
                 close(velocity: velocity)
             } else {
-                // Straight back to its place, at the finger's pace that way.
                 let distance = hypot(travel.x, travel.y)
                 let back = pan.state == .ended && distance > 0 ? -(speed.x * travel.x + speed.y * travel.y) / distance : 0
                 let pace = Motion.releaseVelocity(speed: back, distance: distance, spring: Motion.zoomReturnSpring)
@@ -962,9 +919,8 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
         }
     }
 
-    /// Warms up one idle slice of the viewer's first-use UIKit caches
-    /// (`0..<FixedChoices.messagesViewerWarmUpSlices`). Each slice drops all throwaway objects
-    /// before returning and keeps no references.
+    /// Warms up one slice of the viewer's first-use UIKit caches
+    /// (`0..<FixedChoices.messagesViewerWarmUpSlices`), keeping no references.
     static func warmUp(step: Int) {
         #if DEBUG
         _ = warmUp(step: step, returningWeak: true)
@@ -1014,7 +970,6 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
 
     private static var warmUpWeakRefsForTest: [WeakRefForTest] = []
 
-    /// Throwaway objects created by `warmUp(step:)` that are still alive (must stay 0).
     static var warmUpLiveObjectsForTest: Int {
         warmUpWeakRefsForTest.reduce(0) { $0 + ($1.object != nil ? 1 : 0) }
     }
@@ -1023,8 +978,7 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
         warmUpWeakRefsForTest.removeAll()
     }
 
-    /// Runs warm-up `step` and returns weak references to the throwaway objects it created, so
-    /// tests can verify every throwaway object was released before the slice ended.
+    /// Runs warm-up `step` and returns weak references to what it created, to check it was released.
     @discardableResult
     static func warmUp(step: Int, returningWeak: Bool) -> [WeakRefForTest] {
         var refs: [WeakRefForTest] = []
@@ -1058,15 +1012,13 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
     #endif
 }
 
-/// One page of the viewer: the picture in a zooming scroll view, or a video's first frame with
-/// Play, and the video over it as it plays (`VideoPlayback`).
+/// One page: the picture in a zooming scroll view, or a video's first frame with Play, and the video
+/// over it as it plays.
 final class MediaViewerPage: UICollectionViewCell, UIScrollViewDelegate {
-    /// Everything the swipe down moves.
     let content = UIView()
     private let zoom = UIScrollView()
     private let imageView = UIImageView()
     private let playButton = UIButton(type: .system)
-    /// The viewer's play disc: its glyph a plate's share of it.
     private static let playSide: CGFloat = 72
     private(set) var playback: VideoPlayback?
     /// Looks at the playing video until it plays or fails.
@@ -1074,8 +1026,7 @@ final class MediaViewerPage: UICollectionViewCell, UIScrollViewDelegate {
     private weak var host: UIViewController?
     private var item: MediaViewerItem?
     private var shownKey: String?
-    /// The live visit's word on whether the item may still show (`ChatMediaPictures.mayStart`):
-    /// asked again before a video plays.
+    /// The live visit's word on whether the item may still show: asked again before a video plays.
     private var mayStart: ((String) -> Bool)?
     /// The item was covered while this page showed it: no picture, no Play, no playback.
     private var isCovered = false
@@ -1114,8 +1065,8 @@ final class MediaViewerPage: UICollectionViewCell, UIScrollViewDelegate {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    /// The full picture's live authorization ticket: invalidated when the page shows another item,
-    /// leaves the screen, or its item is covered (the viewer decodes nothing more for covered items).
+    /// The full picture's ticket: invalidated when the page shows another item, leaves the screen, or its
+    /// item is covered.
     private var fullTicket: DecodeTicket?
     private var fullTicketMediaID: String?
 
@@ -1150,9 +1101,8 @@ final class MediaViewerPage: UICollectionViewCell, UIScrollViewDelegate {
     var showsFrameForTest: Bool { playback?.showsFrame == true }
     #endif
 
-    /// Clears any retained image and invalidates full decode when a kept cell redisplays after the
-    /// live visit covers its item before Info observes the change.
-    /// A video covered while it plays stops, and its Play goes with the picture.
+    /// For a kept cell shown again after its item was covered, before Info has heard: the picture, its
+    /// decode, Play and a playing video go.
     func clearCovered() {
         fullTicket?.invalidate()
         fullTicket = nil
@@ -1179,7 +1129,7 @@ final class MediaViewerPage: UICollectionViewCell, UIScrollViewDelegate {
         }
         guard shownKey != key else { return }
         shownKey = key
-        // Gate (a): `pictures.cached` and `pictures.thumb` ask `mayStart` before delivering a cached image.
+        // Gate (a): `cached` and `thumb` ask `mayStart` first.
         imageView.image = pictures.cached(item.media)
         if imageView.image == nil { pictures.thumb(item.media) { [weak self] image in
             guard let self, self.shownKey == key, self.imageView.image == nil, pictures.mayStart?(item.media.id) ?? true else { return }
@@ -1211,7 +1161,7 @@ final class MediaViewerPage: UICollectionViewCell, UIScrollViewDelegate {
             defer { pictures.noteDecodeActiveForTest(item.media.id, delta: -1) }
             #endif
             defer { pictures.releaseTicket(ticket, for: item.media.id) }
-            // Gate (b): recheck permission on the main actor immediately before detached decode.
+            // Gate (b): recheck permission immediately before the detached decode.
             guard let self, self.shownKey == key, self.fullTicket === ticket, ticket.isValid else {
                 if !ticket.isValid {
                     #if DEBUG
@@ -1221,7 +1171,6 @@ final class MediaViewerPage: UICollectionViewCell, UIScrollViewDelegate {
                 return
             }
             guard pictures.mayStart?(item.media.id) ?? true else {
-                // Covered meanwhile: the picture goes, and a video playing by now stops with Play.
                 ticket.invalidate()
                 self.clearCovered()
                 #if DEBUG
@@ -1251,7 +1200,6 @@ final class MediaViewerPage: UICollectionViewCell, UIScrollViewDelegate {
             }
             guard self.shownKey == key, self.fullTicket === ticket else { return }
             guard pictures.mayStart?(item.media.id) ?? true else {
-                // Covered meanwhile: the picture goes, and a video playing by now stops with Play.
                 ticket.invalidate()
                 self.clearCovered()
                 #if DEBUG
@@ -1288,7 +1236,6 @@ final class MediaViewerPage: UICollectionViewCell, UIScrollViewDelegate {
     func viewForZooming(in scrollView: UIScrollView) -> UIView? { item?.media.kind == .video ? nil : imageView }
 
     func scrollViewDidZoom(_ scrollView: UIScrollView) {
-        // Centered while smaller than the page.
         let x = max(0, (scrollView.bounds.width - scrollView.contentSize.width) / 2)
         let y = max(0, (scrollView.bounds.height - scrollView.contentSize.height) / 2)
         scrollView.contentInset = UIEdgeInsets(top: y, left: x, bottom: y, right: x)
@@ -1315,7 +1262,6 @@ final class MediaViewerPage: UICollectionViewCell, UIScrollViewDelegate {
         }
     }
 
-    /// A double tap on a video's side: 10 s back on the left, on by 10 s on the right.
     private func skip(_ way: Double) {
         guard let playback else { return }
         playback.skip(way * FixedChoices.messagesVideoSkip)
@@ -1351,8 +1297,8 @@ final class MediaViewerPage: UICollectionViewCell, UIScrollViewDelegate {
         if let movie = video.item { watch(movie, from: file) }
     }
 
-    /// A video that can't play never stays a black page: a file that moved just now (its smaller
-    /// one took its place) plays from its new one; else Play comes back, with one line.
+    /// A video that can't play never stays a black page: a file that moved just now plays from its new
+    /// one; else Play comes back, with one line.
     private func watch(_ movie: AVPlayerItem, from file: URL) {
         watching?.cancel()
         watching = Task { [weak self] in
@@ -1380,15 +1326,13 @@ final class MediaViewerPage: UICollectionViewCell, UIScrollViewDelegate {
         }
     }
 
-    /// Ends everything the page does now: its full picture's decode and its playback (the
-    /// viewer's lease revoked: nothing more is decoded or played for what it held).
+    /// Ends the page's full decode and its playback.
     func silence() {
         fullTicket?.invalidate()
         stop()
     }
 
-    /// Ends the video and keeps the frame it shows, where it shows it (the viewer closing). Nil,
-    /// and stopped, when none is on this screen.
+    /// Ends the video and keeps the frame it shows, where it shows it. Nil when none is on this screen.
     func freeze() -> VideoSurface? {
         guard let playback, !isCovered, playback.showsFrame else {
             stop()
@@ -1413,8 +1357,8 @@ final class MediaViewerPage: UICollectionViewCell, UIScrollViewDelegate {
     }
 }
 
-/// The viewer's opening beside a keyboard that leaves (`keyboardGoes`): the viewer is there at once
-/// and zooms by itself; UIKit slides the keyboard away in the time this says.
+/// The viewer's opening beside a keyboard that leaves (`keyboardGoes`): the viewer zooms by itself;
+/// UIKit slides the keyboard away in the time this says.
 private final class KeyboardSlide: NSObject, UIViewControllerTransitioningDelegate, UIViewControllerAnimatedTransitioning {
     func animationController(
         forPresented presented: UIViewController, presenting: UIViewController, source: UIViewController

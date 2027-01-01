@@ -10,23 +10,20 @@ import Observation
 import Testing
 import UIKit
 
-/// The Messages adapter (`MessagesServiceModel`) on the engine's in-memory preview
-/// (docs/research/messages-review-2026-12-06.md §4).
 @MainActor
 struct MessagesAdapterTests {
     private final class Flag { var value = false }
 
     init() { MainHeartbeat.start() }
-    /// A flag set from a main-actor task (main-actor isolated, so a `@Sendable` closure may hold it).
+    /// Main-actor isolated, so a `@Sendable` closure may hold it.
     @MainActor private final class MainFlag { var value = false }
 
-    /// Returns as soon as `condition` holds; the deadline only guards against a hang (our own
-    /// pipeline: 30 s, docs/testing.md; a 3 s guard ran out on a loaded Mac), and a wait that
-    /// runs out says where it was.
+    /// The deadline only guards against a hang (30 s for our own pipelines, docs/testing.md); a
+    /// wait that runs out says where it was.
     private func until(fileID: String = #fileID, line: Int = #line, _ condition: @MainActor () -> Bool) async {
         let start = ContinuousClock.now, deadline = start + .seconds(30)
-        // How long the main actor went without coming back to this wait: a wait that runs out
-        // says whether it was starved (other suites' main-thread work) or saw nothing change.
+        // The longest time the main actor went without coming back to this wait: whether it was
+        // starved or saw nothing change.
         var polls = 0, last = start, longestGap = Duration.zero
         while !condition(), ContinuousClock.now < deadline {
             try? await Task.sleep(for: .milliseconds(10))
@@ -40,8 +37,7 @@ struct MessagesAdapterTests {
         }
     }
 
-    /// The countdown state's clock, moved by the test: its timer's waits end when it passes them,
-    /// or when their task is cancelled (a timer the model replaced), and `end` lets the rest go.
+    /// Its timer's waits end when the test's clock passes them, or when their task is cancelled.
     @MainActor private final class CountdownClock {
         var now = Date()
         private var waiting: [UUID: (until: Date, resume: CheckedContinuation<Void, Never>)] = [:]
@@ -67,7 +63,6 @@ struct MessagesAdapterTests {
             }
         }
 
-        /// Lets every wait still held go (the end of the test).
         func end() {
             let all = waiting.values
             waiting = [:]
@@ -76,11 +71,9 @@ struct MessagesAdapterTests {
     }
 
     #if DEBUG
-    /// A first chat with a friend opens: the start answers only once the list has the new DM
-    /// (live run, 2026-12-16: the engine's id came before the list's publish, and the screen,
-    /// which opens what the list knows, opened nothing). The preview holds that publish until
-    /// the test lets it go, so the race is forced, not hoped for: the test lets it go only once
-    /// the start says it waits for the list, or has answered (the old code, early).
+    /// The engine's id can come before the list's publish, and the screen opens only what the list
+    /// knows. The preview holds that publish until the start says it waits for the list, so the
+    /// race is forced.
     @Test func aFirstChatOpensOnceTheListHasIt() async throws {
         let service = MessagesService.preview()
         let model = MessagesServiceModel(service: service, defaults: UserDefaults(suiteName: "plain.test.adapter.\(UUID())")!)
@@ -90,7 +83,7 @@ struct MessagesAdapterTests {
         await until { model.friends.contains { $0.id == friend } }
         await service.debugPreviewHoldNewDMList(true)
         var answered = false
-        // What the screen sees the moment the start answers: whether the list has that chat.
+        // What the screen sees the moment the start answers.
         let start = Task { () -> (UUID?, Bool) in
             let id = await model.startConversation(with: [friend], name: nil)
             answered = true
@@ -105,8 +98,7 @@ struct MessagesAdapterTests {
         #expect(model.failure == nil)
     }
 
-    /// Accept on a key change that did not go through says so with the usual line, and its row still
-    /// asks; the next tap works.
+    /// Its row still asks, and the next tap works.
     @Test func aRefusedAcceptSaysSoAndStillAsks() async throws {
         let service = MessagesService.preview()
         let model = MessagesServiceModel(service: service, defaults: UserDefaults(suiteName: "plain.test.adapter.\(UUID())")!)
@@ -118,8 +110,8 @@ struct MessagesAdapterTests {
         await service.debugPreviewRefuseAccept(true)
         let screen = MessagesViewController(model: model, style: .fullScreen)
         screen.loadViewIfNeeded()
-        // The sentence the toast was given (`ToastView.fill`). Its label keeps it once the toast has
-        // gone, so a wait that comes back late on a loaded Mac still reads it.
+        // `ToastView.fill`. The label keeps the sentence once the toast has gone, so a wait that
+        // comes back late on a loaded Mac still reads it.
         func said() -> String? {
             func first<V: UIView>(_: V.Type, in view: UIView) -> V? {
                 (view as? V) ?? view.subviews.lazy.compactMap { first(V.self, in: $0) }.first
@@ -136,8 +128,7 @@ struct MessagesAdapterTests {
         #expect(row()?.keyChange?.isPending == false)
     }
 
-    /// The list never gets the new DM in time: the sheet says it did not go through (the usual
-    /// failure line), never a silent nothing.
+    /// The usual failure line, never a silent nothing.
     @Test func aFirstChatTheListNeverGetsSaysSo() async throws {
         let service = MessagesService.preview()
         let model = MessagesServiceModel(service: service, defaults: UserDefaults(suiteName: "plain.test.adapter.\(UUID())")!)
@@ -157,9 +148,8 @@ struct MessagesAdapterTests {
     }
     #endif
 
-    /// Plain Team's welcome is remembered per account on this phone: a chat started again after
-    /// a delete (which may leave nothing of itself behind) waits for no welcome; another account
-    /// still does (live run 2125: the dots showed in the reopened chat).
+    /// Remembered per account on this phone: a chat started again after a delete waits for no
+    /// welcome; another account still does.
     @Test func theWelcomeIsRememberedPerAccount() {
         let defaults = UserDefaults(suiteName: "plain.test.adapter.\(UUID())")!
         let model = MessagesServiceModel(service: .preview(), defaults: defaults)
@@ -171,12 +161,11 @@ struct MessagesAdapterTests {
         #expect(again.teamWelcomed(account: "a"), "after a relaunch too")
     }
 
-    /// Send in Plain to 5 or more chats: each message is seen leaving, not "Waiting to send"
-    /// because its thread was let go and read again before it loaded.
+    /// Not "Waiting to send" because its thread was let go and read again before it loaded.
     @Test func sendsToFiveChatsAreAllSeenLeaving() async throws {
         let model = MessagesServiceModel(service: .preview(), defaults: UserDefaults(suiteName: "plain.test.adapter.\(UUID())")!)
         await until { !model.conversations.isEmpty && model.friends.count >= 2 }
-        // More chats than the adapter keeps threads for (4): groups make up the count.
+        // More chats than the adapter keeps threads for (4).
         let pair = Array(model.friends.prefix(2).map(\.id))
         for name in ["One", "Two"] where model.conversations.count < 5 {
             _ = await model.startConversation(with: pair, name: name)
@@ -187,15 +176,13 @@ struct MessagesAdapterTests {
         let sent = chats.map { ($0, model.send(text: "Look", card: nil, replyingTo: nil, in: $0)) }
         model.holdThreads(chats)
         defer { model.releaseThreads(chats) }
-        // The way Send in Plain's confirmation reads them: every chat, again and again.
+        // As Send in Plain's confirmation reads them.
         func states() -> [ChatDelivery?] { sent.map { chat, id in model.messages(in: chat).first { $0.id == id }?.delivery } }
         await until { states().allSatisfy { $0 != nil && $0 != .sending } }
         #expect(states().allSatisfy { $0 == .sent }, "deliveries \(states())")
     }
 
-    /// A Hide still on its way in one chat leaves every other chat's read as it is: found in a
-    /// step, not walked and copied (Codex review on c18035c3d: any pending mark, in any chat,
-    /// sent each message coming in through a copy of the whole history).
+    /// Found in a step, not by walking and copying the history.
     @Test func aHideWaitingInOneChatLeavesAnotherAlone() async throws {
         let model = MessagesServiceModel(service: .preview(), defaults: UserDefaults(suiteName: "plain.test.adapter.\(UUID())")!)
         await until { model.conversations.count >= 2 }
@@ -212,8 +199,7 @@ struct MessagesAdapterTests {
         #expect(model.messages(in: hiding).first { $0.id == message.id }?.isHidden == true, "the Hide did not show at once where it was made")
     }
 
-    /// Two screens show one chat (two windows): one at the newest message never lets go of the
-    /// pages the other may be reading; with one left, it does (Codex review on c18035c3d).
+    /// With one screen left, it does.
     @Test func twoScreensOnOneChatAreCounted() async throws {
         let model = MessagesServiceModel(service: .preview(), defaults: UserDefaults(suiteName: "plain.test.adapter.\(UUID())")!)
         await until { !model.conversations.isEmpty }
@@ -228,11 +214,8 @@ struct MessagesAdapterTests {
         #expect(model.screensShowing[chat] == nil)
     }
 
-    /// Two screens show one chat (two windows) and one of them closes: the backend must not be
-    /// told the chat is invisible or that typing stopped while the other screen still shows it;
-    /// only when the last screen closes does the backend hear it left (Codex r1 on 41623e1c7:
-    /// `setVisible` kept a positive `screensShowing` count but still forwarded `setVisible(false)`
-    /// and `setTyping(false)` to the service).
+    /// Only when the last screen closes may the backend hear that the chat is invisible or that
+    /// typing stopped.
     @Test func closingOneOfTwoScreensDoesNotMarkTheChatInvisible() async throws {
         let backend = PreviewBackend(signedIn: true)
         let service = MessagesService(backend: backend)
@@ -240,7 +223,7 @@ struct MessagesAdapterTests {
         await until { !model.conversations.isEmpty }
         let chat = try #require(model.conversations.first?.id)
         let chatID = chat.uuidString.lowercased()
-        // Flush any actor calls queued from the main actor by `MessagesService`'s fire-and-forget tasks.
+        // Actor calls queued from the main actor by `MessagesService`'s fire-and-forget tasks.
         func drainBackend() async {
             for _ in 0..<2 {
                 await Task { @MainActor in _ = await backend.draft(conversationID: chatID) }.value
@@ -256,7 +239,6 @@ struct MessagesAdapterTests {
         let shownCalls = await backend.visibilityCallsForTests.filter { $0.conversationID == chatID }
         #expect(shownCalls.contains { $0.visible }, "opening the chat did not tell the backend it is visible")
 
-        // Close one of the two screens: one still shows the chat, so the backend must stay visible.
         model.setVisible(false, conversation: chat, screen: first)
         await drainBackend()
         #expect(model.screensShowing[chat]?.count == 1)
@@ -265,7 +247,6 @@ struct MessagesAdapterTests {
         let typingAfterOneClose = await backend.typingCallsForTests.filter { $0.conversationID == chatID }
         #expect(!typingAfterOneClose.contains { !$0.typing }, "closing one of two screens cleared typing while the other screen still shows the chat")
 
-        // Close the second (last) screen: now the backend is told the chat left.
         model.setVisible(false, conversation: chat, screen: second)
         await drainBackend()
         #expect(model.screensShowing[chat] == nil)
@@ -275,11 +256,40 @@ struct MessagesAdapterTests {
         #expect(typingAfterBothClosed.contains { !$0.typing }, "closing the last screen did not clear typing")
     }
 
-    /// A send changes a few rows, never the history (send-changed-rows). Read as the screen reads
-    /// (every turn, asking what changed since the revision it saw): each answer names the new
-    /// message when it comes, and every message it does not name is the same as before. A
-    /// revision two windows back is not known (Codex on 60d2b9d46: the reuse by place does not
-    /// add up across windows the caller never saw).
+    /// From the tap's own turn until the store has it, in the order of the taps; one the store refuses
+    /// goes, and says so.
+    @Test func aReactionShowsFromTheTapAndARefusedOneGoes() async throws {
+        let backend = PreviewBackend(signedIn: true)
+        let model = MessagesServiceModel(service: MessagesService(backend: backend), defaults: UserDefaults(suiteName: "plain.test.adapter.\(UUID())")!)
+        await until { !model.conversations.isEmpty }
+        let chat = try #require(model.conversations.first?.id)
+        await until { !model.messages(in: chat).isEmpty }
+        let message = try #require(model.messages(in: chat).last { $0.kind == .message && $0.countdown == nil && !$0.reactions.contains(where: \.isMine) })
+        func mine(_ reactions: [ChatReaction]?) -> String? { reactions?.first(where: \.isMine)?.emoji }
+        func stored() -> String? { mine(model.messages(in: chat).first { $0.id == message.id }?.reactions) }
+
+        model.toggleReaction("🦖", on: message.id, in: chat)
+        #expect(stored() == nil)
+        #expect(mine(model.reactionsAhead(in: chat)[message.id]) == "🦖", "not there in the tap's own turn")
+        // The same one again before the store answered takes it back; then another.
+        model.toggleReaction("🦖", on: message.id, in: chat)
+        #expect(model.reactionsAhead(in: chat)[message.id].map { mine($0) == nil } == true)
+        model.toggleReaction("🔥", on: message.id, in: chat)
+        await until { stored() == "🔥" && model.reactionsAhead(in: chat).isEmpty }
+        #expect(stored() == "🔥" && model.reactionsAhead(in: chat).isEmpty, "the last tap stands, and the history alone holds it")
+
+        // Gone from the store before the tap's write.
+        await backend.deleteLocally(messageID: MessagesServiceModel.string(message.id), conversationID: MessagesServiceModel.string(chat))
+        try #require(stored() == "🔥", "the thread read the deletion already")
+        model.toggleReaction("👍", on: message.id, in: chat)
+        #expect(mine(model.reactionsAhead(in: chat)[message.id]) == "👍")
+        await until { model.failure != nil }
+        #expect(model.failure != nil && model.reactionsAhead(in: chat).isEmpty, "the refused one still shows")
+    }
+
+    /// Read as the screen reads: each answer names the new message, and every message it does not
+    /// name is the same as before. A revision two windows back is not known: the reuse by place
+    /// does not add up across windows the caller never saw.
     @Test func aSendNamesOnlyTheRowsItChanged() async throws {
         let backend = PreviewBackend(signedIn: true)
         let service = MessagesService(backend: backend)
@@ -294,7 +304,6 @@ struct MessagesAdapterTests {
         #expect(model.messageChanges(in: chat, since: seen) == MessageChanges(revision: seen, changed: []), "nothing since its own revision")
         let sent = model.send(text: "Coming", mentions: [], card: nil, replyingTo: nil, in: chat)
         var named = false, windows = 0, known = 0
-        // Each poll reads as the screen does: the history, then what changed since its revision.
         await until {
             let now = model.messages(in: chat)
             let changes = model.messageChanges(in: chat, since: seen)
@@ -322,11 +331,8 @@ struct MessagesAdapterTests {
         model.setVisible(false, conversation: chat)
     }
 
-    /// Two windows made off the main actor between two reads (a send's bubble, then the store's
-    /// answer with it sent): the second names what changed since the window the screen last read,
-    /// through the one it never saw. Each made only from the last, the second was "not known", and
-    /// the screen compared the whole history (aSendNamesOnlyTheRowsItChanged failed run alone on
-    /// b97, "windows 1, known 0").
+    /// A send's bubble, then the store's answer: the second window names what changed since the one
+    /// the screen last read, through the one it never saw.
     @Test func windowsTheScreenNeverReadStillNameWhatChanged() throws {
         let ana = MessageItem.Sender(accountID: "a0000000-0000-0000-0000-000000000001", handle: "ana", name: "Ana", isMe: false)
         let me = MessageItem.Sender(accountID: "a0000000-0000-0000-0000-000000000002", handle: "abe", name: "Abe", isMe: true)
@@ -338,8 +344,7 @@ struct MessagesAdapterTests {
         }
         let read = (0..<6).map { item("line \($0)", $0 % 2 == 0 ? ana : me, nil) }
         let sentID = UUID().uuidString
-        // The window the screen never reads also changes another message (an edit), which the
-        // store's answer keeps, and the answer changes a third: all are named.
+        // The unread window also changes another message, and the answer a third: all are named.
         var edited = read
         edited[2] = item("line 2, edited", ana, nil, id: read[2].id)
         let bubble = edited + [item("Coming", me, .sending, id: sentID)]
@@ -363,7 +368,6 @@ struct MessagesAdapterTests {
         #expect(made.changed(since: seenWindow).map(Set.init) == [sent, line2, line4], "all, named through the window never read")
         #expect(made.changed(since: bubbleWindow).map(Set.init) == [sent, line4], "since the bubble's window: the answer's own changes only")
         #expect(made.changed(since: unrelated) == nil, "a conversion it was not made from is not known")
-        // Further back than the steps kept is not known.
         var last = answered
         for n in 0..<MessagesServiceModel.Converted.stepsKept {
             last = try derive(answer + [item("more \(n)", ana, nil)], from: last)
@@ -371,9 +375,7 @@ struct MessagesAdapterTests {
         #expect(try window(last).changed(since: seenWindow) == nil)
     }
 
-    /// A send the server refused never started a countdown: its bubble's provisional ring does
-    /// not keep Countdown off the composer (Codex review, countdown-activity-v2 r1). Fails on the
-    /// old code, which counted it.
+    /// Its bubble's provisional ring does not keep Countdown off the composer.
     @Test func failedSendsCountdownDoesNotBlockTheComposer() {
         let me = ChatPerson(id: UUID(), name: "Me", handle: "me")
         var failed = ChatMessage(id: UUID(), sender: me, isOwn: true, text: "On in 4 hours", date: Date(), delivery: .failed)
@@ -384,10 +386,8 @@ struct MessagesAdapterTests {
         #expect(MessagesServiceModel.runningCountdownEnd(in: [sent]) == sent.countdown?.end)
     }
 
-    /// Owner, 2026-12-14 and 2026-12-15: `countdownStart(in:)` dims Countdown while someone else's
-    /// countdown runs in that chat, with when it ends, and allows it again when that one is
-    /// cancelled or ends by time. The user's own running one (another phone's, or this device's
-    /// provisional send) never blocks: a new one replaces it.
+    /// The user's own running one (another phone's, or this device's provisional send) never
+    /// blocks: a new one replaces it.
     @Test func countdownStartTracksWhoseRunsCancelAndExpiry() async throws {
         let backend = PreviewBackend(signedIn: true)
         let service = MessagesService(backend: backend)
@@ -408,7 +408,6 @@ struct MessagesAdapterTests {
 
         #expect(model.countdownStart(in: chat) == .allowed)
 
-        // Someone else's countdown running in this chat dims it, until its end.
         let end = clock.now.addingTimeInterval(60)
         await backend.setRunningCountdownEndForTests(end, in: chatID)
         await until { blocked() != nil }
@@ -419,8 +418,7 @@ struct MessagesAdapterTests {
         await until { model.countdownStart(in: chat) == .allowed }
         #expect(model.countdownStart(in: chat) == .allowed)
 
-        // The user's own running countdown (from another of their phones) does not block: the
-        // same running end, someone else's then the user's own, dims then allows.
+        // From another of their phones.
         let shared = clock.now.addingTimeInterval(60)
         await backend.setRunningCountdownEndForTests(shared, in: chatID)
         await until { blocked() != nil }
@@ -430,10 +428,8 @@ struct MessagesAdapterTests {
         await backend.setRunningCountdownEndForTests(nil, in: chatID)
         await until { model.countdownStart(in: chat) == .allowed }
 
-        // Someone else's that expires by time allows it again via its timer and notifies
-        // `@Observable` observers without any new message arriving. Its end is the test's
-        // clock's (the preview's store keeps it while the real one has not reached it). Earlier
-        // timers' waits end first (cancelled, they do nothing).
+        // By its timer, with no new message arriving. The end is the test's clock's; the preview's
+        // store keeps the countdown while the real clock has not reached it.
         clock.advance(by: 120)
         let expiry = clock.now.addingTimeInterval(60)
         await backend.setRunningCountdownEndForTests(expiry, in: chatID)
@@ -453,23 +449,18 @@ struct MessagesAdapterTests {
         #expect(woke.value == true)
         #expect(model.countdownStart(in: chat) == .allowed)
 
-        // Sending this device's own countdown leaves Countdown offered at once (provisional): a
-        // next one replaces it.
         _ = model.send(text: "On in 5", mentions: [], card: nil, replyingTo: nil, countdown: 300, in: chat)
         #expect(model.countdownStart(in: chat) == .allowed)
     }
-    /// Plain Team's chat deleted, then started again from New Message (owner, TestFlight
-    /// 2026-12-17: "it doesn't show in my Messages now; I have to look it up every time"). The row
-    /// came only once something else redrew the list (Plain to the background and back): the list
-    /// never heard of the help chat's first question, and after a relaunch it knew of none until
-    /// the chat was opened.
+    /// The list must hear of the help chat's first question, and know of it after a relaunch with
+    /// the chat unopened.
     @Test func theOpenListGetsPlainTeamsChatStartedAgainWithItsFirstQuestionAndAfterARelaunch() async throws {
         let anchor = FixedChoices.PlainTeamAnchor(accountID: "04690d1f-e400-47e4-a59d-0fbe29efcd14", accountKey: "k")
         let chatID = "0193f5a2-7c1e-7000-8000-00000000c0de"
         let chat = try #require(UUID(uuidString: chatID))
         let directory = FileManager.default.temporaryDirectory.appending(path: "plain-team-row-\(UUID().uuidString)", directoryHint: .isDirectory)
         defer { try? FileManager.default.removeItem(at: directory) }
-        /// The list as its screen holds it: read again on every change it depends on.
+        /// Read again on every change it depends on.
         @MainActor final class ListWatch {
             var shown: Bool?
             func watch(_ model: MessagesServiceModel, _ chat: UUID) {
@@ -489,8 +480,8 @@ struct MessagesAdapterTests {
             service.teamHelpDirectory = directory
             let model = MessagesServiceModel(service: service, defaults: UserDefaults(suiteName: "plain.test.adapter.\(UUID())")!)
             await service.debugPreviewPlainTeamChatStartedAgain(conversationID: chatID, accountID: anchor.accountID, accountKey: anchor.accountKey)
-            // Everything else the list reads has settled: the account, Plain Team's trust, the
-            // welcomes; a later redraw is the question's alone.
+            // The account, Plain Team's trust and the welcomes: a later redraw is the question's
+            // alone.
             await until {
                 service.account.isReady && service.plainTeamTrust == true && !model.teamWelcomes.isEmpty
                     && service.conversations.contains { $0.id == chatID }
@@ -502,7 +493,6 @@ struct MessagesAdapterTests {
 
         let (service, model, watch) = await launch()
         #expect(watch.shown == false, "empty, it is not listed")
-        // Opened from New Message, and a question asked: the open list shows it at once.
         let team = try #require(model.team(in: chat))
         for _ in 0..<20 { await Task.yield() }
         #expect(watch.shown == false, "opened, nothing asked: still not listed")
@@ -516,7 +506,6 @@ struct MessagesAdapterTests {
         let log = try #require(service.account.account.flatMap { service.teamHelpLogURL(account: $0.id) })
         await until { (try? String(contentsOf: log, encoding: .utf8))?.contains("search engine") == true }
 
-        // A relaunch: the list shows it again, the chat unopened.
         let (again, relaunchedModel, relaunched) = await launch()
         await until { relaunched.shown == true }
         let held = relaunchedModel.teamChats[chat]?.chat
@@ -526,9 +515,8 @@ struct MessagesAdapterTests {
             """)
     }
 
-    /// App Review's phone, 2026-12-21: the row kept the hello and its time while the chat went on.
-    /// It says the newest words, in an open list at once, and after a relaunch with the chat
-    /// unopened, read once the list is on screen and never before.
+    /// In an open list at once, and after a relaunch with the chat unopened, read once the list is
+    /// on screen and never before.
     @Test func plainTeamsRowSaysTheNewestWordsOfItsChatAlsoAfterARelaunch() async throws {
         let anchor = FixedChoices.PlainTeamAnchor(accountID: "04690d1f-e400-47e4-a59d-0fbe29efcd14", accountKey: "k")
         let chatID = "0193f5a2-7c1e-7000-8000-00000000c0df"
@@ -571,15 +559,14 @@ struct MessagesAdapterTests {
         #expect(row(relaunched)?.preview.contains("Plain Team.") == false)
         #expect(relaunched.teamChats[chat] == nil, "the chat is not started for it")
 
-        // Deleted elsewhere while the chat opens (no lease yet): what was read of its log goes.
+        // Deleted elsewhere while the chat opens (no lease yet).
         #expect(relaunched.team(in: chat)?.entries.isEmpty == true)
         relaunched.closeTeamChats(leases: [])
         #expect(relaunched.teamLatest.isEmpty)
     }
 
-    /// After Start Fresh on a second device Plain Team's chat is there, empty, and its row was
-    /// missing (team-report, 2026-12-29). It shows, with no words and no badge; not while a new
-    /// account waits for its hello, not after a delete, not blocked.
+    /// After Start Fresh on a second device: the row shows, with no words and no badge. Not while a
+    /// new account waits for its hello, not after a delete, not blocked.
     @Test func plainTeamsEmptyChatHasItsRowAfterStartFresh() async throws {
         let anchor = FixedChoices.PlainTeamAnchor(accountID: "04690d1f-e400-47e4-a59d-0fbe29efcd14", accountKey: "k")
         let chatID = "0193f5a2-7c1e-7000-8000-00000000c0db"
@@ -604,7 +591,7 @@ struct MessagesAdapterTests {
         let (service, model) = await launch()
         #expect(row(model)?.hidesFromList == true, "its hello may still come")
         #expect(model.teamEmptyRowWaits[chat] != nil, "the open list is drawn again when it did not")
-        // The wait over, whatever the clock says (set back meanwhile).
+        // The wait is over whatever the clock says (it may be set back meanwhile).
         model.teamEmptyRowsDue = [chat]
         model.teamEmptyRowNow = { made - 3600 }
         #expect(row(model)?.hidesFromList == false)
@@ -613,21 +600,19 @@ struct MessagesAdapterTests {
         let shown = try #require(row(model))
         #expect(!shown.hidesFromList && shown.preview.isEmpty && shown.unreadCount == 0 && !shown.isMarkedUnread && shown.date == made)
         #expect(shown.title == "Plain Team" && shown.people.first?.name == "Plain Team", "its profile never came here")
-        // Opened from it: no dots for a hello that is not coming; within the wait they show.
+        // No dots for a hello that is not coming; within the wait they show.
         #expect(model.team(in: chat)?.expectsWelcome == false)
         model.closeTeamChats()
         model.teamEmptyRowNow = { made }
         #expect(model.team(in: chat)?.expectsWelcome == true)
         model.closeTeamChats()
         model.teamEmptyRowNow = { made + FixedChoices.teamWelcomeWait }
-        // Its hello, late: the same row, once, with its words.
         await service.debugPreviewPlainTeamChat(
             conversationID: chatID, accountID: anchor.accountID, accountKey: anchor.accountKey, welcome: "Hey, this is Plain Team.", date: made + 20
         )
         await until { row(model)?.preview.isEmpty == false }
         #expect(model.conversations.filter { $0.id == chat && !$0.hidesFromList }.count == 1)
 
-        // A question asked in it: at once in the list, and after a relaunch with the chat unopened.
         let (asking, asked) = await launch()
         let team = try #require(asked.team(in: chat))
         team.ask("how do I change the search engine?")
@@ -640,7 +625,6 @@ struct MessagesAdapterTests {
         #expect(row(relaunched)?.preview.isEmpty == false && relaunched.teamChats[chat] == nil)
         try FileManager.default.removeItem(at: log)
 
-        // Deleted here: no row comes back by itself, however long.
         let (_, deleted) = await launch(cleared: true)
         deleted.teamEmptyRowNow = { made + 3600 }
         #expect(row(deleted)?.hidesFromList == true)
@@ -653,9 +637,8 @@ struct MessagesAdapterTests {
         #expect(row(blocked)?.hidesFromList != false)
     }
 
-    /// team-report: the chat's rows and its Report… read the same answers: an answer from the help
-    /// log has its item for the menu, the person's question has none, and safety's list holds the
-    /// answer with no message in the chat.
+    /// An answer from the help log has its item for the menu, the person's question has none, and
+    /// safety's list holds the answer with no message in the chat.
     @Test func plainTeamsAnswersReachReport() async throws {
         let anchor = FixedChoices.PlainTeamAnchor(accountID: "04690d1f-e400-47e4-a59d-0fbe29efcd14", accountKey: "k")
         let chatID = "0193f5a2-7c1e-7000-8000-00000000c0da"
@@ -679,7 +662,7 @@ struct MessagesAdapterTests {
         #expect(await service.teamAnswers(in: chatID).map(\.id) == [item.id])
         #expect(await service.teamAnswers(in: "00000000-0000-7000-8000-000000000023").isEmpty, "no other chat's")
 
-        // It goes; once the chat is deleted, a sheet still open sends nothing of it.
+        // Once the chat is deleted, a sheet still open sends nothing of it.
         let listed = await service.teamAnswers(in: chatID)
         func send() async throws -> Bool {
             try await service.report(
@@ -694,8 +677,7 @@ struct MessagesAdapterTests {
         await #expect(throws: MessagesError.notFound) { _ = try await send() }
     }
 
-    /// Review r20: the chat with Plain Team deleted on another phone ends the help chat held
-    /// here, as a delete here does, so nothing it holds is shown or written back to its log.
+    /// As a delete here does: nothing it holds is shown or written back to its log.
     @Test func aDeleteOnAnotherPhoneEndsTheHeldHelpChat() async throws {
         let service = MessagesService.preview()
         let model = MessagesServiceModel(service: service, defaults: UserDefaults(suiteName: "plain.test.adapter.\(UUID())")!)
@@ -712,10 +694,8 @@ struct MessagesAdapterTests {
         #expect(chat.isClosed)
     }
 
-    /// Who reacted, through the model the app uses (owner, 2026-12-19: a tap on the reactions did
-    /// nothing). The chat screen asks with its `ChatMessage`'s own ids: everyone comes back,
-    /// named, the user first in the card; the preview's group "Saturday hike", "Count me in":
-    /// 👍 from the user and Ana, ❤️ from Dario.
+    /// The chat screen asks with its `ChatMessage`'s own ids. In the preview's group "Saturday
+    /// hike", "Count me in" has 👍 from the user and Ana, ❤️ from Dario; the user comes first.
     @Test func whoReactedNamesEveryoneOnTheServicesPath() async throws {
         let model = MessagesServiceModel(service: .preview(), defaults: UserDefaults(suiteName: "plain.test.adapter.\(UUID())")!)
         let chat = try #require(UUID(uuidString: "00000000-0000-7000-8000-000000000023"))
@@ -733,7 +713,6 @@ struct MessagesAdapterTests {
     }
 }
 
-/// A transport that sends nothing.
 @MainActor
 private final class StubTeamTransport: TeamChatTransport {
     var onAnswer: (@MainActor (TeamAnswer) -> Void)?

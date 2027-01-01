@@ -608,10 +608,10 @@ type savedQ struct {
 	at      time.Time
 }
 
-// ackable is how far the friend may acknowledge now: the saved cursor, or
-// with the replica gate (team mode, §8.2), the cursor before the oldest
-// save the replica does not hold yet. At start the whole saved cursor
-// waits for the replica too (team.go, newTeamFriend).
+// ackable is how far the friend may acknowledge now: the saved cursor, or with
+// the replica gate (team mode), the cursor before the oldest save the replica
+// does not hold yet. At start the whole saved cursor waits for the replica too
+// (team.go, newTeamFriend).
 func (f *Friend) ackable(now time.Time) int64 {
 	if f.gate == nil {
 		return f.st.LastQ
@@ -626,9 +626,9 @@ func (f *Friend) ackable(now time.Time) int64 {
 	return f.saved[0].prev
 }
 
-// Heartbeat: <state dir>/<name>.heartbeat.json, rewritten every minute so
-// the lead can tell the bot is alive (launchagent.sh health). It holds no
-// message content, keys, codes or tokens.
+// Heartbeat: <state dir>/<name>.heartbeat.json, rewritten every minute to show
+// the bot is alive (launchagent.sh health). It holds no message content, keys,
+// codes or tokens.
 type heartbeatFile struct {
 	Updated          time.Time  `json:"updated"`
 	PID              int        `json:"pid"`

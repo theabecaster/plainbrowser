@@ -8,23 +8,18 @@ import PlainShared
 import UIKit
 import WebEngine
 
-// Links that belong to an app (docs/research/app-links.md). What Safari does: a link Plain is
-// asked to open that an installed app claims goes straight to the app, with no question and no
-// page first. A tapped link in a page is WebKit's; these are the links Plain loads itself.
+// A link Plain loads itself goes straight to the app that claims it, with no question and no page first. A
+// tapped link in a page is WebKit's.
 
 // MARK: - Links from other apps
 
 extension BrowserViewController {
-    /// A web link Plain was asked to open from outside. `.otherApp` (another app or a
-    /// notification, Plain being the default browser, docs/research/sign-in.md) is offered to the
-    /// app that claims it before any tab exists; `.system` (a widget, Siri, Shortcuts, Spotlight,
-    /// Handoff: the user asked for Plain) never is. A link no app took opens in a new tab of the
-    /// window's mode, on screen, in place of a sheet or the gallery. Anything but http and https
-    /// is ignored.
+    /// A web link Plain was asked to open from outside. `.otherApp` is offered to the app that claims it before
+    /// any tab exists; `.system` (a widget, Siri, Shortcuts, Spotlight, Handoff: the user asked for Plain) never
+    /// is. Anything but http and https is ignored.
     ///
-    /// `fromOutside`: the link brought Plain forward from another app or the system (the scene's
-    /// links, `SceneDelegate`), so Messages in every form gives the page way (`.linkFromOutside`).
-    /// A link Plain itself opens (a Passport's, a chat's own-scheme link) keeps `.outside`.
+    /// `fromOutside`: the link brought Plain forward, so Messages in every form gives the page way
+    /// (`.linkFromOutside`). A link Plain itself opens keeps `.outside`.
     public func open(externalURL url: URL, source: LinkSource = .system, fromOutside: Bool = false, cause: PaneCause) {
         guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return }
         Signposts.signposter.emitEvent(Signposts.linkFromOtherApp)
@@ -34,7 +29,7 @@ extension BrowserViewController {
             showArrival(url, offersRedirects: false, ask: ask, cause: cause)
             return
         }
-        // Sent back by the app Plain handed it to ("open in browser"): it stays, redirects too.
+        // Sent back by the app Plain handed it to ("open in browser"): it stays.
         if center.isReturning(url) {
             Signposts.signposter.emitEvent(Signposts.appLinkReturn)
             showArrival(url, offersRedirects: false, ask: ask, cause: cause)
@@ -43,8 +38,7 @@ extension BrowserViewController {
         center.arrive(url, in: self, ask: ask, cause: cause)
     }
 
-    /// Runs `open(externalURL:)`'s content flow while dropping only the side-pane change (when
-    /// deferred work such as a Passport link lands in another window or without a bound ticket).
+    /// Without the side-pane change, for deferred work that lands in another window or without a bound ticket.
     public func openDroppingPane(externalURL url: URL, door: StaticString) {
         guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return }
         Signposts.signposter.emitEvent(Signposts.linkFromOtherApp)
@@ -52,17 +46,15 @@ extension BrowserViewController {
         _ = showArrivalContent(url, offersRedirects: false)
     }
 
-    /// A link from outside that landed in this window because the one it arrived in closed: its
-    /// pane choice is dropped as for any late work, but no message may show beside or over the
-    /// link's page, so Messages still steps away here (owner, 2026-12-18).
+    /// The window the link arrived in closed: its pane choice is dropped as for any late work, but Messages still
+    /// steps away from the link's page.
     func linkFromOutsideLandedHere(_ ask: PageAsk) {
         guard ask == .linkFromOutside else { return }
         givePageItsRoom(for: .linkFromOutside, cause: .user)
     }
 
-    /// The tab for a link from outside that no app took, loading it. With `offersRedirects`, the
-    /// load's redirect hops are offered to apps until the page commits (a tracker link that ends
-    /// in an app), and the tab closes when one takes it.
+    /// With `offersRedirects`, the load's redirect hops are offered to apps until the page commits, and the tab
+    /// closes when one takes it.
     @discardableResult
     func showArrival(_ link: URL, offersRedirects: Bool, ask: PageAsk = .outside, cause: PaneCause) -> Tab {
         var opened: Tab!
@@ -80,13 +72,10 @@ extension BrowserViewController {
         return opened
     }
 
-    /// Content half of `showArrival`: cleans tracking parameters, opens the arriving tab, and
-    /// starts the load without touching side-pane state (callers gate the pane via `LateWork` /
-    /// `givePageItsRoom(cause:)`).
+    /// Leaves the side pane alone: callers gate it (`LateWork`, `givePageItsRoom(cause:)`).
     @discardableResult
     func showArrivalContent(_ link: URL, offersRedirects: Bool) -> Tab {
-        // Without its click identifiers (`LinkTracking`), as Safari loads a link from Mail or
-        // Messages. An app that claims the link got it as it was sent, before this.
+        // Without its click identifiers. An app that claims the link got it as it was sent, before this.
         let url = LinkTracking.cleanedNoting(link, for: .navigation, at: "open")
         let tab = arrivalTabContent()
         if offersRedirects {
@@ -94,19 +83,15 @@ extension BrowserViewController {
         } else {
             tab.load(url)
         }
-        // Its own page, never Post View: the link came from outside Plain (owner, 2026-12-09).
+        // Never Post View: the link came from outside Plain.
         tab.markArrivedFromOutside()
         return tab
     }
 
-    /// The tab arriving content lands in, on screen, without changing side-pane state. Before the
-    /// saved tabs are in, the tab joins them and stays on screen (`EngineTabs.restoreSession`).
+    /// Before the saved tabs are in, the tab joins them and stays on screen (`EngineTabs.restoreSession`).
     func arrivalTabContent() -> Tab {
         closeWhatCoversAnArrivingPage()
-        // A private window stays private: the link opens in a new private tab (owner D11 = B,
-        // 2026-11-30; until then the window switched to regular for it). Private before the load,
-        // so nothing of it reaches history. The window's fallback takes it when it is on screen
-        // (principle 1).
+        // Private before the load, so nothing of it reaches history.
         let isPrivate = showsPrivateMode
         endAddressEditing()
         let previous = currentTab?.id
@@ -115,9 +100,7 @@ extension BrowserViewController {
         return tab
     }
 
-    /// Sheets (Settings, History...) and the previous page's questions close so the new page is
-    /// what shows, and the switcher with them. A question closed unanswered gets its safe answer
-    /// (cancel, deny): its alert is released, and `PromptAnswer` answers with the fallback.
+    /// A question closed unanswered gets its safe answer: `PromptAnswer` answers with the fallback.
     private func closeWhatCoversAnArrivingPage() {
         let root = navigationController ?? self
         // Under the private shield at once: a sheet over the private list never outlives the shield.
@@ -129,8 +112,7 @@ extension BrowserViewController {
         if isShowingGallery { dismissGalleryFading() }
     }
 
-    /// An app took the link `tab` was made for before it showed a page: the tab closes with no
-    /// Reopen offer (that is navigation, not a close by hand) and the tab before it shows again.
+    /// Closes with no Reopen offer: that is navigation, not a close by hand.
     func closeTabTakenByApp(_ tab: Tab) {
         guard session.tabs.entry(tab.id) != nil else { return }
         Signposts.signposter.emitEvent(Signposts.appLinkTabClosed)
@@ -150,10 +132,8 @@ extension BrowserViewController {
     #if DEBUG
     private static let exposesArrivals = ProcessInfo.processInfo.arguments.contains("-PlainAppLinkAnswer")
 
-    /// Creates (once) and updates the `debug.arrivals` accessibility element when
-    /// `-PlainAppLinkAnswer` is set, so UI tests can observe arrival milestones (`pending`,
-    /// `timedout`, `answered`), held-tab load counts, whether the arrival timed out, and whether
-    /// its pane effect was dropped because a newer pane request landed while pending (M2).
+    /// With `-PlainAppLinkAnswer`: the `debug.arrivals` element, so UI tests can observe an arrival. `droppedPane`:
+    /// a newer pane request landed while it was pending.
     func updateDebugArrivals(state: String, loads: Int, timedOut: Bool = false, droppedPane: Bool = false) {
         guard Self.exposesArrivals, isViewLoaded else { return }
         let marker: UIView
@@ -177,27 +157,21 @@ extension BrowserViewController {
 
 // MARK: - Links from Messages and Site Comments
 
-/// Where a link opened through `openLink(_:from:)` went.
 public enum OpenedLink {
     /// An app took it; Plain shows nothing new.
     case app
-    /// It loads in this tab.
     case tab(Tab)
-    /// Nothing opened (a refused scheme, a Cancel, or no app for Open in App).
+    /// A refused scheme, a Cancel, or no app for Open in App.
     case nothing
 }
 
 extension BrowserViewController {
-    /// Opens a link the user tapped outside a page: in a Messages chat, a Site Comments comment,
-    /// a post card's Open in App, or leaving a post frame. The app that claims the link gets it
-    /// first; otherwise:
-    /// - `.chat`, `.comments`: a new tab after the one on screen, shown, of the window's mode and profile.
-    /// - `.card` (Open in App only; a card's tap opens the post frame, owner 2026-12-04): the
-    ///   toast "Couldn't open this link" and nothing else.
+    /// Opens a link the user tapped outside a page. The app that claims it gets it first; otherwise:
+    /// - `.chat`, `.comments`: a new tab after the one on screen, of the window's mode and profile.
+    /// - `.card` (Open in App only): the toast "Couldn't open this link".
     /// - `.frameExit`: the full site in the frame's own tab.
     /// - `.otherApp`, `.system`: as `open(externalURL:source:)`.
-    /// A custom scheme from a chat or a comment asks as a tapped page link does; from a post
-    /// frame or a card it is refused.
+    /// A custom scheme from a chat or a comment asks first; from a post frame or a card it is refused.
     /// - Parameter isWanted: asked once iOS has answered; false opens nothing.
     @discardableResult
     public func openLink(
@@ -241,11 +215,9 @@ extension BrowserViewController {
         }
         let ticket = cause.ticket ?? sidePaneUI.ticket()
         let door: StaticString = if case .late(_, let d) = cause { d } else { "openWebLink" }
-        // A post frame's tab may move on while iOS is asked (an address typed, Back): the link
-        // then loads nothing over what the user chose.
+        // The frame's tab may move on while iOS is asked: the link then loads nothing over what the user chose.
         let frameTab: Tab? = if case .frameExit(let id) = source { session.tabs.existingTab(id) } else { nil }
         let navigations = frameTab?.navigationCount
-        // Asked again just before iOS is: a frame that navigated meanwhile opens no app either.
         let isWanted = { [weak frameTab] in
             frameTab?.navigationCount == navigations && isStillWanted()
         }
@@ -269,15 +241,12 @@ extension BrowserViewController {
             tab.loadFromOutside(url, closesTabOnHandoff: false)
             return .tab(tab)
         case .chat, .comments, .packages, .otherApp, .system:
-            // Only the pane effect is gated via `LateWork`: the link's tab still opens even when a
-            // newer pane choice arrived while iOS answered (M1).
+            // The link's tab still opens even when a newer pane choice arrived while iOS answered.
             var openedTab: Tab!
             sidePaneUI.finish(LateWork(ticket: ticket), door: door, content: {
                 self.closeWhatCoversAnArrivingPage()
                 self.endAddressEditing()
                 let previous = self.currentTab
-                // After the tab on screen, in its mode and profile; where the window has no tab of
-                // the user's, its fallback is filled, as any arriving link fills it.
                 let tab = if let previous, !self.session.tabs.isFallback(previous.id) {
                     self.session.tabs.newTab(opener: previous)
                 } else {
@@ -299,8 +268,7 @@ extension BrowserViewController {
 }
 
 private extension LinkSource {
-    /// A chat bubble or a comment may hold any link; a post frame's exits and a card are web
-    /// links only (docs/research/messages.md §6).
+    /// A post frame's exits and a card are web links only.
     var allowsOtherSchemes: Bool {
         switch self {
         case .chat, .comments: true
@@ -322,7 +290,7 @@ extension BrowserViewController {
         closeTabTakenByApp(tab)
     }
 
-    /// Only for a page on screen, and not under a sheet or an alert (the toast would be hidden).
+    /// Not under a sheet or an alert, which would hide the toast.
     public func tabCouldNotOpenLink(_ tab: Tab) {
         let root = navigationController ?? self
         guard !isShowingGallery, root.presentedViewController == nil,
@@ -330,8 +298,7 @@ extension BrowserViewController {
         tabsUI.toast.show(Self.couldNotOpenLinkMessage, haptic: .nothingThere)
     }
 
-    /// A tapped `plainbrowser:` link in a page does what a widget's does. Another build's scheme
-    /// (Plain Dev's in the TestFlight app) is not this app's and does nothing.
+    /// Does what a widget's link does. Another build's scheme is not this app's and does nothing.
     public func tab(_ tab: Tab, openPlainLink url: URL) {
         // The `/@handle` and `/join` pages' Open in Plain button.
         if PassportLinkCenter.shared.take(url) { return }
@@ -339,8 +306,8 @@ extension BrowserViewController {
         perform(command, cause: .user)
     }
 
-    /// A link tapped in a post frame's embed: iOS offers it to the app that claims it before
-    /// it loads in the frame's tab (never suppressed, owner 2026-12-08).
+    /// A link tapped in a post frame's embed: offered to the app that claims it before it loads in the frame's
+    /// tab.
     public func tab(_ tab: Tab, leavesPostFrameTo url: URL) {
         let ticket = sidePaneUI.ticket()
         Task { await openLink(url, from: .frameExit(tab: tab.id), cause: .late(ticket, door: "postFrame.exit")) }

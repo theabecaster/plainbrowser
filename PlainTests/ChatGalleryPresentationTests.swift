@@ -4,15 +4,14 @@ import Foundation
 import UIKit
 import XCTest
 
-/// Gallery presentations over Info (Share, MediaViewerController, Quick Look, and Info presented
-/// over MessagesViewController): hosted in the Plain app so UIKit's real present and dismiss
-/// completions run against a connected foreground UIWindowScene.
+/// Hosted in the Plain app so UIKit's real present and dismiss completions run against a connected
+/// foreground UIWindowScene.
 @MainActor
 final class ChatGalleryPresentationTests: XCTestCase {
     private struct TimedOut: Error { let what: String }
     private struct UnmetRequirement: Error { let message: String }
 
-    /// A small seeded generator: the random states are the same on every run.
+    /// The random states are the same on every run.
     private nonisolated struct SplitMix: RandomNumberGenerator {
         var state: UInt64
         init(seed: UInt64) { state = seed }
@@ -36,7 +35,7 @@ final class ChatGalleryPresentationTests: XCTestCase {
         }
     }
 
-    /// Waits for `start`'s callback, or fails after `seconds` (a guard against a hang only).
+    /// `seconds` is a guard against a hang only.
     private func bounded(
         _ what: String, seconds: Double = 30, recordFailure: Bool = true,
         file: StaticString = #filePath, line: UInt = #line,
@@ -59,9 +58,9 @@ final class ChatGalleryPresentationTests: XCTestCase {
         throw TimedOut(what: what)
     }
 
-    /// Waits until `condition` holds, checked at each change Info reports (`changesForTest`: an
-    /// apply, a tab's data, a close): a wait for the event, never for time. `seconds` only guards
-    /// against a hang. `each` runs at every change first (a layout, so cells come and go).
+    /// Waits until `condition` holds, checked at each change Info reports (`changesForTest`): a
+    /// wait for the event, never for time. `seconds` only guards against a hang. `each` runs at
+    /// every change first (a layout, so cells come and go).
     private func until(
         _ controller: ChatInfoViewController, _ what: @autoclosure () -> String, seconds: Double = 30,
         recordFailure: Bool = true, file: StaticString = #filePath, line: UInt = #line,
@@ -83,8 +82,6 @@ final class ChatGalleryPresentationTests: XCTestCase {
         throw TimedOut(what: message)
     }
 
-    /// Stand-in for `UIActivityViewController`, presented through the same `ChatInfoOpenLease.open`
-    /// call.
     private final class ShareStandIn: UIViewController {
         let item: Any
 
@@ -98,8 +95,6 @@ final class ChatGalleryPresentationTests: XCTestCase {
         required init?(coder: NSCoder) { fatalError() }
     }
 
-    /// Stand-in for `QLPreviewController`, presented through the same `ChatInfoOpenLease.open`
-    /// call.
     private final class QuickLookStandIn: UIViewController {
         let url: URL
 
@@ -182,9 +177,8 @@ final class ChatGalleryPresentationTests: XCTestCase {
         await nextMainTurn()
     }
 
-    /// Presents `root` in a key window attached to the active `UIWindowScene`, flushes its initial
-    /// appearance turn before running `body`, and always settles/dismisses any presentations and
-    /// detaches the window before returning.
+    /// Flushes the window's initial appearance turn before `body`, and always settles or dismisses
+    /// presentations and detaches the window before returning.
     private func withWindow(
         frame: CGRect = CGRect(x: 0, y: 0, width: 402, height: 874),
         root: UIViewController,
@@ -207,8 +201,8 @@ final class ChatGalleryPresentationTests: XCTestCase {
         }
     }
 
-    /// Presents `child` over `presenter` after settling any prior transition, awaiting UIKit's
-    /// presentation completion so later dismissals or child presentations are never dropped.
+    /// Settles any prior transition and awaits UIKit's completion, so later dismissals or child
+    /// presentations are never dropped.
     private func presentOver(
         _ presenter: UIViewController, _ child: UIViewController,
         file: StaticString = #filePath, line: UInt = #line
@@ -221,10 +215,8 @@ final class ChatGalleryPresentationTests: XCTestCase {
         child.view.layoutIfNeeded()
     }
 
-    /// Info over a window, its first page read and appeared, with nothing covered. The made-up
-    /// store's pictures and files are written first: written later, they change the chat mid-test
-    /// (a read again, an action held), which is not what the test is about (tier1-m: the first
-    /// tests of a run found no photo on disk yet).
+    /// The made-up store's pictures and files are written first: written later, they change the
+    /// chat mid-test (a read again, an action held).
     private func withOpenInfo(
         _ model: MessagesFixtureModel,
         _ chat: UUID,
@@ -254,10 +246,8 @@ final class ChatGalleryPresentationTests: XCTestCase {
         }
     }
 
-    /// Brings the Links tab's rows under Info's header on screen: the first rows (a pin, the
-    /// chat's own addresses) have no picture, Trail Crew's cards below do (tier1-n: no decode
-    /// began with only the first rows on screen). Waits until their pictures are being decoded:
-    /// a decode starts as its row is configured.
+    /// The first rows (a pin, the chat's own addresses) have no picture; Trail Crew's cards below
+    /// do. A decode starts as its row is configured.
     private func showPicturedLinks(
         _ controller: ChatInfoViewController,
         file: StaticString = #filePath, line: UInt = #line
@@ -286,9 +276,8 @@ final class ChatGalleryPresentationTests: XCTestCase {
         }
     }
 
-    /// Whatever is open over Info closes once its item is covered (a Hide from another phone,
-    /// Hide Media): the share sheet, the viewer, Quick Look; a Save still waiting on Photos'
-    /// question saves nothing (review code-9, independent 6 and 9).
+    /// Covered by a Hide from another phone or by Hide Media; a Save still waiting on Photos'
+    /// question saves nothing.
     func testWhatIsOpenClosesWhenItsItemIsCovered() async throws {
         for opened in Opened.allCases {
             try await runWhatIsOpenClosesWhenItsItemIsCovered(opened)
@@ -309,7 +298,7 @@ final class ChatGalleryPresentationTests: XCTestCase {
             switch opened {
             case .share:
                 controller.shareForTest(item.id)
-                // The sheet is presented on a later turn: waited for as Info reports it shown.
+                // The sheet is presented on a later turn.
                 try await until(controller, "Share opens (\(controller.shareOutcomeForTest))") { controller.presentedViewController is ShareStandIn }
                 let sheet = try XCTUnwrap(controller.presentedViewController as? ShareStandIn)
                 XCTAssertEqual(sheet.item as? URL, item.media?.file)
@@ -351,9 +340,7 @@ final class ChatGalleryPresentationTests: XCTestCase {
         }
     }
 
-    /// A second open while one is opening is dropped, and a cover that lands while Share is
-    /// still being presented hides it in the same turn, then closes it (review code-14,
-    /// independent 11).
+    /// The cover hides Share in the same turn, then closes it.
     func testACoverWhileShareOpensHidesItAtOnce() async throws {
         let model = MessagesFixtureModel(.hidden)
         let chat = MessagesFixtureModel.MediaConversation.ivy
@@ -376,16 +363,13 @@ final class ChatGalleryPresentationTests: XCTestCase {
         }
     }
 
-    /// Saves issued in a random run, and their answers.
     @MainActor private final class SaveLog {
         var entries: [(id: String, goneThen: Bool, answer: Bool?)] = []
     }
 
-    /// One owner for what acts on or stays open over an item (lead, 2026-12-11; findings class A,
-    /// ten rounds): random runs of taps, Share, Save, Pin, Quick Look, closes by hand, Undo
-    /// Sends, covers and uncovers, with the model's reads held and let go at random. After every
-    /// step that settles: nothing is open for an item gone or covered, and no action issued on an
-    /// item already gone or covered ran (a Save saved nothing, a Pin pinned nothing).
+    /// Random runs of taps, Share, Save, Pin, Quick Look, closes by hand, Undo Sends, covers and
+    /// uncovers, with the model's reads held and let go at random. After every step that settles,
+    /// nothing is open for an item gone or covered, and no action issued on such an item ran.
     func testNothingActsOnOrStaysOpenForAGoneItemSeed1() async throws {
         try await runNothingActsOnOrStaysOpenForAGoneItem(1)
     }
@@ -440,7 +424,7 @@ final class ChatGalleryPresentationTests: XCTestCase {
                     !controller.readingForTest && controller.heldForTest == 0 && !controller.leaseForTest.presenting
                         && saves.entries.allSatisfy { $0.answer != nil }
                 }
-                // Nothing open over Info that the lease does not own (an orphan skips no check).
+                // An orphan skips no check.
                 if let presented = controller.presentedViewController, !presented.isBeingDismissed, presented.view.alpha > 0 {
                     XCTAssertTrue(controller.leaseForTest.isOpen && controller.leaseForTest.holds != nil, "seed \(seed) step \(step): \(type(of: presented)) open with no lease")
                 }
@@ -492,7 +476,7 @@ final class ChatGalleryPresentationTests: XCTestCase {
                     if let item = pick() {
                         host.covered.insert(item.message)
                         host.changed?()
-                        // A cover takes effect in its own turn: whatever holds it is hidden at once.
+                        // Whatever holds it is hidden at once.
                         if case .item(let id)? = controller.leaseForTest.holds, id == item.id {
                             XCTFail("seed \(seed) step \(step): the lease still holds a covered item")
                         }
@@ -521,11 +505,9 @@ final class ChatGalleryPresentationTests: XCTestCase {
         }
     }
 
-    /// A photo covered in the visit after its decode tasks have passed every main-actor check and
-    /// entered their detached closures has its revocable tickets invalidated synchronously on the
-    /// visit revision (`host.changed`), so tile stand-in, tile picture, and viewer full decodes
-    /// enter no decoder, deliver and assign no image, and cache nothing (independent review 13;
-    /// review round 1, 3.3–3.4; review round 2, 3.2–3.3; review round 3, 3.1).
+    /// A photo covered after its decode tasks have passed every main-actor check and entered their
+    /// detached closures: its tickets are revoked synchronously on the visit revision
+    /// (`host.changed`), so nothing is decoded, delivered or cached.
     func testADecodeAsksTheVisitAsItBegins() async throws {
         let model = MessagesFixtureModel(.media)
         let chat = MessagesFixtureModel.MediaConversation.photos
@@ -555,7 +537,6 @@ final class ChatGalleryPresentationTests: XCTestCase {
             XCTAssertEqual(controller.decoderEntriesForTest(coveredMedia.id), .init(), "below the fold: no decoder entry yet")
             XCTAssertFalse(controller.hasCachedPictureForTest(coveredMedia), "below the fold: nothing cached yet")
 
-            // Open the viewer on an uncovered photo first while decodes run freely.
             controller.tapForTest(openItem.id)
             try await until(controller, "the viewer opens") {
                 controller.viewerForTest != nil && !controller.leaseForTest.presenting
@@ -564,9 +545,8 @@ final class ChatGalleryPresentationTests: XCTestCase {
             XCTAssertTrue(viewer.pageToForTest(openMedia.id), "viewer shows uncovered photo")
             XCTAssertGreaterThan(controller.decodesStartedForTest(openMedia.id).viewerFull, 0, "viewer starts full decode for uncovered photo")
 
-            // Hold accepted decode tasks inside their detached closures (past every main-actor check,
-            // before checking `ticket.isValid` and entering the decoder), then request tile stand-in,
-            // tile picture, and viewer full picture while still uncovered.
+            // Holds the accepted decodes inside their detached closures, before they check
+            // `ticket.isValid`.
             controller.heldDecodeMediaIDForTest = coveredMedia.id
             controller.holdsDecodesForTest = true
             XCTAssertTrue(controller.scrollToItemForTest(coveredItem.id), "uncovered tile scrolled on screen")
@@ -579,16 +559,12 @@ final class ChatGalleryPresentationTests: XCTestCase {
             XCTAssertEqual(controller.decoderEntriesForTest(coveredMedia.id), .init(), "held before any decoder entry")
             XCTAssertEqual(controller.imagesDeliveredForTest(coveredMedia.id), .init(), "no image delivered while held")
 
-            // Cover the item in the live visit and signal the visit revision while every decode is
-            // already inside its detached closure past every main-actor check: tickets are invalidated
-            // synchronously on main.
+            // Tickets are invalidated synchronously on main.
             host.covered = [coveredItem.message]
             host.changed?()
             XCTAssertFalse(controller.mayDecodeForTest(coveredMedia.id), "covered in live visit: gate refuses")
             XCTAssertTrue(controller.mayDecodeForTest(openMedia.id), "uncovered item may still decode")
 
-            // Release the detached holds: every detached closure checks `ticket.isValid` at entry,
-            // skips decoding, returns nil, and delivers/caches nothing.
             controller.holdsDecodesForTest = false
             try await until(controller, "all held detached decodes finish refused without entering any decoder") {
                 let refused = controller.decodesRefusedForTest(coveredMedia.id)
@@ -608,9 +584,7 @@ final class ChatGalleryPresentationTests: XCTestCase {
         }
     }
 
-    /// A previously decoded and cached picture is never delivered to a tile or viewer page once
-    /// the live visit covers its message, even before Info observes the visit change
-    /// (review round 2, 3.2–3.3).
+    /// Even before Info observes the visit change.
     func testACachedPictureIsNotDeliveredOnceCovered() async throws {
         let model = MessagesFixtureModel(.media)
         let chat = MessagesFixtureModel.MediaConversation.photos
@@ -631,7 +605,6 @@ final class ChatGalleryPresentationTests: XCTestCase {
             let targetItem = try XCTUnwrap(targetCandidate)
             let targetMedia = try XCTUnwrap(targetItem.media)
 
-            // Decode and cache the photo on its tile while uncovered.
             XCTAssertTrue(controller.scrollToItemForTest(targetItem.id))
             try await until(controller, "uncovered photo decodes and caches its tile picture", each: {
                 controller.view.layoutIfNeeded()
@@ -643,8 +616,7 @@ final class ChatGalleryPresentationTests: XCTestCase {
                     && (controller.cellForTest(targetItem.id) as? ChatGalleryTileCell)?.tile.imageView.image != nil
             }
 
-            // Scroll back to top so the tile leaves the screen, open the viewer and decode the photo on
-            // its viewer page while uncovered too, then page away so its viewer cell leaves the screen.
+            // The tile and the viewer cell both leave the screen, so each is redisplayed below.
             @MainActor func scrollToTop() {
                 let top = -controller.collectionView.adjustedContentInset.top
                 controller.collectionView.setContentOffset(CGPoint(x: 0, y: top), animated: false)
@@ -688,8 +660,7 @@ final class ChatGalleryPresentationTests: XCTestCase {
             XCTAssertFalse(controller.mayDecodeForTest(targetMedia.id))
             XCTAssertTrue(controller.hasCachedPictureForTest(targetMedia), "cache still holds the earlier image")
 
-            // Redisplay the tile and viewer page: cache delivery is gated, so no image is assigned and
-            // no new decode enters.
+            // Cache delivery is gated too.
             XCTAssertTrue(controller.scrollToItemForTest(targetItem.id))
             let redisplayedTile = try XCTUnwrap(controller.cellForTest(targetItem.id) as? ChatGalleryTileCell)
             XCTAssertNil(redisplayedTile.tile.imageView.image, "cached image is not delivered to newly covered tile")
@@ -704,8 +675,7 @@ final class ChatGalleryPresentationTests: XCTestCase {
         }
     }
 
-    /// The viewer's next page returns even when the page's list apply lands before the viewer
-    /// registers its continuation (review round 1, 3.5).
+    /// Even when the page's list apply lands before the viewer registers its continuation.
     func testTheViewersNextPageArrivesWhenTheListAppliesFirst() async throws {
         let model = MessagesFixtureModel(.gallery)
         let chat = MessagesFixtureModel.GalleryConversation.crew
@@ -724,7 +694,6 @@ final class ChatGalleryPresentationTests: XCTestCase {
             let loadMore = try XCTUnwrap(viewer.loadMore)
             let listedBefore = controller.listedForTest.count
             let appliesBefore = controller.listAppliesCountForTest
-            // Hold nothing; let the page's list apply finish before the provider calls `nextListApply`.
             controller.beforeViewerWaitsForApplyForTest = { [weak self, weak controller] in
                 guard let self, let controller else { return }
                 try? await self.until(controller, "the page's apply landed first") {
@@ -747,11 +716,9 @@ final class ChatGalleryPresentationTests: XCTestCase {
     private enum GateAction: String, CaseIterable, Sendable { case tap, save, share, pin }
     private enum ReadPhase: String, CaseIterable, Sendable { case settled, changeNotTakenIn, readUnderWay }
 
-    /// Every action on an item goes through Info's one gate (lead, review code-10): a tap, Save's
-    /// permission, Share and Pin, at each phase of a read. Settled, it runs at once. While a
-    /// change the model published is not taken in yet, or a read again is under way, it is held,
-    /// then runs once the read lands, on the item as it is then: an item whose message was
-    /// unsent meanwhile is refused and nothing of the action happens.
+    /// Every action goes through Info's one gate. Settled, it runs at once. While a published
+    /// change is not taken in yet, or a read again is under way, it is held, then runs on the item
+    /// as it is then, or is refused if its message was unsent meanwhile.
     func testAnActionWaitsForTheReadAndRunsOnlyOnWhatIsStillThere() async throws {
         for action in GateAction.allCases {
             for phase in ReadPhase.allCases {
@@ -769,7 +736,7 @@ final class ChatGalleryPresentationTests: XCTestCase {
             try await withOpenInfo(model, chat, host: host) { controller, _ in
                 defer { model.holdsGalleryReads = false }
                 let media = controller.listedForTest.filter { $0.media != nil }
-                // Save needs the photo here (its file), as the menu offers it only then.
+                // Save needs the photo's file here, as the menu offers it only then.
                 let readyMedia = media.first { $0.media?.state == .ready && $0.media?.file != nil }
                 let item = try XCTUnwrap(readyMedia)
                 let otherItem = controller.listedForTest.first { $0.message != item.message }
@@ -810,7 +777,7 @@ final class ChatGalleryPresentationTests: XCTestCase {
                         controller.heldForTest == 0 && controller.gateTraceForTest.count > traced
                     }
                 }
-                // Save then asks its permission through `gated`: its answer comes on a later turn.
+                // Save's answer comes on a later turn.
                 if action == .save { try await until(controller, "\(what): Save answered") { saved != nil } }
                 let trace = try XCTUnwrap(controller.gateTraceForTest.last)
                 XCTAssertTrue(trace.id == item.id && trace.ran == !itemGoes, "\(what): \(trace.ran ? "ran" : "refused")")
@@ -834,16 +801,14 @@ final class ChatGalleryPresentationTests: XCTestCase {
         }
     }
 
-    /// Share's sheet is anchored to the item's cell where it is when the sheet opens, brought on
-    /// screen when it is listed but scrolled away (an iPad's sheet needs its place; independent
-    /// review 7).
+    /// An iPad's sheet needs its place: a listed cell that is scrolled away is brought on screen.
     func testShareAnchorsToTheItemsCellAsItIsNow() async throws {
         let model = MessagesFixtureModel(.gallery)
         let chat = MessagesFixtureModel.GalleryConversation.crew
         let host = StubHost()
         host.hidesMedia = false
         try await withOpenInfo(model, chat, host: host) { controller, _ in
-            // The Links tab (an address is always here to share), one listed but not on screen.
+            // An address is always here to share.
             controller.pickForTest(.links)
             try await until(controller, "the Links tab is listed", each: {
                 controller.view.layoutIfNeeded()
@@ -865,9 +830,8 @@ final class ChatGalleryPresentationTests: XCTestCase {
         }
     }
 
-    /// Captures a link or card's late opener synchronously at `tapped(_:)`, before `gate(id)`
-    /// finishes its read, and routes the open after Info closes through that opener rather than
-    /// the plain `onOpenLink` / `onOpenPost` callbacks (side-pane intent gate).
+    /// The opener is captured synchronously at `tapped(_:)`, before `gate(id)` finishes its read,
+    /// and the open after Info closes goes through it rather than `onOpenLink` / `onOpenPost`.
     @MainActor private final class OpenerLog {
         var takenCount = 0
         var plainLinks: [URL] = []
@@ -903,13 +867,12 @@ final class ChatGalleryPresentationTests: XCTestCase {
             let foundOther = controller.listedForTest.first { $0.id != linkItem.id && $0.id != cardItem.id && !$0.isPinned }
             let other = try XCTUnwrap(foundOther)
 
-            // Hold gallery reads and publish a change so `gate(id)` must await a store read.
+            // So `gate(id)` must await a store read.
             model.holdsGalleryReads = true
             model.setGalleryPinned(true, item: other, in: chat)
             XCTAssertEqual(host.openerTakenCount, 0)
 
             controller.tapForTest(linkItem.id)
-            // Taken synchronously during `tapped(_:)`, before the held gate read completes.
             XCTAssertEqual(host.openerTakenCount, 1, "opener is captured at the tap, before the gate read finishes")
             XCTAssertEqual(controller.heldForTest, 1, "tap is held at the gate while the read waits")
             XCTAssertNil(host.opened, "galleryOpen waits until the gate read completes")
@@ -923,7 +886,6 @@ final class ChatGalleryPresentationTests: XCTestCase {
             let openedURLs = host.openedViaOpenerLinks.map(\.absoluteString)
             XCTAssertEqual(openedURLs, [address])
 
-            // Same synchronous pre-gate capture for a post card tap.
             host.opened = nil
             try await until(controller, "the pin refresh settles") { !controller.readingForTest }
             model.holdsGalleryReads = true
@@ -937,8 +899,8 @@ final class ChatGalleryPresentationTests: XCTestCase {
             XCTAssertEqual(host.opened?.link.isCard, true)
         }
 
-        // End-to-end through `MessagesViewController` + `ChatGalleryBridge` + `ConversationViewController`:
-        // the link and post opens after Info closes go through `takeLateOpener`, never `onOpenLink`/`onOpenPost`.
+        // End to end: the opens after Info closes go through `takeLateOpener`, never `onOpenLink` /
+        // `onOpenPost`.
         let model2 = MessagesFixtureModel(.gallery)
         defer { model2.holdsGalleryReads = false }
         await model2.picturesWritten()
@@ -1024,9 +986,7 @@ final class ChatGalleryPresentationTests: XCTestCase {
         }
     }
 
-    /// Share open for one address closes when an edit takes that address out, though its message
-    /// stays listed with another (independent review 10: what is open follows its item, not its
-    /// message).
+    /// What is open follows its item, not its message, which stays listed with another address.
     func testShareClosesWhenItsAddressIsEditedOut() async throws {
         let model = MessagesFixtureModel(.gallery)
         let chat = MessagesFixtureModel.GalleryConversation.crew
@@ -1067,8 +1027,7 @@ final class ChatGalleryPresentationTests: XCTestCase {
         }
     }
 
-    /// The viewer's Save asks the gallery's gate, as the menu's Save does: held while the photo
-    /// is read, then let through, or refused once its message is gone (review code-11).
+    /// Held while the photo is read, then let through, or refused once its message is gone.
     func testTheViewersSaveAsksTheGalleryGate() async throws {
         for itemGoes in [false, true] {
             try await runTheViewersSaveAsksTheGalleryGate(itemGoes)
@@ -1110,10 +1069,8 @@ final class ChatGalleryPresentationTests: XCTestCase {
         }
     }
 
-    /// The chat going while Info shows it (deleted here or on another phone) ends everything at
-    /// once (lead, independent review 7): what is open over Info closes, every link picture
-    /// decode stops, an action held at the gate is refused, the list empties, and nothing more
-    /// is read or told to the visit.
+    /// Deleted here or on another phone: what is open over Info closes, decodes stop, a held action
+    /// is refused, the list empties, and nothing more is read or told to the visit.
     func testAChatThatGoesEndsEverythingInInfo() async throws {
         let model = MessagesFixtureModel(.gallery)
         let chat = MessagesFixtureModel.GalleryConversation.crew
@@ -1139,7 +1096,6 @@ final class ChatGalleryPresentationTests: XCTestCase {
             try requireTrue(model.galleryPins[chat]?.contains(link.id) != true)
             controller.shareForTest(link.id)
             try await until(controller, "Share opens (\(controller.shareOutcomeForTest))") { controller.presentedViewController is ShareStandIn }
-            // A read again held, and an action waiting at the gate for it.
             model.holdsGalleryReads = true
             let otherLink = controller.listedForTest.first { $0.id != link.id }
             let other = try XCTUnwrap(otherLink)
@@ -1165,21 +1121,17 @@ final class ChatGalleryPresentationTests: XCTestCase {
             XCTAssertTrue(pinRefused, "the held Pin is refused")
             XCTAssertNotEqual(model.galleryPins[chat]?.contains(link.id), true)
             XCTAssertTrue(host.noted.isEmpty && noted > 0, "the visit is told the gallery holds nothing")
-            // The held decodes and reads let go find nothing to keep.
             let started = controller.linkDecodesStartedForTest
             controller.holdsLinkDecodesForTest = false
             model.holdsGalleryReads = false
             try await until(controller, "every decode came to its end") { controller.linkDecodesEndedForTest == started }
             XCTAssertFalse(controller.hasLinkPictureForTest(link))
             XCTAssertTrue(controller.listedForTest.isEmpty, "a read that lands after is dropped")
-            // The refused Pin's read, let go into a changed model, reads nothing more (review code-13).
             try await until(controller, "the held Pin's read ends") { controller.gateReadsEndedForTest > gateReads }
             XCTAssertEqual(model.galleryItemReads, itemReads, "no read after the chat went")
         }
     }
 
-    /// When UIKit refuses to present Share (`lease.open` returns false), `shareOutcomeForTest`
-    /// never claims "presented" and the lease holds nothing and is not presenting.
     func testAShareUIKitRefusesIsNotReportedAsOpen() async throws {
         let model = MessagesFixtureModel(.hidden)
         let chat = MessagesFixtureModel.MediaConversation.ivy
@@ -1192,8 +1144,8 @@ final class ChatGalleryPresentationTests: XCTestCase {
                 $0.media?.state == .ready && $0.media?.file != nil && controller.cellForTest($0.id) != nil
             }
             let item = try XCTUnwrap(visibleReadyItem)
-            // Detach Info from the window (not a dismissal, so Info stays open and its cell stays
-            // loaded): `lease.canOpen` is true, and UIKit refuses `host.present(...)` cleanly.
+            // Not a dismissal, so Info stays open and `lease.canOpen` is true, and UIKit refuses
+            // `host.present(...)` cleanly.
             window.rootViewController = nil
             try requireTrue(!controller.closedForTest && controller.view.window == nil && controller.cellForTest(item.id) != nil)
             controller.shareForTest(item.id)
@@ -1204,8 +1156,7 @@ final class ChatGalleryPresentationTests: XCTestCase {
         }
     }
 
-    /// Switching tabs closes what was open from the tab leaving, so nothing stays open without its
-    /// tab monitoring covers or unsends.
+    /// Nothing would watch it for covers or unsends without its tab.
     func testSwitchingTabsClosesWhatWasOpenForTheOldTab() async throws {
         let model = MessagesFixtureModel(.hidden)
         let chat = MessagesFixtureModel.MediaConversation.ivy
@@ -1224,8 +1175,7 @@ final class ChatGalleryPresentationTests: XCTestCase {
         }
     }
 
-    /// A covered photo closes the viewer and signals completion even when the viewer has its own
-    /// sheet presented over it (one dismissal from Info closes the whole chain).
+    /// One dismissal from Info closes the whole chain.
     func testACoveredViewerWithAChildSheetStillClosesAndSignals() async throws {
         let model = MessagesFixtureModel(.hidden)
         let chat = MessagesFixtureModel.MediaConversation.ivy
@@ -1249,10 +1199,9 @@ final class ChatGalleryPresentationTests: XCTestCase {
         }
     }
 
-    /// A newer page plan applying while a superseded pin move still holds `pinMoving` leaves a
-    /// ready held tap queued in `openWhenHere`; when the discarded pin move clears `pinMoving`
-    /// without another apply, the deferred open is retried and opens the viewer, while the
-    /// discarded pin move counts as discarded (never applied, no CPU sample) (review round 2, 3.6–3.7).
+    /// A newer page plan supersedes a pin move that still holds `pinMoving`, so the tap waits in
+    /// `openWhenHere`. The open is retried when the discarded move clears `pinMoving` without
+    /// another apply.
     func testAHeldTapDuringASupersededPinMoveStillOpensTheViewer() async throws {
         let model = MessagesFixtureModel(.gallery)
         let chat = MessagesFixtureModel.GalleryConversation.crew
@@ -1270,14 +1219,13 @@ final class ChatGalleryPresentationTests: XCTestCase {
             }
             let tapTarget = try XCTUnwrap(tapCandidate)
 
-            // Start a pin move and hold its off-main plan before it applies (keeping `pinMoving` true).
+            // Keeps `pinMoving` true.
             controller.holdsPinMovePlanForTest = true
             controller.pinForTest(pinTarget.id, true)
             try await until(controller, "pin move plan is held while pinMoving is true") {
                 controller.pinMovePlanHeldForTest == 1 && !controller.refreshingForTest
             }
 
-            // Supersede the held pin plan with a page 2 plan and tap a ready photo while held.
             let countBefore = controller.listedForTest.count
             let list = controller.collectionView!
             controller.view.layoutIfNeeded()
@@ -1302,8 +1250,6 @@ final class ChatGalleryPresentationTests: XCTestCase {
                     && controller.viewerForTest == nil
             }
 
-            // Release the superseded pin move: it discards without an apply, clears `pinMoving`, and
-            // retries the deferred open so the viewer opens.
             controller.holdsPinMovePlanForTest = false
             try await until(controller, "deferred tap opens the viewer when discarded pin move releases pinMoving") {
                 controller.viewerForTest != nil && !controller.leaseForTest.presenting && !controller.readingForTest
@@ -1319,8 +1265,8 @@ final class ChatGalleryPresentationTests: XCTestCase {
         }
     }
 
-    /// A held action's wall and CPU measurements (and signpost interval) stop after `action.act`
-    /// and `action.refused` finish executing, never before (review round 2, 3.8).
+    /// The wall and CPU measurements stop after `action.act` and `action.refused` finish, never
+    /// before.
     func testHeldActionCPUTimingIncludesActionExecution() async throws {
         let model = MessagesFixtureModel(.hidden)
         let chat = MessagesFixtureModel.MediaConversation.ivy
@@ -1375,7 +1321,6 @@ final class ChatGalleryPresentationTests: XCTestCase {
             }
             try await until(controller, "pin refresh settles") { !controller.readingForTest }
 
-            // Refused branch: `action.refused` work is also included in the hold's CPU timing.
             let refusedBefore = controller.holdsCPUForTest.count
             var holdsCPUDuringRefused: Int?
             var saveResult: Bool?
@@ -1399,8 +1344,8 @@ final class ChatGalleryPresentationTests: XCTestCase {
         }
     }
 
-    /// A held media tap waiting on a pin move's landing presents `MediaViewerController` after
-    /// `dataSource.apply` has committed the move and outside `movePinned`'s `Motion` animation block.
+    /// Presented after `dataSource.apply` has committed the move, outside `movePinned`'s `Motion`
+    /// animation block.
     func testAHeldMediaTapDuringAPinMovePresentsViewerAfterSnapshotApplyOutsideAnimation() async throws {
         let model = MessagesFixtureModel(.gallery)
         let chat = MessagesFixtureModel.GalleryConversation.crew
@@ -1472,7 +1417,6 @@ final class ChatGalleryPresentationTests: XCTestCase {
         }
     }
 
-    /// A visit: Hide Media covers what carries media and marked messages, until Show All.
     @MainActor private final class StubHost: ChatGalleryHost {
         struct NoteCall {
             var changed: [ChatGalleryCoverQuery]
@@ -1481,16 +1425,15 @@ final class ChatGalleryPresentationTests: XCTestCase {
         }
         var hidesMedia = true
         var shown: Set<UUID> = []
-        /// What Show All was given (the gallery's covered items at the tap).
         var shownByShowAll: Set<UUID> = []
         /// Messages covered whatever they carry (a Hide from another phone).
         var covered: Set<UUID> = []
-        /// Optional real `HiddenVisit` backing this stub (mirrors `ChatGalleryBridge` +
-        /// `ConversationViewController.noteGalleryItems` when set).
+        /// When set, a real `HiddenVisit` backs this stub, as `ChatGalleryBridge` +
+        /// `ConversationViewController.noteGalleryItems` do.
         var visit: HiddenVisit?
         private var galleryHidden: [UUID: (marked: Bool, byChat: Bool)] = [:]
         var changed: (@MainActor () -> Void)?
-        /// The chat's own rule: `covered` as the visit's marks (a Hide), never shown.
+        /// `covered` as the visit's marks (a Hide), never shown.
         func galleryCoverRule() -> HiddenCoverRule {
             if let visit { return visit.coverRule(hidesMedia: hidesMedia) }
             return HiddenCoverRule(
@@ -1511,7 +1454,6 @@ final class ChatGalleryPresentationTests: XCTestCase {
         func galleryObserveVisit(_ changed: @escaping @MainActor () -> Void) { self.changed = changed }
         private var notedByID: [UUID: ChatGalleryCoverQuery] = [:]
         var noted: [ChatGalleryCoverQuery] { Array(notedByID.values) }
-        /// Every `galleryNote` / `galleryNoteChanges` call received, in delivery order.
         var noteLog: [NoteCall] = []
         func galleryNote(_ items: [ChatGalleryCoverQuery]) {
             let previousIDs = Set(notedByID.keys)
@@ -1551,7 +1493,7 @@ final class ChatGalleryPresentationTests: XCTestCase {
                 visit = current
             }
         }
-        /// The visit's filter, as the chat's bridge gives it; nil tells every item.
+        /// Nil tells every item.
         var noteFilter: ChatGalleryNoteFilter?
         func galleryNoteFilter() -> ChatGalleryNoteFilter? {
             if let noteFilter { return noteFilter }
@@ -1574,7 +1516,6 @@ final class ChatGalleryPresentationTests: XCTestCase {
                 openPost: { [weak self] post in self?.openedViaOpenerPosts.append(post) }
             )
         }
-        /// The last link opened, with the opener captured at the tap and its check that the item is still there.
         var opened: (link: ChatGalleryLink, opener: MessagesLateOpener, stillThere: @MainActor () async -> Bool)?
         func galleryOpen(
             _ link: ChatGalleryLink, item: ChatGalleryCoverQuery, opener: MessagesLateOpener,

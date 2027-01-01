@@ -4,10 +4,9 @@ import PlainSQLite
 @testable import Storage
 import Testing
 
-/// Writes through every sync trigger (`SyncSchema.create` and `createPackages`: insert, update and
-/// delete on favorites, the reading list, saved packages, history visits, profiles and open tabs) with Storage's own APIs, with sync
-/// tracking on. Before each write the outbox is emptied; after it, the marks that trigger makes
-/// must be there. Used on files the other library wrote (cross-open, `grdb-removal.md` step 2).
+/// Writes through every sync trigger (`SyncSchema.create` and `createPackages`) with Storage's own
+/// APIs and sync tracking on. Before each write the outbox is emptied; after it, the marks that
+/// trigger makes must be there.
 enum TriggerWrites {
     static let date = FixtureContent.date(30_000)
 
@@ -16,7 +15,6 @@ enum TriggerWrites {
         #expect(try await database.syncOutbox().isEmpty)
     }
 
-    /// Runs `write` on an empty outbox, then expects at least `kinds` marked.
     static func expectMarks(
         _ trigger: String, _ kinds: Set<SyncKind>, _ database: AppDatabase, sourceLocation: SourceLocation = #_sourceLocation,
         _ write: () async throws -> Void
@@ -27,8 +25,7 @@ enum TriggerWrites {
         #expect(marked.isSuperset(of: kinds), "\(trigger): marked \(marked.map(\.rawValue).sorted())", sourceLocation: sourceLocation)
     }
 
-    /// Every trigger, in turn. Leaves new rows found by "gnu" in history, the reading list,
-    /// favorites and archived tabs.
+    /// Leaves new rows found by "gnu" in history, the reading list, favorites and archived tabs.
     static func writeEveryTrigger(_ database: AppDatabase, sourceLocation: SourceLocation = #_sourceLocation) async throws {
         try await database.startSyncTracking(now: date)
         let first = URL(string: "https://gnu-one.example/")!, second = URL(string: "https://gnu-two.example/")!
@@ -70,7 +67,6 @@ enum TriggerWrites {
         try await expectMarks("sync_visit_title", [.historyPage], database) { try await database.apply([.title("Gnu page title", url: page)]) }
         try await expectMarks("sync_visit_ad", [.historyPage], database) { try await database.deleteHistory(for: gonePage) }
 
-        // Profiles and open tabs, through the tab session writer.
         let tab = Fixed.id(0xA1), window = Fixed.id(0xA0)
         var profile = Profile(id: Fixed.id(0xA2), name: "Gnu profile")
         func session(tabTitle: String?, profiles: [Profile]) -> TabSession {
@@ -93,7 +89,6 @@ enum TriggerWrites {
         try await expectMarks("sync_profile_ad, sync_tab_ad", [.profile, .device], database) {
             await write(session(tabTitle: nil, profiles: [.personal]))
         }
-        // An archived tab marks nothing, but feeds the archive's index.
         try await emptyOutbox(database)
         database.tabSession.enqueue(.archive([TabEntry(id: Fixed.id(0xA3), url: URL(string: "https://gnu-arch.example/")!, title: "Gnu archived", createdAt: date)], at: date))
         await database.tabSession.flush()
@@ -101,7 +96,6 @@ enum TriggerWrites {
         await database.historyRecorder.flush()
     }
 
-    /// The rows `writeEveryTrigger` left, found through each search.
     static func expectSearchesFindTheWrites(_ database: AppDatabase, sourceLocation: SourceLocation = #_sourceLocation) async throws {
         #expect(try await database.searchHistory("gnu").map(\.url.absoluteString) == ["https://gnu-page.example/path"], sourceLocation: sourceLocation)
         #expect(try await database.searchHistory("gone").isEmpty, sourceLocation: sourceLocation)
@@ -111,7 +105,6 @@ enum TriggerWrites {
         #expect(try await database.favorites().map(\.title).contains("Gnu favorite"), sourceLocation: sourceLocation)
     }
 
-    /// SQLite's `integrity_check`, then FTS5's for every index present (`FTSIntegrity`).
     static func integrity(_ database: AppDatabase, except skipped: Set<String> = []) async throws -> [String] {
         try await database.writer.write { db in
             #expect(try String.fetchAll(db, sql: "PRAGMA integrity_check") == ["ok"])

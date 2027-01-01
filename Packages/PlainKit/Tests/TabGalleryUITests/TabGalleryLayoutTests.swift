@@ -4,7 +4,6 @@ import SwiftUI
 import Testing
 @testable import TabGalleryUI
 
-/// The card lift's rules (docs/research/tab-drag-feel.md).
 @MainActor
 struct CardLiftTests {
     @Test func aThumbArcingUpLiftsTheCardAndASidewaysMoveScrolls() {
@@ -42,7 +41,7 @@ struct CascadeCurveTests {
     }
 
     @Test func isSmoothThroughTheFocus() {
-        // The same slope on both sides of r = 0, so a card never jerks as it passes the middle.
+        // So a card never jerks as it passes the middle.
         let h: CGFloat = 0.0001
         let left = (CascadeCurve.offset(0) - CascadeCurve.offset(-h)) / h
         let right = (CascadeCurve.offset(h) - CascadeCurve.offset(0)) / h
@@ -89,11 +88,10 @@ struct TabGalleryMetricsTests {
         for metrics in [phone, outer] {
             #expect(metrics.style == .cascade)
             #expect(metrics.cardWidth <= (metrics.contentWidth * TabGalleryMetrics.cascadeWidthFraction).rounded(.down))
-            // The card is the page's shape (under the status bar, beside a vertical bar), so
-            // opening it is one continuous zoom and the page's picture fills it.
+            // The page's shape, so opening it is one continuous zoom and the page's picture fills
+            // it.
             let page = (metrics.height - metrics.safeTop) / (metrics.width - metrics.safeLeft - metrics.safeRight)
             #expect(abs(metrics.thumbnailHeight / metrics.cardWidth - page) < 0.01)
-            // It fits between the status bar and the floating bar.
             #expect(metrics.cardSize.height <= metrics.contentHeight)
             let focus = metrics.focusPoint
             #expect(focus.y - metrics.thumbnailHeight / 2 - metrics.headerHeight >= metrics.contentMinY)
@@ -103,8 +101,7 @@ struct TabGalleryMetricsTests {
         #expect(phone.cardWidth == (phone.contentWidth * 0.66).rounded(.down))
     }
 
-    /// A never-shown card's words keep to what shows of it next to the focus: the screen's edge
-    /// cuts the rest in the cascade; the grid shows the whole card.
+    /// The screen's edge cuts the rest in the cascade; the grid shows the whole card.
     @Test func theSiteColumnIsWhatShowsOfTheNextCascadeCard() {
         for metrics in [phone, outer] {
             let next = metrics.placement(slot: 1, offset: metrics.restingOffset(for: 0))
@@ -165,20 +162,17 @@ struct TabGalleryMetricsTests {
         for var metrics in [innerLandscape, innerPortrait] {
             metrics.centeredRow = 1
             let card = metrics.gridPoint(0)
-            // In the middle of the screen, side to side and top to bottom.
             #expect(abs(card.x - metrics.width / 2) <= 1)
             let middle = metrics.contentMinY + metrics.contentHeight / 2
             let blockCenter = card.y - metrics.thumbnailHeight / 2 - metrics.headerHeight + metrics.cardSize.height / 2
             #expect(abs(blockCenter - middle) <= 1)
         }
-        // The cascade ignores it: the lone card rests in the focus.
         var phone = phone
         phone.centeredRow = 1
         #expect(phone.placement(slot: 0, offset: 0).center == phone.focusPoint)
     }
 
-    /// A 13-inch screen in landscape has room for four columns; with a few tabs they show as two
-    /// larger columns, centered, and no wider than a thumbnail stays sharp.
+    /// Centered, and no wider than a thumbnail stays sharp.
     @Test func aSparseWideGridShowsLargerCenteredCards() {
         var wide = TabGalleryMetrics(
             width: 1366, height: 1024, safeTop: 24, safeBottom: 20, isCompactWidth: false, titleLineHeight: 18, bottomChrome: 68
@@ -193,15 +187,12 @@ struct TabGalleryMetricsTests {
         #expect(sparse.columns == 2)
         #expect(sparse.cardWidth > full)
         #expect(sparse.cardWidth <= 390)
-        // The two columns sit around the middle of the screen, and the two rows it has around
-        // the middle of the cards' area.
         let left = sparse.gridPoint(0), right = sparse.gridPoint(1), below = sparse.gridPoint(2)
         #expect(abs((left.x + right.x) / 2 - sparse.width / 2) <= 1)
         #expect(below.x == left.x)
         let top = left.y - sparse.thumbnailHeight / 2 - sparse.headerHeight
         let bottom = below.y + sparse.thumbnailHeight / 2
         #expect(abs((top + bottom) / 2 - (sparse.contentMinY + sparse.contentHeight / 2)) <= 1)
-        // One row of two is centered top to bottom as well.
         sparse.tabCount = 2
         let one = sparse.gridPoint(0)
         let middle = one.y - sparse.thumbnailHeight / 2 - sparse.headerHeight + sparse.cardSize.height / 2
@@ -217,8 +208,7 @@ struct TabGalleryMetricsTests {
         #expect(inner.cardSize == innerLandscape.cardSize)
     }
 
-    /// A camera the system reports below the safe area's top (the Duo's outer screen) pushes the
-    /// cascade down under it; one inside the safe area, or any in the grid, changes nothing.
+    /// The Duo's outer screen reports one below the safe area's top.
     @Test func theCascadeStartsUnderACameraBelowTheSafeArea() {
         var covered = outer
         covered.occludedTop = outer.safeTop + 30
@@ -252,7 +242,6 @@ struct TabGalleryMetricsTests {
         // A quick short swipe still moves one card.
         #expect(phone.snappedOffset(projected: step * 2.2, current: step * 2, velocity: 0.8, count: 10) == step * 3)
         #expect(phone.snappedOffset(projected: step * 1.9, current: step * 2, velocity: -0.8, count: 10) == step * 1)
-        // A long fling goes far, and stops at the ends.
         #expect(phone.snappedOffset(projected: step * 7.3, current: step * 2, velocity: 4, count: 10) == step * 7)
         #expect(phone.snappedOffset(projected: step * 40, current: step * 2, velocity: 9, count: 10) == step * 9)
         #expect(phone.snappedOffset(projected: -500, current: step, velocity: -5, count: 10) == 0)
@@ -333,13 +322,11 @@ struct SwitcherSwipeTests {
         // Paused past the mark opens; short of it goes back.
         #expect(SwitcherSwipe.opensGallery(progress: 0.5, velocityY: 0, pageHeight: height))
         #expect(!SwitcherSwipe.opensGallery(progress: 0.15, velocityY: 0, pageHeight: height))
-        // Moving back down goes back, even from far up.
         #expect(!SwitcherSwipe.opensGallery(progress: 0.8, velocityY: 500, pageHeight: height))
-        // A slow push up near the mark is carried over it.
         #expect(SwitcherSwipe.opensGallery(progress: 0.25, velocityY: -400, pageHeight: height))
     }
 
-    // MARK: The feel of the swipe (docs/research/tab-gallery-feel.md)
+    // MARK: The feel of the swipe
 
     private let page = CGRect(x: 0, y: 0, width: 402, height: 874)
     /// A cascade card on an iPhone 17 Pro: the page's shape, a little above the middle.
@@ -349,7 +336,7 @@ struct SwitcherSwipeTests {
         SwitcherSwipe.pose(translation: CGPoint(x: x, y: -travel), page: page, card: card, topOvershoot: 12)
     }
 
-    /// The page's frame on screen for a pose: what the eye follows.
+    /// What the eye follows.
     private func frame(_ pose: SwitcherSwipe.Pose) -> CGRect {
         func lerp(_ a: CGFloat, _ b: CGFloat) -> CGFloat { a + (b - a) * pose.progress }
         return CGRect(
@@ -358,11 +345,8 @@ struct SwitcherSwipeTests {
         )
     }
 
-    /// A finger moving up at a steady pace moves the page at a pace that never jumps: from the
-    /// first point of travel to far past the card's size, each point of travel changes the page's
-    /// edges' pace by a sliver. The old curves bent twice on the way (the rubber band past the
-    /// card's size began at 0.55 of the finger's pace, and so did the top's resistance), each a
-    /// change of pace in one frame under a finger that had not changed its own.
+    /// A bend in the finger-to-page curve is a change of pace in one frame under a finger that has
+    /// not changed its own.
     @Test func aSteadyFingerMovesThePageAtAPaceThatNeverJumps() {
         var worst: CGFloat = 0
         var last = frame(pose(1)), lastStep: (width: CGFloat, bottom: CGFloat, top: CGFloat)?
@@ -375,13 +359,12 @@ struct SwitcherSwipeTests {
             lastStep = step
             last = now
         }
-        // Per point of travel. The old curves: 0.23 (the bottom edge's pace at the card's size,
-        // 351 pt up); now 0.03, the resistance's own smooth easing.
+        // Per point of travel. The resistance's own smooth easing measures 0.03; a bend measures
+        // 0.23.
         #expect(worst < 0.06, "the page's pace jumped by \(worst) pt per point of travel")
     }
 
     @Test func thePoseIsTheFingersAlone() {
-        // The same finger, the same page: nothing remembered, nothing chasing.
         #expect(pose(210, x: 33) == pose(210, x: 33))
         // The bottom edge is under the finger while the top has room, and sideways is 1:1.
         let roomy = SwitcherSwipe.pose(
@@ -397,15 +380,13 @@ struct SwitcherSwipeTests {
         }
     }
 
-    /// The release's springs start at the pace the finger gave the page: the pose one frame
-    /// after the release is where the finger's own motion would have put it, within the spring's
-    /// pull over one frame. A spring started from rest (or a fixed curve) loses that pace at once.
+    /// The pose one frame after the release is where the finger's own motion would have put it,
+    /// within the spring's pull over one frame.
     @Test func theReleaseStartsAtTheFingersPace() {
         let translation = CGPoint(x: 40, y: -200), velocity = CGPoint(x: 120, y: -900)
         let pace = SwitcherSwipe.poseVelocity(
             translation: translation, velocity: velocity, page: page, card: card, topOvershoot: 12
         )
-        // The pace is the pose's own change over a short travel.
         let dt: CGFloat = 1.0 / 1000
         let before = SwitcherSwipe.pose(translation: translation, page: page, card: card, topOvershoot: 12)
         let after = SwitcherSwipe.pose(
@@ -424,18 +405,15 @@ struct SwitcherSwipeTests {
         #expect(abs(start.progress - pace.progress) < 0.001)
         #expect(abs(start.offset.x - pace.offset.x) < 0.001)
         #expect(abs(start.offset.y - pace.offset.y) < 0.001)
-        // One 120 Hz frame on: still moving the way the finger was, at close to its pace.
         let frameTime = 1.0 / 120
         let next = settle.pose(at: 10 + frameTime)
         let moved = (next.progress - before.progress) / CGFloat(frameTime)
         #expect(moved > pace.progress * 0.8 && moved < pace.progress * 1.6)
-        // And it ends on the card, with the finger's offset gone.
         let end = settle.pose(at: 12)
         #expect(abs(end.progress - 1) < 0.001)
         #expect(abs(end.offset.x) < 0.01 && abs(end.offset.y) < 0.01)
     }
 
-    /// A turn-around mid-flight starts from the place and the pace on screen.
     @Test func aTurnAroundKeepsThePlaceAndThePace() {
         let spring = Spring(duration: 0.3, bounce: 0.1)
         let first = SwitcherSettle(
@@ -451,7 +429,7 @@ struct SwitcherSwipeTests {
         #expect(abs(turned.pose(at: 3).progress) < 0.001)
     }
 
-    /// A hard flick lands without a wobble: the page passes its card by a few points at most.
+    /// The page passes its card by a few points at most.
     @Test func aHardFlickLandsWithoutAWobble() {
         let translation = CGPoint(x: 0, y: -120), velocity = CGPoint(x: 0, y: -3000)
         let from = SwitcherSwipe.pose(translation: translation, page: page, card: card, topOvershoot: 12)

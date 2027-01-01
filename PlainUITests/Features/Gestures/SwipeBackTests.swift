@@ -2,11 +2,10 @@
 import UIKit
 import XCTest
 
-/// Back by touch on every screen that has a Back (docs/research/gestures-audit.md), the way
-/// iMessage and Settings do it: a swipe from the leading edge pops and follows the finger, a short
-/// swipe let go springs back and stays, and in a conversation a swipe anywhere off a bubble pops
-/// too (the full-width swipe of iOS 26). A swipe right on a bubble stays the reply. Sheets with no
-/// Back close with a swipe down. Debug builds (the made-up Messages and Passport data).
+/// On every screen that has a Back: a swipe from the leading edge pops, a short one let go springs
+/// back, and in a conversation a swipe anywhere off a bubble pops too. A swipe right on a bubble
+/// stays the reply. Sheets with no Back close with a swipe down. Debug builds (the made-up Messages
+/// and Passport data).
 @MainActor
 final class SwipeBackTests: XCTestCase {
     private var server: TestServer?
@@ -23,7 +22,6 @@ final class SwipeBackTests: XCTestCase {
 
     // MARK: Messages
 
-    /// A conversation: the edge swipe goes back to the list; a short one stays.
     func testConversationEdgeSwipePopsAndAShortOneStays() throws {
         let app = launchConversation()
         let conversation = onScreen(app.descendants(matching: .any).matching(identifier: "chat.conversation"))
@@ -39,8 +37,7 @@ final class SwipeBackTests: XCTestCase {
         XCTAssertTrue(waitForList(app), "the edge swipe goes back to the list")
     }
 
-    /// iMessage's full-width swipe: from the middle of the conversation, off any bubble, it goes
-    /// back; a short one stays.
+    /// From the middle of the conversation; a short one stays.
     func testConversationContentSwipePopsOffABubble() throws {
         let app = launchConversation()
         if app.descendants(matching: .any)["sidePane"].firstMatch.exists {
@@ -61,7 +58,6 @@ final class SwipeBackTests: XCTestCase {
         XCTAssertTrue(waitForList(app), "a swipe across the conversation goes back to the list")
     }
 
-    /// A swipe right on someone's bubble is the reply, not Back.
     func testSwipeRightOnABubbleRepliesAndStays() throws {
         let app = launchConversation()
         // A one-line text of theirs, wholly on screen (the made-up conversation's last), not a
@@ -84,8 +80,7 @@ final class SwipeBackTests: XCTestCase {
         XCTAssertFalse(app.descendants(matching: .any)["messages.list"].firstMatch.isHittable, "the conversation stays")
     }
 
-    /// Beside someone's bubble, in the empty trailing side of its row: Back, not a reply (owner
-    /// 2026-12-07: the reply "should only happen if I swipe the bubble of that message").
+    /// In the empty trailing side of its row: Back, not a reply.
     func testContentSwipeBesideTheirBubblePops() throws {
         // Pin Large text and measure with .large below; keep the launch argument and measurement together.
         let app = launchConversation(extraArguments: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryL"])
@@ -100,15 +95,12 @@ final class SwipeBackTests: XCTestCase {
         XCTAssertTrue(theirs.waitFor(timeout: 5), "their message is on screen")
         let row = theirs.frame
         let windowFrame = window.frame
-        // ChatMessageCell sets isAccessibilityElement = true on the cell, so no child element
-        // exposes bubbleView or textLabel: theirs.frame is the whole row. Measure the one-line
-        // bubble with ChatMeasurer's rules for a direct chat (16 pt leading margin, 24 pt
-        // horizontal bubble insets, max width min(floor(row * 0.76), 420), Large body font — matching
-        // the pinned launch argument above), then clear ChatMessageCell.isOnMessage's 4 pt slop
-        // (FixedChoices.messagesReplySwipeSlop) by 12 pt. At Large body text (~247 pt wide) the
-        // bubble ends near x=287 pt (hit edge 291 pt), so starting at ~303 pt stays clear of the
-        // bubble on both iPhone 17 (402 pt) and iPhone Duo (466 pt) while giving ~98-162 pt of
-        // travel to the trailing edge instead of a 40 pt drag.
+        // The cell is one accessibility element, so `theirs.frame` is the whole row. The one-line
+        // bubble is measured with ChatMeasurer's rules for a direct chat (16 pt leading margin, 24
+        // pt horizontal bubble insets, max width min(floor(row * 0.76), 420), Large body font as
+        // pinned above), then ChatMessageCell.isOnMessage's 4 pt slop
+        // (FixedChoices.messagesReplySwipeSlop) is cleared by 12 pt. That leaves room for the drag
+        // on both iPhone 17 (402 pt) and iPhone Duo (466 pt).
         let margin: CGFloat = 16
         let horizontalInsets: CGFloat = 24
         let maxBubble = max(0, min(floor(row.width * 0.76), 420, row.width - margin * 2))
@@ -148,18 +140,17 @@ final class SwipeBackTests: XCTestCase {
         XCTAssertFalse(app.descendants(matching: .any)["chat.composer.context"].firstMatch.exists, "no reply was set up")
     }
 
-    /// A swipe right on my own bubble (on the trailing side) is the reply too, not Back.
     func testSwipeRightOnMyBubbleRepliesAndStays() throws {
         let app = launchConversation()
         let window = app.windows.firstMatch
-        // My reply under its quote: a wide bubble on the trailing side of its row (the element is
-        // the whole row). The reply's text, well inside the bubble, with room to pull past the arm.
+        // The reply's text, well inside the bubble (the element is the whole row), with room to
+        // pull past the arm.
         let own = onScreen(app.descendants(matching: .any).matching(NSPredicate(
             format: "identifier == 'chat.bubble.own' AND label CONTAINS %@", "Not yet"
         )))
         XCTAssertTrue(own.waitFor(timeout: 5), "a message of mine is on screen")
         // Wholly below the header: on a short screen (the closed Duo) the row reads as hittable by
-        // its last few points while its text is under the header, and the swipe landed on the header.
+        // its last few points while its text is under the header.
         let header = onScreen(app.descendants(matching: .any).matching(identifier: "chat.title")).frame
         let history = app.descendants(matching: .any)["chat.messages"].firstMatch
         for _ in 0..<4 where own.frame.minY < header.maxY + 12 {
@@ -179,9 +170,7 @@ final class SwipeBackTests: XCTestCase {
         XCTAssertFalse(app.descendants(matching: .any)["messages.list"].firstMatch.isHittable, "the conversation stays")
     }
 
-    /// Beside the page (the Duo's inner screen, an iPad): a conversation in the side pane goes
-    /// back to the list with a swipe across it toward the trailing edge, and only from the list
-    /// does that swipe close the pane.
+    /// On the Duo's inner screen or an iPad: only from the list does the swipe close the pane.
     func testSidePaneConversationGoesBackBeforeTheSwipeClosesThePane() throws {
         try skipUnlessAWideWindowIsPossible()
         let app = launchConversation()
@@ -201,17 +190,13 @@ final class SwipeBackTests: XCTestCase {
             )
             pause(1)
         }
-        // The pane's leading edge is the divider's strip (it resizes the pane): Back there is the
-        // full-width swipe, from anywhere off a message.
         across(0.12, 0.98)
         XCTAssertTrue(waitForList(app), "a swipe across the pane's conversation goes back to the list")
         XCTAssertTrue(pane.exists && pane.isHittable, "the pane stays open")
-        // From the list the same swipe closes the pane.
         across(0.12, 0.98)
         XCTAssertTrue(pane.waitForAbsence(timeout: 4), "from the list the swipe closes the pane")
     }
 
-    /// A photo's viewer closes with a swipe down; a short one springs back.
     func testMediaViewerClosesWithASwipeDown() throws {
         let app = XCUIApplication.introSeen()
         app.launchArguments += ["-PlainMessagesDesign", "media", "-PlainMessagesOpen", "conversation:0"]
@@ -248,20 +233,17 @@ final class SwipeBackTests: XCTestCase {
 
     // MARK: Passport
 
-    /// Add Friends pushed on the Passport: the edge swipe goes back to the Passport.
     func testPassportAddFriendsEdgeSwipePops() throws {
         try passportPop(scene: "add-pushed", pushedTitle: "Add Friends")
     }
 
-    /// The profile editor pushed on the Passport.
     func testPassportProfileEdgeSwipePops() throws {
         try passportPop(scene: "profile", pushedTitle: "Name and Photo")
     }
 
     // MARK: Settings
 
-    /// A Settings page (Search Engine): the edge swipe goes back to Settings; a short one stays.
-    /// Settings itself closes with a swipe down.
+    /// A short one stays. Settings itself closes with a swipe down.
     func testSettingsPageEdgeSwipePopsAndSettingsSwipesDown() throws {
         let app = try launchSettings()
         let engineRow = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Search Engine'")).firstMatch
@@ -285,9 +267,8 @@ final class SwipeBackTests: XCTestCase {
         XCTAssertTrue(engineRow.waitForAbsence(timeout: 4), "a swipe down closes Settings")
     }
 
-    /// The strip beside a sheet's card, where the swipe back from the glass edge starts on the
-    /// closed Duo: on Settings' first page that swipe goes nowhere and Settings stays; a tap there
-    /// closes the sheet, on a pushed page too.
+    /// Where the swipe back from the glass edge starts on the closed Duo: on Settings' first page
+    /// that swipe goes nowhere; a tap there closes the sheet, on a pushed page too.
     func testStripBesideSettingsClosesOnATapAndHasNoSwipeOnTheFirstPage() throws {
         let app = try launchSettings()
         let engineRow = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Search Engine'")).firstMatch
@@ -306,7 +287,7 @@ final class SwipeBackTests: XCTestCase {
         XCTAssertTrue(duck.waitForAbsence(timeout: 4) && engineRow.waitForAbsence(timeout: 1), "a tap beside the card closes Settings")
     }
 
-    /// About, then the intro music's credits: two pushes, two edge swipes back.
+    /// About, then the intro music's credits.
     func testAboutPagesEdgeSwipePop() throws {
         let app = try launchSettings()
         let about = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'About'")).firstMatch
@@ -334,7 +315,7 @@ final class SwipeBackTests: XCTestCase {
 
     // MARK: Reader
 
-    /// Reader over a page: the edge swipe closes it, as Back does; a short one keeps it.
+    /// A short one keeps it.
     func testReaderEdgeSwipeClosesIt() throws {
         let app = try launchPage("/pinch-article", heading: "Pinch Article")
         pause(1.5)
@@ -360,7 +341,7 @@ final class SwipeBackTests: XCTestCase {
 
     // MARK: Pieces
 
-    /// A page from the test server, so More is the page's menu.
+    /// From the test server, so More is the page's menu.
     private func launchPage(_ path: String, heading: String) throws -> XCUIApplication {
         let server = try startTestServer()
         self.server = server
@@ -396,9 +377,9 @@ final class SwipeBackTests: XCTestCase {
         let app = XCUIApplication.introSeen()
         app.launchArguments += ["-PlainPassport", scene]
         app.launch()
-        // The scene pushes the screen once the Passport has loaded. (The Passport's identifier
-        // covers its rows, Back's too: Back by its label, the one on the Passport's sheet, not
-        // the browser's own Back in the top bar beside the page on a wide screen.)
+        // The Passport's identifier covers its rows, Back's too: Back by its label, the one on the
+        // Passport's sheet, not the browser's own Back in the top bar beside the page on a wide
+        // screen.
         let passportView = app.descendants(matching: .any)["passport"].firstMatch
         XCTAssertTrue(passportView.waitFor(timeout: 25), "the Passport shows")
         let backs = app.buttons.matching(NSPredicate(format: "label == 'Back'"))
@@ -428,7 +409,7 @@ final class SwipeBackTests: XCTestCase {
         let list = app.descendants(matching: .any).matching(identifier: "messages.list")
         // The leaving conversation is asked where it is, never whether it is hittable: mid-pop its
         // activation point can be invalid, and XCUITest then fails the test outright ("Failed to
-        // determine hittability", new-device-journey check-11, 2026-12-11).
+        // determine hittability").
         let window = app.windows.firstMatch.frame
         return waitUntil(timeout: 4) { list.allElementsBoundByIndex.contains { $0.isHittable } }
             && waitUntil(timeout: 3) {

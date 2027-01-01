@@ -1,9 +1,9 @@
 #if DEBUG
 import XCTest
 
-/// Who reacted with what (reaction-who): a tap on a message's reactions opens the reactions' card
-/// above it, the user's own row first; a tap on that row takes the reaction back and closes the
-/// card. On the made-up data: Run club's "Okay even if it is" holds 👍 from the user and two others.
+/// A tap on a message's reactions opens the reactions' card above it, the user's own row first; a
+/// tap on that row takes the reaction back and closes the card. On the made-up data: Run club's
+/// "Okay even if it is" holds 👍 from the user and two others.
 @MainActor
 final class ReactionsCardCaptureTests: XCTestCase {
     override func setUp() async throws {
@@ -52,7 +52,6 @@ final class ReactionsCardCaptureTests: XCTestCase {
         ).firstMatch
         XCTAssertTrue(after.waitFor(timeout: 5), "the count drops to two")
 
-        // Open again: the user is no longer in it.
         XCTAssertTrue(tapPill(of: after, until: card))
         report(card, "again")
         XCTAssertFalse(mine.exists)
@@ -71,9 +70,8 @@ final class ReactionsCardCaptureTests: XCTestCase {
         XCTAssertTrue(card.waitForAbsence(timeout: 3))
     }
 
-    /// The filter by emoji (reaction-details): Ivy's "Who's in for Sunday?" holds 👍 (the user's
-    /// and Sam's), 🔥 (Leo) and ❤️ (Noor). The strip says All 4, 👍 2, 🔥 1, ❤️ 1; a tab shows only
-    /// its people; All shows everyone again, the user first.
+    /// Ivy's "Who's in for Sunday?" holds 👍 (the user's and Sam's), 🔥 (Leo) and ❤️ (Noor). All
+    /// shows everyone again, the user first.
     func testTheFilterShowsEachEmojiAndItsPeople() throws {
         let app = XCUIApplication.introSeen()
         app.launchArguments += ["-PlainMessagesDesign", "standard", "-PlainMessagesOpen", "list"]
@@ -106,10 +104,9 @@ final class ReactionsCardCaptureTests: XCTestCase {
         XCTAssertTrue(card.waitForAbsence(timeout: 3), "taking it back closes the card")
     }
 
-    /// The same card through the app's own Messages model and service (`-PlainMessagesFixtures`,
-    /// the engine's preview), the path real chats take (owner, 2026-12-19: on TestFlight a tap on
-    /// the reactions did nothing). The group "Saturday hike", Eli's "Count me in": 👍 from the
-    /// user and Ana, ❤️ from Dario. The card names them, the user first, with the filter.
+    /// Through the app's own Messages model and service (`-PlainMessagesFixtures`, the engine's
+    /// preview), the path real chats take. The group "Saturday hike", Eli's "Count me in": 👍 from
+    /// the user and Ana, ❤️ from Dario.
     func testTheCardNamesWhoOnTheServicePath() throws {
         let app = XCUIApplication.introSeen()
         app.launchArguments += ["-PlainMessagesFixtures", "-PlainMessagesOpen", "list", "-PlainNoLaunchSearch"]
@@ -137,10 +134,9 @@ final class ReactionsCardCaptureTests: XCTestCase {
         XCTAssertTrue(card.waitForAbsence(timeout: 3))
     }
 
-    /// The moments of the frame strips, at a quarter speed, for a screen recording made alongside
-    /// (`scripts/matrix.sh --record`): the card growing from the pill, a filter's pick (the
-    /// selection sliding, the rows crossfading, the card following their height), and All again.
-    /// XCUITest waits for the app to settle after each tap, so screenshots alone see only the end.
+    /// At a quarter speed, for a screen recording made alongside (`scripts/matrix.sh --record`):
+    /// the card growing from the pill, a filter's pick, and All again. XCUITest waits for the app
+    /// to settle after each tap, so screenshots alone see only the end.
     func testCaptureTheCardsMotion() throws {
         let app = XCUIApplication.introSeen()
         app.launchArguments += ["-PlainMessagesDesign", "standard", "-PlainMessagesOpen", "list", "-PlainAnimationSpeed", "0.25"]
@@ -185,14 +181,14 @@ final class ReactionsCardCaptureTests: XCTestCase {
         return row
     }
 
-    /// The people rows the card shows now, top to bottom.
+    /// Top to bottom.
     private func people(in app: XCUIApplication) -> [String] {
         let rows = app.descendants(matching: .any).matching(NSPredicate(format: "identifier IN %@", ["chat.reactions.mine", "chat.reactions.row"]))
             .allElementsBoundByIndex
         return rows.sorted { $0.frame.minY < $1.frame.minY }.map(\.label)
     }
 
-    /// A tap clear of the card closes it (the card is all the tests reach while it shows).
+    /// Clear of the card, which is all the tests reach while it shows.
     private func dismissCard(_ card: XCUIElement, in app: XCUIApplication) {
         let screen = app.windows.firstMatch.frame
         let rows = app.descendants(matching: .any).matching(NSPredicate(format: "identifier IN %@", ["chat.reactions.mine", "chat.reactions.row"]))
@@ -203,7 +199,7 @@ final class ReactionsCardCaptureTests: XCTestCase {
         app.windows.firstMatch.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: y)).tap()
     }
 
-    /// A moment the strips are cut from, in epoch seconds (`run-t0.txt` is the recording's start).
+    /// In epoch seconds, to cut the strips by (`run-t0.txt` is the recording's start).
     private func moment(_ name: String) {
         print(String(format: "REACTIONS moment %@ %.3f", name, Date().timeIntervalSince1970))
     }
@@ -213,8 +209,8 @@ final class ReactionsCardCaptureTests: XCTestCase {
 
     /// The row is one element for VoiceOver; the pill sits on the bubble's lower edge, toward the
     /// middle of the conversation. Taps there (where it was found before, else along that edge,
-    /// leading to trailing) until the card shows; the card waits for its people, read off the
-    /// main thread, so each tap gets two seconds. A tap on the bubble or beside it does nothing.
+    /// leading to trailing) until the card shows; the card waits for its people, read off the main
+    /// thread, so each tap gets two seconds. A tap on the bubble or beside it does nothing.
     private func tapPill(of row: XCUIElement, until card: XCUIElement) -> Bool {
         let frame = row.frame
         var tries: [CGVector] = pillOffset.map { [$0] } ?? []
@@ -235,8 +231,7 @@ final class ReactionsCardCaptureTests: XCTestCase {
         return false
     }
 
-    /// The tap to the card's first frame, as the app measured it (Debug builds put it in the
-    /// card's value).
+    /// As the app measured it from the tap (Debug builds put it in the card's value).
     private func report(_ card: XCUIElement, _ name: String) {
         _ = waitUntil(timeout: 3) { ((card.value as? String) ?? "").isEmpty == false }
         print("REACTIONS open \(name) ms=\((card.value as? String) ?? "?")")
@@ -261,8 +256,8 @@ final class ReactionsCardCaptureTests: XCTestCase {
         return app.descendants(matching: .any)["chat.conversation"].firstMatch.waitFor(timeout: 10)
     }
 
-    /// Every screen (the Duo's inner screen is not `main` while it is open); the matrix keeps the
-    /// one the app is on.
+    /// The Duo's inner screen is not `main` while it is open; the matrix keeps the one the app is
+    /// on.
     private func shot(_ name: String) {
         for screen in XCUIScreen.screens {
             let image = screen.screenshot()

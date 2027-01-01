@@ -7,10 +7,8 @@ import UIKit
 import UniformTypeIdentifiers
 @testable import FeatureUI
 
-/// Paste in the chat's composer (docs/ui-reference.md, "Photos, videos and files in Messages"):
-/// a photo on the pasteboard is offered by Paste and joins the tray as a picked one does, several
-/// at once too; words beside it go into the field; a field that takes words only ignores it. Each
-/// test has a pasteboard of its own, so none reads or replaces the simulator's.
+/// docs/ui-reference.md, "Photos, videos and files in Messages". Each test has a pasteboard of its
+/// own, so none reads or replaces the simulator's.
 @MainActor
 @Suite(.serialized) struct ComposerPasteTests {
     // MARK: What is pasted
@@ -55,8 +53,8 @@ import UniformTypeIdentifiers
         for draft in drafts { try? FileManager.default.removeItem(at: draft.file.deletingLastPathComponent()) }
     }
 
-    /// The tray opens on the render server: the keyboard may come up in the same moment (a paste, a
-    /// drop), and a SwiftUI animation held the composer under it until both had ended.
+    /// The keyboard may come up in the same moment (a paste, a drop), and a SwiftUI animation would
+    /// hold the composer under it until both had ended.
     @Test func theTrayOpensAsACoreAnimationSpring() {
         let composer = ChatComposerView(), window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 600))
         composer.translatesAutoresizingMaskIntoConstraints = false
@@ -75,7 +73,7 @@ import UniformTypeIdentifiers
         #expect(moves.contains { $0 is CASpringAnimation })
     }
 
-    /// What `take` hands over, in the places' order, once every item came or was left out.
+    /// In the places' order, once every item came or was left out.
     private func take(_ providers: [NSItemProvider], limit: Int) async -> (drafts: [ChatAttachmentDraft], refused: String?) {
         let picking = ChatAttachmentPicking()
         defer { withExtendedLifetime(picking) {} }
@@ -113,7 +111,7 @@ import UniformTypeIdentifiers
         #expect(made.drafts.map { ($0.aspect ?? 0) < 1 ? "tall" : ($0.aspect ?? 0) > 1 ? "wide" : "square" } == ["tall", "wide", "square"])
     }
 
-    /// A pick can wait in a tray for days; only copies of a run that is over are cleared.
+    /// Only copies of a run that is over are cleared.
     @Test func aPickThatWaitsKeepsItsFile() {
         let now = Date(), day = 86_400.0
         func goes(_ made: Double, _ firstPick: Double) -> Bool {
@@ -160,7 +158,6 @@ import UniformTypeIdentifiers
         #expect(made.refused == MessagesWording.couldNotRead)
     }
 
-    /// A picture whose provider hands it over only when the test says so.
     private final class Held: @unchecked Sendable {
         let provider = NSItemProvider()
         private let asked = AsyncStream<@Sendable (Data?, (any Error)?) -> Void>.makeStream()
@@ -172,15 +169,15 @@ import UniformTypeIdentifiers
             }
         }
 
-        /// Returns once it is asked for, with the way to hand it over.
+        /// Returns the way to hand it over.
         func whenAsked() async -> (@Sendable (Data?, (any Error)?) -> Void)? {
             for await done in asked.stream { return done }
             return nil
         }
     }
 
-    /// Every item has its place before any is read, in the order picked. The second is here first
-    /// and waits in its own place; Send, tapped three times meanwhile, goes once, with both.
+    /// The second is here first and waits in its own place; Send, tapped three times meanwhile,
+    /// goes once, with both.
     @Test(.timeLimit(.minutes(1))) func itemsHaveTheirPlacesAtOnceAndSendWaitsForThem() async throws {
         let composer = ChatComposerView(frame: CGRect(x: 0, y: 0, width: 390, height: 120))
         let picking = ChatAttachmentPicking()
@@ -224,7 +221,7 @@ import UniformTypeIdentifiers
         ChatAttachmentDraft(kind: kind, file: URL(filePath: "/nowhere/\(UUID().uuidString)/reading"), name: "", isReading: true)
     }
 
-    /// A composer whose Send was tapped with a caption and one item still on its way.
+    /// With a caption and one item still on its way.
     private func waiting(_ places: [ChatAttachmentDraft], sent: @escaping @MainActor () -> Void) -> ChatComposerView {
         let composer = ChatComposerView(frame: CGRect(x: 0, y: 0, width: 390, height: 120))
         composer.onSendAttachments = { _, _ in sent() }
@@ -235,14 +232,14 @@ import UniformTypeIdentifiers
         return composer
     }
 
-    /// Send as it is before any tap: lit, in full, with nothing more to say.
+    /// Lit, in full, with nothing more to say.
     private func isLit(_ composer: ChatComposerView) -> Bool {
         let send = composer.sendButton
         return !composer.sendsWhenRead && !composer.showsTaken && send.isEnabled && send.alpha == 1 && send.transform == .identity
             && send.accessibilityValue == nil
     }
 
-    /// A taken tap shows: Send is held in at full strength, and VoiceOver hears that it waits.
+    /// Send is held in at full strength, and VoiceOver hears that it waits.
     @Test func aTakenSendIsHeldInAndSaysItWaits() async {
         let composer = waiting([Self.place()]) {}
         #expect(!composer.showsTaken, "a wait too short to notice shows nothing")
@@ -255,9 +252,7 @@ import UniformTypeIdentifiers
         #expect(isLit(composer))
     }
 
-    /// Whatever ends the wait lights Send again in the same step, and nothing goes by itself after:
-    /// typing, another item, an item taken off (or one that failed), a reply begun or ended, an
-    /// edit, and leaving the chat; before the button is held in and after.
+    /// Nothing goes by itself after: before the button is held in and after.
     @Test(arguments: ["typing", "added", "removed", "reply", "reply ended", "editing", "left"], [false, true])
     func whatEndsTheWaitLightsSendAgain(_ change: String, held: Bool) async {
         var sent = 0
@@ -297,8 +292,7 @@ import UniformTypeIdentifiers
         #expect(sent == 1)
     }
 
-    /// Send waits for a link's card, and a photo is picked meanwhile: the card's tap is over, so
-    /// the words never go without the photo.
+    /// The card's tap is over, so the words never go without the photo.
     @Test(.timeLimit(.minutes(1))) func anItemEndsASendThatWaitsForACard() async throws {
         let composer = ChatComposerView(frame: CGRect(x: 0, y: 0, width: 390, height: 120))
         let (open, opened) = AsyncStream<Void>.makeStream()
@@ -323,10 +317,9 @@ import UniformTypeIdentifiers
         (try? await ChatAttachmentPicking.mediaDraft(from: held.provider, load: load)) == nil
     }
 
-    /// Taken off while its picture is on the way: what still comes is not kept, and the tray and
-    /// the person hear nothing of it.
+    /// The tray and the person hear nothing of it.
     @Test(.timeLimit(.minutes(1))) func anItemWhosePlaceWentIsDropped() async throws {
-        // As the picker reads it: nothing comes back, and no folder of it stays.
+        // As the picker reads it: no folder of it stays.
         let held = Held()
         let load = PickLoad()
         let reading = Task { await Self.comesToNothing(held, load) }
@@ -341,7 +334,7 @@ import UniformTypeIdentifiers
             return files.contains { UIImage(contentsOfFile: folder.appending(path: name).appending(path: $0).path)?.size == CGSize(width: 77, height: 33) }
         })
 
-        // And by the picker: one the tray had no room for, beside one it took.
+        // One the tray had no room for, beside one it took.
         let picking = ChatAttachmentPicking()
         defer { withExtendedLifetime(picking) {} }
         let (came, come) = AsyncStream<UUID>.makeStream()
@@ -416,9 +409,9 @@ import UniformTypeIdentifiers
         #expect(composer.text.isEmpty, "a photo adds no words")
     }
 
-    /// The providers are handed over as `paste(_:)` hands the pasteboard's (a private
-    /// pasteboard's own text provider answers only after many seconds in a test host; the real
-    /// pasteboard's is pasted end to end in `MessagesPasteTests`).
+    /// As `paste(_:)` hands the pasteboard's: a private pasteboard's own text provider answers only
+    /// after many seconds in a test host. The real pasteboard's is pasted end to end in
+    /// `MessagesPasteTests`.
     @Test func wordsBesideAPhotoGoIntoTheField() async throws {
         let (composer, window) = composer(on: .withUniqueName())
         defer {
@@ -455,8 +448,7 @@ import UniformTypeIdentifiers
         try? await Task.sleep(for: .milliseconds(500))
         #expect(composer.text.isEmpty, "the next message does not get them")
 
-        // An edit begun before they are read does not get them either, even once it is cancelled;
-        // two pastes still being read are both dropped.
+        // Even once the edit is cancelled; two pastes still being read are both dropped.
         composer.textView.take(pasted())
         composer.textView.take(pasted())
         composer.showEditing("Old words")
@@ -464,7 +456,7 @@ import UniformTypeIdentifiers
         try? await Task.sleep(for: .milliseconds(500))
         #expect(composer.text.isEmpty)
 
-        // Text changed since the paste: the words are not put where the caret went.
+        // The words are not put where the caret went.
         composer.textView.take(pasted())
         composer.text = "Typed meanwhile"
         composer.textView.selectedRange = NSRange(location: 0, length: 5)
@@ -481,7 +473,7 @@ import UniformTypeIdentifiers
         var media = 0
         let view = composer.textView
         let paste = #selector(UIResponderStandardEditActions.paste(_:))
-        // The text view's own answer, which the general pasteboard decides: what a plain field says.
+        // What a plain field says, which the general pasteboard decides.
         let plain = UITextView().canPerformAction(paste, withSender: nil)
 
         // No one takes photos (a words-only surface).

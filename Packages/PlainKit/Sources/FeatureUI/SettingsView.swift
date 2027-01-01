@@ -3,36 +3,26 @@ import BrowserCore
 import DesignSystem
 import SwiftUI
 
-/// The Settings sheet: its rows (docs/ui-reference.md, "Settings"), each showing its value, and
-/// one Done button.
-///
-/// Present it in a sheet. `onDone` runs when Done is tapped; without it the view dismisses itself.
+/// The Settings sheet (docs/ui-reference.md, "Settings"). `onDone` runs when Done is tapped;
+/// without it the view dismisses itself.
 public struct SettingsView: View {
     @Bindable private var model: SettingsModel
     private let onDone: (() -> Void)?
     @State private var confirmingClear = false
     /// The Home Screen icon. Read from the system, not stored: the system owns it.
     @State private var appIcon = AppIcons.current
-    /// The App Icon row shows only where the icon can change (`AppIconSupport`).
     private let showsAppIcon: Bool
-    /// The window's profile's Privacy Report; nil leaves its row out.
     @State private var privacyReport: PrivacyReportModel?
-    /// The window's import (docs/research/import.md); nil until its profile's data is open.
+    /// The window's import; nil until its profile's data is open.
     private let importModel: ImportModel?
-    /// Saved addresses and cards; nil leaves the AutoFill row out.
     private let autoFill: AutoFillSettingsModel?
-    /// The account behind Messages, for the first row; nil (no Messages here) leaves it out.
     private let passport: SettingsPassport?
-    /// Plain can be the default browser and is not known to be it (`DefaultBrowserPrompts`).
     @State private var offersDefaultBrowser = DefaultBrowserPrompts.showsSettingsRow()
-    /// This window is the active one (`readsSceneFront`).
     @State private var isFront = false
-    /// A Plain Team card's mark: the row it names scrolls into view and pulses once.
     private let mark: PlaceMarkRequest?
 
-    /// - Parameter showsAppIcon: whether the icon can change here; the system's answer unless a
-    ///   caller (a preview, a test) says otherwise.
-    ///   - privacyReport: the window's profile's last 30 days, for the Privacy Report row.
+    /// - Parameter showsAppIcon: whether the icon can change here.
+    ///   - privacyReport: the window's profile's last 30 days.
     ///   - passport: the account and the way to the Passport, for the first row.
     ///   - mark: a Plain Team card's mark, by the place's id (`HelpPlace.id`).
     public init(
@@ -51,8 +41,7 @@ public struct SettingsView: View {
     }
 
     // One card per kind of thing, in the order people need them (docs/ui-reference.md,
-    // "Settings"): who you are, how you browse, how Plain looks, what Plain keeps for you, the
-    // app itself, then the one destructive button, alone at the end.
+    // "Settings"); the one destructive button stands alone at the end.
     public var body: some View {
         NavigationStack {
             List {
@@ -74,7 +63,6 @@ public struct SettingsView: View {
                     }
                     clearSection
                 }
-                // Every other row has its paper from `placeMarkRow`.
             }
             .placeMarkScrolling(mark)
             .paperList()
@@ -89,9 +77,9 @@ public struct SettingsView: View {
         .task { await model.load() }
         .task { await privacyReport?.load() }
         .task { await autoFill?.load() }
-        // Back from the system's Settings, which an iPad can show beside Plain (the browser asks only
-        // on a return to the foreground). Only this window's return: another one's says nothing of
-        // a choice still being made. As the default browser, the row leaves.
+        // Back from the system's Settings, which an iPad can show beside Plain, so a return to the
+        // foreground is not enough. Only this window's return counts: another one's says nothing of
+        // a choice still being made.
         .readsSceneFront($isFront)
         .onChange(of: isFront) { _, front in
             if front, offersDefaultBrowser { Task { await DefaultBrowserPrompts.refreshStatusIfDue() } }
@@ -105,11 +93,8 @@ public struct SettingsView: View {
         }
     }
 
-    /// How you browse: where a search goes and what happens to tabs. Tab Layout last, only where
-    /// a tab list fits.
     private var browsingSection: some View {
         Section {
-            // A door to the system's Settings, where the choice is made; Plain stores nothing.
             if offersDefaultBrowser {
                 Button { DefaultBrowserPrompts.openSettings() } label: {
                     SettingsLabel(DefaultBrowserPrompts.cardButtonTitle, glyph: Glyph.open.rawValue)
@@ -137,8 +122,7 @@ public struct SettingsView: View {
             .accessibilityIdentifier("settings.archiveTabs")
             .placeMarkRow("settings.archiveTabs")
 
-            // Only where a tab list fits: on a screen too narrow for one the row is left out,
-            // never dimmed with a line saying why (docs/state-rules.md).
+            // Left out where a tab list doesn't fit, never dimmed (docs/state-rules.md).
             if model.isTabLayoutAvailable {
                 ChoiceRow(
                     String(localized: "Tab Layout"), glyph: "sidebar.left", choices: TabLayout.allCases, title: \.title,
@@ -153,8 +137,8 @@ public struct SettingsView: View {
         }
     }
 
-    /// How Plain and the pages in it look. Appearance is Plain's own colors; Page Appearance,
-    /// right under it with its own name, is websites' (docs/decisions.md, "Page appearance").
+    /// How Plain and its pages look: Appearance is Plain's own colors, Page Appearance is websites'
+    /// (docs/decisions.md, "Page appearance").
     private var lookSection: some View {
         Section {
             ChoiceRow(
@@ -167,7 +151,6 @@ public struct SettingsView: View {
             .accessibilityIdentifier("settings.appearance")
             .placeMarkRow("settings.appearance")
 
-            // The Page Appearance suggestion's own symbol.
             ChoiceRow(
                 String(localized: "Page Appearance"), glyph: "circle.lefthalf.filled", choices: PageAppearance.allCases, title: \.settingsTitle,
                 selection: Binding(
@@ -190,11 +173,8 @@ public struct SettingsView: View {
         }
     }
 
-    /// What Plain keeps for you: what it fills forms with, what blocking did, and what came in
-    /// from another browser.
     @ViewBuilder private var dataSection: some View {
         Section {
-            // Its value says what is saved.
             if let autoFill {
                 NavigationLink {
                     AutoFillSettingsView(model: autoFill)
@@ -229,14 +209,13 @@ public struct SettingsView: View {
         }
     }
 
-    /// The one destructive button, alone in the last card.
     private var clearSection: some View {
         Section {
             Button(role: .destructive) {
                 confirmingClear = true
             } label: {
                 HStack {
-                    // Its own red: the sheet's ink would otherwise override the role's color.
+                    // The sheet's ink would otherwise override the role's color.
                     Text("Clear History and Data").foregroundStyle(Color(uiColor: .systemRed))
                     Spacer()
                     if model.isClearing { ProgressView() }
@@ -258,8 +237,6 @@ public struct SettingsView: View {
     }
 }
 
-/// Settings > Search Engine: the catalog, the custom engine when there is one, and the field to
-/// set a custom engine.
 struct SearchEngineView: View {
     @Bindable var model: SettingsModel
     @FocusState private var fieldFocused: Bool
@@ -295,7 +272,6 @@ struct SearchEngineView: View {
                 }
 
                 Section {
-                    // An example address, not words: shown as is.
                     TextField("https://example.com/search?q=%s" as String, text: $model.customTemplate)
                         .keyboardType(.URL)
                         .textContentType(.URL)
@@ -308,7 +284,7 @@ struct SearchEngineView: View {
                     Button("Use Custom Engine") {
                         if model.useCustomTemplate() { fieldFocused = false }
                     }
-                    // An action in the accent: the sheet's ink would otherwise take the button's tint.
+                    // The sheet's ink would otherwise override the button's tint.
                     .foregroundStyle(noTemplate ? Style.inkSecondary : Style.accent)
                     .disabled(noTemplate)
                 } header: {
@@ -328,11 +304,9 @@ struct SearchEngineView: View {
     }
 }
 
-/// A section footer that breaks its lines as plain text does. SwiftUI's `Text` keeps a last
-/// word from standing alone by pushing the one before it down too (`NSLineBreakStrategy
-/// .pushOut`), so "Tabs you haven't opened in a week move to / the archive." broke a word early,
-/// under the picker's value (clarity audit 23). A label with no line-break strategy fills each
-/// line. Low-frequency screen: one label per footer.
+/// A section footer that breaks its lines as plain text does. SwiftUI's `Text` avoids a lone last
+/// word by pushing the one before it down too (`NSLineBreakStrategy.pushOut`), so a line breaks a
+/// word early; a label with no line-break strategy fills each line.
 struct SettingsFooter: UIViewRepresentable {
     let text: String
 

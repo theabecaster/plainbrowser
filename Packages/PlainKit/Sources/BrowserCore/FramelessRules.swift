@@ -1,21 +1,19 @@
 import CoreGraphics
 import Foundation
 
-// Frameless mode's rules as plain values (docs/research/frameless-plan.md, section 2): the page
-// alone on screen, with nothing of Plain's around it. The shell describes the state it is in and
-// applies the answer; every "may it show, may it stay" is decided and tested here.
+// Frameless mode's rules as plain values: the page alone on screen, with nothing of Plain's around
+// it. The shell describes the state it is in and applies the answer.
 
 /// The site a page is on, for a question that names none and for a push under way.
 ///
-/// With no address on screen, another site must never pass for the one that asks, so this is
-/// the full origin. Only two differences are forgiven, since sites make them between their own
-/// pages: a leading `www.`, and the move from http to https.
+/// With no address on screen, another site must never pass for the one that asks, so this is the
+/// full origin. Only a leading `www.` and the move from http to https are forgiven, since sites
+/// make them between their own pages.
 public struct FramelessOrigin: Equatable, Sendable {
     private let isSecure: Bool
     private let host: String
     private let port: Int
 
-    /// Nil for anything that is not a web page with a host.
     public init?(_ url: URL?) {
         guard let url, let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
               var host = url.host(percentEncoded: false)?.lowercased(), !host.isEmpty
@@ -26,7 +24,6 @@ public struct FramelessOrigin: Equatable, Sendable {
         port = url.port ?? Self.defaultPort(isSecure: isSecure)
     }
 
-    /// Whether `url` is still the site this origin was noted on.
     public func covers(_ url: URL?) -> Bool {
         guard let other = FramelessOrigin(url), other.host == host else { return false }
         if other.isSecure == isSecure { return other.port == port }
@@ -37,7 +34,7 @@ public struct FramelessOrigin: Equatable, Sendable {
     private static func defaultPort(isSecure: Bool) -> Int { isSecure ? 443 : 80 }
 }
 
-/// Why frameless ended (the `frameless.leave` signpost): the person's doing, all of them. The page never ends it.
+/// Why frameless ended (the `frameless.leave` signpost). The page never ends it.
 public enum FramelessEnd: String, Sendable, CaseIterable {
     /// The person tapped the bottom edge.
     case edge
@@ -63,12 +60,10 @@ public enum FramelessPause: String, Sendable, CaseIterable {
     case panes
 }
 
-/// What becomes of frameless in the state the window is in.
 public enum FramelessOutcome: Equatable, Sendable {
     case stay, pause(FramelessPause), end(FramelessEnd)
 }
 
-/// The window as frameless sees it.
 public struct FramelessState: Equatable, Sendable {
     /// The page's address: the committed one, or the one a load is about to show.
     public var url: URL?
@@ -79,8 +74,8 @@ public struct FramelessState: Equatable, Sendable {
     public var isKeyboardUp = false
     /// The person is in a field of the page. A page that only put the focus there itself has nobody typing.
     public var isInPageField = false
-    /// Plain has something of its own over or instead of the page: the address field, item picking,
-    /// the switcher, Messages, the post viewer, Post View.
+    /// Something of Plain's own is over or instead of the page: the address field, the switcher,
+    /// Messages, Post View.
     public var isCovered = false
     /// Find on Page, which has a bar of its own.
     public var isFindOpen = false
@@ -117,22 +112,20 @@ public struct FramelessState: Equatable, Sendable {
 }
 
 public enum FramelessRules {
-    /// Whether the person may go frameless, by whichever way: any web page on screen with nothing in the way, short
-    /// or long, loading or not, and wherever the bar is. Asking for it says more than a field with the focus and no
-    /// keyboard up.
+    /// Whether the person may go frameless: any web page on screen with nothing in the way. Asking
+    /// for it says more than a field with the focus and no keyboard up.
     public static func mayHide(_ state: FramelessState) -> Bool {
         var state = state
         state.isInPageField = false
         return state.isInFront && !state.isFindOpen && state.isWebPage && outcome(state) == .stay
     }
 
-    /// Whether the bars may go again by themselves: there is something to see once they are gone.
     public static func mayReturn(_ state: FramelessState) -> Bool {
         mayHide(state) && outcome(state) == .stay && (state.condition == .loaded || state.hasDrawn)
     }
 
-    /// What becomes of frameless. Another site, another tab, a load and Find are no reason for anything, and where the
-    /// bar is does not matter: frameless holds it away.
+    /// What becomes of frameless. Another site, another tab, a load, Find and the bar's place are
+    /// no reason for anything.
     public static func outcome(_ state: FramelessState) -> FramelessOutcome {
         if state.usesAssistiveTech { return .end(.accessibility) }
         switch state.condition {
@@ -152,9 +145,8 @@ public enum FramelessRules {
     /// Whether a question asked in the name of `site` says whose it is: its host can be read.
     public static func namesItsSite(_ site: String) -> Bool { URL(string: site)?.host()?.isEmpty == false }
 
-    /// Whether a question that names no site may be asked over the page on screen, whose address then says whose
-    /// it is. Where the bars are away: only the page's own, with no sheet over it. With the bars here it is
-    /// asked, as it always was.
+    /// Whether a question that names no site may be asked over the page on screen, whose address
+    /// then says whose it is. Where the bars are away: only the page's own, with no sheet over it.
     public static func mayAsk(
         from asker: (tab: TabID, origin: FramelessOrigin?), over shown: (tab: TabID, origin: FramelessOrigin?)?,
         barsAreAway: Bool, isUnderSheet: Bool
@@ -163,9 +155,9 @@ public enum FramelessRules {
         return mayWarn(of: asker.tab, over: shown?.tab, barsAreAway: true, isUnderSheet: isUnderSheet) && asker.origin == shown?.origin
     }
 
-    /// Whether the certificate warning may be asked. It names its own host, where the load was going, so the
-    /// address on screen is not compared. Where the bars are away: only in the tab on screen, with no sheet over
-    /// it, or the bars that come back would show another page's address under it. With the bars here, always.
+    /// Whether the certificate warning may be asked. It names its own host, so the address on
+    /// screen is not compared. Where the bars are away: only in the tab on screen, with no sheet
+    /// over it, or the bars that come back would show another page's address under it.
     public static func mayWarn(of tab: TabID, over shown: TabID?, barsAreAway: Bool, isUnderSheet: Bool) -> Bool {
         !barsAreAway || tab == shown && !isUnderSheet
     }
@@ -189,8 +181,8 @@ public struct FramelessQuiet: Equatable, Sendable {
     }
 }
 
-/// Whether the person used the bars while they are here for a while, which means that they stay. The input that
-/// closes the reader is no use of them, and it is the newest there is.
+/// Whether the person used the bars while they are here for a while, which means that they stay.
+/// The input that closes the reader is no use of them.
 public struct FramelessControlUse: Equatable, Sendable {
     public private(set) var happened = false
     private var beforeNewest = false
@@ -257,17 +249,16 @@ public struct FramelessPauses: Equatable, Sendable {
     }
 }
 
-/// Whether the hint about the way back is done for good: it shows on each entry until the person has
-/// come back by the bottom edge once, in an entry where the hint was on screen long enough to be read
-/// (`FixedChoices.framelessHintRead`). A tap on the edge before that may be an accident, and says
-/// nothing about knowing the way. Its × closes it for that time only.
+/// Whether the hint about the way back is done for good: it shows on each entry until the person
+/// has come back by the bottom edge once, in an entry where the hint was up for its reading time
+/// (`FixedChoices.framelessHintRead`). A tap on the edge before that may be an accident. Its ×
+/// closes it for that time only.
 public enum FramelessHintRecord {
     static let learnedKey = "framelessHint.readAndUsed"
-    /// Set by any tap on the edge, also before the hint had shown; only builds before the first release
-    /// wrote it (2026-12-24).
+    /// Only builds before the first release wrote it.
     static let retiredKey = "framelessHint.learned"
 
-    /// From `defaults` (`TestIsolation.defaults`: an isolated run never sees the owner's record).
+    /// From `defaults` (`TestIsolation.defaults`: an isolated run never sees the user's record).
     public static func mayShow(in defaults: UserDefaults) -> Bool {
         if defaults.object(forKey: retiredKey) != nil { defaults.removeObject(forKey: retiredKey) }
         return !defaults.bool(forKey: learnedKey)

@@ -2,12 +2,11 @@ import Foundation
 import PlainSQLite
 import MessagesCore
 
-// Who reacted with what (reaction-who): read only when the reactions' card opens, never for the
-// rows of a conversation, so scrolling a long chat costs nothing more.
+// Read only when the reactions' card opens, never for the rows of a conversation, so scrolling a
+// long chat costs nothing more.
 extension MessagesEngine {
-    /// The reactions on one message with the people behind each, in the chips' order (each emoji
-    /// where its first reaction came) and each emoji's people in the order they reacted. Only what
-    /// this account may see: nobody it blocked, nothing on a message that was unsent. Empty when
+    /// In the chips' order (each emoji where its first reaction came), each emoji's people in the
+    /// order they reacted. Nobody this account blocked, nothing on an unsent message. Empty when
     /// the message is not stored here.
     func reactors(conversationID: String, messageID: String, author: String) async -> [MessageItem.Reaction] {
         await withSession(orElse: []) {
@@ -40,7 +39,7 @@ extension MessagesEngine {
         }
     }
 
-    /// Groups reactions, oldest first, by emoji in the order each emoji first came.
+    /// Oldest first, by emoji in the order each emoji first came.
     nonisolated static func groupReactors(_ reactions: [(emoji: String, sender: MessageItem.Sender)]) -> [MessageItem.Reaction] {
         var grouped: [MessageItem.Reaction] = []
         for (emoji, sender) in reactions {

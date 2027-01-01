@@ -2,8 +2,7 @@ import Foundation
 import MessagesCore
 import Nearby
 
-/// Every string of Add Friends (docs/research/add-friends-redesign.md §3.7). "Username" is the
-/// word the user sees; the code keeps `handle`.
+/// Every string of Add Friends. "Username" is the word the user sees; the code keeps `handle`.
 nonisolated enum AddFriendsWording {
     static let title = String(localized: "Add Friends")
     static let username = String(localized: "Username")
@@ -16,11 +15,9 @@ nonisolated enum AddFriendsWording {
     static let accept = String(localized: "Accept")
     static let join = String(localized: "Join")
     static let message = String(localized: "addFriends.message", defaultValue: "Message", comment: "Button: opens a chat with this person (a verb)")
-    /// The row buttons' VoiceOver labels: the action and whom it is for.
     static func addLabel(_ name: String) -> String { String(localized: "Add \(name)", comment: "VoiceOver: a button that sends this person a friend request") }
     static func acceptLabel(_ name: String) -> String { String(localized: "Accept \(name)", comment: "VoiceOver: a button that accepts this person's or group's request") }
     static func joinLabel(_ group: String) -> String { String(localized: "Join \(group)", comment: "VoiceOver: a button that joins this group") }
-    /// Message's VoiceOver label on a request: whom it opens a chat with.
     static func messageLabel(_ name: String) -> String { String(localized: "Message \(name)", comment: "VoiceOver: a button that opens a chat with this person (a verb)") }
     static let open = String(localized: "Open")
     static let unblock = String(localized: "Unblock")
@@ -30,7 +27,6 @@ nonisolated enum AddFriendsWording {
     static func block(_ handle: String) -> String { String(localized: "Block @\(handle)") }
     static let more = String(localized: "More")
 
-    /// A row's state after Add, Accept or Join.
     static let requested = String(localized: "Requested")
     static let friends = String(localized: "Friends")
     static let joined = String(localized: "Joined")
@@ -70,7 +66,6 @@ nonisolated enum AddFriendsWording {
     static let localNetworkOff = String(localized: "Local Network is off for Plain.")
     static let openSettings = String(localized: "Open Settings")
 
-    /// The line under Nearby when looking failed.
     static func nearbyFailed(_ failure: NearbySession.Failure) -> String {
         switch failure {
         case .offline: String(localized: "You're offline. Looking starts again when you're connected.")
@@ -79,21 +74,17 @@ nonisolated enum AddFriendsWording {
         }
     }
 
-    /// "Sam invited you to Climbing Saturdays": a group invite names who and what.
     static func invited(_ who: String, to group: String?) -> String {
         if let group, !group.isEmpty { return String(localized: "\(who) invited you to \(group)") }
         return String(localized: "\(who) invited you to a group")
     }
 
-    /// "Add @ben": New Message's last row and a comment's menu.
     static func addHandle(_ handle: String) -> String { String(localized: "Add @\(handle)") }
 
-    /// "@ben · 2 days ago" under someone asked earlier.
     static func askedLine(_ handle: String, at date: Date, now: Date = Date()) -> String {
         "@\(handle) · \(relative.localizedString(for: date, relativeTo: now))"
     }
 
-    /// "@ben · Requested", "@ana · Friends".
     static func stateLine(_ handle: String, _ state: String) -> String { "@\(handle) · \(state)" }
 
     /// A person as Add Friends names them: the name they set, else "@username".
@@ -123,7 +114,6 @@ nonisolated enum AddFriendsWording {
 import UIKit
 #endif
 
-/// One VoiceOver announcement for an outcome that changed a row in place.
 @MainActor
 func announceToVoiceOver(_ text: String) {
     #if canImport(UIKit)

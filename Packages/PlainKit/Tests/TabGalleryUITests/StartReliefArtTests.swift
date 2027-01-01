@@ -4,7 +4,6 @@ import Testing
 @testable import DesignSystem
 @testable import TabGalleryUI
 
-/// The relief's pictures: the light from the top left on a pressed-up shape, clear everywhere else.
 @Suite struct StartReliefArtTests {
     private func pixel(_ image: CGImage, _ x: CGFloat, _ y: CGFloat) -> [Int] {
         let data = image.dataProvider!.data! as Data
@@ -25,7 +24,7 @@ import Testing
         let made = try square(look)
         #expect(made.frame == CGRect(x: 8, y: 18, width: 84, height: 64))
         let m = StartReliefArt.margin * 3, mid = CGPoint(x: m + 90, y: m + 60)
-        // The middle of each wall, over a few pixels: the grain is in every one.
+        // The grain is in every pixel.
         func sum(_ image: CGImage, _ points: [CGPoint]) -> Int { points.reduce(0) { $0 + pixel(image, $1.x, $1.y)[3] } }
         let along = stride(from: CGFloat(-20), through: 20, by: 2)
         let top = along.map { CGPoint(x: mid.x + $0, y: m) }, bottom = along.map { CGPoint(x: mid.x + $0, y: m + 120) }
@@ -45,8 +44,8 @@ import Testing
         }
     }
 
-    /// The pictures live in a file without a name: the same bytes, and nothing left in the folder. Where
-    /// it cannot be made they stay in memory.
+    /// The file has no name, so nothing is left in the folder. Where it cannot be made they stay in
+    /// memory.
     @Test func thePicturesWaitOutsideMemoryByteForByte() throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: "relief-\(UUID().uuidString)").path()
         try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
@@ -67,7 +66,7 @@ import Testing
         }
     }
 
-    /// Colors never exceed their opacity: Core Animation takes them as premultiplied.
+    /// Core Animation takes them as premultiplied.
     @Test func thePicturesArePremultiplied() throws {
         for look in [StartReliefArt.Look.day, .night, .coal] {
             let made = try square(look)
@@ -79,29 +78,26 @@ import Testing
         }
     }
 
-    /// Private's paper is dark: its relief must read as deep as on the cream paper (owner,
-    /// 2026-12-23). How far the lit and the shaded edge stand off the paper beside them, as seen
-    /// (CIE L*), with the picture laid over the paper.
+    /// How far the lit and the shaded edge stand off the paper beside them, as seen (CIE L*).
     @Test func theReliefReadsAsDeepOnCoalAsOnCream() throws {
         func light(_ rgb: SIMD3<Float>) -> Float {
             func linear(_ c: Float) -> Float { c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4) }
             let y = 0.2126 * linear(rgb.x) + 0.7152 * linear(rgb.y) + 0.0722 * linear(rgb.z)
             return y > 0.008856 ? 116 * cbrt(y) - 16 : 903.3 * y
         }
-        /// The step from the darkest wall to the lightest, averaged along each wall.
+        /// Averaged along each wall.
         func depth(_ look: StartReliefArt.Look) throws -> Float {
             let made = try square(look)
             func seen(_ x: CGFloat, _ y: CGFloat) -> Float {
                 var color = look.paper
                 for image in [made.shade, made.sheen] {
                     let p = pixel(image, x, y).map { Float($0) / 255 }
-                    // Premultiplied, in the order of the picture's bytes: blue first.
+                    // Premultiplied, blue first.
                     color = SIMD3(p[2], p[1], p[0]) + color * (1 - p[3])
                 }
                 return light(color)
             }
             let m = StartReliefArt.margin * 3
-            /// The strongest place across a wall, averaged along it.
             func wall(_ rows: ClosedRange<Int>, _ strongest: ([Float]) -> Float) -> Float {
                 let xs = stride(from: m + 60, through: m + 120, by: 3)
                 let across = rows.map { row in xs.map { seen($0, CGFloat(row)) }.reduce(0, +) / Float(Array(xs).count) }

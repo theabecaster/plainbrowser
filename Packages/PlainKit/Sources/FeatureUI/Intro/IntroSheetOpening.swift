@@ -3,12 +3,10 @@ import CoreGraphics
 import Foundation
 import Soundtrack
 
-/// How the hole in the icon's paper grows on a first run (`IntroSheetView`): a circle from its first
-/// frame to its last, hidden whole behind the mark as it starts, past the farthest corner as it ends.
-///
-/// The ring is cut off at the crease and has the stem on the other side. So the hole starts a little toward
-/// the stem, where the whole of it fits behind the paper, and its centre glides to the ring's while it grows.
-/// It passes the stem's foot within `FixedChoices.introSheetClearsMark`, then opens faster and faster.
+/// How the hole in the icon's paper grows on a first run (`IntroSheetView`): hidden whole behind
+/// the mark as it starts, past the farthest corner as it ends. The ring is cut off at the crease,
+/// so the hole starts a little toward the stem, where the whole of it fits behind the paper, and
+/// its centre glides to the ring's.
 nonisolated struct IntroSheetOpening {
     let layout: SplashLayout
 
@@ -38,7 +36,6 @@ nonisolated struct IntroSheetOpening {
     var start: CGRect { circle(at: 0) }
     var end: CGRect { circle(at: 1) }
 
-    /// The hole at a share of the opening's time.
     func circle(at share: Double) -> CGRect {
         let r = radius(at: share), c = center(at: share)
         return CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r)
@@ -55,18 +52,15 @@ nonisolated struct IntroSheetOpening {
         return layout.center + SplashGeometry.normal * (-Self.hiddenShift * layout.unit * CGFloat(left))
     }
 
-    /// The hole's shadow at a share of the time.
     func shade(at share: Double) -> Shade {
         Shade(radius: radius(at: share), band: radius(at: share) - StemGeometry.outer * layout.unit)
     }
 
-    /// The icon's paper throws its shadow on the paper below, away from the one light at the top left: widest
-    /// and darkest under that edge, next to nothing under the opposite one, changing evenly between. Never wider
-    /// than the paper that shows round the ring (`band`), which it filled as a gray rim.
+    /// The paper's shadow on the paper below, away from the light at the top left. Never wider than
+    /// the paper that shows round the ring (`band`), which it would fill as a gray rim.
     struct Shade {
         let width: CGFloat
         let opacity: Double
-        /// A radial gradient in the hole's own square: its centre, its corner and its stops.
         let center: CGPoint
         let corner: CGPoint
         let stops: [Double]
@@ -97,8 +91,7 @@ nonisolated struct IntroSheetOpening {
         return high
     }
 
-    /// The opening's haptics, from its start: taps closer and closer together, as in
-    /// the dive (`SplashHaptics.dive`), the last as the hole passes the screen's farthest edge.
+    /// Taps closer and closer together, the last as the hole passes the screen's farthest edge.
     func haptics(slow k: Double = 1) -> HapticCue {
         let n = max(FixedChoices.introSheetHapticTaps, 2), c = layout.center
         let edge = max(c.x, layout.size.width - c.x, c.y, layout.size.height - c.y)

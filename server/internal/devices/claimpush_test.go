@@ -10,9 +10,8 @@ import (
 	"plainbrowser.com/server/internal/apns"
 )
 
-// A site claim's alert names the site and nothing else: the app's own words
-// with the site as their argument, and the site a tap opens. Plain's own
-// alerts keep their payload.
+// A site claim's alert names the site and nothing else, with the site a tap
+// opens. Plain's own alerts keep their payload.
 func TestSiteClaimPush(t *testing.T) {
 	e := newCDEnv(t)
 	u := e.user("alice")

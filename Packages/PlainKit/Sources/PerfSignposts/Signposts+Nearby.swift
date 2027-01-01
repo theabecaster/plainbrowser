@@ -1,4 +1,4 @@
-/// People Nearby's signposts (docs/research/nearby.md).
+/// People Nearby's signposts.
 extension Signposts {
     /// Event: the nearby drop-down opened or closed (message: open, close, allow).
     public static let nearbyToggle: StaticString = "nearby.toggle"

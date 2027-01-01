@@ -7,26 +7,22 @@ import Soundtrack
 import SwiftUI
 import UIKit
 
-/// The first-run intro: the Stem mark assembles on paper and the dawn opens behind it, then the steps (promise, what's
-/// inside, icon where it can change,
-/// blocking demo, Browse for Me where Apple Intelligence can run), then the setup pages: the
-/// default browser when its prompts are on, and the account. Skip goes to the setup. The end
-/// dissolves it into the search field. See docs/research/intro.md.
+/// The first-run intro: the Stem mark assembles on paper and the dawn opens behind it, then the
+/// tour's steps, then the setup pages.
 ///
 /// Shown once (`IntroGate`). The app puts it in its own window above the browser's: on finish it
-/// calls `onFinish`, the app brings up the browser (its search field takes focus, the keyboard
-/// rises), and then calls `dissolve(completion:)` to fade the intro off the top.
+/// calls `onFinish`, the app brings up the browser, and then calls `dissolve(completion:)` to
+/// fade the intro off the top.
 public final class IntroViewController: UIViewController {
-    /// Runs once, when the user finishes or skips. The intro is already marked seen.
+    /// Runs once. The intro is already marked seen.
     public var onFinish: (() -> Void)?
-    /// An update intro's end: once, after the step lifted away, with how it was left. The app
-    /// closes the attempt with it (`UpdateIntroAttempt.close`), which dissolves the window.
+    /// An update intro's end: once, after the step lifted away. The app closes the attempt with it
+    /// (`UpdateIntroAttempt.close`), which dissolves the window.
     public var onUpdateExit: ((UpdateIntroCloseReason) -> Void)?
-    /// The Messages engine the Messages step signs in with (the app wires it). Nil: the step
-    /// says Messages can't be reached.
+    /// The Messages engine the Messages step signs in with. Nil: the step says Messages can't be
+    /// reached.
     public var messagesEngine: IntroMessagesEngine?
 
-    /// Read by the tests.
     let model: IntroModel
     private let dawn = DawnView()
     private let mark = StemMarkView(shadowed: true)
@@ -34,7 +30,6 @@ public final class IntroViewController: UIViewController {
     private enum MarkPlace { case launch, splash, promise, gone }
     private var markPlace = MarkPlace.splash
     private var splashInterval: OSSignpostIntervalState?
-    /// The bounds, safe area and mode the dawn was last laid out for.
     private var laidOut: (CGRect, CGRect, IntroLayout.Mode)?
     private var didStart = false
     /// The window's hierarchy reports a hinge (`UIHingeInteraction`): the phone folds.
@@ -48,9 +43,6 @@ public final class IntroViewController: UIViewController {
     private var foregroundObserver: (any NSObjectProtocol)?
     private var defaultBrowserObserver: (any NSObjectProtocol)?
     private var activationObserver: (any NSObjectProtocol)?
-    /// The intro's music, heard and felt (docs/research/intro-sound.md, intro-haptics.md). It
-    /// follows the steps; nothing here waits for it. Released without an end (the scene going
-    /// away), it is cut.
     private var music: IntroMusicRun?
 
     /// - Parameter aiAvailability: the model's availability, read once before the first step
@@ -67,8 +59,7 @@ public final class IntroViewController: UIViewController {
         super.init(nibName: nil, bundle: nil)
     }
 
-    /// An update intro (docs/research/update-intro.md §4.1): the intro's paper, dawn, steps and
-    /// motion, with no splash mark, model check, icon previews or default-browser refresh. The
+    /// An update intro: no splash mark, model check, icon previews or default-browser refresh. The
     /// dawn is at the first slide's scene from the first frame.
     public init(update intro: UpdateIntro, slides: [UpdateIntroSlide]? = nil) {
         aiAvailability = { .deviceNotEligible }
@@ -95,13 +86,12 @@ public final class IntroViewController: UIViewController {
         // The paper is the launch screen's color, so the launch hands over without a change.
         view.backgroundColor = Palette.background
         view.accessibilityIdentifier = "intro"
-        // UIKit's own answer to "does this phone fold": a hinge interaction gets a hinge only in a
-        // hierarchy that has one (nil elsewhere). It only reads; nothing here follows the angle.
+        // A hinge interaction gets a hinge only in a hierarchy that has one (nil elsewhere). It only
+        // reads.
         view.addInteraction(UIHingeInteraction { [weak self] _, update in
             guard let self else { return }
             self.hasHinge = update.hinge != nil
-            // Folding partway or flat again moves the columns onto or off the crease
-            // (`reservedRegions(kind: .division)`, read in the layout pass).
+            // Folding partway or flat again moves the columns onto or off the crease.
             self.view.setNeedsLayout()
         })
         let ground = IntroPaper.makeGround()
@@ -116,11 +106,9 @@ public final class IntroViewController: UIViewController {
         steps.view.backgroundColor = .clear
         steps.view.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(steps.view)
-        // The steps end at the keyboard's top, and SwiftUI makes no second room for it: left to
-        // SwiftUI, the Messages step's scroll view was both shortened for the keyboard and inset
-        // by its whole height, so the sign-in thought 104 pt were left over the number pad on the
-        // iPhone SE and left Not Now half under the keys (final batch, 2026-12-06). No other step
-        // has a field. A floating keyboard (iPad's number pad) moves nothing.
+        // The steps end at the keyboard's top, and SwiftUI makes no second room for it: left to SwiftUI,
+        // the Messages step's scroll view was both shortened for the keyboard and inset by its whole
+        // height. A floating keyboard moves nothing.
         view.keyboardLayoutGuide.usesBottomSafeArea = false
         NSLayoutConstraint.activate([
             steps.view.topAnchor.constraint(equalTo: view.topAnchor),
@@ -132,7 +120,6 @@ public final class IntroViewController: UIViewController {
         steps.didMove(toParent: self)
 
         mark.accessibilityIdentifier = "introMark"
-        // The mark wears the Home Screen icon's colors, as the splash before it did.
         mark.apply(SplashTheme.theme(for: splashIcon ?? model.icon))
         view.addSubview(mark)
 
@@ -145,21 +132,19 @@ public final class IntroViewController: UIViewController {
             if model.steps.contains(.defaultBrowser) { watchDefaultBrowser() }
             return
         }
-        // Only for the splash; it never takes a touch from the steps' buttons.
         splashTap.addTarget(self, action: #selector(splashTapped))
         splashTap.cancelsTouchesInView = false
         view.addGestureRecognizer(splashTap)
         model.onStepChange = { [weak self] step in self?.stepChanged(to: step) }
         model.onTypingChange = { [weak self] in self?.typingChanged() }
         model.onFinish = { [weak self] completed in self?.finished(completed: completed) }
-        // Icon previews decode off the main thread now, so the icon step has them when it comes.
         Task { [model] in await model.loadPreviews() }
         // The model's answer comes in during the splash, so the steps are known before the first.
         firstAnswer = Task { [weak self, aiAvailability] in
             let answer = await aiAvailability()
             self?.model.setAIAvailability(answer)
         }
-        // Back from Settings (Apple Intelligence turned on, or not): read the answer again.
+        // Back from Settings: read the answer again.
         foregroundObserver = NotificationCenter.default.addObserver(
             forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main
         ) { [weak self] _ in
@@ -168,10 +153,9 @@ public final class IntroViewController: UIViewController {
         watchDefaultBrowser()
     }
 
-    /// The default page's answers: the system's to the read after the splash or to another window
-    /// (Plain already is the default: the page leaves the intro, or says so if it is up), and the
-    /// one to a trip to Settings, when this window's scene is active again. Not when the app comes to
-    /// the foreground: an iPad can keep Plain in sight beside Settings.
+    /// The default page's answers: the system's to another read, and the one to a trip to Settings,
+    /// when this window's scene is active again. Not when the app comes to the foreground: an iPad
+    /// can keep Plain in sight beside Settings.
     private func watchDefaultBrowser() {
         defaultBrowserObserver = NotificationCenter.default.addObserver(
             forName: DefaultBrowserPrompts.changed, object: nil, queue: .main
@@ -203,10 +187,8 @@ public final class IntroViewController: UIViewController {
         }
     }
 
-    /// An iPad window's controls sit in its top-leading corner, inside the plain safe area: the
-    /// safe area's top moves past them (`WindowControls.topInset`), so the dawn window and the
-    /// SwiftUI steps (the rings and Skip) start under them. 0 on phones, the Duo and a full-screen
-    /// iPad.
+    /// An iPad window's controls sit inside the plain safe area: the safe area's top moves past them
+    /// (`WindowControls.topInset`), so the dawn window and the steps start under them.
     private func clearWindowControls() {
         let current = additionalSafeAreaInsets.top
         let extra = WindowControls.topInset(in: view, limit: CGFloat(FixedChoices.windowControlsInsetLimit))
@@ -214,13 +196,11 @@ public final class IntroViewController: UIViewController {
         additionalSafeAreaInsets.top = extra
     }
 
-    /// The safe area the steps are laid out in: clear of an iPad window's controls
-    /// (`clearWindowControls`), the plain safe area everywhere else.
+    /// The safe area, clear of an iPad window's controls.
     private var contentFrame: CGRect {
         view.safeAreaLayoutGuide.layoutFrame
     }
 
-    /// Where the dawn and the mark are placed: the page the steps are on (`IntroLayout.spread`).
     private var stage: CGRect {
         IntroLayout.spread(safe: contentFrame, bounds: view.bounds, mode: model.mode)
     }
@@ -231,31 +211,28 @@ public final class IntroViewController: UIViewController {
         view.setNeedsLayout()
     }
 
-    /// The layout for the window now (`IntroLayout.Mode`): from the size classes, the safe area, the
-    /// text size and the fold's region. Never the device, the screen or the orientation.
+    /// From the size classes, the safe area, the text size and the fold's region. Never the device,
+    /// the screen or the orientation.
     private func mode(safe: CGRect) -> (mode: IntroLayout.Mode, rowInset: CGFloat) {
         let traits = traitCollection
         let widthRegular = traits.horizontalSizeClass == .regular
         let heightRegular = traits.verticalSizeClass == .regular
         guard widthRegular, heightRegular else { return (.phone, 0) }
         let division = view.reservedRegions(kind: .division, options: .includeInactive).first
-        // A vertical crease only (book pose); a horizontal one (tabletop) needs no layout of its own.
+        // A vertical crease only; a horizontal one needs no layout of its own.
         let fold = division.map(\.frame).flatMap { $0.height > $0.width ? Double($0.minX)...Double($0.maxX) : nil }
         guard let columns = IntroRules.columns(
             safe: Double(safe.minX)...Double(safe.maxX), widthRegular: widthRegular, heightRegular: heightRegular,
             accessibilityText: traits.preferredContentSizeCategory.isAccessibilityCategory,
             safeHeight: Double(safe.height), fold: fold, foldActive: division?.isActive ?? false
         ) else { return (.regular, 0) }
-        // The spread keeps the phone's side margin from the safe edges (more where it is centered).
         let margin = CGFloat(FixedChoices.introWideMargin)
         let leftLower = CGFloat(columns.words.lowerBound)
         let rightUpper = CGFloat(columns.picture.upperBound)
         let left = max(leftLower, safe.minX + margin)...CGFloat(columns.words.upperBound)
         let right = CGFloat(columns.picture.lowerBound)...min(rightUpper, safe.maxX - margin)
-        // The art leads, the words and buttons follow (art, headline, line, buttons): the art on
-        // the right in a right-to-left language.
+        // The art leads: on the right in a right-to-left language.
         let rightToLeft = view.effectiveUserInterfaceLayoutDirection == .rightToLeft
-        // There the art is under the clock and keeps clear of it whole.
         guard !rightToLeft else { return (.wide(words: left, picture: right), 0) }
         let words = IntroLayout.words(right, bounds: view.bounds, hasFold: fold != nil)
         return (.wide(words: words.span, picture: left), words.rowInset)
@@ -276,10 +253,9 @@ public final class IntroViewController: UIViewController {
             let changed = laidOut != nil
             model.mode = mode
             if changed, let step = model.step {
-                // The step's parts are rebuilt in the new arrangement: they show at once, and
-                // VoiceOver finds its place again in it. The regular layouts put it on the
-                // headline themselves (`IntroWideSteps`); the phone's (folded shut) starts the
-                // step over for it, as a step change does, once the rebuilt step is on screen.
+                // The step's parts are rebuilt in the new arrangement: they show at once, and VoiceOver finds its
+                // place again. The regular layouts focus the headline themselves (`IntroWideSteps`); the phone's
+                // starts the step over for it.
                 model.modeChangedOnStep = step
                 if mode == .phone, UIAccessibility.isVoiceOverRunning {
                     Task { @MainActor in
@@ -298,20 +274,17 @@ public final class IntroViewController: UIViewController {
         if model.canUnfold != canUnfold { model.canUnfold = canUnfold }
         fitSheet()
         layoutMark()
-        // A new size (the Duo unfolding, a rotation) moves the dawn with it, at once.
         if laidOut.map({ $0.0 != view.bounds || $0.1 != safe || $0.2 != mode }) ?? true {
             laidOut = (view.bounds, safe, mode)
             if let step = model.step { dawn.apply(scene(step)) }
         }
     }
 
-    /// The first frame is the launch color alone: no mark yet, no dawn.
     override public func viewIsAppearing(_ animated: Bool) {
         super.viewIsAppearing(animated)
         guard !didStart else { return }
         mark.isHidden = true
         dawn.alpha = 0
-        // An update intro's paper comes in over the browser (`arrive`).
         if isUpdate { view.alpha = 0 }
     }
 
@@ -333,8 +306,6 @@ public final class IntroViewController: UIViewController {
     @objc private func firstFrameDidCommit(_ link: CADisplayLink) {
         link.invalidate()
         firstFrameCommitted = true
-        // The first frame is out: the music's files open now, off the main thread, and whether
-        // this phone can play the haptic music is known before the first step.
         IntroMusic.prepare()
         if !waitsForLaunchSplash { playSplash() }
     }
@@ -344,7 +315,7 @@ public final class IntroViewController: UIViewController {
     public var waitsForLaunchSplash = false
     private(set) var firstFrameCommitted = false
 
-    /// The launch splash is opening (or gone): the mark assembles now.
+    /// The launch splash is opening (or gone).
     public func launchSplashIsOpening() {
         guard waitsForLaunchSplash else { return }
         waitsForLaunchSplash = false
@@ -352,7 +323,6 @@ public final class IntroViewController: UIViewController {
         if firstFrameCommitted, !isSplashing, mark.isHidden { playSplash() }
     }
 
-    /// Debug builds: the icon the splash was asked to wear.
     private let splashIcon = SplashDebug(arguments: ProcessInfo.processInfo.arguments).icon
 
     /// The splash's paper, over the intro's, until it has opened.
@@ -375,14 +345,13 @@ public final class IntroViewController: UIViewController {
         return true
     }
 
-    /// The icon's paper opens from under the ring, and out of the mark the dawn opens while the mark goes
-    /// straight to its place on the first page.
+    /// The icon's paper opens from under the ring, and the dawn opens out of the mark on its way to
+    /// the first page.
     private func openSheet() {
         isSplashing = true
         splashInterval = Signposts.signposter.beginAnimationInterval(Signposts.introSplash)
         music = IntroMusic.begin(.splash)
         if Motion.prefersCrossfade {
-            // Only the paper under the mark changes.
             clockLeavesSheet()
             mark.shed(duration: Motion.crossfadeDuration)
             sheet?.fade { [weak self] in
@@ -414,8 +383,8 @@ public final class IntroViewController: UIViewController {
         clockLeavesSheet()
     }
 
-    /// The window changed (the Duo folded or turned) while the splash's paper still lay over the intro:
-    /// it was cut for the old one, so it goes at once and the mark takes its place in the new one.
+    /// The window changed (the Duo folded or turned) while the splash's paper still lay over the
+    /// intro: it was cut for the old one, so it goes at once.
     private func fitSheet() {
         guard let sheet, sheet.layout.size != view.bounds.size else { return }
         dropSheet()
@@ -442,7 +411,6 @@ public final class IntroViewController: UIViewController {
     private func playSplash() {
         isSplashing = true
         splashInterval = Signposts.signposter.beginAnimationInterval(Signposts.introSplash)
-        // One guitar fades in as the mark assembles. The splash never waits for it.
         music = IntroMusic.begin(.splash)
         mark.isHidden = false
         mark.assemble(onLanded: { Haptic.tap.play() }, completion: { [weak self] in
@@ -453,7 +421,7 @@ public final class IntroViewController: UIViewController {
     }
 
     /// `-PlainIntroSplashHold`, Debug builds: the intro's own splash waits for a tap instead of
-    /// ending when the mark has assembled, so a UI test can tell the tap's work from the clock's.
+    /// ending by itself.
     private static let holdsSplash: Bool = {
         #if DEBUG
         ProcessInfo.processInfo.arguments.contains("-PlainIntroSplashHold")
@@ -476,14 +444,13 @@ public final class IntroViewController: UIViewController {
         view.removeGestureRecognizer(splashTap)
         if let splashInterval { Signposts.signposter.endInterval(Signposts.introSplash, splashInterval) }
         splashInterval = nil
-        // Is Plain the default browser already (picked before its first launch)? Asked off the
-        // main thread, out of the launch; the answer is in long before the last step.
-        // Not when Plain was killed during a trip to Settings: that page asks, and says the answer.
+        // Is Plain the default browser already? Not asked when Plain was killed during a trip to
+        // Settings: that page asks.
         if model.steps.contains(.defaultBrowser), !(model.resumes && DefaultBrowserStatus.pendingTrip() != nil) {
             Task { await DefaultBrowserPrompts.refreshStatusIfDue() }
         }
-        // The first step waits a moment at most for the model's answer; without it the intro goes
-        // on with no Browse for Me step. The answer is almost always in by now.
+        // Waits a moment at most for the model's answer; without it the intro goes on with no Browse for
+        // Me step.
         guard !model.resumes, model.aiAvailability == nil, let firstAnswer else {
             model.start()
             return
@@ -502,10 +469,9 @@ public final class IntroViewController: UIViewController {
 
     // MARK: Apple Intelligence
 
-    /// Reads the answer again while the Browse for Me step is on screen (on arriving, and back
-    /// from Settings), and every few seconds while the model is getting ready.
+    /// Reads the answer again while the Browse for Me step is on screen, and every few seconds while
+    /// the model is getting ready.
     private func checkAI() {
-        // Only on its own step: the other steps never read it.
         guard model.step == .browseForMe else { return }
         aiCheck?.cancel()
         aiCheck = Task { [weak self, aiAvailability] in
@@ -526,23 +492,19 @@ public final class IntroViewController: UIViewController {
         IntroLayout.scene(step, safe: stage, mode: model.mode, trailingControls: trailingControls, typing: model.typingOnPhone)
     }
 
-    /// The room the music's glyph and Skip take at the dawn window's right edge, so a band's
-    /// sun rises beside them, not under them. Kept while the glyph is hidden too: it comes back with
-    /// no new layout. 0 with no music (the sun was always clear of Skip alone) and in a right-to-left layout (they are on the left).
+    /// The room the music's glyph and Skip take at the dawn window's right edge, so a band's sun
+    /// rises beside them. Kept while the glyph is hidden too: it comes back with no new layout.
     private var trailingControls: CGFloat {
         // On wide screens they are on the paper over the words, not in the window.
         guard Soundtrack.shared.hasMusic, !model.mode.isWide, view.effectiveUserInterfaceLayoutDirection == .leftToRight else { return 0 }
-        // Skip's inset and width (which grows with the text size), then the glyph's target. An
-        // update intro's last slide has no Skip: the inset alone.
-        // The words' width at the default size: "Not Now", or "Skip" (`StepView.skipButton`).
+        // The words' width at the default size: "Not Now", or "Skip".
         let words: CGFloat = model.showsTopNotNow ? 66 : 33
         let skip = model.showsSkip || model.showsTopNotNow ? max(44, UIFontMetrics(forTextStyle: .body).scaledValue(for: words) + 2 * IntroLayout.controlPadding) : 0
         let glyph = max(44, UIFontMetrics(forTextStyle: .body).scaledValue(for: 22) + 2 * IntroLayout.controlPadding)
         return IntroLayout.rowInset + skip + glyph
     }
 
-    /// A Messages field opened or closed on the phone's layout: the window closes to a band for the
-    /// keyboard, or opens again, on the curve the page moves on.
+    /// The window closes to a band for the keyboard, or opens again, on the curve the page moves on.
     private func typingChanged() {
         guard let step = model.step, dawn.scene != nil else { return }
         dawn.apply(scene(step), animation: Motion.prefersCrossfade ? IntroMotion.crossfade : Motion.reveal)
@@ -554,7 +516,6 @@ public final class IntroViewController: UIViewController {
         } else if let step {
             dawn.apply(scene(step), animation: IntroMotion.dawnStep)
         }
-        // A pick on the icon step recolors the mark for a return to the promise step.
         mark.apply(SplashTheme.theme(for: splashIcon ?? model.icon))
         switch step {
         case .promise: moveMark(to: .promise)
@@ -562,11 +523,8 @@ public final class IntroViewController: UIViewController {
         }
         if let step {
             UIAccessibility.post(notification: .screenChanged, argument: nil)
-            // The mix moves with the step; its figure lands inside the step's entrance.
             music?.move(to: cue(for: step))
         }
-        // On the Browse for Me step the answer is read again (the model may have finished
-        // downloading meanwhile); elsewhere no checks run.
         if step == .browseForMe { checkAI() } else { aiCheck?.cancel() }
         messagesSignIn(on: step)
         guard let step, !isUpdate else { return }
@@ -579,8 +537,7 @@ public final class IntroViewController: UIViewController {
         }
     }
 
-    /// The signature moment: the dawn opens out of the mark's window and grows into the page's while the
-    /// mark settles on its sill.
+    /// The dawn opens out of the mark's window while the mark settles on its sill.
     private func openDawn(on step: IntroModel.Step) {
         let target = scene(step)
         guard !Motion.prefersCrossfade, let from = markRect(at: markPlace), let to = step == .promise ? markRect(at: .promise) : from else {
@@ -596,8 +553,6 @@ public final class IntroViewController: UIViewController {
         guard place != markPlace else { return }
         markPlace = place
         if place == .gone {
-            // It leaves with the step around it: the same fade and slight shrink (a fade alone
-            // under Reduce Motion).
             let reduce = Motion.prefersCrossfade
             let shrunk = mark.transform.scaledBy(x: 0.92, y: 0.92)
             UIView.animate(withDuration: reduce ? Motion.crossfadeDuration : 0.32, delay: 0,
@@ -610,8 +565,8 @@ public final class IntroViewController: UIViewController {
             return
         }
         if Motion.prefersCrossfade, !mark.isHidden {
-            // One mark at a time: it goes where it was, then comes at its place. A crossfade of the view showed
-            // both. All of it runs in the render server: the page is being built just then.
+            // One mark at a time: it goes where it was, then comes at its place. A crossfade of the view
+            // showed both.
             let layer = mark.layer, old = (layer.position, layer.transform)
             layoutMark()
             for (key, value) in [("position", NSValue(cgPoint: old.0)), ("transform", NSValue(caTransform3D: old.1))] {
@@ -627,17 +582,14 @@ public final class IntroViewController: UIViewController {
             layer.add(fade, forKey: "crossfade")
             return
         }
-        // Onto the promise step's place, on the same spring as the dawn opening behind it.
         Motion.animate(IntroMotion.dawn, crossfading: view) {
             self.layoutMark()
         }
     }
 
-    /// The mark's square at one of its places; nil where it has none.
     private func markRect(at place: MarkPlace) -> CGRect? {
         switch place {
         case .launch:
-            // The icon's paper is gone, and the mark waits where that had it.
             guard let launch = sheet?.layout else { return mark.frame }
             let side = StemMarkView.side(unit: launch.unit)
             return CGRect(x: launch.markRect.midX - side / 2, y: launch.markRect.midY - side / 2, width: side, height: side)
@@ -659,8 +611,7 @@ public final class IntroViewController: UIViewController {
 
     // MARK: Finish
 
-    /// The scene each step plays: the band grows as the sun climbs. An update intro climbs the
-    /// update ladder, whatever its slides (intro-sound.md §2, "Update intros").
+    /// The scene each step plays. An update intro climbs its own ladder, whatever its slides.
     private func cue(for step: IntroModel.Step) -> SoundtrackCue {
         if isUpdate {
             return .update(slide: model.steps.firstIndex(of: step) ?? 0, of: model.steps.count)
@@ -671,9 +622,7 @@ public final class IntroViewController: UIViewController {
         case .icon: .icon
         case .blocking: .blocking
         case .browseForMe: .browseForMe
-        // The band is whole on the last page, whichever that is.
         case .messages, .defaultBrowser: model.isLastStep ? .defaultBrowser : .messages
-        // Never in onboarding (an update intro's slide, which plays its rung above).
         case .packages: .update(slide: 0, of: 1)
         }
     }
@@ -683,27 +632,24 @@ public final class IntroViewController: UIViewController {
             updateFinished(completed: completed)
             return
         }
-        // On the tap: a completion resolves (the ending chord lands as the dissolve runs and
-        // rings out over the search field); Skip and Not Now fade. The ring-out
-        // is the soundtrack's own, so it outlives this window.
+        // The ring-out is the soundtrack's own, so it outlives this window.
         music?.end(completed ? .resolve : .fade)
         IntroGate.markSeen()
-        // The new user met the current update intro's feature here, or chose to skip it.
         UpdateIntroGate.onboardingFinished()
         view.isUserInteractionEnabled = false
         moveMark(to: .gone)
-        // The step's own dissolve runs first; the browser comes up as it ends.
-        // Weak: an intro a command already took down is not kept for its finish (bug audit W15).
+        // The step's own dissolve runs first. Weak: an intro a command already took down is not kept for
+        // its finish.
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(Motion.prefersCrossfade ? 0.15 : 0.22))
             self?.onFinish?()
         }
     }
 
-    // MARK: Update intros (docs/research/update-intro.md)
+    // MARK: Update intros
 
-    /// The update intro comes in as the splash's window goes: the paper and the settled dawn
-    /// fade in, then the slide's parts arrive. No zoom: the dive already carried the movement.
+    /// The update intro comes in as the splash's window goes. No zoom: the dive already carried the
+    /// movement.
     private func arrive() {
         // Its only page left before it showed (Plain just turned out to be the default): over, unseen.
         guard let first = model.steps.first else { return model.finish(completed: false) }
@@ -724,8 +670,7 @@ public final class IntroViewController: UIViewController {
         }
     }
 
-    /// The update intro's exits: Done resolves (with its success), any other way out fades. The
-    /// step lifts away first; the app then dissolves the window (`dissolve`).
+    /// The step lifts away first; the app then dissolves the window (`dissolve`).
     private func updateFinished(completed: Bool) {
         let reason = model.exitReason
         // Again at its end, which may be a day later.
@@ -739,8 +684,8 @@ public final class IntroViewController: UIViewController {
         }
     }
 
-    /// A link arrived (or the scene went): whatever the step had up goes at once, the music is
-    /// cut, and nothing a slide started draws again. The app removes the window.
+    /// A link arrived (or the scene went): everything goes at once, and nothing a slide started draws
+    /// again. The app removes the window.
     public func cutForCommand() {
         model.cut()
         // The step's sign-in goes too: a code that is out waits for the next Passport.
@@ -750,11 +695,10 @@ public final class IntroViewController: UIViewController {
         presentedViewController?.dismiss(animated: false)
     }
 
-    /// Escape acts in an update intro and on onboarding's setup pages; the tour is not left by it.
     private var escapes: Bool { isUpdate || model.step?.isSetup == true }
 
-    /// The escape gesture (VoiceOver) and Esc: an update intro's Skip where it shows, else the
-    /// page's own way out (Not Now on a setup page).
+    /// The escape gesture (VoiceOver) and Esc: an update intro's Skip where it shows, else the page's
+    /// own way out.
     override public func accessibilityPerformEscape() -> Bool {
         guard escapes else { return super.accessibilityPerformEscape() }
         model.escape()
@@ -795,7 +739,7 @@ public final class IntroViewController: UIViewController {
         }
     }
 
-    /// Fades the intro away over the browser (whose keyboard is rising), then calls `completion`.
+    /// Fades the intro away over the browser.
     public func dissolve(completion: @escaping () -> Void) {
         let interval = Signposts.signposter.beginAnimationInterval(Signposts.introFinish)
         let reduce = Motion.prefersCrossfade
@@ -809,11 +753,8 @@ public final class IntroViewController: UIViewController {
     }
 }
 
-/// The intro's paper in one place: the ground under every step and the fill of its sheets (the
-/// feature cards). The shared paper texture (DesignSystem `Paper`) is applied here and nowhere
-/// else in the intro.
+/// The intro's paper: the ground under every step and the fill of its sheets.
 enum IntroPaper {
-    /// The ground under the dawn and the steps.
     static func makeGround() -> UIView {
         let ground = UIView()
         Paper.apply(to: ground)
@@ -821,7 +762,6 @@ enum IntroPaper {
         return ground
     }
 
-    /// A sheet of paper lying on the ground.
     static let sheet = Palette.surface
 }
 #endif

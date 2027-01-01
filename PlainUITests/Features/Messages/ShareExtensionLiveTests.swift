@@ -1,11 +1,10 @@
 import XCTest
 
-/// "Plain" in a real share sheet (docs/decisions.md, "Share sheet: a card sized to its content"):
-/// Plain's own share sheet lists its share extension, so a page shared from Plain opens the real
-/// extension, presented by the system. Proves what the hosted captures (`ShareSheetTests`) can't:
-/// the system presents the extension over the full screen, so its card sits at the foot of the
-/// screen over the dimmed host app, and a tap above the card closes it. Simulator only; runs on
-/// request (`PLAIN_CAPTURE=1`, through scripts/matrix.sh with `-only-testing:` this class).
+/// docs/decisions.md, "Share sheet: a card sized to its content". Plain's own share sheet lists its
+/// share extension, so a page shared from Plain opens the real extension, which the hosted captures
+/// (`ShareSheetTests`) can't: the system presents it over the full screen, so its card sits at the
+/// foot of the screen over the dimmed host app, and a tap above the card closes it. Simulator only;
+/// runs on request (`PLAIN_CAPTURE=1`, through scripts/matrix.sh with `-only-testing:` this class).
 @MainActor
 final class ShareExtensionLiveTests: XCTestCase {
     private var server: TestServer!

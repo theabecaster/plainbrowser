@@ -2,7 +2,7 @@ import Foundation
 @testable import MessagesCore
 import Testing
 
-/// Plain Team's answers in a report (docs/messages-moderation.md §5.1, team-report).
+/// Plain Team's answers in a report (docs/messages-moderation.md §5.1).
 @Suite struct ReportedAnswerTests {
     @Test func aShownAnswerCarriesItsWordsAndNothingElse() throws {
         let answer = ReportedAnswer(id: "a", text: "Open\u{202E} Favorites.\nThen Add.", ai: false, shownAt: Date(), evidence: nil)
@@ -19,7 +19,7 @@ import Testing
         #expect(ReportedAnswer(id: "a", text: String(repeating: "x", count: 1000), ai: true, shownAt: Date(), evidence: nil).text.count == 1000)
     }
 
-    /// Never the label of an envelope: neither can pass as the other.
+    /// Neither can pass as the other.
     @Test func aShownAnswerIsSignedUnderItsOwnLabel() {
         let header = Data([1, 2, 3])
         #expect(ReportedAnswer.signedBytes(header: header) == Data([14]) + Data("plain.shown.v1".utf8) + header)
@@ -37,8 +37,7 @@ import Testing
         var notice: Int
     }
 
-    /// The 30 days of any message's evidence, also for a chat never opened again: the words stay,
-    /// the envelope goes.
+    /// Also for a chat never opened again: the words stay, the envelope goes.
     @Test func envelopesLeaveTheLogAfterThirtyDays() async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: "plain-evidence-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -61,9 +60,7 @@ import Testing
         var stripped = old
         stripped.evidence = nil
         #expect(try read() == Log(entries: [stripped, young], notice: 2))
-        // Nothing to drop: the file is not written again.
         #expect(TeamLogEvidence.expired(in: try Data(contentsOf: file), now: now) == nil)
-        // A delete takes the envelope with the log.
         await store.erase(file)
         #expect(!FileManager.default.fileExists(atPath: file.path))
     }

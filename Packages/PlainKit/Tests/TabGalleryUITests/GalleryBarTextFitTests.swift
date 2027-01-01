@@ -4,12 +4,12 @@ import DesignSystem
 import Testing
 import UIKit
 
-/// The switcher's bar: every control has one place, whichever others show, at every text size, and
-/// nothing is cut or touches (351 pt of room on the narrowest phone, 296 on one zoomed to 320).
+/// Every control has one place, whichever others show. 351 pt of room on the narrowest phone, 296
+/// on one zoomed to 320.
 @MainActor
 struct GalleryBarTextFitTests {
-    /// What the bar shows: the usual; the other side, with tabs; an empty private side; two
-    /// profiles and one tab; no tabs open.
+    /// The usual; the other side, with tabs; an empty private side; two profiles and one tab; no
+    /// tabs open.
     private static let states: [(menu: Bool, newTab: Bool, done: Bool)] = [
         (true, true, true), (true, true, false), (false, false, false), (false, true, true), (true, false, true),
     ]
@@ -20,7 +20,7 @@ struct GalleryBarTextFitTests {
             try Self.withBar(category: category, spanish: spanish) { bar in
                 var places: [String: CGRect] = [:]
                 for state in Self.states {
-                    // One digit, two, and none: a count moves nothing either.
+                    // A count moves nothing either.
                     for counts in [(5, 2), (48, 12), (1, 0)] {
                         bar.setMode(isPrivate: counts.0 == 48, regularCount: counts.0, privateCount: counts.1)
                         Self.show(bar, state, width: width)
@@ -46,7 +46,7 @@ struct GalleryBarTextFitTests {
                 Self.show(bar, Self.states[0], width: width)
                 bar.layoutIfNeeded()
                 let between = check.convert(check.bounds, to: bar).minX - plus.convert(plus.bounds, to: bar).maxX
-                // No larger than the page's bar draws its own.
+                // The page's bar.
                 let largest = UIImage.SymbolConfiguration(pointSize: 21, weight: .semibold, scale: .large)
                 for (view, name) in [(plus, "plus"), (check, "checkmark")] {
                     let limit = try #require(UIImage(systemName: name, withConfiguration: largest)).size.width + 0.5
@@ -62,8 +62,7 @@ struct GalleryBarTextFitTests {
         }
     }
 
-    /// An iPhone 17 at the usual text size keeps the counts; a narrow one drops them and nothing
-    /// else, with the switch on the middle.
+    /// The narrow one drops nothing else.
     @Test func theCountsGoFirst() throws {
         try Self.withBar { bar in
             _ = bar.fit(width: 378)
@@ -75,7 +74,6 @@ struct GalleryBarTextFitTests {
         }
     }
 
-    /// Done is a check mark, and still "Done" to VoiceOver and on a long press.
     @Test func doneKeepsItsName() throws {
         try Self.withBar { bar in
             #expect(bar.doneButton.accessibilityLabel == "Done" && bar.doneButton.accessibilityIdentifier == "galleryDone")
@@ -84,7 +82,7 @@ struct GalleryBarTextFitTests {
         }
     }
 
-    /// Animated, a control arrives at its place: nothing slides, the ones that stay least of all.
+    /// Nothing slides.
     @Test func aControlComesAndGoesInPlace() async throws {
         try await Self.withBar { bar in
             Self.show(bar, Self.states[0], width: 378)
@@ -105,7 +103,6 @@ struct GalleryBarTextFitTests {
         }
     }
 
-    /// The trailing glass is as wide as the buttons it holds, and fades out at the width it had.
     @Test func theTrailingGlassLeavesAsWideAsItWas() throws {
         try Self.withBar { bar in
             var widths: [CGFloat] = []

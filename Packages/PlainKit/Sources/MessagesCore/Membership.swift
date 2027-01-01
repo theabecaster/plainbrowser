@@ -12,8 +12,8 @@ public struct MembershipState: Equatable, Sendable {
     public func isAdmin(_ account: ID16) -> Bool { role(of: account) == .admin }
 }
 
-/// The validity table of protocol §10. The member list of a commit is the complete state after it,
-/// so each op is checked by computing the only list it may produce and comparing.
+/// The validity table of protocol §10. Each op is checked by computing the only member list it may
+/// produce and comparing.
 public enum CommitRules {
     public static func isValid(_ c: Commit, after prev: MembershipState?) -> Bool {
         guard let expected = expectedMembers(c, after: prev) else { return false }
@@ -22,7 +22,6 @@ public enum CommitRules {
 
     private static func expectedMembers(_ c: Commit, after prev: MembershipState?) -> [Member]? {
         guard let prev else {
-            // create
             guard c.op == .create, c.predVersion == 0, c.predHash.isZero, c.targets.isEmpty else { return nil }
             switch c.kind {
             case .dm:
@@ -72,28 +71,26 @@ public enum CommitRules {
 
 public enum CommitRowOutcome: Equatable, Sendable {
     case applied
-    /// Equal to a commit already in the receive chain (a returning device gets the head again).
+    /// Already in the receive chain (a returning device gets the head again).
     case skipped
-    /// `pred_version` is above the receive state: fetch the commits in (after, through], call
-    /// `fillGap`, then apply the row again (rule 4).
+    /// Fetch the commits in (after, through], call `fillGap`, then apply the row again (rule 4).
     case gap(after: UInt64, through: UInt64)
-    /// The actor's device is not known at this place in the queue: fetch its list and try again.
-    /// The chain cannot skip the row.
+    /// The actor's device is not known here: fetch its list and try again. The chain cannot skip
+    /// the row.
     case needActorList(account: ID16)
     /// A lower or repeated `seq`: refused, nothing changes (rule 3).
     case refusedSeq
-    /// `membership_fork`: refused and logged; the conversation shows "Can't verify this group."
+    /// `membership_fork`: the conversation shows "Can't verify this group."
     case fork
-    /// The row does not validate (signature or the table): the chain cannot follow the server's,
-    /// so the conversation is unverifiable too.
+    /// The row does not validate: the chain cannot follow the server's, so the conversation is
+    /// unverifiable too.
     case invalid
     /// The conversation is already unverifiable and accepts nothing more.
     case unverifiable
 }
 
 public enum StaleDecision: Equatable, Sendable {
-    /// The send state now matches the server's head: reseal to the new members with the same
-    /// client id and resend.
+    /// Reseal to the new members with the same client id and resend.
     case reseal
     /// The server is behind this device, or its commits do not validate: "Can't verify this group."
     case cannotVerify
@@ -109,13 +106,12 @@ public enum SendRefusal: Equatable, Sendable { case cannotVerify, notMember }
 
 /// One conversation's two membership states (protocol §10 "Recipient rules"): the receive chain,
 /// built only from `commit` rows in queue order, and the send state, which may run ahead of it
-/// after a 409 `membership_stale`. Pure; the storage lane persists it.
+/// after a 409 `membership_stale`.
 public struct MembershipChain: Equatable, Sendable {
     public struct Entry: Equatable, Sendable {
         public let commit: SignedCommit
         public let hash: Bytes32
-        /// The `seq` the server gave the commit. The entry covers the `seq` values above it and
-        /// below the next entry's.
+        /// The entry covers the row `seq`s above this one and below the next entry's.
         public let seq: UInt64
         public let state: MembershipState
     }
@@ -130,13 +126,12 @@ public struct MembershipChain: Equatable, Sendable {
         }
     }
 
-    /// The key of a commit's actor device, or nil when unknown.
     public typealias ActorKey = (_ account: ID16, _ device: ID16) -> Bytes32?
 
     public let conversationID: ID16
     public let kind: ConversationKind
-    /// Ascending by `seq`. A group's versions run 1, 2, 3…; a DM holds only create commits (one,
-    /// or more after a server restore made the DM again, rule 9).
+    /// Ascending by `seq`. A DM holds only create commits: one, or more after a server restore made
+    /// the DM again (rule 9).
     public private(set) var receive: [Entry]
     /// Validated commits beyond the receive state, fetched after a 409.
     public private(set) var ahead: [Entry]
@@ -159,9 +154,8 @@ public struct MembershipChain: Equatable, Sendable {
         return c.isSigned(by: key)
     }
 
-    /// Rule 1, bootstrap: the first row for a conversation is a `commit` row. The device fetched
-    /// the chain from version 1 through it; every commit is validated in order, each actor device
-    /// against any list of the actor's chain. Nil when the chain fails: "Can't verify this group."
+    /// Rule 1: the chain from version 1 through the first `commit` row, validated in order, each
+    /// actor device against any list of the actor's chain. Nil: "Can't verify this group."
     public init?(bootstrap chain: [Fetched], row: SignedCommit, rowSeq: UInt64, actorKey: ActorKey) {
         guard let last = chain.last, last.commit.commitHash == row.commitHash, last.seq == rowSeq,
               let first = chain.first, first.commit.commit.predVersion == 0
@@ -181,8 +175,8 @@ public struct MembershipChain: Equatable, Sendable {
         lastRowSeq = rowSeq
     }
 
-    /// The creator's own conversation, before its `commit` row arrives: the create commit is the
-    /// send state's base. `seq` 0 covers every row until the real row replaces it.
+    /// The creator's own conversation, before its `commit` row arrives. `seq` 0 covers every row
+    /// until the real row replaces it.
     public init?(created commit: SignedCommit, actorKey: Bytes32) {
         guard commit.commit.predVersion == 0, CommitRules.isValid(commit.commit, after: nil), commit.isSigned(by: actorKey)
         else { return nil }
@@ -193,25 +187,23 @@ public struct MembershipChain: Equatable, Sendable {
         lastRowSeq = 0
     }
 
-    /// Rule 3: row `seq` values of one conversation strictly increase in queue order. Called once
-    /// for each `envelope` row when it is first processed (a held or pending envelope is re-checked
-    /// later at its own `seq` without this). False: the row is refused.
+    /// Rule 3: row `seq`s strictly increase in queue order. Called once per row, when first
+    /// processed; a held envelope is re-checked later without this. False: the row is refused.
     public mutating func admit(rowSeq seq: UInt64) -> Bool {
         guard seq > lastRowSeq else { return false }
         lastRowSeq = seq
         return true
     }
 
-    /// Rule 2 (and rule 9 for a DM): a `commit` row in queue order. `actorKey` is the actor
-    /// device's key under §5's queue-relative rule at the row's queue number, or nil when unknown.
-    /// `admitted`: a row that waited for its actor's key (held at its place in the queue, which
-    /// `admit` took when it came) and is applied now; later rows may have been admitted meanwhile.
+    /// Rule 2 (and rule 9 for a DM): a `commit` row in queue order. `actorKey` follows §5's
+    /// queue-relative rule. `admitted`: the row waited for its actor's key, and `admit` took its
+    /// place when it came.
     public mutating func applyCommitRow(_ c: SignedCommit, seq: UInt64, actorKey: Bytes32?, admitted: Bool = false) -> CommitRowOutcome {
         if unverifiable { return .unverifiable }
         let hash = c.commitHash
         guard c.commit.conversationID == conversationID else { return .invalid }
         let inOrder = admitted || seq > lastRowSeq
-        // The creator's placeholder entry takes its real `seq` from the row.
+        // The creator's entry takes its real `seq` from the row.
         if receive.count == 1, receive[0].seq == 0, receive[0].hash == hash, inOrder {
             receive[0] = Entry(commit: c, hash: hash, seq: seq, state: receive[0].state)
             lastRowSeq = max(lastRowSeq, seq)
@@ -222,8 +214,8 @@ public struct MembershipChain: Equatable, Sendable {
         let head = receiveState
 
         if kind == .dm {
-            // A DM has one commit and its member list can never vary, so its create commit may be
-            // replaced: a valid create with another hash is adopted from this row's `seq` on.
+            // A DM's member list never varies, so its create commit may be replaced: another valid
+            // create is adopted from this row's `seq` on.
             guard c.commit.op == .create, c.commit.kind == .dm, CommitRules.isValid(c.commit, after: nil),
                   c.commit.members == head.members
             else { return fail(.invalid) }
@@ -251,10 +243,9 @@ public struct MembershipChain: Equatable, Sendable {
         return .applied
     }
 
-    /// A `commit` row whose actor device can never be trusted at its place in the queue: signed
-    /// by a device its account removed before that place (a revoked or stolen key), or with a
-    /// signature no key of the actor's verifies. It never moves the chain, and the chain cannot
-    /// follow the server's past it, so the conversation is unverifiable.
+    /// A `commit` row whose actor device can never be trusted at its place in the queue (a revoked
+    /// or stolen key, or no valid signature). The chain cannot follow the server's past it, so the
+    /// conversation is unverifiable.
     public mutating func refuseActor() -> CommitRowOutcome { fail(.invalid) }
 
     private mutating func fail(_ outcome: CommitRowOutcome) -> CommitRowOutcome {
@@ -262,18 +253,15 @@ public struct MembershipChain: Equatable, Sendable {
         return outcome
     }
 
-    /// Rule 4: the commits a device missed (expired rows, or a removal and a rejoin), fetched with
-    /// their `seq` and validated in order, actor devices by the chain rule as in bootstrap. A gap
-    /// is not a fork. `rowSeq` is the `seq` of the row that showed the gap (the `commit` row, or the
-    /// envelope that named a later version): every recovered commit precedes it. False: the chain
-    /// does not validate and the conversation is unverifiable.
+    /// Rule 4: the commits a device missed, validated in order. A gap is not a fork. Every
+    /// recovered commit precedes `rowSeq`, the row that showed the gap. False: the conversation is
+    /// unverifiable.
     public mutating func fillGap(_ commits: [Fetched], before rowSeq: UInt64, actorKey: ActorKey) -> Bool {
         guard !unverifiable, kind == .group else { return false }
         var entries = receive
         for f in commits.sorted(by: { $0.commit.commit.newVersion < $1.commit.commit.newVersion }) {
             let last = entries[entries.count - 1]
             if f.commit.commit.newVersion <= last.state.version {
-                // Already held: it must be the same commit.
                 guard entries.contains(where: { $0.hash == f.commit.commitHash }) else {
                     unverifiable = true
                     return false
@@ -299,9 +287,8 @@ public struct MembershipChain: Equatable, Sendable {
         return true
     }
 
-    /// Rule 3: an envelope is accepted only if its version and hash are the chain's at the version
-    /// that covers the row's `seq`, and the sender is a member there. `seq` nil is an `ephemeral`
-    /// envelope, checked against the receive state.
+    /// Rule 3: the version and hash must be the chain's at the row's `seq`, and the sender a member
+    /// there. `seq` nil is an `ephemeral` envelope, checked against the receive state.
     public func check(version: UInt64, hash: Bytes32, sender: ID16, seq: UInt64?) -> MembershipVerdict {
         if unverifiable { return .fork }
         let entry: Entry
@@ -320,21 +307,19 @@ public struct MembershipChain: Equatable, Sendable {
 
     // MARK: sending
 
-    /// Whether this account may seal a bundle now.
     public func sendRefusal(for account: ID16) -> SendRefusal? {
         if unverifiable { return .cannotVerify }
         return sendState.role(of: account) == nil ? .notMember : nil
     }
 
-    /// 409 `membership_stale`: the server's head version and the commits above the bundle's
-    /// version. The commits are validated into the send state; the bundle is then resealed with
-    /// the same client id. A head below the device's own version is a server that is behind: no
-    /// device ever goes back to an earlier version (rule 9).
+    /// 409 `membership_stale`: the commits above the bundle's version are validated into the send
+    /// state. A head below the device's own version is a server that is behind: no device ever goes
+    /// back to an earlier version (rule 9).
     public mutating func handleStale(headVersion: UInt64, commits: [SignedCommit], actorKey: ActorKey) -> StaleDecision {
         if unverifiable { return .cannotVerify }
         if kind == .dm {
-            // A DM made again after a restore: the server's create commit becomes the send state;
-            // its `commit` row then moves the receive chain.
+            // A DM made again after a server restore: its `commit` row later moves the receive
+            // chain.
             guard let c = commits.last, c.commit.op == .create, c.commit.kind == .dm, c.commit.members == receiveState.members,
                   Self.verified(c, after: nil, conversation: conversationID, actorKey: actorKey)
             else { return .cannotVerify }
@@ -366,7 +351,7 @@ public struct MembershipChain: Equatable, Sendable {
             known.append(e)
             extra.append(e)
         }
-        // The server named a head this device cannot reach with what it sent: nothing to seal for.
+        // The server named a head its commits do not reach.
         guard known[known.count - 1].state.version == headVersion else {
             unverifiable = true
             return .cannotVerify

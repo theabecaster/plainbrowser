@@ -11,8 +11,6 @@ import (
 	"plainbrowser.com/server/internal/ops"
 )
 
-// The fixes after the fifth code review: each test failed before its fix.
-
 // A client picks a report's id, so a Messages report and a comment report
 // can share one. The operator's commands refuse to guess which is meant;
 // each reporter gets their own entry; a hold on one kind keeps only that
@@ -162,10 +160,9 @@ func (l *lockedBuffer) Write(p []byte) (int, error) {
 	return l.b.Write(p)
 }
 
-// Commands that share one Env (the TUI's) never take each other's
-// --kind: a command given --kind runs on its own copy, so its tag is on
-// its own log rows only. Run with -race, the shared tag this replaced
-// failed here.
+// Commands that share one Env (the TUI's) never take each other's --kind: a
+// command given --kind runs on its own copy, so its tag is on its own log rows
+// only. Needs -race.
 func TestAKindTagStaysWithItsCommand(t *testing.T) {
 	e := newEnv(t)
 	ana, ben, cy := e.user("ana"), e.user("ben"), e.user("cy")

@@ -4,7 +4,6 @@ import Testing
 @testable import DesignSystem
 @testable import TabGalleryUI
 
-/// The start screen into the paper and out of it: its poses, its times and a change of mind.
 @Suite struct StartReliefMotionTests {
     typealias Motion = StartReliefMotion
 
@@ -30,7 +29,7 @@ import Testing
         }
     }
 
-    /// The highest places first: the fold before the ring before the sky.
+    /// The fold before the ring before the sky.
     @Test func colorComesFromTheTop() {
         #expect(Motion.through(0.2, rank: 1) > Motion.through(0.2, rank: 0.85))
         for cover in [0.2, 0.4, 0.6] {
@@ -54,8 +53,7 @@ import Testing
         #expect(abs(Motion.pose(rises.share(at: Motion.comingFelt)).cover - 0.5) < 0.01)
     }
 
-    /// Turned back anywhere, each part goes on from the share on screen, and part of the way takes
-    /// that part of the time.
+    /// Part of the way takes that part of the time.
     @Test func aTurnBackHasNoJump() {
         for part in Motion.Part.allCases {
             for moment in stride(from: 0.0, through: 0.44, by: 0.02) {
@@ -69,8 +67,6 @@ import Testing
         }
     }
 
-    /// A new tab: made, and bound for the sheet from the start. One way, no jump, and
-    /// its points say the same as the way itself.
     @Test func aPartIsMadeAndThenGoesUnderWithNoJump() {
         for part in Motion.Part.allCases {
             var way = Motion.Way(resting: 0)
@@ -92,7 +88,6 @@ import Testing
         }
     }
 
-    /// A key at 0.2 s: the sheet that was to come at 0.5 s comes now, and what was planned is off.
     @Test func aKeyBringsTheSheetFromWhereThePartsAre() {
         var way = Motion.Way(resting: 0)
         way.turn(.mark, up: true, at: 10, now: 10)

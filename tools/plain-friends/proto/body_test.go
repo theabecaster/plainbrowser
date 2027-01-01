@@ -141,9 +141,9 @@ func TestBodyBasesParse(t *testing.T) {
 	}
 }
 
-// Gap 1: a null is never a member's value. Every member and item of every
-// base is read, so null in any of them is malformed, as in the app (its
-// readers take null as a wrong type; §9).
+// A null is never a member's value. Every member and item of every base is
+// read, so null in any of them is malformed, as in the app (its readers take
+// null as a wrong type; §9).
 func TestBodyNullIsMalformed(t *testing.T) {
 	for _, c := range bodyBases(t) {
 		paths(decodeAny(t, c.body), "", func(p string, _ any) {
@@ -161,7 +161,7 @@ func TestBodyNullIsMalformed(t *testing.T) {
 	}
 }
 
-// Gap 2: member names match exactly. A name in another case is an unknown
+// Member names match exactly. A name in another case is an unknown
 // member: the body reads as if the member were absent, so a required one
 // is malformed, and a case variant beside the real member changes nothing.
 func TestBodyNamesAreExact(t *testing.T) {
@@ -202,8 +202,8 @@ func TestBodyNamesAreExact(t *testing.T) {
 	}
 }
 
-// Gap 3: numbers are integers in 0 to 2^53 − 1, in any member, read or
-// not (§9; the app refuses a body with any other number).
+// Numbers are integers in 0 to 2^53 − 1, in any member, read or not (§9; the
+// app refuses a body with any other number).
 func TestBodyIntegerRange(t *testing.T) {
 	for _, c := range bodyBases(t) {
 		paths(decodeAny(t, c.body), "", func(p string, v any) {
@@ -296,7 +296,7 @@ func TestBodySanitize(t *testing.T) {
 	}
 }
 
-// Round 1 of this lane's review: the readers below the JSON match the app's.
+// The readers below the JSON match the app's.
 func TestBodyAppParity(t *testing.T) {
 	const (
 		id  = `"01a23e59-d788-77ed-85e7-19a7d552df44"`

@@ -2,9 +2,9 @@
 import BrowserCore
 import Foundation
 
-/// `-PlainDefaultBrowserKept believed|closed` (Debug, isolated runs only): the launch finds what a
-/// build before the reminder left on a phone where Safari is the default, and the real rules decide
-/// (docs/decisions.md, "The default-browser reminder really shows"). The package tests use the same.
+/// `-PlainDefaultBrowserKept believed|closed` (Debug, isolated runs only): the launch finds what
+/// a build before the reminder left on a phone where Safari is the default, and the real rules
+/// decide.
 public nonisolated enum DefaultBrowserKept: String, CaseIterable, Sendable {
     /// "Is the default" since 12 days, the year's four answers spent.
     case believed

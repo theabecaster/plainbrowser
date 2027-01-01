@@ -4,18 +4,14 @@ import SwiftUI
 import UIKit
 
 /// The card editor's number or expiry field: a UIKit field that shapes each edit in its delegate
-/// (`CardFieldShaper`) and sets the text and caret in the same call, so a key never lands on text
-/// that is not on screen yet. It looks like the editor's other fields: the body font at the
-/// user's text size, ink text, the placeholder in the secondary ink. The number wraps (a text
-/// view: at the accessibility sizes its last digits would otherwise scroll out of view); the
-/// expiry is one line (a text field).
+/// (`CardFieldShaper`), styled as the editor's other fields. The number is a text view, so it wraps
+/// (at the accessibility sizes its last digits would otherwise scroll out of view); the expiry is a
+/// text field.
 struct CardTextField: View {
     let title: String
     let kind: CardFieldShaper.Kind
     @Binding var text: String
-    /// The editor's focus is on this field.
     let isFocused: Bool
-    /// The field took (true) or left (false) the keyboard.
     let onFocus: (Bool) -> Void
 
     var body: some View {
@@ -31,7 +27,6 @@ struct CardTextField: View {
 private protocol CardInput: UIView, UITextInput {
     var currentText: String { get set }
     var wantsFocus: Bool { get set }
-    /// Tells the editor the field's new text.
     var onText: ((String) -> Void)? { get set }
 }
 
@@ -71,7 +66,6 @@ private extension CardInput {
                                   object: [text, selection.location, selection.length] as NSArray)
     }
 
-    /// Undo or redo: puts back the text and selection, and registers the way back.
     func undoCardEdit(_ state: NSArray) {
         guard state.count == 3, let text = state[0] as? String, let location = state[1] as? Int,
               let length = state[2] as? Int else { return }
@@ -80,7 +74,6 @@ private extension CardInput {
         onText?(text)
     }
 
-    /// Takes or leaves the keyboard as the editor asks, once the field is in a window.
     func applyFocus() {
         if wantsFocus, window != nil, !isFirstResponder {
             DispatchQueue.main.async { [weak self] in

@@ -43,9 +43,9 @@ func scanRow(r pgx.Row) (*row, error) {
 	return &c, err
 }
 
-// lockWithRoot locks a comment in §11's order: its root first for a
-// reply, then the comment. For a top-level comment root is the comment
-// itself. Both are nil when the comment does not exist.
+// lockWithRoot locks a comment's root first, then the comment. For a top-level
+// comment root is the comment itself. Both are nil when the comment does not
+// exist.
 func lockWithRoot(ctx context.Context, tx pgx.Tx, id ids.ID) (c, root *row, err error) {
 	var parent *ids.ID
 	err = tx.QueryRow(ctx, `SELECT parent_id FROM comments WHERE id = $1`, id).Scan(&parent)
@@ -60,8 +60,8 @@ func lockWithRoot(ctx context.Context, tx pgx.Tx, id ids.ID) (c, root *row, err 
 			return nil, nil, err
 		}
 	}
-	// A reply never changes its parent and goes with it, so the row read
-	// above without a lock still names the right root.
+	// A reply never changes its parent, so the row read above without a lock
+	// still names the right root.
 	if c, err = scanRow(tx.QueryRow(ctx, rowSelect+` WHERE id = $1 FOR UPDATE`, id)); err != nil || c == nil {
 		return nil, nil, err
 	}
@@ -92,9 +92,8 @@ func rootLive(ctx context.Context, q db.Querier, root *row, now time.Time) (bool
 	return !b, err
 }
 
-// readableLocked is the visibility rule for a locked comment that a
-// reader could act on: its root is live, and it is itself visible and its
-// author not banned.
+// readableLocked is the visibility rule for a locked comment that a reader
+// could act on.
 func readableLocked(ctx context.Context, q db.Querier, c, root *row, now time.Time) (bool, error) {
 	if ok, err := rootLive(ctx, q, root, now); err != nil || !ok {
 		return false, err
@@ -131,9 +130,8 @@ func (s *Service) HandlePost(w http.ResponseWriter, r *http.Request) error {
 		ParentID *ids.ID `json:"parent_id"`
 		ReplyTo  *ids.ID `json:"reply_to"`
 		Body     string  `json:"body"`
-		// Mentions of friends (mentions.go): kept raw and read only while
-		// the feature is on, so with it off the member is ignored whatever
-		// it holds, as before the feature.
+		// Kept raw and read only while the feature is on, so with it off the
+		// member is ignored whatever it holds.
 		Mentions jsontext.Value `json:"mentions"`
 	}
 	if err := decode(w, r, &req); err != nil {
@@ -144,8 +142,8 @@ func (s *Service) HandlePost(w http.ResponseWriter, r *http.Request) error {
 	body, bodyOK := CleanBody(req.Body)
 	hash := contentHash(req.Host, req.ParentID, req.ReplyTo, body)
 	links := ParseLinks(body)
-	// A fault in the mentions is answered only for a new comment: a retry
-	// of a stored one gets the stored comment, whatever it sends (§1.1).
+	// A fault in the mentions is answered only for a new comment: a retry gets
+	// the stored one, whatever it sends.
 	var mentions []mentionIn
 	var mentionsErr error
 	if bodyOK && len(req.Mentions) > 0 {
@@ -182,9 +180,9 @@ func (s *Service) HandlePost(w http.ResponseWriter, r *http.Request) error {
 		if mentionsErr != nil {
 			return mentionsErr
 		}
-		// An id a moderation decision still names (its comment expired or
-		// was deleted) is never a new comment's: the decision, its appeal
-		// and the operator's commands would act on the new one.
+		// An id a moderation decision still names is never a new comment's: the
+		// decision, its appeal and the operator's commands would act on the new
+		// one.
 		var named bool
 		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM mod_events WHERE comment_id = $1)`, req.ID).Scan(&named); err != nil {
 			return err
@@ -207,10 +205,9 @@ func (s *Service) HandlePost(w http.ResponseWriter, r *http.Request) error {
 		if err := writable(mode); err != nil {
 			return err
 		}
-		// Filters. The word filter's refusals are counted (after the
-		// rollback, below), and an account past the day's limit is
-		// refused before the filter runs, so a list cannot be read out
-		// by probing it word by word.
+		// The word filter's refusals are counted (after the rollback, below),
+		// and an account past the day's limit is refused before the filter
+		// runs, so a list cannot be read out by probing it word by word.
 		if err := ratelimit.Check(ctx, tx, now, limBlockedText, idKey(sess.Account)); err != nil {
 			return err
 		}
@@ -236,8 +233,8 @@ func (s *Service) HandlePost(w http.ResponseWriter, r *http.Request) error {
 		if dup {
 			return errDuplicate
 		}
-		// Limits: the account's counters under its guard, then the
-		// host-wide one, whose upsert serializes posts on the host.
+		// The account's counters under its guard, then the host-wide one, whose
+		// upsert serializes posts on the host.
 		if err := ratelimit.Count(ctx, tx, now, sess.Account, "comment_hour", limit(me, 5, 30), 1, ratelimit.Hour); err != nil {
 			return err
 		}
@@ -289,7 +286,7 @@ func (s *Service) HandlePost(w http.ResponseWriter, r *http.Request) error {
 					return httpx.ErrMalformed
 				}
 			}
-			// A reply extends the thread's life, up to the cap (§7).
+			// A reply extends the thread's life, up to the cap.
 			exp := now.Add(lifeAfterReply)
 			if hardEnd := parent.Created.Add(lifeCap); hardEnd.Before(exp) {
 				exp = hardEnd
@@ -327,20 +324,16 @@ func (s *Service) HandlePost(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// limBlockedText is the probing limit (docs/research/private-tuning-design.md
-// §2): an account's blocked_text refusals in a UTC day. Past it, posting
-// answers 429 rate_limited until the next day, which the app shows as "You
-// can post again in …". A person rarely trips the filter this often.
+// limBlockedText is the probing limit: an account's blocked_text refusals in a
+// UTC day. Past it, posting answers 429 rate_limited until the next day.
 var limBlockedText = ratelimit.Rule{Bucket: "comment_blocked", Limit: 10, Window: 24 * time.Hour}
 
 // countBlockedText counts a blocked_text refusal in its own committed
 // statement, after the post's transaction rolled back (so it holds no second
-// connection, as auth's failure counters), and independent of the request's
-// cancellation. The count is a reservation (one statement looks and
-// counts), so concurrent refusals never answer blocked_text more than the
-// limit allows: past it, the refusal answers the limit's 429 instead. A
-// refusal that cannot be counted answers a server error, never
-// blocked_text: an uncounted refusal would be a free probe.
+// connection), whatever becomes of the request. One statement looks and counts,
+// so concurrent refusals never answer blocked_text more than the limit allows:
+// past it, the answer is the limit's 429. A refusal that cannot be counted
+// answers a server error: an uncounted blocked_text would be a free probe.
 func (s *Service) countBlockedText(ctx context.Context, account ids.ID) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
@@ -365,8 +358,8 @@ func pathID(r *http.Request) (ids.ID, error) {
 	return id, nil
 }
 
-// HandleDelete is DELETE /v1/comments/{id}: the author's delete (§7). It
-// works in every mode; a repeat answers 204.
+// HandleDelete is DELETE /v1/comments/{id}: the author's delete. It works in
+// every mode; a repeat answers 204.
 func (s *Service) HandleDelete(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	sess, err := s.Auth.Authenticate(ctx, r, auth.NeedBound)
@@ -403,16 +396,15 @@ func (s *Service) HandleDelete(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// deleteOwn is §7's delete rule for a comment its author deletes. The
-// caller holds the root's and the comment's locks.
+// deleteOwn is the delete rule for a comment its author deletes. The caller
+// holds the root's and the comment's locks.
 func deleteOwn(ctx context.Context, tx pgx.Tx, c, root *row, now time.Time) error {
 	switch c.State {
 	case "deleted":
 		return nil
 	case "held", "removed":
-		// Its author no longer sees it. The text goes; the state stays
-		// hidden for good, so a deletion never loosens moderation. The
-		// report keeps its copy. Its decision closes (E9).
+		// The state stays hidden for good, so a deletion never loosens
+		// moderation. The report keeps its copy.
 		if err := deleteHidden(ctx, tx, c, now); err != nil {
 			return err
 		}
@@ -426,14 +418,13 @@ func deleteOwn(ctx context.Context, tx pgx.Tx, c, root *row, now time.Time) erro
 		if _, err := tx.Exec(ctx, `UPDATE comments SET reply_count = greatest(reply_count - 1, 0) WHERE id = $1`, root.ID); err != nil {
 			return err
 		}
-		// A "Deleted comment" that lost its last reply holds no place for
-		// anyone: it goes too.
+		// A "Deleted comment" that lost its last reply goes too.
 		_, err := tx.Exec(ctx, `DELETE FROM comments r WHERE r.id = $1 AND r.state = 'deleted'
 			AND NOT EXISTS (SELECT 1 FROM comments x WHERE x.parent_id = r.id)`, root.ID)
 		return err
 	}
-	// A visible top-level comment: without replies it goes; with replies
-	// it stays as "Deleted comment", so its sub-thread keeps its place.
+	// With replies it stays as "Deleted comment", so its sub-thread keeps its
+	// place.
 	var replies bool
 	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM comments WHERE parent_id = $1)`, c.ID).Scan(&replies); err != nil {
 		return err
@@ -510,8 +501,8 @@ func (s *Service) HandleLike(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// HandleUnlike is DELETE /v1/comments/{id}/like. It has no visibility or
-// mode check: an existing like can always be taken back.
+// HandleUnlike is DELETE /v1/comments/{id}/like. No visibility or mode check: a
+// like can always be taken back.
 func (s *Service) HandleUnlike(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	sess, err := s.Auth.Authenticate(ctx, r, auth.NeedBound)
@@ -556,10 +547,10 @@ func (s *Service) HandleUnlike(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// HandleReport is POST /v1/comments/{id}/report (§10). One report per
-// reporter per comment: a repeat, with any report_id, answers the first
-// and changes nothing. One report never hides anything by itself; the
-// automatic hold needs several (moderation §5.5). It works in every mode.
+// HandleReport is POST /v1/comments/{id}/report. One report per reporter per
+// comment: a repeat, with any report_id, answers the first and changes nothing.
+// One report never hides anything by itself; the automatic hold needs several
+// (moderation §5.5). It works in every mode.
 func (s *Service) HandleReport(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	sess, err := s.Auth.Authenticate(ctx, r, auth.NeedBound)
@@ -585,10 +576,10 @@ func (s *Service) HandleReport(w http.ResponseWriter, r *http.Request) error {
 	err = db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
 		now := s.now()
 		answer, stored = req.ReportID, false
-		// Locks, as a Messages report takes them (moderation 5.2 step 3):
-		// the reported account (FOR SHARE; Delete Account and a ban take it
-		// FOR UPDATE) and its pending case, before the reporter's guard. So
-		// a deletion either sees this report or finishes before it.
+		// Locks, as a Messages report takes them (moderation 5.2 step 3): the
+		// reported account FOR SHARE (Delete Account and a ban take it FOR
+		// UPDATE) and its pending case, before the reporter's guard. So a
+		// deletion either sees this report or finishes before it.
 		var author *ids.ID
 		err := tx.QueryRow(ctx, `SELECT account_id FROM comments WHERE id = $1`, id).Scan(&author)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -607,8 +598,8 @@ func (s *Service) HandleReport(w http.ResponseWriter, r *http.Request) error {
 		if _, err := s.enter(ctx, tx, sess, now); err != nil {
 			return err
 		}
-		// The first report of this comment by this reporter is the answer,
-		// even after the comment itself is gone.
+		// The reporter's first report of this comment is the answer, even after
+		// the comment is gone.
 		err = tx.QueryRow(ctx, `SELECT id FROM comment_reports WHERE comment_id = $1 AND reporter = $2`, id, sess.Account).Scan(&answer)
 		if err == nil {
 			return nil
@@ -621,8 +612,7 @@ func (s *Service) HandleReport(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
-		// A comment without text ("Deleted comment", or one its author
-		// cleared) holds nothing to report.
+		// A comment without text holds nothing to report.
 		if c == nil || c.Body == nil || c.Account == nil {
 			return httpx.ErrNotFound
 		}
@@ -633,8 +623,8 @@ func (s *Service) HandleReport(w http.ResponseWriter, r *http.Request) error {
 			// The row appeared after the locks were taken: start over.
 			return errStartOver
 		}
-		// An id a purged report's entry, hold or keep still names is not a
-		// new report's (modevents.ReportIDNamed).
+		// An id a purged report's entry, hold or keep still names is not a new
+		// report's.
 		if named, err := modevents.ReportIDNamed(ctx, tx, modevents.ReportComment, req.ReportID); err != nil {
 			return err
 		} else if named {
@@ -658,9 +648,8 @@ func (s *Service) HandleReport(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	// After the commit: the automatic hold, the owner push and the alert
-	// job's wake. A failure never fails the report; the alert job tries
-	// the hold again within a minute.
+	// A failure here never fails the report; the alert job tries the hold again
+	// within a minute.
 	if stored {
 		bg := context.WithoutCancel(ctx)
 		hctx, cancel := context.WithTimeout(bg, 5*time.Second)
@@ -692,12 +681,10 @@ func (startOver) SQLState() string { return "40001" }
 // likedPageSize is how many ids one page of GET /v1/comments/liked holds.
 const likedPageSize = 1000
 
-// HandleLiked is GET /v1/comments/liked: the ids of the comments this
-// account likes, newest like first, so the filled hearts follow the account
-// to every phone (owner rule: user data belongs to the account). It names
-// no host and the read routes stay without an account: the server learns
-// nothing it does not already hold. Optional query cursor: the next of the
-// page before.
+// HandleLiked is GET /v1/comments/liked: the ids of the comments this account
+// likes, newest like first, so the filled hearts follow the account to every
+// phone. It names no host, and the read routes stay without an account: the
+// server learns nothing it does not already hold.
 func (s *Service) HandleLiked(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	sess, err := s.Auth.Authenticate(ctx, r, auth.NeedBound)

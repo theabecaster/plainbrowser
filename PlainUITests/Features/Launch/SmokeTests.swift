@@ -1,6 +1,5 @@
 import XCTest
 
-/// The app launches into a focused search field, and a submitted address opens a page.
 @MainActor
 final class SmokeTests: XCTestCase {
     func testLaunchFocusesSearchField() {

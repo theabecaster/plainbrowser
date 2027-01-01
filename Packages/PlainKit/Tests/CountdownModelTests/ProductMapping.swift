@@ -1,26 +1,18 @@
 import Foundation
 @testable import Messages
 
-// Pure bidirectional mapping between the executable countdown model (`World`, `Phone`, `Config`,
-// `Desired`, `Work`, `AtOnce`, `Rem`) and the product reconcile core (`CountdownEffects`,
-// `CountdownEffectsTypes`). Used by `DifferentialTests` to prove the port matches the model on
-// every reachable state of `ExplorerTests`'s seeded walks.
+// Maps the countdown model (`World`, `Phone`, `Config`) to the product's core (`CountdownEffects`)
+// and back.
 //
-// Time units:
-// - Primary mapping uses `tick * 1_000` ms (1 tick = 1 s) around a positive `epochMs` base so tick
-//   0 is strictly positive (product treats `deliveredRow.endServerMs == 0` as absent) and negative
-//   derived wall values (e.g. `end - serverMinusWall < 0`) never underflow `UInt64`.
-// - Because `CountdownChoices.dueWindowMs` is 2_000 ms (2 s), a 2 s tolerance swallows 1-tick and
-//   2-tick differences at 1_000 ms/tick; `DifferentialTests` therefore checks exact equivalence at
-//   `tick * 1_000` (`dueWindowMs = 0`, `lateGraceStepMs = 1_000`) AND checks 2 s tolerance
-//   invariance at `tick * 10_000` (`dueWindowMs = CountdownChoices.dueWindowMs` = 2_000 ms,
-//   `lateGraceStepMs = 10_000`) matching the model's coarse-tick regime (where 1 tick >> 2 s).
+// A tick is 1 s here, and a 2 s tolerance (`CountdownChoices.dueWindowMs`) would swallow
+// differences of 1 or 2 ticks. So `DifferentialTests` checks exact equality at 1 s a tick with
+// `dueWindowMs` 0, and the tolerance itself at 10 s a tick.
 //
-// Approved departures (lead, 2026-12-13; docs/decisions.md / build/l2-design-plan.md):
-// 1. Delete Conversation local card end: model keeps `f.held = true` with `f.deleted = true`, so
-//    passing both flags makes both model and product emit `13.4#7` when the message is deleted.
-// 2. Message-edit delivered row rule (`edit.deliveredRowGoes`): model has no edits; `deliveredRow.body`
-//    is left empty so this outside-the-model rule never triggers on model states.
+// Two known differences:
+// 1. On Delete Conversation the model keeps `f.held` with `f.deleted`; passing both makes both
+// sides emit `13.4#7`.
+// 2. The model has no edits: `deliveredRow.body` stays empty so `edit.deliveredRowGoes` never
+// triggers.
 
 enum ProductMapping {
     static let accountTagR = "R"
@@ -28,19 +20,17 @@ enum ProductMapping {
     static let mainKey = "c"
     static let strayKey = "stray"
 
-    /// Positive epoch base (1_000_000 s in ms) so tick 0 maps above 0 and derived negative wall
-    /// offsets never clamp at 0 in `UInt64`.
+    /// A positive base, so tick 0 is not 0 (the product reads `endServerMs == 0` as absent) and
+    /// negative wall offsets never underflow `UInt64`.
     static let epochMs: UInt64 = 1_000_000_000
     static let epochSec: Int64 = 1_000_000
 
-    /// Default model-tick-to-ms factor (`tick * 1_000`).
     static let defaultTickMs: UInt64 = 1_000
-    /// Coarse tick scale (> 2 s) for verifying that the product's 2 s tolerance never alters any
-    /// whole-tick decision.
+    /// Coarse ticks (over 2 s), to check that the 2 s tolerance never changes a decision.
     static let toleranceTickMs: UInt64 = 10_000
 
-    /// Precomputed zero-padded card IDs (`"000000"`, `"000001"`, ...) so String sort order matches
-    /// numeric `Int` card ID order with zero `String(format:)` heap overhead on the hot path.
+    /// Zero-padded, so card IDs sort as strings in their numeric order; a table, as
+    /// `String(format:)` is slow on this hot path.
     private static let cardIDTable: [String] = (0...128).map { id in
         let s = String(id)
         return s.count >= 6 ? s : String(repeating: "0", count: 6 - s.count) + s
@@ -123,9 +113,8 @@ enum ProductMapping {
         let clockShift = n.map { $0 - w.server.now } ?? 0
         let startMs = toMs(w.server.log[0].at, tickMs: tickMs)
 
-        // Model `Acct` tests R's perspective ("is R signed in?"): `.none` and `.other` both mean
-        // R is not signed in. Multi-account isolation under `signedInAccountTag = "other"` is
-        // separately verified via `mapPhoneAsOtherAccount` whenever `ph.account == .other`.
+        // The model only asks whether R is signed in: `.none` and `.other` both mean no.
+        // `mapPhoneAsOtherAccount` covers the second account.
         let ctx = CountdownPhoneContext(
             signedInAccountTag: ph.account == .r ? accountTagR : nil,
             signOutOpenForAccountTag: ph.signOutOpen ? accountTagR : nil,
@@ -200,9 +189,8 @@ enum ProductMapping {
 
         let mainLocal = CountdownLocalState(
             rem: mapRem(ph.rem, clockShift: clockShift, tickMs: tickMs),
-            // Model stores `remFire` in true server time and compares `remFire <= server.now`;
-            // shifting by `now(p) - server.now` places it in Plain's server clock so
-            // `remFireServerMs <= serverNowMs` iff `remFire <= server.now`.
+            // The model keeps `remFire` in true server time; the shift places it on Plain's server
+            // clock.
             remFireServerMs: toMs(ph.remFire + clockShift, tickMs: tickMs),
             remRedacted: ph.remRedacted,
             verificationEndServerMs: ph.verificationEnd.map { toMs($0, tickMs: tickMs) },
@@ -219,7 +207,8 @@ enum ProductMapping {
             verifiedCardIDs: ph.verified.isEmpty ? [] : ph.verified.compactMap { $0 == World.strayId ? nil : cardID(for: $0) },
             startIntentCardID: ph.startIntent.map { cardID(for: $0) },
             deliveredEndServerMs: ph.deliveredRow != nil ? toMs(ph.deliveredEnd, tickMs: tickMs) : nil,
-            // Model clears `chatOpened` only on next `fire`; it is only read while `deliveredRow != nil`.
+            // The model clears `chatOpened` only on the next `fire`; it is read only while
+            // `deliveredRow != nil`.
             chatOpened: ph.deliveredRow != nil && ph.chatOpened,
             rowAnsweredNothing: ph.rowAnsweredNothing
         )
@@ -240,7 +229,7 @@ enum ProductMapping {
             )
         }
 
-        // Approved departure #3: `body: ""` so outside-the-model `edit.deliveredRowGoes` never triggers.
+        // No body: see the second known difference above.
         let deliveredRow: CountdownDeliveredRowSnapshot? = ph.deliveredRow.map { words in
             CountdownDeliveredRowSnapshot(
                 id: reqID,
@@ -311,11 +300,9 @@ enum ProductMapping {
         )
     }
 
-    /// Maps a phone with `ph.account == .other` from account `"other"`'s own store perspective
-    /// while preserving EVERY foreign artifact from account `"R"` (R's App Group record, R's open
-    /// sign-out intent, R's pending request, R's delivered row, and R's live cards) AND supplying
-    /// a real second-account fold and local state on the SAME key `mainKey`, so any cross-account
-    /// leak or same-key collision surfaces as a mismatch (L2 r1 F2).
+    /// A phone with `ph.account == .other`, seen from that account's own store: every artifact of R
+    /// stays, beside a real second-account fold and local state on the same key, so any leak
+    /// between accounts shows as a mismatch.
     static func mapPhoneAsOtherAccount(
         _ w: World, phone p: Int, _ cfg: Config, tickMs: UInt64 = defaultTickMs,
         foreignSignOutOpen: Bool? = nil
@@ -326,11 +313,8 @@ enum ProductMapping {
         let baseNow = w.now(p) ?? w.server.now
         let otherEndMs = toMs(baseNow + max(cfg.minLeadCard, cfg.minLeadReminder) + 2, tickMs: tickMs)
         b.ctx.signedInAccountTag = accountTagOther
-        // Preserve R's open sign-out intent instead of wiping it.
         b.ctx.signOutOpenForAccountTag = (foreignSignOutOpen ?? ph.signOutOpen) ? accountTagR : nil
-        // Keep R's foreign App Group record (`b.main.record`), pendingRequest, deliveredRow, and
-        // liveCards intact, while giving `"other"` its own real held running fold and local state
-        // on the SAME `mainKey` (`"c"`).
+        // The second account's own running countdown, on the same key as R's artifacts.
         b.main.fold = CountdownFoldSnapshot(
             key: mainKey,
             conversationID: "conv-other",
@@ -548,8 +532,7 @@ enum ProductMapping {
 
     static func modelDesired(_ w: World, phone p: Int, _ cfg: Config) -> ComparableDesired {
         let d = w.desired(p, cfg)
-        // Product deduplicates `ends` by first (highest-priority) rule per card ID
-        // (`CountdownEffects.swift` `endedIDs`; pinned by `CountdownEffectsCoreTests.r5StopEndsEveryLocalCardFirst`).
+        // The product keeps only the first (highest-priority) rule per card.
         var seen = Set<Int>()
         var dedupEnds: [Desired.CardEnd] = []
         for e in d.ends where seen.insert(e.id).inserted { dedupEnds.append(e) }
@@ -629,8 +612,7 @@ enum ProductMapping {
             scope: pScope, reach: pReach
         ).map { unmapWork($0, tickMs: bundle.tickMs, clockShift: clockShift) }
 
-        // Model `cardsOfR` excludes `c.stray` so the model never redraws a stray card; only
-        // stray card ends (`signOut.end`, `13.4#8a`, `13.4#8end`) participate in model `effectWork`.
+        // The model never redraws a stray card; only its ends take part.
         let strayWork: ComparableWork?
         if case .cardEnd? = rawStrayWork { strayWork = rawStrayWork } else { strayWork = nil }
         guard let s = strayWork else { return mainWork }
@@ -1168,8 +1150,8 @@ enum ProductMapping {
         return out
     }
 
-    /// The face the product writes with the words for the model's fold (sender "S", account "s",
-    /// no photo, one-to-one, Show Previews Always); "s" is no UUID, so its wash is 0.
+    /// The face the product writes with the words for the model's fold; "s" is no UUID, so its wash
+    /// is 0.
     private static let modelFace = CountdownRecordFace(
         photo: nil, initial: "S", wash: 0, group: nil, sensitive: false
     )

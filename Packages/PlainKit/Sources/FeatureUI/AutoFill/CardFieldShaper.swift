@@ -2,26 +2,22 @@
 import BrowserCore
 import Foundation
 
-/// The card number and expiry fields as they are edited: one edit (the range it replaces and what
-/// it puts there) applied to the shaped text, giving the new shaped text and where the caret goes.
-/// The editor's fields shape every key in UIKit's `shouldChangeCharactersIn` and set the text and
-/// caret in that same call, so no key can land on text that is not on screen yet. Shaped in
-/// SwiftUI's `onChange`, a view update after the key, the next key could come first and be
-/// written over ("03/9" for "03/29", AutoFillTests on a loaded test Mac, 2026-12-10); shaped in a
-/// binding's setter, SwiftUI never drew the shaped text at all (the number stayed ungrouped,
-/// 2026-12-11).
+/// Shapes one edit of the card number and expiry fields (the range it replaces and what it puts
+/// there) into the new text and caret. The fields call it in UIKit's `shouldChangeCharactersIn` and
+/// set both in that same call, so no key lands on text that is not on screen yet. SwiftUI can't do
+/// this: shaped in `onChange`, the next key can come first and be written over ("03/9" for
+/// "03/29"); shaped in a binding's setter, the shaped text is never drawn.
 enum CardFieldShaper {
     enum Kind { case number, expiry }
 
     struct Edit: Equatable {
-        /// The shaped text.
         var text: String
         /// The caret, in UTF-16 units from the start.
         var caret: Int
     }
 
     /// The text for `digits`: the number in its brand's groups, the expiry as MM/YY. The slash comes
-    /// with the month's second digit, so the year is typed after it.
+    /// with the month's second digit.
     static func shaped(_ digits: String, as kind: Kind) -> String {
         switch kind {
         case .number:
@@ -67,8 +63,6 @@ enum CardFieldShaper {
 
         var inserted = replacement.filter(\.isNumber)
         if replacement.isEmpty, removed.isEmpty, end > start {
-            // Only a space or the slash deleted: Delete takes the digit before it, forward delete
-            // the digit after it; a selected separator deleted leaves the digits as they were.
             if let selection, selection.length == 0, selection.location == start {
                 guard !after.isEmpty else { return nil }
                 after.removeFirst()
@@ -79,12 +73,10 @@ enum CardFieldShaper {
                 before.removeLast()
             }
         } else if !replacement.isEmpty, inserted.isEmpty {
-            // Letters and punctuation alone: nothing a card field keeps.
             return nil
         }
         if kind == .expiry {
-            // A whole date pasted or filled in ("3/2029", "2029-03", "032029") keeps its month and
-            // year.
+            // A whole date pasted or filled in ("3/2029", "2029-03", "032029").
             if before.isEmpty, after.isEmpty, isWholeDate(replacement, digits: inserted),
                let date = CardNumber.expiry(from: replacement) {
                 inserted = String(format: "%02d%02d", date.month, date.year % 100)
@@ -93,18 +85,16 @@ enum CardFieldShaper {
                 inserted = "0" + inserted
             }
         }
-        // The edit goes in where it was made; digits past the most the brand keeps fall off the
-        // end (a key past the end of a full field changes nothing).
+        // Digits past the most the brand keeps fall off the end.
         let all = before + inserted + after
         let digits = String(all.prefix(maxDigits(all, as: kind)))
         let shaped = shaped(digits, as: kind)
-        // Nothing of the key was kept: it went in past the end of a full field.
         if removed.isEmpty, !inserted.isEmpty, before.count >= digits.count { return nil }
         return Edit(text: shaped, caret: caret(in: shaped, after: min(before.count + inserted.count, digits.count)))
     }
 
-    /// `text` is a whole date, not digits typed one by one: it has a separator, or six digits
-    /// (MMYYYY), which cut to the field's four would read as a year of 20 (bug audit W11).
+    /// `text` is a whole date, not digits typed one by one: it has a separator, or six digits (MMYYYY),
+    /// which cut to the field's four would read as a year of 20.
     private static func isWholeDate(_ text: String, digits: String) -> Bool {
         text.contains(where: { !$0.isNumber && !$0.isWhitespace }) || digits.count == 6
     }

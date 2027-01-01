@@ -57,9 +57,7 @@ extension NoticesCenter {
 }
 
 extension NoticesCenter.Toast {
-    /// The toast's words (design §3): "Plain removed your comment on example.com".
     public var message: String { NoticeWording.toast(kind, host: host) }
-    /// Its one button: Show, which opens Notices.
     public static var button: String { NoticeWording.show }
 }
 #endif

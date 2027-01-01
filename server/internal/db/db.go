@@ -62,16 +62,15 @@ func scrub(err error) error {
 	return errors.New("connection failed")
 }
 
-// Beginner starts a transaction: a pool, or one connection of it (a caller
-// that already holds a connection runs its transaction there, so it never
-// needs a second one from the pool).
+// Beginner starts a transaction: a pool, or one connection of it, for a caller
+// that already holds one and must not need a second.
 type Beginner interface {
 	BeginTx(ctx context.Context, opts pgx.TxOptions) (pgx.Tx, error)
 }
 
 // ErrRetriesExhausted is returned by Tx after the third failed retry of a
-// deadlock or serialization failure. The API answers it with 503
-// unavailable (wire §5, "Locks").
+// deadlock or serialization failure. The API answers it with 503 unavailable
+// (wire §5, "Locks").
 var ErrRetriesExhausted error = retriesExhausted{}
 
 type retriesExhausted struct{}
@@ -115,9 +114,9 @@ func runTx(ctx context.Context, pool Beginner, opts pgx.TxOptions, fn func(pgx.T
 	if err != nil {
 		return err
 	}
-	// Always roll back: after a commit it is a no-op, and it returns the
-	// connection when fn fails or panics. The caller's context may be done,
-	// so the rollback gets its own bounded one.
+	// After a commit this is a no-op; it returns the connection when fn fails
+	// or panics. The caller's context may be done, so the rollback gets its
+	// own.
 	defer func() {
 		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		_ = tx.Rollback(rctx)
@@ -136,11 +135,10 @@ func runTx(ctx context.Context, pool Beginner, opts pgx.TxOptions, fn func(pgx.T
 }
 
 // Finish runs at the end of every transaction Tx runs with a context that
-// carries it (WithFinish), once fn succeeded and before the commit. An
-// error rolls the transaction back and is Tx's error; rollback rolls it
-// back and Tx returns nil, as if it committed: a command run this way (a
-// moderation write's dry run) goes through its whole path and keeps none
-// of it.
+// carries it (WithFinish), once fn succeeded and before the commit. An error
+// rolls the transaction back and is Tx's error. rollback rolls it back and Tx
+// returns nil, as if it committed: a dry run goes through a write's whole path
+// and keeps none of it.
 type Finish func(ctx context.Context, tx pgx.Tx) (rollback bool, err error)
 
 type finishKey struct{}
@@ -150,13 +148,12 @@ func WithFinish(ctx context.Context, f Finish) context.Context {
 	return context.WithValue(ctx, finishKey{}, f)
 }
 
-// deadlocks counts the transactions Tx ran again after Postgres broke a
-// deadlock: zero on paths that keep modevents' lock order.
+// deadlocks counts the transactions Tx ran again after a deadlock: zero on
+// paths that keep modevents' lock order.
 var deadlocks atomic.Int64
 
-// Deadlocks is how many transactions Tx ran again after a deadlock since
-// the process started. Tests read it before and after paths that must
-// never deadlock.
+// Deadlocks is how many transactions Tx ran again after a deadlock since the
+// process started, for the tests.
 func Deadlocks() int64 { return deadlocks.Load() }
 
 // Retryable reports a deadlock (40P01) or serialization failure (40001).

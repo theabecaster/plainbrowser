@@ -5,37 +5,27 @@ import PerfSignposts
 import SwiftUI
 import UIKit
 
-/// Owns the leaving-page snapshots in flight after a tab on screen closes outside the gallery
-/// (docs/ui-motion.md, "Motion tokens", "A tab closing"). Each render-server snapshot
-/// (`snapshotView(afterScreenUpdates: false)`) is wrapped in an opaque card on `Palette.surface`
-/// with `Radius.large` continuous corners and a switcher-card shadow (using an explicit
-/// `shadowPath`, so no offscreen pass). The card rises by `Motion.rowRise` and shrinks to
-/// `Motion.closeScale` on `Motion.surfaceLeaveSpring` over the live incoming page underneath,
-/// staying opaque for most of the move and fading out only over the last `pageCoverFadeShare`
-/// (~28%) so the two pages' text never overlap at mid-alpha. Under Reduce Motion it keeps a short
-/// plain crossfade. At most two covers stay in flight so rapid closes never stack work.
+/// The snapshots of pages leaving after a tab on screen closes outside the gallery (docs/ui-motion.md, "Motion tokens", "A tab closing").
+/// Each rises and shrinks on an opaque card over the live incoming page. At most two stay in flight, so rapid closes never stack work.
 @MainActor
 final class PageCloseCovers {
     private static let maxInFlight = 2
 
-    /// Fades only at the end, so the two pages' text never sit at mid-alpha together; design lead 2026-12-14.
+    /// Fades only at the end, so the two pages' text never sit at mid-alpha together.
     static let pageCoverFadeShare: Double = 0.28
 
-    /// An open `tab.closeMotion` ("page") signpost interval started before snapshot capture,
-    /// handed to `play(_:in:pending:)` or ended via `skip()` when the close skips the cover.
+    /// An open `tab.closeMotion` signpost interval, started before the snapshot is taken.
     @MainActor
     final class Pending {
         private var interval: OSSignpostIntervalState?
 
-        /// Whether the interval is still open, exposed for tests.
         var isOpen: Bool { interval != nil }
 
         fileprivate init(interval: OSSignpostIntervalState) {
             self.interval = interval
         }
 
-        /// Ends the interval as skipped when no cover is played. Calling more than once, or
-        /// after `play(_:in:pending:)` has taken the interval, does nothing.
+        /// No cover is played. Does nothing the second time, or after `play(_:in:pending:)` has taken the interval.
         func skip() {
             guard let interval else { return }
             self.interval = nil
@@ -69,21 +59,14 @@ final class PageCloseCovers {
 
     private var entries: [Entry] = []
 
-    /// Covers currently in flight, exposed for tests.
     var count: Int { entries.count }
 
-    /// Begins a `tab.closeMotion` ("page") signpost interval before taking a snapshot, so the
-    /// metric covers snapshot capture, tab replacement and layout as well as the motion itself.
-    /// Pass the returned token to `play(_:in:pending:)`, or call `skip()` if no cover is played.
+    /// Call before taking a snapshot, so the metric covers the snapshot, the tab's replacement and layout. Then `play(_:in:pending:)` or `skip()`.
     func begin() -> Pending {
         Pending(interval: Self.beginInterval())
     }
 
-    /// Places `cover` on top of `clip`'s subviews and animates it away — wrapped in an opaque
-    /// shadowed card with a late fade in normal motion, or as a short plain crossfade under Reduce
-    /// Motion. When two covers are already in flight, the oldest is removed at once with no
-    /// animation before this one begins. When `pending` is supplied (from `begin()`), its open
-    /// signpost interval is used instead of starting a new one.
+    /// With two covers in flight the oldest is removed at once.
     func play(_ cover: UIView, in clip: UIView, pending: Pending? = nil) {
         while entries.count >= Self.maxInFlight {
             let oldest = entries.removeFirst()
@@ -150,7 +133,6 @@ final class PageCloseCovers {
         }
     }
 
-    /// Removes every cover in flight at once, ending each signpost interval as interrupted.
     func removeAll() {
         guard !entries.isEmpty else { return }
         let active = entries

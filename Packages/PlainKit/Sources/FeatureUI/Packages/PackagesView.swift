@@ -6,16 +6,12 @@ import PerfSignposts
 import Storage
 import SwiftUI
 
-/// What the Packages place and a package's detail ask of the window (tracking-codes §7.5, §7.6).
 @MainActor
 public struct PackagesActions {
-    /// Opens the carrier's own page for the package in a new tab (the presenter dismisses).
     public var track: (SavedPackage) -> Void
     /// The messages that mention a code (its key), newest first; none without Messages.
     public var mentions: (String) async -> [PackageMentionItem]
-    /// A chat's name, for a mention.
     public var chatTitle: (UUID) -> String?
-    /// Opens the chat at the message (the presenter dismisses).
     public var openMention: (PackageMentionItem) -> Void
 
     public init(
@@ -29,9 +25,8 @@ public struct PackagesActions {
     }
 }
 
-/// A code to add from a carrier's tracking page (the pill's package glyph, packages-from-page):
-/// Add Package opens with it and its carrier filled in, the name focused, and saves the page as
-/// its source.
+/// A code to add from a carrier's tracking page: Add Package opens with it and its carrier filled
+/// in, the name focused, and saves the page as its source.
 public struct PackageAddSeed: Hashable, Sendable {
     public var code: PackageCode
     public var sourceURL: URL?
@@ -44,29 +39,22 @@ public struct PackageAddSeed: Hashable, Sendable {
     }
 }
 
-/// Where the Packages sheet's stack goes: a package's detail, or Add Package (by hand, or with a
-/// page's code).
 enum PackagesRoute: Hashable {
     case package(String)
     case add
     case addFrom(PackageAddSeed)
 }
 
-/// The Packages sheet: saved packages on their way first, then received ones (kept 30 days),
-/// searchable. A tap opens the detail; swipe right marks received or not, left deletes. Always
-/// in More (packages-polish, owner 2026-12-19): empty, it says where packages come from and
-/// offers Add Package; with packages, "+" in its header adds one by hand.
+/// The Packages sheet: saved packages on their way first, then received ones.
 public struct PackagesView: View {
     @Bindable private var model: PackagesModel
     private let actions: PackagesActions
     private let onDone: (() -> Void)?
     @State private var path: [PackagesRoute]
-    /// Add Package asked for, until its field is on screen.
     @State private var addShow: OSSignpostIntervalState?
 
-    /// `opening`: a package's key to show its detail at once (a strip's saved glyph). `adding`: a
-    /// page's code, for Add Package at once; saved, the sheet closes (`onDone`) and the page's
-    /// glyph fills.
+    /// `opening`: a package's key, to show its detail at once. `adding`: a page's code, for Add Package
+    /// at once; once saved, the sheet closes (`onDone`).
     public init(
         model: PackagesModel, opening: String? = nil, adding: PackageAddSeed? = nil, actions: PackagesActions, onDone: (() -> Void)? = nil
     ) {
@@ -76,7 +64,6 @@ public struct PackagesView: View {
         _path = State(initialValue: adding.map { [.addFrom($0)] } ?? opening.map { [.package($0)] } ?? [])
     }
 
-    /// Nothing saved at all (not a search that found nothing): the empty state, no search field.
     private var isEmpty: Bool { model.isLoaded && model.packages.isEmpty }
 
     public var body: some View {
@@ -110,7 +97,6 @@ public struct PackagesView: View {
                 }
             }
             .sheetTitle(PackagesWording.packages, onDone: onDone) {
-                // The list's way to add one by hand; the empty state has its own button.
                 if !model.packages.isEmpty {
                     Button(PackagesWording.addPackage, systemImage: "plus", action: add)
                         .labelStyle(.iconOnly)
@@ -124,7 +110,6 @@ public struct PackagesView: View {
                     PackageDetailView(model: model, key: key, actions: actions)
                 case .add:
                     PackageAddView(model: model) { key in
-                        // Saved already: its detail in place of Add Package.
                         path = [.package(key)]
                     }
                     .onAppear {
@@ -139,7 +124,7 @@ public struct PackagesView: View {
             }
         }
         .tint(Style.accent)
-        // Closing the sheet gives up a name the store refused (owner, 2026-12-20).
+        // Closing the sheet gives up a name the store refused.
         .onDisappear { Task { await model.dropUnsavedNames() } }
         .task {
             Signposts.signposter.emitEvent(Signposts.packagesShow)
@@ -173,7 +158,6 @@ public struct PackagesView: View {
                 }
                 .tint(Style.destructive)
             }
-            // As Reading List's rows: the row's own actions on a long press.
             .contextMenu {
                 Button(PackagesWording.trackPackage, systemImage: "arrow.up.forward.app") {
                     Signposts.signposter.emitEvent(Signposts.packageTrack, "list")
@@ -200,11 +184,6 @@ public struct PackagesView: View {
     }
 }
 
-/// A row in Reading List's shape: the name, then one footnote line with the carrier (its mark,
-/// as words), the code short and the day it was saved.
-///
-/// No live status in v1 (owner, 2026-12-18). Should a carrier's status come later, its mark joins
-/// the footnote line; nothing is held for it now.
 struct PackageRow: View {
     let package: SavedPackage
 
@@ -233,10 +212,7 @@ struct PackageRow: View {
     }
 }
 
-/// One package: its name (edited in place), Track, the code with Copy, where it was mentioned,
-/// Received and Delete.
-/// A name the store refused: "Couldn't save." with Try Again, as "Couldn't load." (owner,
-/// 2026-12-20). Try Again writes the waiting names again.
+/// A name the store refused. Try Again writes the waiting names again.
 private struct UnsavedNameRow: View {
     let model: PackagesModel
 
@@ -263,8 +239,7 @@ struct PackageDetailView: View {
     @Environment(\.dismiss) private var dismiss
 
     private var package: SavedPackage? { model.package(forKey: key) }
-    /// A filled button's label, as Site Comments' Try Again: white by day, the paper's deep tone
-    /// on the night's pale accent.
+    /// A filled button's label: white by day, the paper's deep tone on the night's pale accent.
     private var onAccent: Color { colorScheme == .dark ? Color(uiColor: Palette.background) : .white }
 
     var body: some View {
@@ -332,8 +307,8 @@ struct PackageDetailView: View {
             .paperRows()
         }
         .paperList()
-        // The sheet's own pinned header with Back, as every pushed screen in a sheet: the system
-        // bar put Back in the Duo's outer status rail, outside the sheet (design lead, 2026-12-19).
+        // The sheet's own pinned header: the system bar would put Back in the Duo's outer status rail,
+        // outside the sheet.
         .sheetTitle(package?.carrier.name ?? "")
         .confirmationDialog(PackagesWording.deleteQuestion(package?.name ?? ""), isPresented: $asksDelete, titleVisibility: .visible) {
             Button(PackagesWording.delete, role: .destructive) {
@@ -345,7 +320,6 @@ struct PackageDetailView: View {
             }
         }
         .onAppear { name = package?.name ?? "" }
-        // A name changed elsewhere shows here unless the person is editing it.
         .onChange(of: package?.name) { _, stored in if !edited, let stored { name = stored } }
         .onDisappear { if let package { rename(package) } }
         .task(id: key) {
@@ -374,7 +348,6 @@ struct PackageDetailView: View {
         Task { await model.rename(package, to: trimmed) }
     }
 
-    /// "Saved Dec 18", or "Saved Dec 18 from shop.example".
     private func savedLine(_ package: SavedPackage) -> String {
         let day = package.savedAt.formatted(.dateTime.month(.abbreviated).day())
         guard let host = package.sourceURL?.host() else { return PackagesWording.savedOn(day) }

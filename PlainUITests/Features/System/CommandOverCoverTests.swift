@@ -1,10 +1,9 @@
 import XCTest
 
 /// A command from outside (a widget, Shortcuts, Siri, a link) while something covers the window:
-/// what covers the page closes and the command happens, whatever the cover's form is. Until
-/// 2026-12-24 a sheet closed and the search field or the switcher stayed away (the sheet still
-/// counted as presented), and a command under a full screen was lost (the browser's view is out of
-/// its window there).
+/// what covers the page closes and the command happens, whatever the cover's form is. A closing
+/// sheet still counts as presented, and under a full screen the browser's view is out of its
+/// window.
 @MainActor
 final class CommandOverCoverTests: XCTestCase {
     private var server: TestServer!
@@ -29,7 +28,7 @@ final class CommandOverCoverTests: XCTestCase {
     func testShowTabsOverSettingsOnItsSide() throws { try commandOverSettings(.tabs, sideways: true) }
     func testMessagesOverSettingsOnItsSide() throws { try commandOverSettings(.messages, sideways: true) }
 
-    /// Over an update intro, which has a window of its own.
+    /// It has a window of its own.
     func testALinkOverAnUpdateIntro() throws {
         let app = XCUIApplication.isolated()
         app.launchArguments += [
@@ -43,12 +42,12 @@ final class CommandOverCoverTests: XCTestCase {
         XCTAssertFalse(app.staticTexts["updateIntroNewInPlain"].exists, "the intro went")
     }
 
-    /// A full screen of the browser's own (the debug proofs' list): it closes, and the command goes.
+    /// The debug proofs' list: it closes, and the command goes.
     func testALinkUnderAFullScreen() throws { try commandUnderAFullScreen(.open) }
     func testSearchUnderAFullScreen() throws { try commandUnderAFullScreen(.search) }
     func testMessagesUnderAFullScreen() throws { try commandUnderAFullScreen(.messages) }
 
-    /// A comment typed and not sent waits in its site's comments.
+    /// Typed and not sent, it waits in its site's comments.
     func testShowTabsKeepsATypedComment() throws {
         let app = XCUIApplication.introSeen()
         app.launchArguments += ["-PlainTestComments", "loaded", "-PlainTestCommentsHost", "nytimes.com", "-PlainTestCommentsOpen"]

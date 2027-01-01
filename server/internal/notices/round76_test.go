@@ -5,14 +5,12 @@ import (
 	"time"
 )
 
-// The fixes after code review 76: each test failed before its fix.
-
-// Review 76-1: the previous build removes a removed comment again under
-// another rule in two transactions, the state first and its log row after.
-// A backfill between the two decides with the earlier row's rule; the log
-// row moves the comment's count again, so the decision is no longer its
-// target's (an answer at its revision is refused) and the next backfill
-// decides with the rule the log row names.
+// The previous build removes a removed comment again under another rule in two
+// transactions, the state first and its log row after. A backfill between the
+// two decides with the earlier row's rule; the log row moves the comment's
+// count again, so the decision is no longer its target's (an answer at its
+// revision is refused) and the next backfill decides with the rule the log row
+// names.
 func TestABackfillBetweenTheStateAndItsLogRowDecidesAgain(t *testing.T) {
 	e := newEnv(t)
 	ana := e.user("ana")

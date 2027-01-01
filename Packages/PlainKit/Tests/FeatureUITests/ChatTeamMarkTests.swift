@@ -2,8 +2,8 @@ import Foundation
 import Testing
 @testable import FeatureUI
 
-/// A message's Plain Team mark is held by reference (`ChatMessage.team`, send-cost-team-mark,
-/// 2026-12-16): messages compare and hash by what the mark says, never by which box holds it.
+/// `ChatMessage.team` is held by reference: messages compare and hash by what the mark says, never
+/// by which box holds it.
 @Suite struct ChatTeamMarkTests {
     private let me = ChatPerson(id: UUID(), name: "Ana Ruiz", handle: "ana")
     private let date = Date(timeIntervalSince1970: 1_800_000_000)
@@ -32,7 +32,7 @@ import Testing
         #expect(a != byline)
         #expect(a != local)
         #expect(a != none)
-        // A change through the property makes a new box: the copy it came from keeps its mark.
+        // A change makes a new box: the copy it came from keeps its mark.
         var changed = a
         changed.team?.byline = .automatic
         #expect(changed.team?.byline == .automatic)

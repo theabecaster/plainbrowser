@@ -1,9 +1,8 @@
 #if canImport(UIKit)
 import UIKit
 
-/// The brand's art colors (Brand/identity.md, Brand/tools/gen_icon.py): the Stem mark's paper, fold
-/// and dawn, and the first-run intro's gradient field. Only the mark and the intro use these; the
-/// rest of the app takes its colors from `Palette`.
+/// The brand's art colors (Brand/identity.md). Only the mark and the intro use these; the rest of
+/// the app takes its colors from `Palette`.
 public enum BrandArt {
     // MARK: The mark (the icon's Dawn colorway)
 
@@ -36,11 +35,8 @@ public enum BrandArt {
     public static let dawnViolet = UIColor(rgb: 0x3A2FCF)
     /// The icon's violet bloom.
     public static let bloomViolet = UIColor(rgb: 0x6B4BFF)
-    /// Lagoon Blue.
     public static let lagoon = UIColor(rgb: 0x2973FF)
-    /// Shallows Mint.
     public static let mint = UIColor(rgb: 0x33DBC7)
-    /// Curl Coral.
     public static let coral = UIColor(rgb: 0xFF6E5E)
     /// The horizon's peach.
     public static let peach = UIColor(rgb: 0xFFC08E)
@@ -50,7 +46,6 @@ public enum BrandArt {
     public static let paperField = UIColor(rgb: 0xFFF6E6)
     /// Ink on paper: text on the light field.
     public static let ink = UIColor(rgb: 0x0A2133)
-    /// Text on the vivid field.
     public static let onField = UIColor.white
     /// The intro's text on its paper: ink by day, paper on the night paper.
     public static let text = UIColor(light: ink, dark: paperField)

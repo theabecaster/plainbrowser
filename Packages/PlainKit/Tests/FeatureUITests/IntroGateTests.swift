@@ -19,7 +19,7 @@ import Testing
         #expect(IntroGate.wasSeenThisLaunch)
     }
 
-    /// Isolated runs (any build, Release perf runs included) skip the intro.
+    /// In any build, Release perf runs included.
     @Test func isolatedRunsSkipIt() {
         let defaults = freshDefaults()
         #expect(!IntroGate.shouldShow(arguments: ["-PlainInMemoryStore"], defaults: defaults))
@@ -61,7 +61,7 @@ import Testing
         #expect(DefaultBrowserPrompts.laterAsk(arguments: forced, defaults: onboarded) == .introDay)
     }
 
-    /// The prompts' tests force them on and never ask the system (the simulator's answer would decide).
+    /// The simulator's own answer would decide.
     @Test func forcedPromptsNeverAskTheSystem() {
         let defaults = freshDefaults()
         #expect(!DefaultBrowserPrompts.asksSystem(arguments: ["-PlainForceDefaultBrowserPrompts"], entitled: true))
@@ -81,8 +81,8 @@ import Testing
         #expect(AppIconChoice(alternateIconName: "Unknown") == .dawn)
     }
 
-    /// The icon picker shows only where the system lets the icon change, and never for an iPhone
-    /// app on a Mac (its Dock icon can't change), whatever `supportsAlternateIcons` says there.
+    /// The Dock icon of an iPhone app on a Mac can't change, whatever `supportsAlternateIcons` says
+    /// there.
     @Test func iconPickerOnlyWhereTheIconCanChange() {
         #expect(AppIconSupport.isSupported(systemSupports: true, isiOSAppOnMac: false, arguments: []))
         #expect(!AppIconSupport.isSupported(systemSupports: false, isiOSAppOnMac: false, arguments: []))
@@ -106,20 +106,18 @@ import Testing
     #endif
 
     #if os(iOS)
-    /// Without the icon step the intro goes from "What's inside" straight to the blocking demo.
     @Test @MainActor func introLeavesOutTheIconStepWhereTheIconCannotChange() {
         #expect(IntroModel.initialSteps(defaultBrowserStep: false, iconStep: true) == [.promise, .inside, .icon, .blocking])
         #expect(IntroModel.initialSteps(defaultBrowserStep: false, iconStep: false) == [.promise, .inside, .blocking])
         #expect(IntroModel.initialSteps(defaultBrowserStep: true, iconStep: false) == [.promise, .inside, .blocking, .defaultBrowser])
-        // Messages left out here: this test is about the icon step (Messages ships in every build).
+        // Messages ships in every build; left out here because this test is about the icon step.
         let model = IntroModel(defaultBrowserStep: false, iconStep: false, icon: .dawn, messagesStep: false)
         model.setAIAvailability(.available)
         #expect(model.steps == [.promise, .inside, .blocking, .browseForMe])
     }
 
-    /// Back from Settings with Apple Intelligence on, a tap on Browse for Me's main button as the
-    /// step turns ready goes on: Settings never opens again (a tap that reached the fading Turn On
-    /// button did, intro-mac2-run4, 2026-12-16).
+    /// The tap may reach the fading Turn On button as the step turns ready: Settings must not open
+    /// again.
     @Test @MainActor func aTapAsBrowseForMeTurnsReadyNeverOpensSettings() {
         let model = IntroModel(defaultBrowserStep: false, iconStep: false, icon: .dawn, messagesStep: false)
         model.setAIAvailability(.appleIntelligenceOff)

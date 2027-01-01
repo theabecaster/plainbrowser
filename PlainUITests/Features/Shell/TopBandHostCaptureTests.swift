@@ -1,9 +1,8 @@
 import XCTest
 
-/// The address through the top bar's collapse, for a film (`scripts/matrix.sh --record`; owner,
-/// 2026-12-26: a long host's text ran out of the shrinking capsule): slow drags held on the way,
-/// a turn midway, a flick, the way back, and a page that loads while the bar is small. Loads a
-/// real site for its subdomain, so it needs the network. `PLAIN_CAPTURE=1` only:
+/// The top bar's collapse, for a film (`scripts/matrix.sh --record`): slow drags held on the way, a
+/// turn midway, a flick, the way back, and a page that loads while the bar is small. Loads a real
+/// site for its subdomain, so it needs the network. `PLAIN_CAPTURE=1` only:
 /// `scripts/matrix.sh --record --rows duo-inner-portrait -only-testing:PlainUITests/TopBandHostCaptureTests`.
 @MainActor
 final class TopBandHostCaptureTests: XCTestCase {

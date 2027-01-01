@@ -3,7 +3,7 @@ import Foundation
 import Testing
 @testable import WebEngine
 
-/// Desktop or mobile across the fold: the rule alone. Runs on macOS with `swift test` too.
+/// The rule alone; runs on macOS with `swift test` too.
 @Suite struct ContentModeRulesTests {
     typealias Rules = ContentModeRules
 
@@ -19,7 +19,7 @@ import Testing
         #expect(Rules.wantedMode(siteChoice: nil, paneSize: splitHalf, widePanesGetDesktop: true) == .mobile)
         #expect(Rules.wantedMode(siteChoice: .mobile, paneSize: inner, widePanesGetDesktop: true) == .mobile)
         #expect(Rules.wantedMode(siteChoice: .desktop, paneSize: outer, widePanesGetDesktop: true) == .desktop)
-        // iPhone (the Duo): mobile on both screens, as Safari; a site's Desktop Site choice wins.
+        // As Safari.
         #expect(Rules.wantedMode(siteChoice: nil, paneSize: inner, widePanesGetDesktop: false) == .mobile)
         #expect(Rules.wantedMode(siteChoice: nil, paneSize: innerPortrait, widePanesGetDesktop: false) == .mobile)
         #expect(Rules.wantedMode(siteChoice: nil, paneSize: outer, widePanesGetDesktop: false) == .mobile)

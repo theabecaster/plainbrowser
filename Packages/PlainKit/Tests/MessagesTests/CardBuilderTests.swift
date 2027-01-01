@@ -7,7 +7,7 @@ import ImageIO
 import Testing
 import UniformTypeIdentifiers
 
-/// The card builder's offline parts (docs/research/messages-proofs.md): no request leaves here.
+/// The card builder's offline parts: no request leaves here.
 @Suite struct CardBuilderTests {
     @Test func refusedHostsAreNeverFetched() async {
         let build = await CardBuilder().build(URL(string: "http://www.instagram.com/p/CUyGAcRJBLx/")!)
@@ -16,7 +16,6 @@ import UniformTypeIdentifiers
         let local = await CardBuilder().build(URL(string: "https://192.168.0.10/p/x")!)
         #expect(local.failure == "refusedHost")
         #expect(local.card.isFallback)
-        // Its text was never read: no text time, no picture, and nothing told as ready.
         #expect(local.textMs == nil && local.pictureMs == nil && local.card.imageAspect == nil)
     }
 
@@ -37,8 +36,8 @@ import UniformTypeIdentifiers
         let stopped = Signal()
         SplitHeadPages.register(id: id, stopped: stopped)
         defer { SplitHeadPages.unregister(id: id) }
-        // The stub deliberately withholds EOF after `</HEAD>`; without early termination this
-        // build would wait out the deadline and fail with `timedOut`.
+        // The stub withholds EOF after `</HEAD>`: without early termination this build would fail
+        // with `timedOut`.
         let build = await CardBuilder(protocols: [SplitHeadPages.self]).build(
             URL(string: "https://example.com/post/split/\(id)")!, within: 2.0
         )
@@ -63,7 +62,7 @@ import UniformTypeIdentifiers
         #expect(build.source == "none")
         await stopped.wait()
 
-        // Exercise the cancellation-around-registration race window across rapid cancels.
+        // Many rapid cancels, to hit the race between cancellation and registration.
         for i in 0..<20 {
             let raceURL = URL(string: "https://example.com/post/race/\(id)/\(i)")!
             let raceTask = Task { await builder.build(raceURL, within: 10.0) }
@@ -119,7 +118,6 @@ import UniformTypeIdentifiers
             guard let url = request.url else { return }
             let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "text/html"])!
             client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-            // Split `</HEAD>` across chunks and intentionally withhold EOF so only early stop completes.
             client?.urlProtocol(self, didLoad: Data("<html><head><meta property=\"og:title\" content=\"Split Head Title\"><meta property=\"og:description\" content=\"Found before split marker\"></HE".utf8))
             client?.urlProtocol(self, didLoad: Data("AD><body><meta property=\"og:title\" content=\"Ignored Body\">".utf8))
         }

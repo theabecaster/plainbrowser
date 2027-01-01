@@ -3,14 +3,11 @@ import Foundation
 import PerfSignposts
 import Storage
 
-/// Writes `ImportContents` into one profile's database: favorites, then the reading list, then
-/// history (the long part, in batches). Never into private tabs: they have no database.
+/// Favorites, then the reading list, then history (the long part, in batches). Never into private
+/// tabs: they have no database.
 public nonisolated enum BrowserImporter {
-    /// - Parameters:
-    ///   - historySource: which history file to import (`ImportContents.defaultHistorySource`).
-    ///   - progress: the share done, 0 to 1, after each batch.
-    /// - Returns: what was added. Cancelling, or history being deleted meanwhile, ends it early
-    ///   with what was written so far (`ImportResult.stopped`); a database failure throws.
+    /// Cancelling, or history being deleted meanwhile, ends it early with what was written so far
+    /// (`ImportResult.stopped`); a database failure throws. `progress` gets the share done, 0 to 1.
     @concurrent
     public static func run(
         _ contents: ImportContents, historySource: HistorySource.ID?, into database: AppDatabase,

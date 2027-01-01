@@ -11,8 +11,8 @@ import Testing
 @Suite struct SyncFirstRunTests {
     let server = FakeServer()
 
-    /// Where the app ends. The start writes these `syncState` rows in this order; the write of the
-    /// named one fails, which leaves the database as it is when the app quits just before it.
+    /// The start writes these `syncState` rows in this order. The write of the named one fails,
+    /// which leaves the database as if the app quit just before it.
     enum End: String, CaseIterable, Sendable {
         case beforeAnyStart
         case accountsSeen
@@ -39,7 +39,6 @@ import Testing
         return record
     }
 
-    /// One of each synced kind, as another device of the account sent them.
     private func everyKind() async throws -> [CKRecord] {
         let cloud = FakeServer()
         let other = try FakeDevice("Other", server: cloud)
@@ -158,7 +157,6 @@ import Testing
 
     // MARK: Devices fetched before the start
 
-    /// The engine's state waits for them: a quit meanwhile fetches them again.
     @Test func devicesFetchedBeforeTheStartAreStoredByIt() async throws {
         let a = try FakeDevice("A", server: server)
         let kept = try deviceRecord("kept"), deleted = try deviceRecord("deleted")
@@ -262,7 +260,6 @@ import Testing
         #expect(try await count("syncDevice", in: database) == 1)
     }
 
-    /// Fetches that come while the switch's start runs: nothing they brought is lost or excluded.
     @Test func fetchesDuringAStartAreKept() async throws {
         let records = try await everyKind()
         for _ in 0..<20 {
@@ -282,7 +279,6 @@ import Testing
         }
     }
 
-    /// A start that ended before its account was stored does not count for a database that opens later.
     @Test func aProfileThatOpensLateStillSyncsWithItsOnlyAccount() async throws {
         let a = try FakeDevice("A", server: server)
         let work = UUID()
@@ -325,7 +321,6 @@ import Testing
         #expect(await a.coordinator.isRunning)
         #expect(await a.coordinator.savesEngineState == !rowStored)
         #expect((try await a.database.syncState(CloudKitSync.engineStateKey) == nil) == rowStored)
-        // The next launch is a normal one.
         let next = try FakeDevice("A", server: server, database: a.database)
         await next.start(account: "first")
         #expect(await next.coordinator.savesEngineState)
@@ -366,7 +361,7 @@ import Testing
         let (starts, start) = AsyncStream.makeStream(of: Task<Void, Never>.self)
         a.host.onNextProfileIDs {
             start.yield(Task { await coordinator.start(account: "second") })
-            // Time for the start to run now, were it not to wait its turn.
+            // Time for the start to run, were it not to wait its turn.
             for _ in 0..<20_000 where await !coordinator.isRunning { await Task.yield() }
         }
         await coordinator.stop()

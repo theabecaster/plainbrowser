@@ -21,8 +21,8 @@
 #                   (scripts/help-lint.py), no AI provider's name (scripts/provider-name-lint.py), the String Catalog (scripts/l10n.py lint),
 #                   no unchecked bridged-animation completion (scripts/lib/bridged_completion_lint.py),
 #                   Plain Team's retrieval gate (Go; in a lane only when tools/plain-friends or
-#                   docs/help changed, always with --merge and --all), and run the job queue's own tests (scripts/lib/plain-remote-test.zsh: fake
-#                   hosts, about a minute)
+#                   docs/help changed, always with --merge and --all), and run the own tests of the job queue (scripts/lib/plain-remote-test.zsh: fake
+#                   hosts, about a minute) and of the simulator sets (scripts/lib/sim-test.zsh)
 #   --status [rev]  whether rev (default HEAD) has a green tier-2 result; scripts/testflight.sh asks
 #
 # --merge also says when Plain Team's prompt, model or help changed: the smoke eval then runs on dev
@@ -77,7 +77,7 @@ if ! python3 scripts/lib/check_select.py --lint; then
   print -u2 "check.sh: fix PlainUITests/features.json, the plans or quarantine.txt first (docs/testing.md)"
   exit 2
 fi
-# Plain Team's help (docs/research/team-friend-design.md §5.4): the articles, their quoted control
+# Plain Team's help: the articles, their quoted control
 # names, nothing internal, the compiled bundle up to date, and every control the code makes
 # explained by an article (docs/help/coverage-code.tsv). The self-test proves rule 6 still fails
 # on a gap row before the lint trusts it.
@@ -177,6 +177,7 @@ if (( lint )); then
   zsh scripts/lib/tf-phone-test.zsh > /dev/null || { zsh scripts/lib/tf-phone-test.zsh; exit 2; }
   # The job queue's tests: fake hosts in a temp folder, no test Mac and no real slot.
   zsh scripts/lib/plain-remote-test.zsh || { print -u2 "check.sh: the job queue's tests failed (scripts/lib/plain-remote-test.zsh)"; exit 2; }
+  zsh scripts/lib/sim-test.zsh > /dev/null || { zsh scripts/lib/sim-test.zsh; exit 2; }
   print "check lint: ok"; exit 0
 fi
 

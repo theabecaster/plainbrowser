@@ -6,8 +6,7 @@ import Foundation
 import Testing
 import UIKit
 
-/// What is picked and not sent yet (owner, 2026-12-23: "a way to view the videos once I've picked
-/// them and haven't sent yet"): its tile, and the viewer it opens in.
+/// Its tile, and the viewer it opens in.
 @MainActor
 @Suite(.serialized) struct ComposerTrayTests: ChatGalleryTestSupport {
     private let conversation = MessagesFixtureModel.id(0x102)
@@ -18,8 +17,8 @@ import UIKit
         )
     }
 
-    /// The chat on a phone, tall, or with `room` points from its header to the composer's foot
-    /// (measured: what the header and the edges take differs between the phones).
+    /// Tall, or with `room` points from its header to the composer's foot (measured: what the
+    /// header and the edges take differs between the phones).
     private func chat(room: CGFloat? = nil, withRows: Bool = false) async throws -> (ConversationViewController, UIWindow) {
         let model = MessagesFixtureModel(withRows ? .media : .standard, sendDelay: .seconds(600))
         let controller = ConversationViewController(
@@ -54,8 +53,8 @@ import UIKit
         #expect(ComposerTraySize.width(aspect: 9, height: 72) == 112)
     }
 
-    /// The owner's phone, closed and upright with the keyboard up, has the full tile (316 pt of
-    /// room, measured); only a phone on its side has the smallest.
+    /// A phone upright with the keyboard up has the full tile (316 pt of room, measured); only a
+    /// phone on its side has the smallest.
     @Test func theTileFollowsTheRoom() {
         func height(_ room: CGFloat) -> CGFloat { ComposerTraySize.height(room: room, line: 20.3) }
         #expect(height(426) == 112 && height(316) == 112)
@@ -66,8 +65,7 @@ import UIKit
         #expect(ComposerTraySize.height(room: 316, line: 47.7) == 101, "larger text needs more of it for the chat")
     }
 
-    /// On a phone on its side with the keyboard up: the field was half under the keyboard
-    /// (seen in pictures, 2026-12-23).
+    /// The field must not end under the keyboard.
     @Test func theFieldStaysInSight() async throws {
         let (controller, window) = try await chat(room: 120)
         defer { window.isHidden = true }
@@ -81,7 +79,6 @@ import UIKit
         #expect(abs(controller.composer.frame.maxY - foot) < 1, "a long draft too")
     }
 
-    /// The places come up with the chat's move, never at once over the last picture.
     @Test func theTrayFadesIn() async throws {
         let (controller, window) = try await chat()
         defer { window.isHidden = true }
@@ -92,7 +89,6 @@ import UIKit
         #expect(tray.alpha == 1)
     }
 
-    /// Lines added to the draft take room from the chat, never from the tile.
     @Test func aLongerDraftLeavesTheTileAlone() async throws {
         let (controller, window) = try await chat(room: 240)
         defer { window.isHidden = true }
@@ -106,8 +102,7 @@ import UIKit
         #expect(controller.composer.trayTile(of: item.id)?.bounds.size == before)
     }
 
-    /// The × keeps its 44 pt, some of it past the corner, and never takes a tap on the play sign's
-    /// middle, on any tile.
+    /// On any tile; some of the × is past the corner.
     @Test func theCrossStaysOffTheMiddle() async throws {
         for room in [500, 240, 150] as [CGFloat] {
             for aspect in [0.3, 0.5625, 1, 1.78, 4] {
@@ -123,15 +118,13 @@ import UIKit
                 let frame = composer.convert(cross.bounds, from: cross), middle = composer.convert(CGPoint(x: tile.bounds.midX, y: tile.bounds.midY), from: tile)
                 #expect(!frame.contains(middle), "\(room), \(aspect): \(frame), \(middle)")
                 #expect(composer.hitTest(middle, with: nil) === tile)
-                // Just past the tile's corner it is still the ×.
                 let corner = composer.convert(CGPoint(x: tile.bounds.maxX + 4, y: tile.bounds.minY + 10), from: tile)
                 #expect(composer.hitTest(corner, with: nil) === cross)
             }
         }
     }
 
-    /// A low tile (a phone on its side with the keyboard up): play, then ×, side by side in the
-    /// middle of the height, nothing else on the picture, and touch areas that never overlap.
+    /// On a phone on its side with the keyboard up.
     @Test func aLowTileHasItsOwnFace() async throws {
         func labels(_ view: UIView) -> [UILabel] { ((view as? UILabel).map { [$0] } ?? []) + view.subviews.flatMap(labels) }
         func plate(_ view: UIView) -> UIView? {
@@ -164,7 +157,6 @@ import UIKit
         }
     }
 
-    /// The face changes with the room, both ways.
     @Test func theFaceFollowsTheRoom() async throws {
         let (controller, window) = try await chat(room: 120)
         defer { window.isHidden = true }
@@ -181,15 +173,14 @@ import UIKit
         #expect(tile.isLow && cross.bounds.height == tile.bounds.height, "low \(tile.isLow), tile \(tile.bounds), × \(cross.bounds), window \(window.bounds), view \(controller.view.bounds), header \(controller.header.frame), composer \(controller.composer.frame)")
     }
 
-    /// The keyboard rises where it leaves the history nothing: a picture of the rows goes up with
-    /// it, and is gone after. Without a move there is none, nor where the history keeps room.
+    /// The keyboard leaves the history nothing: a picture of the rows goes up with it, and is gone
+    /// after. Without a move there is none, nor where the history keeps room.
     @Test func theRowsRideOutWithTheKeyboard() async throws {
         let (controller, window) = try await chat(room: 500, withRows: true)
         defer { window.isHidden = true }
         controller.composer.addAttachments([draft(.video)])
         func lay() { for _ in 0..<3 { controller.view.setNeedsLayout(); controller.view.layoutIfNeeded() } }
         lay()
-        // The rows are on screen: there is something to take a picture of.
         try await untilEachTurn("the rows show", seconds: 10) { 
             controller.collectionView.layoutIfNeeded()
             return !controller.collectionView.visibleCells.isEmpty
@@ -216,7 +207,7 @@ import UIKit
         #expect(controller.view.subviews.count == before, "nothing covered shows in a picture")
     }
 
-    /// Play and × stand on the same dark disc, Play's the larger, whatever the tile's size.
+    /// Whatever the tile's size.
     @Test func playAndTheCrossAreOneFamily() async throws {
         func discs(_ view: UIView) -> [CGFloat] {
             let dark = view.backgroundColor == UIColor.black.withAlphaComponent(FixedChoices.messagesSendingCancelShade)
@@ -232,7 +223,6 @@ import UIKit
         }
     }
 
-    /// Files keep their row; only a tray with a picture is a tall one.
     @Test func aTrayOfFilesStaysLow() async throws {
         let (controller, window) = try await chat()
         defer { window.isHidden = true }
@@ -259,7 +249,6 @@ import UIKit
         #expect(all(controller.composer, "chat.composer.tray.remove").count == 3)
     }
 
-    /// An item that was read takes its picture's shape in the place it had.
     @Test func aReadItemGrowsIntoItsShape() async throws {
         let (controller, window) = try await chat()
         defer { window.isHidden = true }
@@ -276,9 +265,9 @@ import UIKit
 
     // MARK: The viewer
 
-    // In a package test UIKit never finishes a presentation (`ConversationPinTests`), so what the
-    // viewer is given and what stays behind it are tested here; that it opens, plays, closes and
-    // that Send goes right after is `VideoViewerTests`' (PlainUITests).
+    // In a package test UIKit never finishes a presentation, so what the viewer is given and what
+    // stays behind it are tested here; that it opens, plays, closes and that Send goes right after
+    // is `VideoViewerTests`' (PlainUITests).
 
     private func opened(_ controller: ConversationViewController, _ id: UUID) throws -> MediaViewerController {
         controller.composer.onOpenPicked(id)
@@ -287,8 +276,8 @@ import UIKit
         return viewer
     }
 
-    /// The same viewer, on the picked file itself, with nothing a message has: no title, no Save,
-    /// no Share. The words and the tray are as they were after it.
+    /// On the picked file itself: no title, no Save, no Share. The words and the tray are as they
+    /// were after it.
     @Test func aPickedVideoOpensAsItIsAndLeavesTheDraftAlone() async throws {
         let folder = try ChatVideoTests.Folder()
         let file = try folder.write("clip.mp4", Data([1]))
@@ -310,7 +299,6 @@ import UIKit
         withExtendedLifetime(folder) {}
     }
 
-    /// A Send that waits for an item still read never goes from under the viewer.
     @Test func openingOneEndsASendThatWaits() async throws {
         let folder = try ChatVideoTests.Folder()
         let photo = draft(.photo, try folder.picture("still.jpg", .jpeg), aspect: 1.5)
@@ -327,7 +315,7 @@ import UIKit
         withExtendedLifetime(folder) {}
     }
 
-    /// One still read, one that is gone, and a second tap open nothing.
+    /// One still read, one that is gone, and a second tap.
     @Test func onlyWhatIsHereOpens() async throws {
         let (controller, window) = try await chat()
         defer { window.isHidden = true }

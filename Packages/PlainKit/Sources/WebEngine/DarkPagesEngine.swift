@@ -1,43 +1,29 @@
 #if canImport(UIKit)
 import BrowserCore
 
-/// The script behind page appearance: judging a page, and converting it per color the way
-/// Safari's Adaptive Dark Mode and Chrome's Auto Dark Mode darken in the engine. The research and
-/// the reasons are in docs/research/dark-mode.md ("Per-element darkening").
-///
-/// It works both ways from one value (`toLight`): under Dark a light-only page is darkened, under
-/// Light a dark-only page is lightened by the mirror of every rule below (docs/decisions.md,
-/// "Page appearance works both ways"). The text describes the dark direction; where the light one
-/// differs it says so in the code (dark surfaces keep their order, a dark shadow keeps its color
-/// and is softened, a scrim stays, a surface the site made light or mid-toned keeps its text, a
-/// page that is dark for what it shows is left alone).
+/// The script behind page appearance: judging a page, and converting it color by color. It works
+/// both ways from one value (`toLight`); the text describes the dark direction, and the code says
+/// where the light one differs (docs/decisions.md, "Page appearance works both ways").
 ///
 /// - **Roles, not one filter.** Every color is changed by the role it plays: a light background
-///   turns dark, dark text turns light, a light border turns into a visible grey. Anything already
-///   dark stays a background as made, anything already light stays text as made, so a black hero
-///   with white text and a dark card on a light section keep their design. Lightness is flipped in
-///   OKLab, keeping hue and as much chroma as fits.
-/// - **Style sheets first.** Each of the page's style sheets gets a twin made of only its rules
-///   with colors, rewritten, in the same order, the same `@media`, `@supports`, `@layer` and
-///   nesting, so the cascade (states, pseudo-elements, class changes) works as the site wrote it.
+///   turns dark, dark text turns light, a light border turns into a visible grey. What is already
+///   dark stays a background, what is already light stays text, so a black hero with white text
+///   keeps its design. Lightness is flipped in OKLab, keeping hue and as much chroma as fits.
+/// - **Style sheets first.** Each sheet gets a twin of only its rules with colors, in the same
+///   order, `@media`, `@supports`, `@layer` and nesting, so the cascade works as the site wrote it.
 ///   CSS variables that hold colors get one twin per role (`--plain-b-x`, `--plain-f-x`,
-///   `--plain-d-x`), and uses of them in colors are pointed at the role's twin, with the original
-///   as the fallback. Sheets from another origin are read again with the page's own `fetch`
-///   where CORS allows.
-/// - **Elements second.** What sheets can't reach (inline styles, `bgcolor` and `<font color>`,
-///   sheets another origin won't share, inline SVG icons drawn in black, text left under 4.5:1
-///   contrast) is fixed per element with a token attribute and a rule, checked top of the
-///   document first in the first frame and the rest in idle slices.
-/// - **Never touched:** pictures (but black-and-white logos, inverted after a histogram check, as
-///   Safari does), video, canvases, other origins' frames, CSS background pictures, emoji,
-///   colored SVG logos, and every page with a dark design of its own. Open shadow roots get twins
-///   and fixes of their own; same-origin frames run the engine and follow the page.
+///   `--plain-d-x`), with the original as the fallback. Sheets from another origin are read again
+///   with the page's own `fetch` where CORS allows.
+/// - **Elements second.** What sheets can't reach (inline styles, `bgcolor`, sheets another origin
+///   won't share, inline SVG icons drawn in black, text left under 4.5:1 contrast) is fixed per
+///   element with a token attribute and a rule.
+/// - **Never touched:** pictures (but black-and-white logos, inverted after a histogram check),
+///   video, canvases, other origins' frames, CSS background pictures, emoji, colored SVG logos.
 ///
-/// All of it lives in constructed style sheets (`adoptedStyleSheets`) and one data attribute, in
-/// the engine's content world, so pages never see a changed `<style>` and their scripts read the
-/// colors they wrote.
+/// All of it lives in constructed style sheets (`adoptedStyleSheets`) and one data attribute, so
+/// pages never see a changed `<style>` and their scripts read the colors they wrote.
 extension DarkPages {
-    /// The engine's values, from `FixedChoices` (each has its reason there).
+    /// From `FixedChoices` (each has its reason there).
     static var engineConstants: String {
         """
         const LIGHT = \(FixedChoices.darkPagesLightBackground);
@@ -72,7 +58,7 @@ extension DarkPages {
         """
     }
 
-    // The engine itself. A raw string: backslashes are JavaScript's own. Only `\#(...)` is Swift.
+    // A raw string: backslashes are JavaScript's own. Only `\#(...)` is Swift.
     static let engineBody = #"""
     const site = location.hostname.toLowerCase().replace(/^www\./, '');
     const ATTR = 'data-plain-dark';

@@ -16,9 +16,9 @@ import (
 	"plainbrowser.com/server/internal/protocol"
 )
 
-// Operations 5.1 (review minor): the account_deleted rows leave the delete
-// transaction for finish_deletes, which sets notified_at; a row left
-// unnotified for an hour shows as "deletes".
+// Operations 5.1: the account_deleted rows leave the delete transaction for
+// finish_deletes, which sets notified_at; a row left unnotified for an hour
+// shows as "deletes".
 func TestDeletionNotice(t *testing.T) {
 	e := newDeviceEnv(t)
 	e.gateOff()
@@ -60,9 +60,9 @@ func TestDeletionNotice(t *testing.T) {
 	}
 }
 
-// M19: expire_history removes a conversation once every account that was
-// ever in it is gone, then a deleted account's keys 90 days after its
-// deletion unless a remaining commit is signed by it.
+// expire_history removes a conversation once every account that was ever in it
+// is gone, then a deleted account's keys 90 days after its deletion unless a
+// remaining commit is signed by it.
 func TestExpireHistory(t *testing.T) {
 	e := newDeviceEnv(t)
 	e.gateOff()
@@ -123,8 +123,8 @@ func TestExpireHistory(t *testing.T) {
 	}
 }
 
-// M20: the cap counts accounts with a handle, and "accounts_cap" shows at
-// 90 % of it.
+// The cap counts accounts with a handle, and "accounts_cap" shows at 90 % of
+// it.
 func TestAccountsCapAlert(t *testing.T) {
 	e := newEnv(t)
 	e.gateOff()
@@ -151,10 +151,10 @@ func TestAccountsCapAlert(t *testing.T) {
 	}
 }
 
-// N19: the service's 500 accounts a day count only accounts that get a
-// handle, so sign-ups that stop at the handle step never close sign-up;
-// "accounts_day" shows at 80 %; past the limit a new account is refused
-// with signups_paused, and an account already made can still finish.
+// The service's 500 accounts a day count only accounts that get a handle, so
+// sign-ups that stop at the handle step never close sign-up; "accounts_day"
+// shows at 80 %; past the limit a new account is refused with signups_paused,
+// and an account already made can still finish.
 func TestDailyAccountsCountHandles(t *testing.T) {
 	e := newEnv(t)
 	e.gateOff()
@@ -199,8 +199,7 @@ func TestDailyAccountsCountHandles(t *testing.T) {
 	e.want(e.call("POST", "/v1/auth/apple", "", e.appleBody("sign_in", subA, "", nil)), 201, "")
 }
 
-// The "+tag" minor: a ban of an address covers its +tag and, on Gmail,
-// its dotted forms.
+// A ban of an address covers its +tag and, on Gmail, its dotted forms.
 func TestEmailBanCoversTags(t *testing.T) {
 	e := newEnv(t)
 	tok := e.emailSignIn("a.na@gmail.com", 201)
@@ -220,9 +219,9 @@ func TestEmailBanCoversTags(t *testing.T) {
 	e.emailSignIn("bea+x@gmail.com", 201)
 }
 
-// M21: the 30-second wait counts nothing; a sign-in never replaces a
-// Delete Account code; the per-address day cap; wrong codes from one
-// source never lock the owner out.
+// The 30-second wait counts nothing; a sign-in never replaces a Delete Account
+// code; the per-address day cap; wrong codes from one source never lock the
+// owner out.
 func TestEmailAbuseLimits(t *testing.T) {
 	e := newEnv(t)
 	e.limitsOn()
@@ -289,11 +288,11 @@ func TestEmailAbuseLimits(t *testing.T) {
 	}
 }
 
-// M21, N18: the service's daily send budget. New addresses may use it up
-// to the re-check reserve; "email_budget" shows at 80 % of that part.
-// Past it, a new address answers email_unavailable and nothing is sent,
-// while a sign-in to an existing account ("Sign in again") and a Delete
-// Account re-check still get their codes, up to the whole budget.
+// The service's daily send budget. New addresses may use it up to the re-check
+// reserve; "email_budget" shows at 80 % of that part. Past it, a new address
+// answers email_unavailable and nothing is sent, while a sign-in to an existing
+// account and a Delete Account re-check still get their codes, up to the whole
+// budget.
 func TestEmailSendBudget(t *testing.T) {
 	e := newEnv(t)
 	e.restart(func(c *config.Config) { c.MailDailyBudget = 10 }) // 5 for new addresses, 5 kept for re-checks
@@ -329,9 +328,8 @@ func TestEmailSendBudget(t *testing.T) {
 	}
 }
 
-// N18: one source sends at most 5 codes an hour and 10 a day, to any
-// addresses, even all at once; a start refused by a limit or the wait
-// uses nothing up.
+// One source sends at most 5 codes an hour and 10 a day, to any addresses, even
+// all at once; a start refused by a limit or the wait uses nothing up.
 func TestEmailSourceCap(t *testing.T) {
 	e := newEnv(t)
 	e.limitsOn()
@@ -375,8 +373,8 @@ func TestEmailSourceCap(t *testing.T) {
 	if n := e.count(`SELECT n FROM rate_limits WHERE bucket = 'email_send_all'`); n != 11 {
 		t.Fatalf("the service's count is %d, want 11", n)
 	}
-	// Through a provider outage, a source's failed sends still count: it
-	// cannot drain the service's budget by retrying (Codex round).
+	// Through a provider outage, a source's failed sends still count: it cannot
+	// drain the service's budget by retrying.
 	e.resetLimits()
 	e.mail.SetFail(errors.New("provider down"))
 	failed := 0
@@ -391,8 +389,8 @@ func TestEmailSourceCap(t *testing.T) {
 	}
 }
 
-// The storage-budget minor: past the service's budget a reserve answers
-// quota, and "storage" shows at 90 %.
+// Past the service's budget a reserve answers quota, and "storage" shows at 90
+// %.
 func TestStorageBudget(t *testing.T) {
 	e := newDeviceEnv(t)
 	e.gateOff()
@@ -416,8 +414,8 @@ func TestStorageBudget(t *testing.T) {
 	}
 }
 
-// Codex round: a group that removes a deleted account before
-// finish_deletes runs still hears of the deletion.
+// A group that removes a deleted account before finish_deletes runs still hears
+// of the deletion.
 func TestDeletionNoticeAfterRemoval(t *testing.T) {
 	e := newDeviceEnv(t)
 	e.gateOff()

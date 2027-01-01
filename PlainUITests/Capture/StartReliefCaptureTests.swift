@@ -1,8 +1,8 @@
 import XCTest
 
-/// The start screen going into the paper and coming out of it, on a regular tab and then on a
-/// private one, the same steps for both, while `scripts/matrix.sh --record` films the screen. Prints
-/// each step's time, to cut the film. Skips itself unless `PLAIN_CAPTURE=1` reaches the runner.
+/// On a regular tab and then on a private one, the same steps for both, while
+/// `scripts/matrix.sh --record` films the screen. Prints each step's time, to cut the film. Skips
+/// itself unless `PLAIN_CAPTURE=1` reaches the runner.
 @MainActor
 final class StartReliefCaptureTests: XCTestCase {
     func testCaptureStartRelief() throws {

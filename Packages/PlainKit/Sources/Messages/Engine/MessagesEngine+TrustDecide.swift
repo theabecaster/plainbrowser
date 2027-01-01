@@ -4,10 +4,10 @@ import MessagesCore
 import PlainSQLite
 import Synchronization
 
-// The one path that changes a pin (docs/research/messages-trust-serial.md). A caller fetches first
-// and hands over events, never pins. One call runs at a time; one transaction reads the pin, the
-// account's record and the changes still pending, asks `TrustRule`, and writes the pin, its rows
-// and its choice. Memory follows the commit.
+// The one path that changes a pin. A caller fetches first and hands over events, never pins. One
+// call runs at a time; one transaction reads the pin, the account's record and the changes still
+// pending, asks `TrustRule`, and writes the pin, its rows and its choice. Memory follows the
+// commit.
 
 /// A session's pins in memory. Only this file changes one.
 struct TrustCache: Sendable {
@@ -74,15 +74,14 @@ struct TrustCache: Sendable {
         }
     }
 
-    /// A comparison with the account's record that is finished.
     fileprivate struct Comparison: Equatable, Sendable {
         var head: Bytes32
         var state: KeyState
         var entry: TrustEntry
     }
 
-    /// Another cache took this one's place (another store, for a while or for good): a call that
-    /// began on this one stops, also when the store it began with is back.
+    /// Another cache took this one's place: a call that began on this one stops, also when the
+    /// store it began with is back.
     fileprivate private(set) var id = UUID()
     fileprivate var pins: [ID16: Pin] = [:]
     /// Holds the store refused, oldest first: memory may be stricter than the store, never more
@@ -142,7 +141,7 @@ struct TrustItem: Sendable {
 
 enum TrustAnswer: Sendable {
     case decided(TrustDecision)
-    /// The store did not take it. Nothing changed, but a hold counts in memory and is tried again.
+    /// Nothing changed, but a hold counts in memory and is tried again.
     case notStored
     /// The server did not answer for lists it needed.
     case noAnswer(APIError)
@@ -161,7 +160,7 @@ enum TrustAnswer: Sendable {
 struct SeenSettings: Sendable {
     var data: Data
     var generation: UInt64
-    /// It was adopted and the store refused it: whatever asks for the record reads this one.
+    /// The store refused it: whatever asks for the record reads this one.
     var isRefused = false
 }
 
@@ -174,7 +173,7 @@ final class SeenSettingsBox: Sendable {
     }
 }
 
-/// The stored settings record is not JSON: never "nobody checked". The next sync replaces it.
+/// Never "nobody checked". The next sync replaces the record.
 private struct TrustRecordUnreadable: Error {}
 /// The stored pin is not the one in memory.
 private struct TrustPinMoved: Error { let account: ID16 }
@@ -262,17 +261,21 @@ extension TrustEvent {
 extension MessagesEngine {
     // MARK: Reading
 
-    /// The pin of an account: from the cache, else read back from its stored record exactly as it
-    /// was saved. Nothing is replayed through the list rules, so an accepted key change stays
-    /// accepted across a relaunch (review B4). A pin saved before the record existed is rebuilt
-    /// from its stored chain, taken as accepted.
+    /// From the cache, else read back from its stored record exactly as it was saved. Nothing is
+    /// replayed through the list rules, so an accepted key change stays accepted across a relaunch.
+    /// A pin with no record is rebuilt from its stored chain, taken as accepted.
+    /// Nil too when the store cannot be read.
     @discardableResult
-    func pin(of account: ID16) async -> ContactTrust? {
-        guard let s = scope else { return nil }
+    func pin(of account: ID16) async -> ContactTrust? { try? await storedPin(of: account) }
+
+    /// Nil only when the store holds no pin. Throws when it cannot be read, or the session ended.
+    func storedPin(of account: ID16) async throws -> ContactTrust? {
+        guard let s = scope else { throw StoreRetired() }
         if let t = s.trust[account] { return t }
-        guard let store = s.store, let read = try? await readPin(of: account, from: store) else { return nil }
+        guard let store = s.store else { throw StoreRetired() }
+        let read = try await readPin(of: account, from: store)
         // A decision or another read may have put a newer one here meanwhile.
-        guard scope === s, store.sameLease(s.store) else { return nil }
+        guard scope === s, store.sameLease(s.store) else { throw StoreRetired() }
         if s.trust.pins[account] == nil, read.value != nil || read.isDeleted { s.trust.pins[account] = read }
         return s.trust[account]
     }
@@ -311,8 +314,8 @@ extension MessagesEngine {
               var t = try? ContactTrust(storedChain: chain, state: state == .changed ? .tofu : state, removed: Set(loaded.removed.compactMap(ID16.init(uuidString:))))
         else { return TrustCache.Pin(bytes: bytes, isDeleted: loaded.deleted) }
         if state == .changed {
-            // An identity change the user has not accepted stays a change across a relaunch:
-            // the candidate is offered again, and without it the pin is held until a list is.
+            // An identity change the user has not accepted stays a change across a relaunch: the
+            // candidate is offered again, and without it the pin is held until a list is.
             if let blob = loaded.candidate, let (dl, sig) = SignedBlob.decode(blob), let list = try? SignedDeviceList(dl: dl, sig: sig) {
                 _ = t.offer([list], source: .outOfBand(nowMs: 0))
             }
@@ -322,7 +325,7 @@ extension MessagesEngine {
         return TrustCache.Pin(value: t, bytes: bytes)
     }
 
-    /// `account` holds exactly this list already, and nothing about it is on its way: no work.
+    /// `account` holds exactly this list already, and nothing about it is on its way.
     func holdsList(_ list: SignedDeviceList, of account: ID16) -> Bool {
         guard let s = scope, let t = quietPin(of: account, in: s) else { return false }
         return t.head.listHash == list.listHash || t.candidate?.head.listHash == list.listHash
@@ -381,8 +384,8 @@ extension MessagesEngine {
                 switch await fetchFor(need, of: items[i].account) {
                 case .success(let lists): items[i].event = items[i].event.answered(need, lists)
                 case .failure(let error):
-                    // The record's entry is judged without the chain, as when the server refuses:
-                    // a checked friend's pin waits for the person, never for the network.
+                    // The record's entry is judged without the chain, as when the server refuses: a
+                    // checked friend's pin waits for the person, never for the network.
                     if case .record = items[i].event {
                         items[i].event = items[i].event.answered(need, .refused)
                     } else {
@@ -406,9 +409,7 @@ extension MessagesEngine {
     private func fetchFor(_ need: TrustDecision.Need, of account: ID16) async -> Result<FetchedLists, APIError> {
         let after: UInt64 = switch need { case .lists(let version): version; case .fullChain: 0 }
         do { return .success(.lists(try await fetchListHistory(account, after: after))) } catch {
-            // Without a status nothing answered (signed out meanwhile included).
-            if error.mustWait || error.status == nil { return .failure(error) }
-            return .success(.refused)
+            return error.isFinalRefusal ? .success(.refused) : .failure(error)
         }
     }
 
@@ -420,7 +421,7 @@ extension MessagesEngine {
         var keptNeeds: [(id: UUID, account: ID16, need: TrustDecision.Need)] = []
     }
 
-    /// One turn: the accounts' kept events, oldest first, then `items`, in one transaction.
+    /// The accounts' kept events, oldest first, then `items`, in one transaction.
     private func decide(
         _ items: [TrustItem], retrying: Set<ID16>, in s: AccountSession, on store: SessionStore, also: (@Sendable (Database) throws -> Void)?
     ) async -> Decided {
@@ -429,8 +430,8 @@ extension MessagesEngine {
         let ids = items.map { also == nil && $0.event.mayBeKept ? s.trust.keep($0.event, of: $0.account, underWay: true) : nil }
         await takeTrustTurn(s)
         defer { endTrustTurn(s) }
-        // The session or its store ended meanwhile: this memory is another store's now, and what was
-        // kept went on with it.
+        // The session or its store ended meanwhile: this memory is another store's now, and what
+        // was kept went on with it.
         func isCurrent() -> Bool { s.live && s.trust.id == cache && store.sameLease(s.store) }
         guard isCurrent() else { return Decided() }
 
@@ -506,8 +507,8 @@ extension MessagesEngine {
             let isFinal = decision.map { $0.need == nil && $0.row != "L8" } ?? false
             if isFinal, let cause = TrustCache.Hold.Cause(work.event) { s.trust.holds[work.account]?.removeAll { $0.cause == cause } }
             if let decision, decision.tookChange, work.event.isPersons, let taken = decision.pin?.head.list.version {
-                // The person answered: what waited on a list before theirs, or in its place, waits no
-                // more. This takes nothing: that list, offered again, is judged anew.
+                // The person answered: what waited on a list before theirs, or in its place, waits
+                // no more. This takes nothing: that list, offered again, is judged anew.
                 s.trust.holds[work.account]?.removeAll { $0.version <= taken }
             }
             if case .enrolled = work.event, isFinal {
@@ -561,8 +562,8 @@ extension MessagesEngine {
         return decided
     }
 
-    /// The store refused the turn. What ended in a hold counts as held, and stays kept unless its row
-    /// brings it again. The rest comes with the next fetch, and a person's act failed.
+    /// The store refused the turn. What ended in a hold counts as held, and stays kept unless its
+    /// row brings it again. The rest comes with the next fetch, and a person's act failed.
     private func keepRefused(_ heard: [TrustDecision?], job: TrustJob, _ s: AccountSession) {
         var before = job.pins.mapValues(\.value)
         for (i, work) in job.work.enumerated() where !work.event.isPersons {
@@ -600,8 +601,8 @@ extension MessagesEngine {
         }
     }
 
-    /// What follows decisions made for lists or the record, which may happen inside queue
-    /// processing: a change taken is followed in line once the queue is done.
+    /// Decisions may be made inside queue processing: a change taken is followed once the queue is
+    /// done.
     func followTrust(_ answers: [TrustAnswer], of accounts: [ID16]) async {
         var publishes = false
         for (account, answer) in zip(accounts, answers) {
@@ -640,7 +641,6 @@ extension MessagesEngine {
         endTrustTurn(s)
     }
 
-    /// Tries once more what the store refused: the owed writes' retry.
     func settleKeptTrust() async {
         guard let s = scope else { return }
         // The ones under way first: what they leave refused is tried here too.
@@ -664,8 +664,8 @@ extension MessagesEngine {
         var record: [String: Any]?
         var choices = [SettingsOp]()
         var pins = [ID16: ContactTrust?]()
-        /// An earlier event of theirs needs lists: everything after it waits. One that only wants for
-        /// the record holds no person's act up.
+        /// An earlier event of theirs needs lists: everything after it waits. One that only wants
+        /// for the record holds no person's act up.
         var blocked = Set<ID16>(), unread = Set<ID16>()
         var deleted = Set(job.pins.filter { $0.value.isDeleted }.keys)
         // Everything is decided before anything is written: when a write fails, every hold of the
@@ -763,8 +763,8 @@ extension MessagesEngine {
         return out
     }
 
-    /// The record's `trust` with the changes still pending on top, all read here: the stored record,
-    /// or a newer one the store refused.
+    /// With the changes still pending on top, all read here: the stored record, or a newer one the
+    /// store refused.
     nonisolated static func trustRecord(seen: SeenSettings?, in db: Database) throws -> [String: Any] {
         let data = try db.engineValue("settings.record")
         var stored = try data.map { data in
@@ -804,10 +804,10 @@ extension MessagesEngine {
         ) != nil
     }
 
-    /// Writes a contact's pin: the whole pin as one record (read back as it is), and beside it the
-    /// accepted chain, its devices and the key state that the snapshot and the lists read, with the
-    /// rows a change leaves in the conversations. `bytes`: the hash of the record as stored; nil
-    /// when the pin itself did not change.
+    /// Writes a contact's pin as one record, and beside it the accepted chain, its devices and the
+    /// key state that the snapshot and the lists read, with the rows a change leaves in the
+    /// conversations. `bytes`: the hash of the record as stored; nil when the pin itself did not
+    /// change.
     private nonisolated static func writePin(
         _ t: ContactTrust, before: ContactTrust?, notice: TrustDecision.Notice?, nowMs now: UInt64, in db: Database
     ) throws -> (noted: [String], retriesHistory: Bool, bytes: Bytes32?) {
@@ -841,7 +841,7 @@ extension MessagesEngine {
             for (device, key) in t.knownDevices {
                 var removedAt: Int64?, learnedAt: Int64?
                 switch t.removed[device] {
-                case .atQueue(let q): removedAt = Int64(q)
+                case .atQueue(let place): removedAt = Int64(place.number)
                 case .pending(let at): learnedAt = Int64(at)
                 case nil: break
                 }
@@ -855,13 +855,12 @@ extension MessagesEngine {
                     arguments: [contact, device.uuidString, key.raw, live.contains(device) ? 0 : 2, removedAt, learnedAt]
                 )
             }
-            // History records parked for this sender (a device not learned yet, a key change not
-            // accepted yet) are tried again once its pin moves (review N7).
+            // History records parked for this sender are tried again once its pin moves.
             try db.execute(sql: "UPDATE history_wait SET ready = 1 WHERE sender_account = ? AND ready = 0", arguments: [t.accountID.uuidString])
             retry = db.changesCount > 0
         }
         // A change that starts or ends here is a line in every conversation shared with the
-        // account ("Ana's identity changed." / "You accepted Ana's new key.").
+        // account.
         if t.state == .changed {
             var noted = try noteKeyChange(contact: contact, devicesOnly: t.candidate?.prompt == .devicesChanged, nowMs: now, in: db)
             // Another change waits now: its rows are read again, so the next Accept names it.
@@ -878,14 +877,15 @@ extension MessagesEngine {
             return (noted, retry, bytes)
         }
         if before?.state == .changed {
-            // Commits that waited on this change wait no longer than any other from now on
-            // (review N12): their age counts from the Accept, not from their arrival. Every held
-            // change of a conversation that waited on it, whoever made it (one waits behind
-            // another), counts from now.
+            // The age of commits that waited on this change counts from the Accept, not from their
+            // arrival: every held change of a conversation that waited on it, whoever made it (one
+            // waits behind another). One with a held commit of the account counts even where it is no
+            // member here yet: the commit that adds it may be missing still.
             try db.execute(
                 sql: """
-                    UPDATE held_commit SET received_at = ? WHERE actor_account = ? OR conversation_server_id IN (
-                      SELECT c.server_id FROM conversation c JOIN member m ON m.conversation_id = c.id WHERE m.contact_id = ?)
+                    UPDATE held_commit SET received_at = ? WHERE conversation_server_id IN (
+                      SELECT conversation_server_id FROM held_commit WHERE actor_account = ?
+                      UNION SELECT c.server_id FROM conversation c JOIN member m ON m.conversation_id = c.id WHERE m.contact_id = ?)
                     """,
                 arguments: [Int64(now), t.accountID.uuidString, contact]
             )

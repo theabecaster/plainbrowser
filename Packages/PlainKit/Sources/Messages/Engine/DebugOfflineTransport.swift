@@ -2,9 +2,8 @@
 import BrowserCore
 import Foundation
 
-/// Messages' network as with no network while Debug's offline switch is on (`DebugNetwork`): every
-/// call fails as URLSession fails offline, and an open stream ends the moment the switch goes on.
-/// Only under `-PlainOfflineSwitch` (`MessagesService.live`).
+/// Messages' network while Debug's offline switch is on (`DebugNetwork`): every call fails as
+/// URLSession fails offline. Only under `-PlainOfflineSwitch`.
 final class DebugOfflineTransport: MessagesTransport {
     private let base: any MessagesTransport
 
@@ -24,16 +23,16 @@ final class DebugOfflineTransport: MessagesTransport {
         return try await base.data(for: request, limit: limit)
     }
 
-    func upload(_ request: URLRequest, fromFile file: URL, progress: @escaping @Sendable (Double) -> Void) async throws -> HTTPURLResponse {
+    func upload(_ request: URLRequest, fromFile file: URL, silence: TimeInterval?, progress: @escaping @Sendable (Double) -> Void) async throws -> HTTPURLResponse {
         try check()
-        return try await base.upload(request, fromFile: file, progress: progress)
+        return try await base.upload(request, fromFile: file, silence: silence, progress: progress)
     }
 
     func download(
-        _ request: URLRequest, limit: Int, to destination: URL, progress: @escaping @Sendable (Double) -> Void
+        _ request: URLRequest, limit: Int, to destination: URL, resuming: Bool, progress: @escaping @Sendable (Double) -> Void
     ) async throws -> HTTPURLResponse {
         try check()
-        return try await base.download(request, limit: limit, to: destination, progress: progress)
+        return try await base.download(request, limit: limit, to: destination, resuming: resuming, progress: progress)
     }
 
     func stream(for request: URLRequest) async throws -> (HTTPURLResponse, AsyncThrowingStream<Data, any Error>) {

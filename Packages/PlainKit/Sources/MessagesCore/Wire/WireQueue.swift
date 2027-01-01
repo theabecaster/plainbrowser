@@ -2,8 +2,8 @@ import Foundation
 
 /// The device queue: rows, pages and acknowledgement (wire §6).
 extension Wire {
-    /// An `envelope` row (wire §6): one sealed envelope with the cleartext fields the sealed header
-    /// must repeat. `notify` may be `normal` where the header says `ping` (the ping cap).
+    /// Wire §6: one sealed envelope with the cleartext fields the sealed header must repeat.
+    /// `notify` may be `normal` where the header says `ping` (the ping cap).
     public struct EnvelopeRow: Wire.Model {
         public let q: UInt64
         public let seq: UInt64
@@ -19,7 +19,7 @@ extension Wire {
         public let enc: B64
         public let ct: B64
 
-        /// The fields the opening checks compare with the sealed header (protocol §8).
+        /// Compared with the sealed header (protocol §8).
         public var fields: QueueRowFields {
             QueueRowFields(
                 q: q, seq: seq, conversationID: conversationID, senderAccount: senderAccount, senderDevice: senderDevice,
@@ -29,13 +29,31 @@ extension Wire {
 
         public func sealed() throws -> SealedEnvelope { SealedEnvelope(enc: try enc.bytes32(), ct: ct.data) }
 
-        /// Which of this device's prekeys opens it.
         public func prekey() throws -> ID16 { try prekeyID.id16() }
 
         enum CodingKeys: String, CodingKey {
             case q, seq, at, conversationID = "conversation_id", senderAccount = "sender_account",
                  senderDevice = "sender_device", clientID = "client_id", envelopeClass = "class", notify,
                  retractSeq = "retract_seq", prekeyID = "prekey_id", enc, ct
+        }
+
+        /// Only what names the message, with nothing left to open: it ends as `undecryptable`
+        /// (protocol §11), at its place.
+        init(identityOnly decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            q = try c.decode(UInt64.self, forKey: .q)
+            seq = try c.decode(UInt64.self, forKey: .seq)
+            at = try c.decode(UInt64.self, forKey: .at)
+            conversationID = try c.decode(ID16.self, forKey: .conversationID)
+            senderAccount = try c.decode(ID16.self, forKey: .senderAccount)
+            senderDevice = try c.decode(ID16.self, forKey: .senderDevice)
+            clientID = try c.decode(ID16.self, forKey: .clientID)
+            envelopeClass = try c.decode(EnvelopeClass.self, forKey: .envelopeClass)
+            notify = .none
+            _retractSeq = Nullable(wrappedValue: nil)
+            prekeyID = B64(Data())
+            enc = B64(Data())
+            ct = B64(Data())
         }
     }
 
@@ -72,8 +90,8 @@ extension Wire {
         enum CodingKeys: String, CodingKey { case q, at, accountID = "account_id" }
     }
 
-    /// A `conversation_state` row (wire §6): this account's state changed on another device or by
-    /// the server. `generation` is set for DM requests, else null.
+    /// This account's state changed on another device or by the server (wire §6). `generation` is
+    /// set for DM requests, else null.
     public struct ConversationStateRow: Wire.Model {
         public let q: UInt64
         public let at: UInt64
@@ -87,9 +105,8 @@ extension Wire {
         }
     }
 
-    /// A `request_accepted` row (wire §6, §8): the sender's outbox may release held items.
-    /// `proof`: the accepting device's signed statement (wire §8 "Accept proofs"); absent from a
-    /// build or a server from before proofs.
+    /// Wire §6, §8: the sender's outbox may release held items. `proof`: the accepting device's
+    /// signed statement; absent from an old build or server.
     public struct RequestAcceptedRow: Wire.Model {
         public let q: UInt64
         public let at: UInt64
@@ -109,8 +126,8 @@ extension Wire {
         }
     }
 
-    /// `{"ap", "sig"}` (wire §8): an accept statement as it travels. A member that is there but
-    /// does not read as one is `unreadable`: never an accept, and never the same as no proof.
+    /// An accept statement as it travels (wire §8). A member that is there but does not read as one
+    /// is `unreadable`: never an accept, and never the same as no proof.
     public enum AcceptProof: Wire.Model {
         case signed(SignedAccept)
         case unreadable
@@ -150,8 +167,7 @@ extension Wire {
         public init(_ signed: SignedAccept) { proof = .signed(signed) }
     }
 
-    /// Its answer when the server checked and stored the statement; a server from before proofs
-    /// answers 204 with no body.
+    /// An old server answers 204 with no body.
     public struct AcceptResponse: Wire.Model {
         public let proof: Bool
     }
@@ -170,10 +186,16 @@ extension Wire {
     public struct VoidRow: Wire.Model {
         public let q: UInt64
         public let at: UInt64
+
+        public init(q: UInt64, at: UInt64) {
+            self.q = q
+            self.at = at
+        }
     }
 
-    /// One queue row, by `kind` (wire §6). A kind this client does not know decodes as `unknown`
-    /// as long as it has `q`: it is acknowledged and ignored (wire §3, §6 rule 1).
+    /// By `kind` (wire §6). A kind this client does not know decodes as `unknown` as long as it has
+    /// `q`: it is acknowledged and ignored. So does a known kind whose members do not read, or one
+    /// such row would fail its whole page each time; an envelope keeps what names its message.
     public enum QueueRow: Wire.Model {
         case envelope(EnvelopeRow)
         case commit(CommitRow)
@@ -217,16 +239,25 @@ extension Wire {
 
         public init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: Keys.self)
-            switch try c.decode(String.self, forKey: .kind) {
-            case "envelope": self = .envelope(try EnvelopeRow(from: decoder))
-            case "commit": self = .commit(try CommitRow(from: decoder))
-            case "device_list": self = .deviceList(try DeviceListRow(from: decoder))
-            case "account_deleted": self = .accountDeleted(try AccountDeletedRow(from: decoder))
-            case "conversation_state": self = .conversationState(try ConversationStateRow(from: decoder))
-            case "request_accepted": self = .requestAccepted(try RequestAcceptedRow(from: decoder))
-            case "block": self = .block(try BlockRow(from: decoder))
-            case "void": self = .void(try VoidRow(from: decoder))
-            case let kind: self = .unknown(kind: kind, q: try c.decode(UInt64.self, forKey: .q))
+            let kind = try c.decode(String.self, forKey: .kind)
+            do {
+                switch kind {
+                case "envelope": self = .envelope(try EnvelopeRow(from: decoder))
+                case "commit": self = .commit(try CommitRow(from: decoder))
+                case "device_list": self = .deviceList(try DeviceListRow(from: decoder))
+                case "account_deleted": self = .accountDeleted(try AccountDeletedRow(from: decoder))
+                case "conversation_state": self = .conversationState(try ConversationStateRow(from: decoder))
+                case "request_accepted": self = .requestAccepted(try RequestAcceptedRow(from: decoder))
+                case "block": self = .block(try BlockRow(from: decoder))
+                case "void": self = .void(try VoidRow(from: decoder))
+                default: self = .unknown(kind: kind, q: try c.decode(UInt64.self, forKey: .q))
+                }
+            } catch {
+                if kind == "envelope", let row = try? EnvelopeRow(identityOnly: decoder) {
+                    self = .envelope(row)
+                } else {
+                    self = .unknown(kind: kind, q: try c.decode(UInt64.self, forKey: .q))
+                }
             }
         }
 
@@ -249,7 +280,7 @@ extension Wire {
         }
     }
 
-    /// A retired prekey and the queue number below which rows may still use it (wire §6).
+    /// Rows below the queue number may still use the prekey (wire §6).
     public struct RetiredPrekey: Wire.Model {
         public let prekeyID: B64
         public let watermark: UInt64

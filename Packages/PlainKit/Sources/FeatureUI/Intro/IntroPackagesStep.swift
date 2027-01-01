@@ -4,26 +4,21 @@ import os
 import PerfSignposts
 import SwiftUI
 
-// The Packages update intro's one slide (docs/research/packages-update-intro.md §2; owner,
-// 2026-12-18). Informational: the headline, a small chat made of the real pieces (a friend's
-// message, then their next message that is only a tracking code, drawn as the package strip
-// alone, whose glyph fills in as it is saved: packages-polish, owner 2026-12-19), the saved
-// package as Packages lists it, and one line. No buttons of its own: the update's Done is the way
-// out.
+// The Packages update intro's one slide. Informational, with no buttons of its own: the update's
+// Done is the way out.
 
-/// The words the slide shows (EN here; Spanish in the instance doc's table).
+/// The words the slide shows.
 enum PackagesIntroWording {
     static let line = String(localized: "Tap a tracking number to open the carrier's page, or save it with a name.")
     static let message = String(localized: "Your shoes shipped!")
     static let name = String(localized: "Shoes")
     static let example = String(localized: "Example: a tracking number in a chat, saved with a name.")
-    /// A real UPS test code (its check digit is right): carriers' own examples use it.
+    /// A real UPS test code (its check digit is right).
     static let code = "1Z999AA10123456784"
     static let carrier = "UPS"
 }
 
-/// The phone's step: the headline, the demo and its line, near the window, scrolling where it
-/// can't fit (the largest text sizes, the Duo's outer screen at large sizes), like Browse for Me.
+/// The phone's step. It scrolls where it can't fit, like Browse for Me.
 struct PackagesStep: View {
     @Bindable var model: IntroModel
 
@@ -56,14 +51,12 @@ struct PackagesStep: View {
     }
 }
 
-/// "Packages, tracked", the coral stroke under the word that matters.
 struct PackagesHeading: View {
     var body: some View {
         DisplayText("Packages, *tracked*")
     }
 }
 
-/// The one line under the demo.
 struct PackagesLine: View {
     var body: some View {
         Text(PackagesIntroWording.line)
@@ -76,10 +69,9 @@ struct PackagesLine: View {
     }
 }
 
-/// The demo: a friend's message, then their message that is only a code, which a chat draws as
-/// the strip alone (`ChatPackageStripView`'s look, drawn in SwiftUI), and once its glyph fills in,
-/// the saved package as the Packages place lists it, named, with the way to its carrier's page. It plays once by itself; a fold rebuilds it at
-/// its end (`IntroModel.packagesDemoPlayed`). Under Reduce Motion it shows its end at once.
+/// The demo: a friend's message, then one that is only a tracking code, drawn as the strip alone
+/// (`ChatPackageStripView`'s look), and once its glyph fills in, the saved package as Packages
+/// lists it. It plays once by itself; a fold rebuilds it at its end.
 struct PackagesDemo: View {
     @Bindable var model: IntroModel
     @State private var saved = false
@@ -99,7 +91,6 @@ struct PackagesDemo: View {
                 .offset(y: showsCard || reduceMotion ? 0 : IntroMotion.rise / 2)
         }
         .frame(maxWidth: min(width, IntroStyle.contentWidth))
-        // It grows with the text up to the largest standard size, as the other demos do.
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(PackagesIntroWording.example)
@@ -108,7 +99,6 @@ struct PackagesDemo: View {
         .onDisappear { run?.cancel() }
     }
 
-    /// A friend's message; the code follows as a message of its own.
     private var bubble: some View {
         Text(PackagesIntroWording.message)
             .font(.body)
@@ -124,9 +114,7 @@ struct PackagesDemo: View {
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    /// The message that is only a code: the strip alone, no bubble around it (the carrier, the
-    /// code truncated in the middle, the package glyph at its trailing end, in ink until saved,
-    /// then filled in the accent), as wide as its words, like a chat's.
+    /// The strip alone, no bubble around it, as wide as its words, like a chat's.
     private var strip: some View {
         HStack(spacing: 6) {
             Text(PackagesIntroWording.carrier)
@@ -153,8 +141,6 @@ struct PackagesDemo: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    /// The saved package as Packages lists it: its name, the carrier and code, and the way to
-    /// the carrier's own page.
     private var card: some View {
         HStack(spacing: 12) {
             Image(systemName: "shippingbox.fill")

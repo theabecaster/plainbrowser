@@ -1,14 +1,12 @@
 import Foundation
 
-/// One bound value as the capture recovers it from SQLite's expanded SQL. Stored as one short
-/// string (`null`, `int:5`, `real:1.5`, `text:abc`, `blob:00ff`) so goldens stay readable.
+/// One bound value as recovered from SQLite's expanded SQL. Stored as one short string (`null`,
+/// `int:5`, `real:1.5`, `text:abc`, `blob:00ff`) so goldens stay readable.
 enum CapturedValue: Codable, Equatable, Hashable, CustomStringConvertible {
     case null
     case integer(Int64)
-    /// SQLite's 15-significant-digit text (`%!.15g`): compared as text.
     case real(String)
     case text(String)
-    /// Lowercase hex.
     case blob(String)
 
     var description: String {
@@ -42,45 +40,35 @@ enum CapturedValue: Codable, Equatable, Hashable, CustomStringConvertible {
 }
 
 struct CapturedStatement: Codable, Equatable, Sendable {
-    /// Order inside the step, kept (re-numbered after sorting in an unordered step).
     var index: Int
-    /// What the gate does with it (`SQLGate`): application SQL and trigger markers compare
-    /// exactly; transaction statements by kind and position; read wrappers by the allowance.
+    /// What the gate does with it (`SQLGate`).
     var kind: StatementKind
-    /// `sqlite3_sql`, after the normalizer (literals only; whitespace kept).
     var sql: String
-    /// `sqlite3_expanded_sql` byte for byte, after the same normalizer.
     var expanded: String
     var parameterNames: [String?]
     var readonly: Bool
-    /// Decoded from `expanded` by `SQLLexer`; supplementary only (REAL is 15 digits, TEXT is cut
-    /// at a NUL). Lossless witnesses are the dumps and results.
+    /// Supplementary only: from the expanded SQL, REAL has 15 digits and TEXT is cut at a NUL.
     var decodedArguments: [CapturedValue]
-    /// From `PlainSQLite`'s binding tap, from step 1 on; nil in S0 goldens.
+    /// From `PlainSQLite`'s binding tap; nil in S0 goldens.
     var typedArguments: [TypedValue]?
 }
 
 enum StatementKind: String, Codable, Equatable {
     case application
-    /// `-- TRIGGER name`: a schema trigger's program started.
     case trigger
-    /// `-- <sql>`: one statement of that trigger program (schema SQL, compared exactly).
     case triggerStatement
-    /// BEGIN, COMMIT, ROLLBACK, SAVEPOINT, RELEASE.
     case transaction
-    /// `PRAGMA query_only = 1/0` around a read (`Goldens/wrapper-allowance.json`).
     case readWrapper
 }
 
-/// A binding as `PlainSQLite`'s tap records it (lossless). Unused in S0.
+/// As `PlainSQLite`'s tap records it (lossless).
 enum TypedValue: Codable, Equatable {
     case null, integer(Int64), realBits(UInt64), text(hexUTF8: String), blob(hex: String)
 }
 
-/// A table's rows after a step. Each cell is its storage class and exact value, as one string:
-/// `null`, `integer:5`, `real:<hex of Double.bitPattern>`, `text:<hex of UTF-8 bytes>`,
-/// `blob:<hex>`. Rows are sorted, so row order never depends on insert order; order that matters
-/// is in the columns (`position`, `rowID`, `revision`).
+/// Each cell is one string: `null`, `integer:5`, `real:<hex of Double.bitPattern>`, `text:<hex of
+/// UTF-8 bytes>`, `blob:<hex>`. Rows are sorted, so row order never depends on insert order; order
+/// that matters is in the columns (`position`, `rowID`, `revision`).
 struct TableDump: Codable, Equatable, Sendable {
     var columns: [String]
     var rows: [[String]]
@@ -92,24 +80,20 @@ struct Transcript: Codable, Equatable, Sendable {
 
     struct Step: Codable, Equatable, Sendable {
         var call: String
-        /// False where the code's own statement order comes from Dictionary or Set iteration
-        /// (tab session writes, the blocking allow list, tracker rows): statements are then
-        /// compared as a sorted list.
+        /// False where the code's own statement order comes from Dictionary or Set iteration:
+        /// statements are then compared as a sorted list.
         var ordered: Bool
         var result: JSONValue
         var statements: [CapturedStatement]
-        /// Only the tables whose rows changed in this step, each in full.
         var dumps: [String: TableDump]
     }
 }
 
-/// A JSON value with a stable encoding: objects with sorted keys, doubles as text so the exact
-/// value round trips.
+/// Objects with sorted keys, doubles as text so the exact value round trips.
 indirect enum JSONValue: Codable, Equatable, Sendable {
     case null
     case bool(Bool)
     case int(Int64)
-    /// Swift's shortest round-trip text.
     case double(String)
     case string(String)
     case array([JSONValue])
@@ -157,8 +141,8 @@ indirect enum JSONValue: Codable, Equatable, Sendable {
     }
 }
 
-/// The exact encodings shared by dumps and results (design revision 3): REAL as the hex of
-/// `Double.bitPattern`, TEXT as the hex of its UTF-8 bytes, BLOB as hex, INTEGER as decimal.
+/// REAL as the hex of `Double.bitPattern`, TEXT as the hex of its UTF-8 bytes, BLOB as hex, INTEGER
+/// as decimal.
 enum Exact {
     static func hex(_ bytes: some Sequence<UInt8>) -> String {
         bytes.map { String(format: "%02x", $0) }.joined()
@@ -195,10 +179,8 @@ enum Exact {
     }
 }
 
-/// Turns any return value into JSON by reflection: structs and tuples as objects, enums by case,
-/// Sets sorted, Dictionaries by key. Leaves use the exact encodings (`Exact`): `text:`, `url:`
-/// (UTF-8 hex), `real:` and `date:` (bits of the value or of its seconds since 1970), `blob:`,
-/// `uuid:`.
+/// Any return value as JSON by reflection: structs and tuples as objects, enums by case, Sets
+/// sorted, Dictionaries by key. Leaves use the exact encodings (`Exact`).
 enum Reflect {
     static func json(_ value: Any) -> JSONValue {
         switch value {

@@ -6,11 +6,10 @@ import PlainSQLite
 import PlainTestSupport
 import Testing
 
-/// A chat's gallery in the store (docs/research/chat-gallery-design.md §4, §7): pages by kind,
-/// newest first, from their own index; the link finder; the user's pins and their record.
+/// A chat's gallery in the store: pages by kind, newest first, from their own index; the link
+/// finder; the pins and their record.
 @Suite struct GalleryEngineTests {
-    /// A store with one chat (and a second one beside it) written directly, as the engine stores
-    /// what it receives.
+    /// Written directly, as the engine stores what it receives.
     struct World {
         let store: MessagesStore
         let chat = ID16.random()
@@ -23,7 +22,7 @@ import Testing
             store = try MessagesStore.inMemory()
         }
 
-        /// On disk, as the app keeps it (the migration, the pragmas, a reopen).
+        /// As the app keeps it: the migration, the pragmas, a reopen.
         init(directory: URL) throws {
             store = try MessagesStore.open(directory: directory)
         }
@@ -46,7 +45,6 @@ import Testing
             }
         }
 
-        /// A message; returns its row and client id.
         @discardableResult
         mutating func message(
             kind: StoredMessageKind, body: String? = nil, card: String? = nil, author: Int64 = 2, conversation: Int64 = 1,
@@ -88,8 +86,8 @@ import Testing
             }
         }
 
-        /// A page as `page` reads it, with the instructions the read took on the store's thread
-        /// (nil on a host that does not count them).
+        /// With the instructions the read took on the store's thread (nil on a host that does not
+        /// count them).
         func pageCost(_ tab: GalleryTab, after: GalleryCursor? = nil) async throws -> (page: GalleryPage, instructions: Double?) {
             let chat = chat, me = me
             return try await store.read { db in
@@ -101,7 +99,6 @@ import Testing
             }
         }
 
-        /// One item as `item` reads it, with the instructions the read took on the store's thread.
         func itemCost(_ key: String) async throws -> (item: GalleryItem?, instructions: Double?) {
             let chat = chat, me = me
             return try await store.read { db in
@@ -111,7 +108,6 @@ import Testing
             }
         }
 
-        /// One item as the store has it now (the gallery's gate).
         func item(_ key: String) async throws -> GalleryItem? {
             let chat = chat, me = me
             return try await store.read { db in
@@ -119,7 +115,6 @@ import Testing
             }
         }
 
-        /// Every page of a tab, in order.
         func all(_ tab: GalleryTab, includeHidden: Bool = false) async throws -> [GalleryItem] {
             var items = [GalleryItem]()
             var cursor: GalleryCursor?
@@ -160,7 +155,6 @@ import Testing
         var expected = [String]()
         for i in 0..<150 {
             let m = try await world.message(kind: .media)
-            // Every third message holds two pictures, a video second.
             try await world.attach(m.row, kind: .photo, position: 0)
             expected.append(MessagesEngine.galleryKey(message: m.client, attachment: 0))
             if i % 3 == 0 {
@@ -173,14 +167,12 @@ import Testing
                 try await world.attach(f.row, kind: .file, position: 0, name: "doc\(i).pdf")
             }
         }
-        // The other chat's never show.
         let elsewhere = try await world.message(kind: .media, conversation: 2)
         try await world.attach(elsewhere.row, kind: .photo, position: 0)
 
         let first = try await world.page(.media)
         #expect(first.next != nil)
         let items = try await world.all(.media)
-        // Newest message first, its items in their order.
         var newestFirst = [String]()
         var group = [String]()
         var lastMessage: String?
@@ -220,7 +212,6 @@ import Testing
         for i in 0..<(MessagesEngine.galleryPageMessages + 10) {
             let m = try await world.message(kind: .media)
             try await world.attach(m.row, kind: .photo, position: 0)
-            // The newest 20 are marked hidden.
             if i >= MessagesEngine.galleryPageMessages - 10 { hidden.append(m.client) }
         }
         let chat = world.chat, marked = hidden
@@ -237,7 +228,7 @@ import Testing
         #expect(all.filter(\.isMarkedHidden).count == hidden.count)
     }
 
-    /// Each tab's page searches its own index, never the chat's whole run of messages.
+    /// Never the chat's whole run of messages.
     @Test func everyPageSearchesItsOwnIndex() async throws {
         let world = try World()
         try await world.setUp()
@@ -262,15 +253,15 @@ import Testing
         try await world.message(kind: .text, body: "a mail me@example.com and ftp://files.example.com stay out")
         try await world.findLinks()
         let links = try await world.all(.links)
-        // By host and path: the system's detector picks the scheme for a bare address (http on
-        // one Mac, https on another; tier 1, 2026-12-11).
+        // By host and path: the system's detector picks http or https for a bare address, not the
+        // same on every Mac.
         let urls = links.compactMap { if case .link(let l) = $0.content { (l.url.host() ?? "") + l.url.path() } else { nil } }
         #expect(urls == ["old.example.org", "apple.com/iphone", "www.example.org", "example.com/post/1"])
         let cardItem = links.first { $0.messageID == card.client.uuidString && { if case .link(let l) = $0.content { l.isCard } else { false } }($0) }
         if case .link(let l)? = cardItem?.content { #expect(l.title == "A post") } else { Issue.record("the card's address is a link") }
         #expect(links.filter { $0.messageID == words.client.uuidString }.count == 2)
-        // Hide Media covers every link of a card's message, the one in its words too; a text
-        // message's links it does not (review round 4).
+        // Hide Media covers every link of a card's message, the one in its words too, but not a
+        // text message's links.
         let cardLinks = links.filter { $0.messageID == card.client.uuidString }
         #expect(cardLinks.allSatisfy { $0.messageCarriesMedia })
         #expect(links.filter { $0.messageID == words.client.uuidString }.allSatisfy { !$0.messageCarriesMedia })
@@ -289,18 +280,15 @@ import Testing
             try db.execute(sql: "UPDATE message SET state = 4, body = NULL WHERE id = ?", arguments: [unsent.row])
             try db.execute(sql: "DELETE FROM message WHERE id = ?", arguments: [deleted.row])
         }
-        // The edit's old address is gone at once; its new one is found on the next pass.
         #expect(try await world.all(.links).isEmpty)
         try await world.findLinks()
         let urls = try await world.all(.links).compactMap { if case .link(let l) = $0.content { l.url.host() } else { nil } }
         #expect(urls == ["four.example.com"])
     }
 
-    /// A member named like a site ("www.robin.org") mentioned in a message is the person, as the
-    /// bubble draws it, never a link; the same words with no mention are a link. A change of
-    /// the mentions alone (a caption's ranges trimmed to fit) reads the message again. The name
-    /// starts with www.: the system's detector does not take "robin.dev" alone (tier 1,
-    /// 2026-12-11), so a mention could not cover it.
+    /// A mention covers the address it names, as the bubble draws it; a change of the mentions
+    /// alone reads the message again. The name starts with www. because the system's detector does
+    /// not take "robin.dev" alone.
     @Test func aMentionNamedLikeASiteIsNoLink() async throws {
         var world = try World()
         try await world.setUp()
@@ -320,7 +308,6 @@ import Testing
         }
         #expect(found.filter { $0.hasPrefix(mentioned.client.uuidString) } == [mentioned.client.uuidString + " apple.com"])
         #expect(found.contains { $0.hasSuffix(" www.robin.org") }, "unmentioned, the words are a link")
-        // The mention taken away (the ranges alone change): the next pass finds the address.
         try await world.store.write { db in
             try db.execute(sql: "UPDATE message SET mentions = NULL WHERE id = ?", arguments: [mentioned.row])
         }
@@ -330,7 +317,7 @@ import Testing
     }
 
     @Test func theMigrationFindsWhatWasThereBefore() async throws {
-        // Messages stored before the gallery: the migration queued them (`gallery_link_todo`).
+        // As the migration does (`gallery_link_todo`) for messages stored before the gallery.
         var world = try World()
         try await world.setUp()
         try await world.message(kind: .text, body: "https://before.example.com")
@@ -364,7 +351,6 @@ import Testing
         #expect(try await world.pinned(.links).items.map(\.key) == [address])
         #expect(try await world.pinned(.files).items.isEmpty)
         #expect(try await world.all(.media).filter(\.isPinned).map(\.key).sorted() == [first, second].sorted())
-        // A pin again moves it to the newest.
         try await world.pin(first)
         #expect(try await world.pinned(.media).items.map(\.key) == [first, second])
     }
@@ -403,18 +389,17 @@ import Testing
         let keys = (0..<FixedChoices.messagesGalleryPinsSynced).map { MessagesEngine.galleryKey(message: .random(), attachment: Int64($0 % 3)) }
         for key in keys { MessagesEngine.apply(.galleryPin(chat, key, true), to: &record) }
         #expect(MessagesEngine.galleryPinCount((record["gallery_pins"] as? [String: Any]) ?? [:]) == keys.count)
-        // Full: one more stays out (the phone keeps it); a pin again still moves to the newest.
+        // Full: one more stays out (the phone keeps it), but a pin again still moves to the newest.
         MessagesEngine.apply(.galleryPin(chat, MessagesEngine.galleryKey(message: .random(), attachment: 0), true), to: &record)
         MessagesEngine.apply(.galleryPin(chat, keys[0], true), to: &record)
         let list = ((record["gallery_pins"] as? [String: Any])?[chat] as? [String]) ?? []
         #expect(list.count == keys.count && list.last == keys[0])
-        // Unpin removes; the last one of a chat removes the chat.
         for key in keys { MessagesEngine.apply(.galleryPin(chat, key, false), to: &record) }
         #expect(((record["gallery_pins"] as? [String: Any]) ?? [:]).isEmpty)
     }
 
-    /// The record with every list at its limit still seals (64 KiB): 200 pins over 20 chats, 500
-    /// hidden marks over 20 chats, 300 people's keys.
+    /// The limit is 64 KiB: 200 pins over 20 chats, 500 hidden marks over 20 chats, 300 people's
+    /// keys.
     @Test func aFullRecordStillSeals() throws {
         var record: [String: Any] = ["read_receipts": true, "gen": 123_456]
         let pinChats = (0..<20).map { _ in ID16.random().uuidString }
@@ -434,9 +419,7 @@ import Testing
         for _ in 0..<9 { MessagesEngine.apply(.pin(ID16.random().uuidString, true), to: &record) }
         let keys = AccountData.Keys(AccountKey(), account: .random())
         let data = MessagesEngine.settingsData(record)
-        // Seals, or the test throws.
         _ = try keys.sealSettings(data)
-        // The pins' share, for the design's budget (§7.2).
         let pinsOnly = MessagesEngine.settingsData(["gallery_pins": record["gallery_pins"] ?? [:]]).count
         #expect(pinsOnly < 14_000, "200 pins: \(pinsOnly) bytes")
     }
@@ -453,9 +436,8 @@ import Testing
         #expect(throws: AccountData.SealError.tooLarge) { _ = try keys.sealSettings(Data(count: maxJSON + 1)) }
     }
 
-    /// `gallery_pin_at` tracks when each synced pin was pinned, removes entries on unpin, treats
-    /// missing times from older records as older than any known time, and breaks ties by record
-    /// order across synced and local-only pins.
+    /// A time missing from an older record counts as older than any known one; ties go by record
+    /// order.
     @Test func galleryPinTimesOrderAcrossKindsWithUnknownOldestAndRecordOrderOnTies() async throws {
         var world = try World()
         try await world.setUp()
@@ -486,11 +468,8 @@ import Testing
             )
             _ = try MessagesEngine.applyGalleryPins(synced, times: times, in: db)
         }
-        // Newest first: tied remote pins at 2000 in record order (kTieNewer before kTieOlder),
-        // then local-only at 1500, then legacy unknown-time pin last.
         #expect(try await world.pinned(.media).items.map(\.key) == [kTieNewer, kTieOlder, kLocal, kLegacy])
 
-        // Unpin removes the item from `gallery_pin_at` as well.
         MessagesEngine.apply(.galleryPin(chat, kTieOlder, false), to: &record)
         let timesAfter = MessagesEngine.galleryPinTimes(in: record)
         #expect(timesAfter[kTieOlder] == nil && timesAfter[kTieNewer] == 2_000)
@@ -511,15 +490,12 @@ import Testing
         }
         let changed = try await world.store.write { db in try MessagesEngine.applyGalleryPins([chat: [ka]], in: db) }
         #expect(changed == [chat])
-        // The account's first, this phone's own after it (newest last).
         #expect(try await world.pinned(.media).items.map(\.key) == [kb, ka])
-        // Another phone unpinned it: gone here too; this phone's own stays.
         _ = try await world.store.write { db in try MessagesEngine.applyGalleryPins([:], in: db) }
         #expect(try await world.pinned(.media).items.map(\.key) == [kb])
     }
 
-    /// A pin still on its way stays through a record read before it (review round 1), and an
-    /// unpin on its way keeps it away.
+    /// An unpin on its way keeps the pin away.
     @Test func pendingPinsStayOnTopOfAnOlderRecord() async throws {
         var world = try World()
         try await world.setUp()
@@ -536,8 +512,7 @@ import Testing
         #expect(try await world.pinned(.media).items.map(\.key) == [ka])
     }
 
-    /// A clear takes the pins of the messages it removes, and of ones deleted for me before it,
-    /// out of the account's pins; a pin of a message not here yet stays (review round 1).
+    /// Also the pins of messages deleted for me before it; a pin of a message not here yet stays.
     @Test func aClearUnpinsWhatItRemoves() async throws {
         var world = try World()
         try await world.setUp()
@@ -569,9 +544,8 @@ import Testing
         #expect(Set(left) == [keys[2], early])
     }
 
-    /// An unsend or a delete, on any path, frees its pins' places: the store's triggers note the
-    /// message and the next drain unpins it; a message written again under its id keeps its pin
-    /// (review round 3).
+    /// The store's triggers note the message, and the next drain unpins it. A message written again
+    /// under its id keeps its pin.
     @Test func unsentAndDeletedPinsAreDroppedWithoutOpeningTheGallery() async throws {
         var world = try World()
         try await world.setUp()
@@ -598,14 +572,11 @@ import Testing
             if case .galleryPin(chat, let item, false, _) = op { return item }
             return nil
         }) == [keys[0], keys[1]])
-        // Drained: nothing left to note.
         let again = try await world.store.write { db in try MessagesEngine.gonePins(in: db) }
         #expect(again.isEmpty)
     }
 
-    /// A pinned link an edit takes out of its message is unpinned when the message is read
-    /// again, so it stops taking a place in the account's 200 with no item left to unpin it
-    /// from; a pinned link the edit keeps stays (independent review 7).
+    /// Otherwise it would keep a place among the account's 200, with no item left to unpin it from.
     @Test func anEditThatDropsAPinnedLinkUnpinsIt() async throws {
         var world = try World()
         try await world.setUp()
@@ -628,12 +599,10 @@ import Testing
             return nil
         } == [one])
         #expect(try await world.pinned(.links).items.map(\.key) == [two])
-        // Noted for the account's record, as any unpin.
         let pending = try await world.store.read { db in try db.engineValue("settings.pending") }
         let ops = try JSONDecoder().decode([MessagesEngine.SettingsOp].self, from: try #require(pending))
         #expect(ops.contains { if case .galleryPin(chat, one, false, _) = $0 { true } else { false } })
-        // Its last link edited into plain words (no "." or "://" left): it is still read again,
-        // as it had links, and that pin goes too (reviews code-11, indep-8).
+        // With no "." or "://" left it is still read again, as it had links.
         try await world.store.write { db in
             try db.execute(sql: "UPDATE message SET body = ? WHERE id = ?", arguments: ["never mind", message.row])
         }
@@ -644,7 +613,6 @@ import Testing
         } == [two])
         #expect(try await world.pinned(.links).items.isEmpty)
         #expect(try await world.all(.links).isEmpty)
-        // A message with no links that stays without (a typo fixed) is not queued.
         let plain = try await world.message(kind: .text, body: "hello")
         try await world.store.write { db in
             try db.execute(sql: "UPDATE message SET body = ? WHERE id = ?", arguments: ["hello there", plain.row])
@@ -653,8 +621,7 @@ import Testing
         #expect(queued == 0)
     }
 
-    /// A link's pin is kept only while its address is in the message as it is now: an edit
-    /// waiting to be read, or read, that took it out refuses the pin (independent review 9).
+    /// The edit may be read already or still waiting to be read.
     @Test func aLinkAnEditTookOutCannotBePinned() async throws {
         var world = try World()
         try await world.setUp()
@@ -675,7 +642,6 @@ import Testing
         try await world.store.write { db in
             try db.execute(sql: "UPDATE message SET body = ? WHERE id = ?", arguments: ["just https://two.example.com", message.row])
         }
-        // The edit is waiting to be read: neither is pinned on the old words.
         #expect(try await !here(one))
         #expect(try await !here(two))
         try await world.store.write { db in _ = try MessagesEngine.scanGalleryLinks(conversationRow: nil, onlyMessage: message.row, in: db) }
@@ -683,8 +649,6 @@ import Testing
         #expect(try await here(two), "the one still there")
     }
 
-    /// The gate's one-item read of a link reads that message's waiting addresses alone: the
-    /// chat's other waiting messages stay waiting (review code-11).
     @Test func oneLinkReadScansOnlyItsOwnMessage() async throws {
         var world = try World()
         try await world.setUp()
@@ -696,7 +660,7 @@ import Testing
         #expect(scan.read == 1)
         let waiting = try await world.store.read { db in try Int64.fetchAll(db, sql: "SELECT message_id FROM gallery_link_todo") }
         #expect(waiting == [other.row])
-        // Its pins are read by their key's range, not by a scan of the chat's (review code-12).
+        // By their key's range, not a scan of the chat's.
         let plan = try await world.store.read { db in
             try Row.fetchAll(db, sql: "EXPLAIN QUERY PLAN " + MessagesEngine.galleryLinkPinsSQL, arguments: ["c", "a/l", "a/m"])
                 .map { $0["detail"] as String }
@@ -704,7 +668,6 @@ import Testing
         #expect(plan.contains { $0.contains("PRIMARY KEY (conversation=? AND item>? AND item<?)") }, "\(plan)")
     }
 
-    /// On disk: a pin and a page survive closing and opening the store again (a relaunch).
     @Test func pinsAndPagesSurviveAReopenOnDisk() async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: "plain-gallery-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -730,9 +693,7 @@ import Testing
 
     // MARK: A large chat
 
-    /// The 3,000-item chat (design §9): each page reads in a few milliseconds wherever it starts.
-    /// The gate's one-item read answers the item as the store has it now: each tab's kind, and
-    /// nothing for an unsent or deleted message or a key it never had.
+    /// In a 3,000-item chat.
     @Test func oneItemReadsAsTheStoreHasIt() async throws {
         var world = try World()
         try await world.setUp()
@@ -754,7 +715,6 @@ import Testing
         #expect(try await world.item(fileItem.key)?.key == fileItem.key)
         #expect(try await world.item(link.key)?.key == link.key)
         #expect(media.count == 3)
-        // Unsent, deleted, and a position the message never had.
         try await world.store.write { db in
             try db.execute(sql: "UPDATE message SET state = ? WHERE id = ?", arguments: [StoredMessageState.unsent.rawValue, gone.row])
             try db.execute(sql: "DELETE FROM attachment WHERE message_id = ?", arguments: [deleted.row])
@@ -790,14 +750,10 @@ import Testing
         let slowest = times.max() ?? .zero
         print("gallery 3000: \(times.count) media pages, slowest \(slowest), link finder first pass over 7,400 messages \(linkPass)")
         #expect(slowest < .milliseconds(150), "a page: \(slowest)")
-        // The gate reads one item, whatever is loaded: each tab's, from the newest to the oldest.
-        // Its cost is the instructions of the read itself (wall time measured the store's queue on
-        // a loaded Mac: 8.6 to 16.7 ms against an 8 ms bound in 3 of 12 full runs, 2026-12-15),
-        // and it must not grow with the chat: the heaviest item here against the heaviest in a
-        // chat 100 times smaller. One item that read like a page, or a pass over the tab, would
-        // cost 10 to 300 times more here; a read of that one message costs the same in both. (A
-        // bound of a tenth of a page's instructions sat at the iOS simulator's own ratio, 9.8 to
-        // 10.4, and failed the gate on b97 with no change to the read, 2026-12-17.)
+        // The cost is the read's own instructions, as wall time would measure a loaded Mac's queue.
+        // It must not grow with the chat: the heaviest item here is compared with the heaviest in a
+        // chat 100 times smaller. One that read like a page, or passed over the tab, would cost 10
+        // to 300 times more here.
         let large = try await Self.itemReads(world)
         var small = try World()
         try await small.setUp()
@@ -816,15 +772,14 @@ import Testing
                 + "(\(few.times.count) in a chat of 12 rounds: \(heaviestSmall)M), median page \(pageMedian)M"
         )
         #expect(heaviestItem < 1.5 * heaviestSmall, "one item: \(heaviestItem)M instructions in the large chat against \(heaviestSmall)M in a small one")
-        // And a fixed cost: one item stays well under a page (about a tenth on the simulator, a
-        // twelfth on macOS); a fifth leaves room for the counts' few percent.
+        // One item costs about a tenth of a page; a fifth leaves room for the counts' few percent.
         #expect(heaviestItem * 5 < pageMedian, "one item: \(heaviestItem)M instructions against \(pageMedian)M for a page of the tab")
         #expect(try await world.all(.links).count == 400)
         #expect(try await world.all(.files).count == 200)
     }
 
-    /// `rounds` rounds of a busy chat: two media items each (every fifth a video), a link every
-    /// third, a file every sixth, and four lines of chatter.
+    /// `rounds` of a busy chat: two media items each (every fifth a video), a link every third, a
+    /// file every sixth, and four lines of chatter.
     static func fill(_ world: inout World, rounds: Int) async throws {
         for i in 0..<rounds {
             let m = try await world.message(kind: .media)
@@ -839,8 +794,8 @@ import Testing
         }
     }
 
-    /// The gate's single-item reads over each tab, about 20 per tab from the newest to the
-    /// oldest: each read's wall time and instructions (none on a host that does not count them).
+    /// About 20 reads per tab, from the newest to the oldest: each one's wall time and
+    /// instructions.
     static func itemReads(_ world: World) async throws -> (times: [Duration], work: [Double]) {
         let clock = ContinuousClock()
         var times = [Duration](), work = [Double]()
@@ -857,9 +812,7 @@ import Testing
         return (times, work)
     }
 
-    /// `.messagesCommitted` advances `galleryRevisions` (by lowercased conversation id) before
-    /// `.messagesChanged` arrives after the network acknowledgement, so open galleries and their
-    /// gate never trust a stale applied list after an unsend has committed.
+    /// An open gallery must not trust its old list while the acknowledgement is on its way.
     @MainActor @Test func messagesCommittedBumpsGalleryRevisionsBeforeMessagesChanged() {
         let service = MessagesService.preview()
         let chat = ID16.random().uuidString.uppercased()

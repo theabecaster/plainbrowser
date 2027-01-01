@@ -8,11 +8,10 @@ import PerfSignposts
 import SwiftUI
 import UIKit
 
-/// Passport links that arrive from outside (docs/research/messages-share-profile.md §5.3,
-/// docs/research/share-plain.md §5): a page Plain is asked to open as the default browser
-/// (`https://plainbrowser.com/@handle`, `/join#code`), or Plain's own scheme from the pages'
-/// Open in Plain button. The shell offers every arriving link here first; one that is Passport's
-/// is kept until the Passport can show it, so a cold launch from a tapped link works.
+/// Passport links that arrive from outside: a page Plain is asked to open as the default
+/// browser, or Plain's own scheme. The shell offers every arriving link here first; one that
+/// is Passport's is kept until the Passport can show it, so a cold launch from a tapped link
+/// works.
 @MainActor
 public final class PassportLinkCenter {
     public static let shared = PassportLinkCenter()
@@ -39,9 +38,8 @@ public final class PassportLinkCenter {
     }
 }
 
-/// The Passport's sheet: it tells when it has gone, however it went (Done, a swipe, a sign-in).
-/// The sheet ends at the keyboard's top (`KeyboardFittingSheet`): the sign-in's scroll view sees
-/// the room it really has over the keyboard.
+/// The Passport's sheet: it tells when it has gone, however it went. It ends at the
+/// keyboard's top, so the sign-in's scroll view sees the room it really has.
 private final class PassportSheetController<Content: View>: KeyboardFittingSheet<Content> {
     var onGone: (@MainActor () -> Void)?
 
@@ -54,11 +52,10 @@ private final class PassportSheetController<Content: View>: KeyboardFittingSheet
     }
 }
 
-/// The intro's music on Passport's cues (docs/research/intro-sound.md §7): the handle, the print
-/// and its stamp. The run is the intro's: it moves back to the step's own cue and ends by itself.
+/// The intro's music on Passport's cues.
 @MainActor
 private final class IntroPassportMusic: PassportMusic {
-    /// The intro's run, read at each cue: an update intro starts its music after its first step.
+    /// Read at each cue: an update intro starts its music after its first step.
     private let run: () -> IntroMusicRun?
 
     init(_ run: @escaping () -> IntroMusicRun?) { self.run = run }
@@ -71,16 +68,14 @@ private final class IntroPassportMusic: PassportMusic {
     func fade() {}
 }
 
-/// The Passport's one way in for the shell: install it once with the engine, then present it
-/// from the Messages chip, the avatar, or a link. One Passport at a time; a link that arrives
-/// while it is up goes to the one on screen.
+/// The Passport's one way in for the shell: install it once with the engine, then present it.
+/// One Passport at a time; a link that arrives while it is up goes to the one on screen.
 @MainActor
 public final class PassportHost {
     public static let shared = PassportHost()
 
-    /// Scene identity and active state of a controller's window, used to decide whether an
-    /// already-presented Passport can be reused in place or must move to the requesting front
-    /// scene (reviews 134-4, 135-4).
+    /// Whether an already presented Passport can be reused in place or must move to the
+    /// requesting front scene.
     struct ScenePlacement: Equatable {
         var id: ObjectIdentifier
         var isActive: Bool
@@ -90,8 +85,7 @@ public final class PassportHost {
             return ScenePlacement(id: ObjectIdentifier(scene), isActive: scene.activationState == .foregroundActive)
         }
 
-        /// Reuse an existing presentation only when it lives in the same `.foregroundActive` scene
-        /// as the requesting presenter.
+        /// Only when it lives in the same `.foregroundActive` scene as the requesting presenter.
         static func canReuse(existing: ScenePlacement?, requesting: ScenePlacement?) -> Bool {
             guard let existing, let requesting else { return false }
             return existing.isActive && existing.id == requesting.id
@@ -100,8 +94,8 @@ public final class PassportHost {
 
     init() {}
 
-    /// Tests only: overrides UIKit scene lookup and modal presentation/dismissal where unit tests
-    /// have no `UIWindowScene` hierarchy. Production uses the UIKit defaults.
+    /// Tests only: overrides UIKit scene lookup and modal presentation, where unit tests have no
+    /// `UIWindowScene` hierarchy.
     var scenePlacement: @MainActor (UIViewController) -> ScenePlacement? = ScenePlacement.of
     var presenterOf: @MainActor (UIViewController) -> UIViewController? = { $0.presentingViewController }
     var presentSheet: @MainActor (UIViewController, UIViewController, Bool, (@MainActor () -> Void)?) -> Void = { presenter, sheet, animated, completion in
@@ -111,46 +105,35 @@ public final class PassportHost {
         presenter.dismiss(animated: animated, completion: completion)
     }
 
-    /// A conversation to open (Add, Message, Accept). The
-    /// Passport has closed by the time this runs.
+    /// A conversation to open. The Passport has closed by the time this runs.
     public var onOpenConversation: ((String) -> Void)?
-    /// Synchronous capture hook run at the person's action, BEFORE any async work (such as
-    /// accepting a request or creating a conversation) and BEFORE Passport dismissal, receiving
-    /// the presenting view controller and returning the delivery closure invoked after dismissal
-    /// with the conversation ID (captures originating browser and its side-pane ticket; F5, B3).
-    /// Takes precedence over `onOpenConversation` when set.
+    /// Capture hook run at the person's action, before any async work and before the Passport
+    /// closes, with the presenting view controller. It returns the delivery closure invoked after
+    /// dismissal (the originating browser and its side-pane ticket). Takes precedence over
+    /// `onOpenConversation` when set.
     public var prepareOpenConversation: ((_ presenter: UIViewController?) -> (@MainActor (_ conversationID: String) -> Void))?
-    /// A web page to open in a tab (Notices' support line and Rules). The Passport has closed by
-    /// the time this runs. Nil: the system opens it.
+    /// A web page to open in a tab. The Passport has closed by the time this runs. Nil: the
+    /// system opens it.
     public var onOpenURL: ((URL) -> Void)?
-    /// Synchronous capture hook run at the person's tap on a Notices link, BEFORE Passport
-    /// dismissal, receiving the presenting view controller and returning the delivery closure
-    /// invoked after dismissal with the URL (captures originating browser and its side-pane
-    /// ticket). Takes precedence over `onOpenURL` when set.
+    /// As `prepareOpenConversation`, for a Notices link. Takes precedence over `onOpenURL` when set.
     public var prepareOpenURL: ((_ presenter: UIViewController?) -> (@MainActor (_ url: URL) -> Void))?
-    /// A new account finished its print. When set, the Passport closes first (the host lands
-    /// in Messages); otherwise it stays on the card.
+    /// A new account finished its print. When set, the Passport closes first; otherwise it stays
+    /// on the card.
     public var onSignedUp: (() -> Void)?
-    /// Synchronous capture hook run when sign-up starts (BEFORE async handle save, print hold,
-    /// notification permission, and Passport dismissal). Takes precedence over `onSignedUp` when
-    /// set; return nil to leave the Passport on the card.
+    /// Capture hook run when sign-up starts, before any async work. Takes precedence over
+    /// `onSignedUp` when set; return nil to leave the Passport on the card.
     public var prepareSignedUp: (() -> (@MainActor () -> Void)?)?
-    /// An existing account signed in: the Passport has closed, and the host shows its
-    /// conversations.
+    /// An existing account signed in: the Passport has closed.
     public var onSignedIn: (() -> Void)?
-    /// Synchronous capture hook run when sign-in starts (BEFORE async authentication, readiness
-    /// wait, notification permission, and Passport dismissal). Takes precedence over `onSignedIn`
-    /// when set.
+    /// Capture hook run when sign-in starts, before any async work. Takes precedence over
+    /// `onSignedIn` when set.
     public var prepareSignedIn: (() -> (@MainActor () -> Void)?)?
-    /// Messages' privacy rows (blocked people, who can add me, read receipts), read each time
-    /// the Passport opens.
+    /// Messages' privacy rows, read each time the Passport opens.
     public var entries: () -> [PassportEntry] = { [] }
-    /// The account's Notices (mod-notices), when the app has them: the Passport's row, the
-    /// screen and the banned Passport's appeal.
     public var notices: NoticesCenter?
 
     private var service: (any PassportService)?
-    /// Makes People Nearby's drop-down for a presented Passport; nil leaves the row out.
+    /// Nil leaves the row out.
     private var nearby: ((any PassportService) -> PassportNearby?)?
     /// Report and Block for requests, and the ban notice's way back in (the engine's own only).
     private var safety: MessagesSafety?
@@ -163,8 +146,7 @@ public final class PassportHost {
 
     public var isInstalled: Bool { service != nil }
 
-    /// The Passport's sheet while it is presented (a Plain Team card's mark plays only while it
-    /// is the screen on top).
+    /// The Passport's sheet while it is presented.
     public var shownSheet: UIViewController? { presented?.presentingViewController != nil ? presented : nil }
 
     /// Runs `action(true)` once the Passport's sheet is up and settled (at once when it already
@@ -187,15 +169,15 @@ public final class PassportHost {
         return waiters
     }
 
-    /// The waiter `token` is no longer wanted (its Open ended): it runs now with `false`, and
-    /// never later. A newer waiter is left alone.
+    /// The waiter `token` is no longer wanted: it runs now with `false`, and never later. A newer
+    /// waiter is left alone.
     public func cancelWaiter(_ token: Int) {
         guard afterShownToken == token else { return }
         takeAfterShown()?(false)
     }
 
-    /// The Passport is up on its signed-in card with nothing over it and nothing coming or going
-    /// (not Add Friends, not a screen pushed on it): a Plain Team card's mark can go on it as it is.
+    /// The Passport is up on its signed-in card with nothing over it and nothing coming or going:
+    /// a Plain Team card's mark can go on it as it is.
     public var isShownAtHome: Bool {
         guard let presented, let coordinator, presented.presentingViewController != nil, !presented.isBeingPresented,
               !presented.isBeingDismissed, presented.presentedViewController == nil else { return false }
@@ -214,26 +196,24 @@ public final class PassportHost {
         }
         return afterShown
     }
-    /// The account the Passport shows, for Settings' first row: the same one, so the row and the
-    /// Passport never disagree. Nil until installed.
+    /// The account the Passport shows, for Settings' first row, so the two never disagree. Nil
+    /// until installed.
     public var installedService: (any PassportService)? { service }
 
-    /// - Parameter presenter: the view controller the Passport's sheet goes over (the window's
-    ///   root); asked each time, so it follows the active window.
+    /// - Parameter presenter: the view controller the Passport's sheet goes over; asked each
+    ///   time, so it follows the active window.
     public func install(messages: MessagesService, presenter: @escaping () -> UIViewController?) {
         install(service: MessagesPassportService(messages), authorizer: PassportAuthorizer(), presenter: presenter)
-        // People Nearby over Wi-Fi (Bonjour) and Messages' session (docs/research/nearby.md),
-        // only when Info.plist lets the app advertise and browse its service. Never Bluetooth:
-        // WebKit turns off a browser's page scripts when its Info.plist has a Bluetooth usage
-        // string (In-App Browser Privacy, docs/decisions.md).
+        // People Nearby over Wi-Fi (Bonjour), only when Info.plist lets the app advertise and browse
+        // its service. Never Bluetooth: WebKit turns off a browser's page scripts when its Info.plist
+        // has a Bluetooth usage string (docs/decisions.md).
         nearby = BonjourNearbyTransport.isAvailable() ? { service in
             PassportNearby(session: NearbySession(
                 transport: BonjourNearbyTransport(), directory: NearbyServerDirectory(api: messages), me: PassportNearby.me(service)
             ), service: service)
         } : nil
         let safety = MessagesSafety(engine: messages)
-        // A ban met while reporting or blocking: the Passport shows the notice (the account's
-        // state is already `.banned`).
+        // A ban met while reporting or blocking: the Passport shows the notice.
         safety.onBanned = { [weak self] _ in _ = self?.present() }
         self.safety = safety
     }
@@ -310,9 +290,8 @@ public final class PassportHost {
         let top = Self.topPresenter(from: target)
         (authorizer as? PassportAuthorizer)?.anchor = top.viewIfLoaded?.window
         let coordinator = makeCoordinator(service: service, authorizer: authorizer, link: link, route: route)
-        // A field left focused under it (the address field, up at a cold launch into search)
-        // would keep its keyboard over the sheet on a wide screen: it lets go first (design
-        // review, 2026-12-07: the keyboard covered Name and Photo on the Duo's inner screen).
+        // A field left focused under it would keep its keyboard over the sheet on a wide screen: it
+        // lets go first.
         top.viewIfLoaded?.window?.endEditing(true)
         show(coordinator, over: top, onClosed: onClosed)
         return coordinator
@@ -327,10 +306,7 @@ public final class PassportHost {
     private func makeCoordinator(
         service: any PassportService, authorizer: any PassportAuthorizing, link: PassportLink?, route: PassportRoute?
     ) -> PassportCoordinator {
-        // No music: it plays only in the intros, and in a sign-up an intro leads to (owner,
-        // 2026-12-05, "keep to intros, not any other screen"). The intros run this flow in place on
-        // their own Messages step and never open this sheet, so every sheet here is reached from
-        // the browser (the page sheet, Messages, a link).
+        // No music: it plays only in the intros, which run this flow in place and never open this sheet.
         let coordinator = PassportCoordinator(service: service, authorizer: authorizer, music: nil, entries: entries())
         coordinator.nearby = nearby?(service)
         coordinator.notices = notices
@@ -341,16 +317,15 @@ public final class PassportHost {
         return coordinator
     }
 
-    /// A commenter's person card (Site Comments, docs/decisions.md "Site Comments: a tap on a
-    /// person"): the account id and username the comment carries, nothing else. Nil until the
-    /// Passport is installed. Site Comments shows it over its own sheet.
+    /// A commenter's person card: the account id and username the comment carries, nothing else.
+    /// Nil until the Passport is installed.
     public func commenterCard(accountID: String, handle: String) -> PassportFoundModel? {
         guard let service else { return nil }
         return PassportFoundModel(commenter: Friend(id: accountID, handle: handle), service: service)
     }
 
-    /// The Passport with its scanner up: a key change row's Check Code. A scanned code that
-    /// matches the new key offers Accept on its found card, which accepts it as verified.
+    /// The Passport with its scanner up: a scanned code that matches a friend's new key offers
+    /// Accept, which accepts it as verified.
     public func presentScanner() {
         guard let coordinator = present() else { return }
         coordinator.scanTapped()
@@ -431,9 +406,8 @@ public final class PassportHost {
             }
         }
         let host = PassportSheetController(rootView: PassportView(coordinator: coordinator) { [weak self] in self?.dismiss() })
-        // Gone by Done, a swipe, or a finished sign-in: the caller goes on, once.
         host.onGone = { [weak self, weak coordinator, weak host] in
-            // A mark waiting for a sheet that went (or never came up) ends now, never on a later one.
+            // A mark waiting for a sheet that went ends now, never on a later one.
             self?.takeAfterShown()?(false)
             coordinator?.home.closing()
             if let self, let coordinator, self.coordinator === coordinator {
@@ -450,8 +424,8 @@ public final class PassportHost {
             Signposts.signposter.endInterval(Signposts.passportOpen, interval)
             self?.takeAfterShown()?(true)
             #if DEBUG
-            // UI tests tap a field only once the sheet is up: UIKit drops a touch that lands while
-            // a presentation is still running (a first tap on Add Friends' field missed that way).
+            // UI tests tap a field only once the sheet is up: UIKit drops a touch that lands while a
+            // presentation is still running.
             host?.view.accessibilityValue = "presented"
             #endif
         }
@@ -459,11 +433,9 @@ public final class PassportHost {
 
     // MARK: The intro's Messages step
 
-    /// The sign-in for the intro's Messages step, onboarding's and the update intro's
-    /// (docs/research/messages-signin-flow.md, "One page that reveals itself"): the same flow and
-    /// form as the Passport's sheet, shown in place on the step. Apple's sheet comes up over the
-    /// intro; the intro's own music plays Passport's cues. A code that was out when a Passport
-    /// closed this launch is waiting here too.
+    /// The sign-in for the intro's Messages step: the same flow and form as the Passport's sheet,
+    /// shown in place on the step. A code that was out when a Passport closed this launch is
+    /// waiting here too.
     ///
     /// Works before `install`: onboarding runs before any browser window exists.
     func introFlow(messages: MessagesService, presenter: UIViewController, music: @escaping () -> IntroMusicRun?) -> PassportFlow {
@@ -484,14 +456,13 @@ public final class PassportHost {
         flow.closing()
     }
 
-    /// What is on top of the Passport's sheet now: where a request's report or block shows.
+    /// Where a request's report or block shows.
     private func topOfPassport() -> UIViewController? {
         guard var top = presented, presenterOf(top) != nil else { return nil }
         while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
         return top
     }
 
-    /// The person a request is from, with the conversation the report reads.
     private static func person(of request: FriendRequest) -> Friend {
         Friend(id: request.from.id, handle: request.from.handle, name: request.from.name, conversationID: request.id)
     }
@@ -509,7 +480,6 @@ public final class PassportHost {
             return
         }
         self.presented = nil
-        // The sheets over the Passport (a found card, the scanner) go with it.
         dismissSheet(presenting, true, completion)
     }
 
@@ -535,13 +505,10 @@ public final class PassportHost {
     /// Your Name in Comments on a scripted list: `names` (the list open), `names-empty`,
     /// `names-banned` (the ban notice's row). A row's tap goes to `debugOpenComment`.
     public static let debugArgument = "-PlainPassport"
-    /// The shell's open for a Your Name in Comments row in the debug scenarios.
     public var debugOpenComment: @MainActor (CommentMentionTarget) -> Void = { _ in }
     public static let listDebugScenario = "setup-list"
-    /// `-PlainPassport installed`: signed in and ready, nothing shown.
     public static let installedDebugScenario = "installed"
 
-    /// Blocked, Read Receipts and Notifications as made-up rows (their sheets are empty).
     static var debugEntries: [PassportEntry] {
         [("messages.blocked", "Blocked", Glyph.block.rawValue, "None"), ("messages.readReceipts", "Read Receipts", "checkmark.message", "On"),
          ("messages.notifications", "Notifications", "bell", "On")].map { id, title, image, value in
@@ -569,17 +536,14 @@ public final class PassportHost {
                          "again-replaced", "again-email", "deleted", "switch", "motion-in", "motion-return", "signin-keychain"].contains(name)
         let service = name == "banned" || name == "names-banned" ? PassportFixtureService.banned()
             : signedOut ? PassportFixtureService() : name == "comments" ? Self.debugCommenters() : PassportFixtureService.signedIn()
-        // `-PlainFixturePhotos`: friends' made-up photos, and the user's own.
         FixturePhotos.installIfRequested()
-        // Setting up a phone without the account key, and why a session ended (review B3, M10,
-        // M14): the engine's states, shown as they land.
         if let account = service.account.account, name.hasPrefix("setup-") {
             service.show(.settingUp(account), setup: Self.debugSetup(name))
         }
         Self.debugJoin(name, service: service)
         switch name {
-        // A new install whose old session the Keychain would not let it hand over yet (auth §7.8):
-        // the first sign-in fails as the engine's does ("keychain"), the next one works.
+        // The Keychain does not hand over the old session yet: the first sign-in fails, the next one
+        // works.
         case "signin-keychain": service.script.failOn["signInWithApple"] = .server(code: "keychain")
         case "update": service.show(.updateRequired)
         case "again-replaced": service.show(.signInAgain, end: .replaced, method: .apple)
@@ -587,7 +551,6 @@ public final class PassportHost {
         case "deleted": service.show(.signedOut, end: .accountDeleted)
         default: break
         }
-        // Delete Account's fresh sign-in, by the account's kind.
         if name.hasPrefix("delete-") {
             if name != "delete-apple" { service.show(service.account, method: .email) }
             switch name {
@@ -597,7 +560,6 @@ public final class PassportHost {
             default: break
             }
         }
-        // Your Name in Comments, scripted: the Passport's row, and the ban notice's.
         if name.hasPrefix("names") {
             let source = CommentNamesFixtureSource(empty: name == "names-empty")
             let open = debugOpenComment
@@ -609,7 +571,6 @@ public final class PassportHost {
                 )]
             }
         }
-        // Sites, scripted: one site, or four in their different states.
         if name.hasPrefix("sites") {
             let one = SiteClaimFixtures.claim(.active, host: "nytimes.com")
             let claims = SiteClaimFixtures.claims(name == "sites-one" ? [one] : [
@@ -624,10 +585,8 @@ public final class PassportHost {
                 )]
             }
         }
-        // As a Release build shows it: no test sign-in.
         service.allowsDevelopmentSignIn = false
         install(service: service, authorizer: PassportFixtureAuthorizer(), presenter: presenter)
-        // `-PlainNotices <scenario>`: the account's Notices on the made-up server, read as at an open.
         if let fixture = NoticesCenter.fixture() {
             notices = fixture
             Task { await fixture.becameActive() }
@@ -638,20 +597,18 @@ public final class PassportHost {
             nearby = Self.debugNearby(name == "add-live" ? "nearby-found" : name.hasPrefix("nearby-") ? name : "nearby-ask")
             TestIsolation.defaults.removeObject(forKey: AddFriendsModel.nearbyOffKey)
         }
-        // Site Comments' scripted thread (`-PlainTestComments`) over this Passport: installed, not
-        // shown; a tap on a commenter opens their card.
+        // Site Comments' scripted thread over this Passport: installed, not shown.
         if name == "comments" { return }
-        // The Messages list opens it (its Start Fresh).
+        // The Messages list opens it.
         if name == Self.listDebugScenario { return }
-        // Installed, signed in, not shown: a Plain Team card opens it (the help places' UI tests),
-        // with the safety lane's rows as the engine's Passport has them.
+        // Installed, signed in, not shown: a Plain Team card opens it.
         if name == Self.installedDebugScenario {
             entries = { Self.debugEntries }
             return
         }
         #if DEBUG
-        // `-PlainPassportOpenAfter <seconds>`: the Passport opens on an app that has settled, as a
-        // person opens it, for the flip probe's opening (`PassportFlipProbe`).
+        // `-PlainPassportOpenAfter <seconds>`: the Passport opens on an app that has settled, for the
+        // flip probe.
         if let i = ProcessInfo.processInfo.arguments.firstIndex(of: "-PlainPassportOpenAfter"),
            i + 1 < ProcessInfo.processInfo.arguments.count, let delay = Double(ProcessInfo.processInfo.arguments[i + 1]) {
             Task { @MainActor in
@@ -663,11 +620,9 @@ public final class PassportHost {
         }
         #endif
         guard let coordinator = present() else { return }
-        // The request menu's items, as the engine's Passport has them (they open nothing here).
         coordinator.onReportRequest = { _ in }
         coordinator.onBlockRequest = { _ in }
-        // A person nearby's Report… opens the real sheet, over the made-up chats: a stranger is
-        // reported by the profile their row showed (report-gaps).
+        // A person nearby's Report… opens the real sheet, over the made-up chats.
         let previewSafety = MessagesSafety(engine: MessagesService.preview())
         coordinator.onReportPerson = { [weak self] person in
             guard let top = self?.topOfPassport() else { return }
@@ -685,16 +640,14 @@ public final class PassportHost {
                 service.simulateScan(by: "leo")
             case "add": coordinator.open(.addFriends)
             case "notices-motion":
-                // Notices opening from the Passport and closing, on their own: a test's tap waits
-                // until the motion is over, so a frame strip could not see it (NoticesCaptureTests).
-                // The push waits 7 s: on a loaded simulator the strip has started 6.5 s after launch.
+                // Notices opening and closing on their own: a test's tap waits until the motion is over, so a
+                // frame strip could not see it. The push waits 7 s: a loaded simulator's strip starts late.
                 try? await Task.sleep(for: .seconds(7))
                 coordinator.path = [.notices]
                 try? await Task.sleep(for: .seconds(4))
                 coordinator.path = []
             case "add-pushed": coordinator.path = [.addFriends]
             case "add-live":
-                // Requests, someone asked earlier, and three people nearby.
                 Self.debugAsked(service)
                 coordinator.open(.addFriends)
             case "add-many":
@@ -786,12 +739,10 @@ public final class PassportHost {
         }
         service.script.people["ana"] = PassportCheck(friend: service.friends[0], verified: false, state: .contact)
         service.script.people["nadia"] = PassportCheck(friend: Friend(id: id("nadia"), handle: "nadia", isBlocked: true), verified: false, state: .blocked)
-        // Sam's account is gone: Add finds nobody.
         service.script.people["sam_k"] = nil
         return service
     }
 
-    /// Someone the account asked earlier, for the Requested section.
     private static func debugAsked(_ service: PassportFixtureService) {
         let noor = Friend(id: "00000000-0000-7000-8000-000000000020", handle: "noor", name: "Noor Haddad")
         service.requests.append(FriendRequest(id: "conversation-noor", direction: .outgoing, from: noor, preview: nil,
@@ -847,7 +798,6 @@ public final class PassportHost {
         }
     }
 
-    /// The sign-in scenes, the Passport's and the intro's: true when `name` is one.
     private static func scriptSignIn(_ name: String, flow: PassportFlow, service: PassportFixtureService) async -> Bool {
         switch name {
         case "email", "email-typo", "email-code", "email-wrong":
@@ -862,14 +812,12 @@ public final class PassportHost {
             // tallest state).
             flow.restore(PassportFlow.EmailDraft(email: "ana@example.com", sentAt: Date().addingTimeInterval(-40)))
         case "email-retry":
-            // The code was not checked (offline): the failure line and Try Again under it.
             flow.startEmail()
             flow.setEmailText("ana@example.com")
             await flow.sendCode()
             service.script.nextFailure = .offline
             flow.setCodeText("123456")
         case "offer-closed":
-            // The server's cap: the offer's failure line.
             service.script.signUpsClosed = true
             await flow.continueWithApple()
         case "handle", "handle-taken", "print":
@@ -879,15 +827,14 @@ public final class PassportHost {
             try? await Task.sleep(for: .seconds(1))
             await flow.setHandle()
         case "name":
-            // A returning account whose profile did not come back: its name, asked once.
             service.script.existingHandle = "abe"
             service.script.restoredProfile = MessagesProfile(needsName: true)
             await flow.continueWithApple()
         case "offer", "again-replaced", "again-email", "deleted":
             return true
         case "motion-in":
-            // The sign-in's motion, for recordings: the signed-out page, then a new account's
-            // card arriving where the conversation stood, its username written, the print.
+            // For recordings: the signed-out page, then a new account's card, its username written, the
+            // print.
             try? await Task.sleep(for: .seconds(2.5))
             await flow.continueWithApple()
             try? await Task.sleep(for: .seconds(1.5))
@@ -898,13 +845,10 @@ public final class PassportHost {
             try? await Task.sleep(for: .seconds(1.5))
             await flow.setHandle()
         case "motion-return":
-            // A returning account's sign-in from the signed-out page, for recordings.
             service.script.existingHandle = "abe"
             try? await Task.sleep(for: .seconds(2.5))
             await flow.continueWithApple()
         case "motion-out", "motion-ended":
-            // Signed in, then out (Sign Out, or the session the server ended), for recordings:
-            // the card goes and the signed-out page arrives.
             try? await Task.sleep(for: .seconds(2.5))
             if name == "motion-out" {
                 try? await service.signOut()
@@ -912,7 +856,6 @@ public final class PassportHost {
                 service.show(.signInAgain, end: .removed, method: .apple)
             }
         case "switch":
-            // "Sign in again" with a code that belongs to another account.
             flow.setEmailText("ana@example.com")
             await flow.sendCode()
             service.script.nextFailure = .differentAccount
@@ -935,7 +878,6 @@ public final class PassportHost {
         return arguments[index + 1]
     }
 
-    /// `setup-publishing`, `setup-waiting`, `setup-many`, else the choice (`setup-missing`).
     private static func debugSetup(_ name: String) -> MessagesSetupStep {
         switch name {
         case "setup-publishing": .publishing
@@ -945,12 +887,11 @@ public final class PassportHost {
         }
     }
 
-    /// Use Another Device's scenes (key-recovery-design §4): `setup-join` (a scan can work),
-    /// `setup-join-update` (the other device must update), `setup-offline`, `setup-unreachable`,
-    /// `setup-many-offline`, the new device's code (`join-code`, `join-code-update`,
-    /// `join-code-failed`, `join-code-offline`, `join-lands`: the scan lands, and then the key is set
-    /// up, each when the test says so (`JoinLandingTrigger`)), the old
-    /// device's row (`join-row`) and its question (`join-allow`, `join-refused`, `join-other`,
+    /// Use Another Device's scenes: `setup-join` (a scan can work), `setup-join-update` (the
+    /// other device must update), `setup-offline`, `setup-unreachable`, `setup-many-offline`, the
+    /// new device's code (`join-code`, `join-code-update`, `join-code-failed`,
+    /// `join-code-offline`, `join-lands`, stepped by `JoinLandingTrigger`), the old device's row
+    /// (`join-row`) and its question (`join-allow`, `join-refused`, `join-other`,
     /// `join-unfinished`, `join-stopped`, `join-unconfirmed`, `join-failed`, `join-full`).
     static func debugJoin(_ name: String, service: PassportFixtureService) {
         switch name {
@@ -970,18 +911,15 @@ public final class PassportHost {
     }
 
     private func debugIntroFlow(_ scenario: String, music: @escaping () -> IntroMusicRun?) -> PassportFlow {
-        // A returning account on a new phone (review N4): signed in, still setting up.
         let service = scenario.hasPrefix("setup-") ? PassportFixtureService.signedIn() : PassportFixtureService()
         if let account = service.account.account, scenario.hasPrefix("setup-") {
             service.show(.settingUp(account), setup: Self.debugSetup(scenario))
         }
         Self.debugJoin(scenario, service: service)
         if scenario == "update" { service.show(.updateRequired) }
-        // As a Release build shows it: no test sign-in.
         service.allowsDevelopmentSignIn = false
         let flow = PassportFlow(service: service, authorizer: PassportFixtureAuthorizer(), music: IntroPassportMusic(music))
         Task {
-            // After the step's entrance, as a person's first tap would be.
             try? await Task.sleep(for: .seconds(1))
             _ = await Self.scriptSignIn(scenario, flow: flow, service: service)
         }

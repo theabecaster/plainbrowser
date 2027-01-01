@@ -8,9 +8,7 @@ import SwiftUI
 #endif
 import Testing
 
-/// Comment mentions' pure rules (docs/research/comment-mentions-design.md §1.6, §2.1, §6): who
-/// the field offers, the words a Post sends and the page it may carry. Each test names its edge
-/// case row in §6.
+/// Who the field offers, the words a Post sends and the page it may carry.
 @Suite struct SiteCommentMentionsTests {
     static let me = "00000000-0000-7000-8000-000000000001"
     static let robinID = "00000000-0000-7000-8000-000000000002"
@@ -18,12 +16,10 @@ import Testing
     let robin = CommentFriend(accountID: robinID, handle: "robin", name: "Robin García")
     let leo = CommentFriend(accountID: leoID, handle: "leo", name: nil)
 
-    /// The token for `friend` over the first `words` in `text`.
     private func token(_ friend: CommentFriend, _ words: String, in text: String) -> CommentToken {
         CommentToken(range: (text as NSString).range(of: words), friend: friend)
     }
 
-    /// Each mention's words in the body as sent.
     private func spelled(_ sent: SiteCommentMentions.Serialized) -> [String] {
         sent.mentions.map { (sent.body as NSString).substring(with: NSRange(location: $0.start, length: $0.length)) }
     }
@@ -102,8 +98,8 @@ import Testing
         #expect(SiteCommentMentions.serialize(stop, tokens: [token(robin, "Robin García", in: stop)]).body == "@robin. Yes")
     }
 
-    /// Independent round 42, item 2: an unnamed token (over the daily limit) keeps a separating
-    /// space before any character that could continue a handle, and shifts later mention ranges.
+    /// An unnamed token (over the daily limit) keeps a space before any character that could
+    /// continue a handle, and moves later mention ranges.
     @Test func i42_2_anUnnamedTokenKeepsASpaceBeforeHandleCharactersAndShiftsLaterMentions() {
         for (suffix, expected) in [("hello", "@robin hello"), ("123", "@robin 123"), ("_x", "@robin _x"), ("!", "@robin!")] {
             let text = "Robin García" + suffix
@@ -122,8 +118,8 @@ import Testing
         #expect(spelled(sent) == ["@leo"], "later mention range shifts with the inserted space")
     }
 
-    /// Codex round 46, item 3: `unnamedDraft` turns unnamed tokens (case-insensitive) into spaced
-    /// plain `@handle` text and shifts every remaining token's UTF-16 range to match.
+    /// Unnamed tokens (case-insensitive) become spaced plain `@handle` text, and every remaining
+    /// token's UTF-16 range moves to match.
     @Test func c46_3_unnamedDraftSpacesAdjacentWordsShiftsTokensAndHandlesEnds() {
         // Adjacent words on both sides get spaces.
         let bothSides = "xRobin Garcíahello"
@@ -141,7 +137,6 @@ import Testing
         let alone = "Robin García"
         #expect(SiteCommentMentions.unnamedDraft(alone, tokens: [token(robin, "Robin García", in: alone)], unnamed: [Self.robinID]).text == "@robin")
 
-        // Other tokens before and after shift to match (including emoji UTF-16 units).
         let sam = CommentFriend(accountID: "00000000-0000-7000-8000-000000000005", handle: "sam", name: "Sam")
         let mixed = "👋🏽 @leo and xRobin Garcíahello Sam!"
         let tokens = [token(leo, "@leo", in: mixed), token(robin, "Robin García", in: mixed), token(sam, "Sam", in: mixed)]

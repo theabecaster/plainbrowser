@@ -1,12 +1,12 @@
 #if DEBUG
 import XCTest
 
-/// Save Package's naming card on a phone on its side (card-side-close, 2026-12-21): its title, field
-/// and Save stand above the keyboard, the page shows around it, and a tap outside closes it without
-/// saving. It has no handle there: its top is where iOS takes a drag as its own pull-down. UIKit draws a sheet full screen in compact height unless it prefers
-/// the edge: the card then covered the window and only Save or Return left it. From a page (More)
-/// and from a chat's strip: one class, one result. A Pro Max on its side has a regular width: there
-/// it is the popover (from a page) or docked over the keyboard (in a chat), closed by a tap outside.
+/// On its side: its title, field and Save stand above the keyboard, the page shows around it, and a
+/// tap outside closes it without saving. It has no handle there: its top is where iOS takes a drag
+/// as its own pull-down. UIKit draws a sheet full screen in compact height unless it prefers the
+/// edge. From a page (More) and from a chat's strip. A Pro Max on its side has a regular width:
+/// there it is the popover (from a page) or docked over the keyboard (in a chat), closed by a tap
+/// outside.
 @MainActor
 final class PackageCardOnItsSideTests: XCTestCase {
     private var server: TestServer!
@@ -27,7 +27,6 @@ final class PackageCardOnItsSideTests: XCTestCase {
         assertClosedUnsaved(inTheChatOf: app)
     }
 
-    /// Opened upright, then turned with the card up: it still closes.
     func testTurnedToItsSideWhileOpenItCloses() throws {
         let app = try cardFromAPage("turned", openedUpright: true)
         tapOutside(app)
@@ -129,7 +128,7 @@ final class PackageCardOnItsSideTests: XCTestCase {
         XCTAssertLessThanOrEqual(save.maxY, keyboard.frame.minY + 1, "Save is above the keyboard: \(save), \(keyboard.frame)")
     }
 
-    /// On the page, beside or above the card: the window's top leading corner, clear of the notch.
+    /// Beside or above the card: the window's top leading corner, clear of the notch.
     private func tapOutside(_ app: XCUIApplication) {
         app.tapInWindow(CGVector(dx: 0.03, dy: 0.06))
     }

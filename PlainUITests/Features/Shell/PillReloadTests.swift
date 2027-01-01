@@ -1,10 +1,8 @@
 import XCTest
 
-/// Reload in the resting pill (docs/decisions.md, "Reload in the pill"): a tap reloads, Stop (×)
-/// takes its place while the page loads, and the long press offers Reload Without Cache, which asks
-/// the site for everything again. It shows only where pull to refresh works (state rules §3).
-/// Pages come from the local TestServer (`/fresh` counts its loads and says the request's cache
-/// headers).
+/// docs/decisions.md, "Reload in the pill"; it shows only where pull to refresh works
+/// (docs/state-rules.md §3). Pages come from the local TestServer (`/fresh` counts its loads and
+/// says the request's cache headers).
 @MainActor
 final class PillReloadTests: XCTestCase {
     private var server: TestServer!
@@ -19,21 +17,21 @@ final class PillReloadTests: XCTestCase {
         return app
     }
 
-    /// The page's cache line ("Cache max-age=0", "Cache no-cache no-cache", "Cache none").
+    /// "Cache max-age=0", "Cache no-cache no-cache" or "Cache none".
     private func cacheLine(_ app: XCUIApplication) -> String {
         let line = app.webViews.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Cache '")).firstMatch
         XCTAssertTrue(line.waitFor(timeout: 5))
         return line.label
     }
 
-    /// How often `/fresh`'s picture was fetched before the page on screen ("Picture N").
+    /// Before the page on screen ("Picture N").
     private func pictureCount(_ app: XCUIApplication) -> Int {
         let line = app.webViews.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Picture '")).firstMatch
         XCTAssertTrue(line.waitFor(timeout: 5))
         return Int(line.label.dropFirst("Picture ".count)) ?? -1
     }
 
-    /// Closes the search field: the sheet's handle, or Cancel under a top bar.
+    /// The sheet's handle, or Cancel under a top bar.
     private func closeSearch(_ app: XCUIApplication) {
         let grabber = app.buttons["search.close"]
         let cancel = app.buttons["search.cancel"]
@@ -143,7 +141,7 @@ final class PillReloadTests: XCTestCase {
         XCTAssertTrue(app.buttons["pill.reload"].waitFor(timeout: 3))
     }
 
-    /// Reading, the collapsed pill is the host alone: no Reload, and a tap brings the bar back.
+    /// A tap brings the bar back.
     func testTheCollapsedPillHasNoReload() throws {
         let app = try launch()
         app.submit(server.address("/long"))
@@ -153,7 +151,6 @@ final class PillReloadTests: XCTestCase {
         let place = reload.frame
         app.webViews.firstMatch.swipeUp(velocity: .slow)
         XCTAssertTrue(reload.waitForNonExistence(timeout: 3), "the collapsed pill has no Reload")
-        // A tap on the collapsed pill brings the whole bar back, Reload with it.
         app.buttons["addressPill"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         XCTAssertTrue(reload.waitFor(timeout: 3), "the bar came back with Reload")
         XCTAssertEqual(reload.frame.midX, place.midX, accuracy: 1, "in the same place")
@@ -161,8 +158,7 @@ final class PillReloadTests: XCTestCase {
         XCTAssertFalse(field.exists && field.hasKeyboardFocus, "the tap only brought the bar back")
     }
 
-    /// With Page Appearance at the leading end, VoiceOver reads left to right: the glyph, the
-    /// address, then Reload; both glyphs show, the host between them.
+    /// Left to right, the host between both glyphs.
     func testVoiceOverReadsPageAppearanceThenAddressThenReload() throws {
         let app = try launch()
         closeSearch(app)
@@ -226,10 +222,10 @@ final class PillReloadTests: XCTestCase {
 
 }
 
-/// Screenshots of the pill's Reload for design review: the start screen, a loaded page, loading
-/// (Stop and the progress), the long press's menu, the collapsed bar, an error page, the reader
-/// and the page sheet under More. Not a test of behavior: it skips itself unless `PLAIN_CAPTURE=1`
-/// reaches the runner (`TEST_RUNNER_PLAIN_CAPTURE=1`); `PLAIN_CAPTURE_TAG` names the shots.
+/// For design review: the start screen, a loaded page, loading, the long press's menu, the
+/// collapsed bar, an error page, the reader and the page sheet under More. It skips itself unless
+/// `PLAIN_CAPTURE=1` reaches the runner (`TEST_RUNNER_PLAIN_CAPTURE=1`); `PLAIN_CAPTURE_TAG` names
+/// the shots.
 @MainActor
 final class PillReloadCaptureTests: XCTestCase {
     private var tag = ""
@@ -397,7 +393,7 @@ final class PillReloadCaptureTests: XCTestCase {
         pause(1)
     }
 
-    /// Closes the page sheet (or popover) with taps above it until it is gone.
+    /// The page sheet or popover, with taps above it until it is gone.
     private func dismissSheet(_ app: XCUIApplication) {
         for _ in 0..<3 where app.buttons["menu.settings"].exists {
             // The dimmed page above the sheet, clear of the status bar (whose tap scrolls the page).

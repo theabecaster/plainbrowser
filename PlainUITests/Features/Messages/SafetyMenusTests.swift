@@ -1,20 +1,17 @@
 #if DEBUG
 import XCTest
 
-/// Report… and Block wherever someone else's content shows (App Review 1.2, ugc-report-block): a
-/// group member's row in Info's member list, someone else's row in the who-reacted card, and a
-/// person listed under People Nearby. Messages through the app's own model and the engine's
-/// preview (`-PlainMessagesFixtures`, Debug builds only): the group "Saturday hike", where Dario
-/// asked "Who has the map?" and put ❤️ on Eli's "Count me in". People Nearby on the Passport's
-/// scripted radio (`-PlainPassport nearby-found`).
+/// Report… and Block wherever someone else's content shows (App Review guideline 1.2). Messages
+/// through the app's own model and the engine's preview (`-PlainMessagesFixtures`, Debug builds
+/// only): the group "Saturday hike", where Dario asked "Who has the map?" and put ❤️ on Eli's
+/// "Count me in". People Nearby on the Passport's scripted radio (`-PlainPassport nearby-found`).
 @MainActor
 final class SafetyMenusTests: XCTestCase {
     override func setUp() async throws {
         continueAfterFailure = false
     }
 
-    /// A member's row, held: Report… opens the report sheet on their latest message in the group;
-    /// Block asks first.
+    /// Held: Report… opens the report sheet on their latest message in the group; Block asks first.
     func testAGroupMembersRowOffersReportAndBlock() throws {
         let app = launchHike()
         let title = app.descendants(matching: .any).matching(identifier: "chat.title").firstMatch
@@ -53,8 +50,8 @@ final class SafetyMenusTests: XCTestCase {
         XCTAssertTrue(app.alerts.firstMatch.waitForAbsence(timeout: 5))
     }
 
-    /// Someone else's row in the who-reacted card, tapped: Report… sends the reaction, its emoji
-    /// the words; Block asks first. The user's own row still takes theirs back (not tested here).
+    /// Tapped: Report… sends the reaction, its emoji the words; Block asks first. The user's own
+    /// row still takes theirs back (not tested here).
     func testSomeoneElsesReactionOffersReportAndBlock() throws {
         let app = launchHike()
         let row = app.descendants(matching: .any).matching(
@@ -91,8 +88,7 @@ final class SafetyMenusTests: XCTestCase {
         XCTAssertTrue(app.alerts.firstMatch.waitForAbsence(timeout: 5))
     }
 
-    /// Someone listed under People Nearby: the row's ••• has Report… and Block; Report… sends their
-    /// profile, with no message needed.
+    /// Report… sends their profile, with no message needed.
     func testAPersonNearbyOffersReportAndBlock() throws {
         let app = XCUIApplication.introSeen()
         app.launchArguments += ["-PlainPassport", "nearby-found"]
@@ -116,7 +112,7 @@ final class SafetyMenusTests: XCTestCase {
         XCTAssertTrue(app.buttons["addFriends.personReport"].firstMatch.waitFor(timeout: 5), "Report…")
         XCTAssertTrue(app.buttons["addFriends.personBlock"].firstMatch.exists, "and Block")
         shot("nearby-menu")
-        // A stranger with no conversation: the report sends what the row showed (report-gaps).
+        // A stranger with no conversation: the report sends what the row showed.
         app.buttons["addFriends.personReport"].firstMatch.tap()
         let profile = app.descendants(matching: .any)["report.profile"].firstMatch
         XCTAssertTrue(profile.waitFor(timeout: 10), "the report lists the person's profile")
@@ -160,8 +156,8 @@ final class SafetyMenusTests: XCTestCase {
         XCTAssertTrue(sheet.waitForAbsence(timeout: 5), "Cancel closes the report")
     }
 
-    /// The pill sits on the bubble's lower edge: taps along it until the card shows (the card
-    /// waits for its people, read off the main thread).
+    /// On the bubble's lower edge: taps along it until the card shows (the card waits for its
+    /// people, read off the main thread).
     private func tapPill(of row: XCUIElement, until card: XCUIElement) -> Bool {
         let frame = row.frame
         for dy in [frame.height - 10, frame.height - 6] {

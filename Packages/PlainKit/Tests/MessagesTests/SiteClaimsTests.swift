@@ -4,8 +4,8 @@ import Foundation
 import Testing
 import UserNotifications
 
-/// This account's site claims (docs/research/site-claim-design.md; docs/messages-api.md §16b):
-/// the wire, the one list, its kept copy, and the push.
+/// This account's site claims (docs/messages-api.md §16b): the wire, the one list, its kept copy,
+/// and the push.
 @MainActor @Suite struct SiteClaimsTests {
     final class Account: SiteClaimsAccount {
         var sessionAccountID: String?
@@ -31,7 +31,6 @@ import UserNotifications
         }
     }
 
-    /// Answers from a list, and can hold `list` open.
     actor Calls: SiteClaimsCalls {
         var claims: [SiteClaim]
         private(set) var lists = 0
@@ -96,7 +95,6 @@ import UserNotifications
         #expect(session.requests == [#"POST /v1/sites/claims {"host":"nytimes.com"}"#])
     }
 
-    /// A state a later server adds costs one claim, never the list.
     @Test func aListKeepsWhatItCanRead() async throws {
         let session = Session { _ in
             (200, """
@@ -126,7 +124,6 @@ import UserNotifications
 
     // MARK: The list
 
-    /// The kept copy answers a new launch with no request, and only for its own account.
     @Test func theCopyIsKeptForOneAccount() async throws {
         let folder = Self.folder()
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -152,7 +149,6 @@ import UserNotifications
         #expect(!FileManager.default.fileExists(atPath: file.path))
     }
 
-    /// A list the server gave before the app's folder was known is kept once it is.
     @Test func aListReadBeforeTheFolderIsKept() async throws {
         let folder = Self.folder()
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -164,7 +160,6 @@ import UserNotifications
         while !FileManager.default.fileExists(atPath: file.path), ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(10))
         }
-        // And a thread opened before the folder was known has its copy after it.
         let again = SiteClaims(account: Account("a"), calls: Calls([]))
         await again.prepare()
         #expect(again.list.isEmpty)
@@ -172,8 +167,7 @@ import UserNotifications
         #expect(again.list.map(\.host) == ["nytimes.com"])
     }
 
-    /// Opening a thread asks the server about the account's claims only for a site it claims:
-    /// any other read stays without the account.
+    /// Any other read stays without the account.
     @Test func aThreadOfAnotherSiteAsksNothing() async {
         let calls = Calls([Self.claim("nytimes.com", .active)])
         let claims = SiteClaims(account: Account("a"), calls: calls)
@@ -195,7 +189,6 @@ import UserNotifications
         await #expect(throws: SiteClaimError.notSignedIn) { try await claims.start(host: "a.com") }
     }
 
-    /// A list asked for before a claim began never takes the new claim away.
     @Test func anOlderListNeverUndoesANewerAnswer() async throws {
         let calls = Calls([])
         let claims = SiteClaims(account: Account("a"), calls: calls)
@@ -209,7 +202,6 @@ import UserNotifications
         #expect(claims.list.map(\.host) == ["nytimes.com"])
     }
 
-    /// A look that ends after the site was let go never brings it back.
     @Test func aLateLookNeverBringsAReleasedClaimBack() async throws {
         let calls = Calls([Self.claim("nytimes.com", .pending)])
         let claims = SiteClaims(account: Account("a"), calls: calls)
@@ -224,7 +216,6 @@ import UserNotifications
         #expect(claims.list.isEmpty)
     }
 
-    /// Two lists at once: the older answer never keeps the newer one out.
     @Test func theNewerListWins() async throws {
         let calls = Calls([])
         let claims = SiteClaims(account: Account("a"), calls: calls)
@@ -265,7 +256,6 @@ import UserNotifications
         await delegate.respond(to: .init(category: "", userInfo: push, action: UNNotificationDefaultActionIdentifier))
         #expect(sites == ["nytimes.com"] && notices == 0)
         await delegate.respond(to: .init(category: "", userInfo: push, action: UNNotificationDismissActionIdentifier))
-        // Not a thread's key, or another kind of row: nothing opens.
         await delegate.respond(to: .init(category: "", userInfo: ["site": "https://evil.example/x"], action: UNNotificationDefaultActionIdentifier))
         #expect(MessagesNotifications.site(category: NotificationChoices.category, userInfo: push) == nil)
         #expect(sites == ["nytimes.com"])

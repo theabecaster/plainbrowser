@@ -8,18 +8,15 @@ import (
 	"golang.org/x/text/unicode/norm"
 )
 
-// Filter is the Site Comments word filter (docs/research/site-comments.md
-// §10). It matches whole words and phrases, never a part of a word, so an
-// entry does not refuse an ordinary word that happens to contain it (the
-// Scunthorpe problem).
+// Filter is the Site Comments word filter. It matches whole words and phrases,
+// never a part of a word, so an entry does not refuse an ordinary word that
+// happens to contain it (the Scunthorpe problem).
 //
-// Body and entries are split into words the same way (filterWords). A
-// one-word entry matches a body word equal to it or to its plural; a phrase
-// matches the same words in a row, the last one maybe plural. A phrase also
-// matches its words run together as one body word ("hand job" refuses
-// "handjob"). Inside a run of one-character words, any stretch of them
-// also counts as a word, so a stray "a" before dotted letters cannot hide
-// them.
+// Body and entries are split into words the same way (filterWords). A one-word
+// entry matches a body word equal to it or to its plural; a phrase matches the
+// same words in a row, the last one maybe plural, or run together as one body
+// word. Inside a run of one-character words, any stretch of them also counts as
+// a word, so a stray "a" before dotted letters cannot hide them.
 type Filter struct {
 	single  map[string]struct{}   // one-word forms, plurals included
 	phrases map[string][][]string // phrases of 2+ words, by first word
@@ -151,8 +148,8 @@ func splitWords(text string) []string {
 	return words
 }
 
-// joinLetterRuns joins each run of 2 or more one-character words, so spaced
-// or dotted letters ("f u c k", "f.u.c.k") read as the word they spell.
+// joinLetterRuns joins each run of 2 or more one-character words, so spaced or
+// dotted letters read as the word they spell.
 func joinLetterRuns(words []string) []string {
 	out := make([]string, 0, len(words))
 	for i := 0; i < len(words); {

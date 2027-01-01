@@ -3,9 +3,8 @@ import SwiftUI
 import UIKit
 
 extension View {
-    /// Runs `action` once this screen has arrived: after the push (or the sheet's rise) that
-    /// brings it in has finished, at once when nothing is moving. For what must not start
-    /// mid-transition, as a keyboard rising during a push drops frames (packages-polish).
+    /// Runs `action` once the push or sheet that brings this screen in has finished, at once when
+    /// nothing is moving. For what drops frames mid-transition, as a rising keyboard does in a push.
     func onArrival(perform action: @escaping @MainActor () -> Void) -> some View {
         background(ArrivalProbe(action: action).frame(width: 0, height: 0).accessibilityHidden(true))
     }

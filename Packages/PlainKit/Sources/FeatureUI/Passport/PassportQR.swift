@@ -5,9 +5,9 @@ import PerfSignposts
 #if canImport(CoreImage)
 import CoreImage
 
-/// The Passport code as a QR image (docs/research/messages-share-profile.md §4, "Rendering"):
-/// square ink modules on Brand paper, whole pixels per module, a quiet zone of exactly four
-/// modules, no mark inside. Rendered off the main thread.
+/// The Passport code as a QR image: square ink modules on Brand paper, whole pixels per
+/// module, a quiet zone of exactly four modules, no mark inside. Rendered off the main
+/// thread.
 public nonisolated enum PassportQR {
     public struct Rendered: @unchecked Sendable {
         public let image: CGImage
@@ -18,8 +18,7 @@ public nonisolated enum PassportQR {
         public var sidePixels: Int { modulePixels * (modules + 2 * FixedChoices.qrQuietZoneModules) }
     }
 
-    /// Brand ink on Brand paper, in the light appearance always: some scanners fail on
-    /// light-on-dark.
+    /// The light appearance always: some scanners fail on light-on-dark.
     static let ink: [CGFloat] = [0x0A / 255, 0x21 / 255, 0x33 / 255, 1]
     static let paper: [CGFloat] = [1, 0xF6 / 255, 0xE6 / 255, 1]
 
@@ -38,8 +37,7 @@ public nonisolated enum PassportQR {
             output, toBitmap: &pixels, rowBytes: width, bounds: extent, format: .L8, colorSpace: CGColorSpace(name: CGColorSpace.linearGray)
         )
         let rows = (0..<height).map { y in (0..<width).map { x in pixels[y * width + x] < 128 } }
-        // The generator adds a margin of its own; the code starts at its first ink module (a
-        // finder pattern's corner) and is square.
+        // The generator adds a margin of its own; the code starts at its first ink module and is square.
         guard let top = rows.firstIndex(where: { $0.contains(true) }), let left = rows[top].firstIndex(of: true) else { return nil }
         let side = width - 2 * left
         guard side > 0, top == left, top + side <= height else { return nil }

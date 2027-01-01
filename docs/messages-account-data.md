@@ -1,12 +1,10 @@
 # Messages: account data follows the account
 
-Status: design, 2026-12-05 (fix-history lane, review package 6). Closes M11, M18, M25, M26 and the
-"Account data" minors of `docs/research/messages-review-2026-12-05.md`. Normative text for the wire
+Normative text for the wire
 and the bytes is in `docs/messages-protocol.md` §9B and §9C and `docs/messages-api.md` §4B and §4C;
 this note says why, how the parts fit, the conflict rules and the costs.
 
-Owner, 2026-12-05: "for the chat history accounts need to sync across devices and ensure it
-doesn't break apart and make conversations incoherent." User data belongs to the account, never to
+User data belongs to the account, never to
 one device.
 
 ## 1. The answer in one paragraph
@@ -36,10 +34,10 @@ every record.
 | A message sent from any device | Sealed to every device of the account in the same bundle, the sender's included (protocol §8 "Required devices") | Same, plus the log for any device the sender did not know yet |
 | Edits, reactions, unsends | Sent to the own devices too (`members`/`everyone` audiences, `self` copies) | Same, plus the log |
 | Receipts for own messages | Sealed to every device of the author's account | Same, plus the log |
-| Read position | Server, monotonic `account_read`, `read` event (api §7) | Unchanged (package 5 fetches the summary) |
+| Read position | Server, monotonic `account_read`, `read` event (api §7) | Unchanged (the phone fetches the summary) |
 | Deleting a conversation | `sync delete_conversation` to the own devices | Same, plus `cleared` in the settings, so a new phone does not bring it back |
 | Friends | The peers of active DMs on each phone | The server's friendships (`GET /v1/friends`), so a deleted chat leaves its friend a friend |
-| Deleting one message for me (MS-212, 2026-12-08) | This phone only; the log brought it back on a new phone | A deletion record in the log (§4.3b): gone on every phone of the account, one that signs in later too; its words leave the log |
+| Deleting one message for me | This phone only; the log brought it back on a new phone | A deletion record in the log (§4.3b): gone on every phone of the account, one that signs in later too; its words leave the log |
 | Read Receipts switch | `sync prefs`, needs a conversation to travel in; default On on a new phone | Settings record; Off until restored |
 | Pins, "marked unread" | UserDefaults on one phone; memory only | Settings record, in the engine |
 | Verified marks, accepted key changes | One phone only | Settings record: the other phones follow |
@@ -69,7 +67,7 @@ blob (ChaChaPoly, random nonce, aad with its own label), padded to a multiple of
 | `cleared` | conversation id → `through_seq` | the larger `through_seq` wins |
 | `cleared_by` | conversation id → the id of its latest delete (the `sync` message's `delete_id`) | last writer |
 | `trust` | account id → `{"key": fingerprint of the accepted account key, "verified": bool, "auto": bool}` | last writer per account, except that a key taken by itself (`auto`, "hold only verified friends", protocol §6) never replaces an entry someone verified, and a person's choice replaces a verified entry only when it was made against that one |
-| `reaction_uses` | emoji → seconds of its newest uses (at most 8), for the 24 emoji used last: what the quick reactions learn (2026-12-19, any-emoji-reactions; decisions.md) | not an op: a phone's uses not yet written wait in `settings.reaction_unsent` and each write puts them on as a union of times, then the same cut; the phone then reads the record's value with its unsent on top |
+| `reaction_uses` | emoji → seconds of its newest uses (at most 8), for the 24 emoji used last: what the quick reactions learn (decisions.md) | not an op: a phone's uses not yet written wait in `settings.reaction_unsent` and each write puts them on as a union of times, then the same cut; the phone then reads the record's value with its unsent on top |
 
 **Writes are operations, not snapshots.** A device keeps its pending operations (pin, unpin, mark,
 unmark, clear, read receipts, trust) until the server takes a write. To write, it reads the record,
@@ -79,34 +77,50 @@ moment both keep their pin, and no write ever undoes another device's change it 
 
 **Live.** A write makes the server send `settings` (`{"revision"}`) to the account's other open
 streams; they read the record again. Every device also reads it at every connect (an activation,
-a reconnect), which also writes a change whose write failed (review round 2, sync minors).
+a reconnect), which also writes a change whose write failed.
+A pass that got no answer, a 5xx or a 429 goes again by itself while Plain is in front, after 30, 60,
+120, 240, then every 480 s, a 429 not before its `Retry-After`. After no answer it goes within 1 s
+once the server may be back (`docs/messages-storage.md` S6.15), early at most once in 30 s. Any other
+refusal waits for the next connect, event or change. The changes wait in the store meanwhile.
+Until a sign-in's first answer, a read that got no answer goes again after 0.5, 1, 2, 5 and 15 s
+first, once each; a failed write, a 5xx or a 429 keeps the waits above. The first record stored ends
+that, over a relaunch too, and so does an answer with none or with one this phone cannot read
+(`settings.answered`, the sign-in's token id).
 Reading applies the whole record: pins and marks become exactly the record's, `cleared` deletes up
 to its `seq`, `trust` marks contacts whose pinned key matches as verified and accepts a pending key
 change whose candidate key matches.
 
-**One deletion rule (review N10).** A delete reaches the account's other devices two ways: the
+**One deletion rule.** A delete reaches the account's other devices two ways: the
 record's `cleared` and the deleting phone's `sync` message. Both run the same step: when
 `through_seq` is above the conversation's `cleared_seq`, the messages through it go, and the chat
 leaves the list when nothing past them is left (`last_seq <= cleared_seq`) and no message of this
-device is still on its way there. Whichever comes first, the other then changes nothing; a new
+device is still on its way there. A message on its way whose answer gives it a `seq` at or below
+`cleared_seq` goes then, by the same step (storage S6.15). Whichever comes first, the other then changes nothing; a new
 phone gets the same from the record. The delete's id (`delete_id` in the sync, `cleared_by` in the
 record) tells a device that the two are one delete: the Plain Team help log on it is erased once
 per delete, never twice for one, and two deletes with the same cutoff stay two (review r28,
 decisions.md). A sender without ids leaves the old rule: the sync always owes that erase, the
 record only when it clears more.
 
-**A new delete at the same point (2026-12-17, lane friends-from-server).** Each device keeps the
+**A new delete at the same point.** Each device keeps the
 ids of the deletes it knows of, per chat by its server id, with their cutoff (`chat_delete`),
 whether or not it holds the chat. A delete whose id is new here also runs the step when its
 `through_seq` equals `cleared_seq`: a chat deleted here, started again, then deleted on another
-phone at the same point (no message since) goes here too (Codex, 2026-12-16). An id seen before
-changes nothing again, so the record read again never deletes a chat started again after that
-delete. A new id counts so only once the device knew of an earlier delete of the chat: a device
+phone at the same point (no message since) goes here too. An id applied before
+changes nothing again at that point or below it, so the record read again never deletes a chat started again after that
+delete. The two ways can carry different cutoffs: the `sync` has the deleting phone's, the record
+the larger of it and an earlier delete's. An id that comes with a `through_seq` below
+`cleared_seq`, while the chat is here and not deleted, deletes nothing and is marked as not applied
+(cutoff `-1`); when it comes again with a `through_seq` that reaches `cleared_seq` it is new. Above
+`cleared_seq` the step runs whatever the id. The mark ends when any delete takes the
+chat, here or from another device: a chat started again after that is newer than both. An id noted
+with any other cutoff counts as applied, also one an older Plain noted without applying it: where
+that is unclear, nothing is deleted. An older Plain takes a marked id as seen. A new id counts so only once the device knew of an earlier delete of the chat: a device
 from before these ids takes the record's last delete as applied, never as new. A device that never held the chat (a new phone) still knows the account deleted it: the
 chat shows as deleted before (`wasCleared`: the help chat started again waits for no welcome),
 and a DM it makes again starts past the cutoff, so the record read later keeps it.
 
-**Friends (2026-12-17).** A friend is account data: the friends list is the server's
+**Friends.** A friend is account data: the friends list is the server's
 (`GET /v1/friends`, api §8 "Friends"), read with the account's data at each connect and kept in
 the store, joined with the device's active DMs. Deleting a chat, here or on another phone, leaves
 the friend a friend on every phone (New Message lists them; a tap starts the DM again).
@@ -132,7 +146,7 @@ account ends the sign-out token, and its leftovers go with it.
 sends no `read` receipts and shows no one's Read, and the Read Receipts row says Off; a choice
 made on that phone is in force at once. Turning the switch Off also deletes the `read`
 receipts still waiting in the outbox. While it is Off, others' Read shows as Delivered (the rule
-is mutual, plan §5).
+is mutual).
 
 ## 4. The history log
 
@@ -174,8 +188,23 @@ the server cannot move a blob under another id.
 In the transaction that applies an accepted envelope (from the queue, or released from `held` or
 `pending`), the device also writes the record's plaintext to `history_out`. An uploader sends
 `history_out` in batches of up to 100 after each queue batch (`POST /v1/history/records`), and
-deletes what the server took. The server inserts each id once (`ON CONFLICT DO NOTHING`); a second
-own device's copy of the same record costs one request, not storage.
+deletes what the server took. On a slow link (a POST since the last upload took over a second)
+records go singly, and so they do, 60 s later, after an upload the link cut off. The size grows
+again (7, 25, 100) with uploads that arrive within half a second; a refusal does not change it.
+History that goes up before a POST of at least 2 KB was timed, since Plain came to the front or the
+network changed, begins with a single record too, so on a good link it costs at most three small
+requests more. After 300 single records in an hour batches of 2 go instead, 12 s apart, so one slow
+phone takes at most half of the server's 1,200 writes an hour, which are for the whole account, what
+it forgets included. After a batch the link cut off, one record goes alone before the next. An
+upload refused as too many goes again after the server's `Retry-After`, an hour at most; what is to
+be forgotten is still tried first at every flush meanwhile. Refused as too many, it is asked for
+again after `Retry-After` too, and sooner only with a new deletion, a queue batch or a connect. An
+upload whose answer alone was lost goes again.
+What a sign-out left goes up in the same sizes, but while a sign-in waits for it, a
+small or cut-off upload is the last and the rest goes later. No upload starts while a message, edit,
+unsend or reaction is due or on its way, but after 10 s of that one record goes; Sign Out's own
+upload does not wait. The server inserts each id once (`ON CONFLICT DO NOTHING`); a second own
+device's copy of the same record costs one request, not storage.
 
 ### 4.3a Forgetting
 
@@ -188,7 +217,7 @@ applies the same unsend or deletion, so a copy uploaded late by a device that wa
 forgotten by that device right after. The unsend and the deletion records themselves stay: they
 name a target, never its words.
 
-### 4.3b Delete for me (MS-212, owner 2026-12-08)
+### 4.3b Delete for me
 
 "Delete" on one message is the account's, not the phone's. The deleting phone, in one
 transaction, deletes the row, keeps the message's name (`message_deleted`: conversation ‖ author ‖
@@ -242,7 +271,7 @@ reads `GET /v1/history/records?after=<cursor>` page by page to the head. For eac
    signature verifies under a key from the sender's list chain. Any failure: the
    record is skipped and logged. A blob under another `key_id` (a replaced account key) cannot be
    read by design (§6 rule 5): that history is gone, as for the profile.
-2a. **A sender device this phone has not learned** (review round 2, N7, N8): it was added while
+2a. **A sender device this phone has not learned**: it was added while
    this phone was offline past the queue's 30 days, the sender changed key, or the sender's chain
    is longer than one page. Once per pass per sender, the phone fetches the sender's current list
    (offered to the pin like any list) and then every earlier list, page by page. Three outcomes:
@@ -263,13 +292,13 @@ reads `GET /v1/history/records?after=<cursor>` page by page to the head. For eac
    the message. The replay record is written, so the same envelope from the queue later is a
    duplicate.
 5. Save the cursor with the page's last position after the page commits. A quit resumes from there.
-6. **Unread** (decided 2026-12-06): a restored message from someone else counts as unread when its
+6. **Unread**: a restored message from someone else counts as unread when its
    `seq` is past the account's read position for the conversation (`GET /v1/unread` `reads`), the
    same rule every device of the account follows. At the end of a pass that applied anything, the
    phone reads the positions, then recounts the touched conversations, so the badge never shows
    old history first. The touched conversations are kept (`history.recount`) until a read of the
    positions answers, now or at a later connect: a failed read never counts them against a
-   position the phone does not have yet (review round 2, package 5). A chat read on the old phone is read on the new one; one never opened keeps
+   position the phone does not have yet. A chat read on the old phone is read on the new one; one never opened keeps
    the count it has everywhere else. Snapshots follow the same rule.
 7. **A snapshot of a message that is here** only adds what is newer: receipts go up, an edit past
    the last one applied sets the words, a person's newer reaction replaces theirs.
@@ -367,7 +396,7 @@ The Railway account has a hard $20 a month cap and today costs about $8 (review 
 
 Cost: Postgres storage on Railway is about $0.25 per GB a month. The worst case of the whole-server
 cap is 8 GiB, about $2 a month; a realistic tester base (200 accounts, a few MiB each) is well
-under $0.25. At the 5,000-account cap (2026-12-09) the 8 GiB server cap is 1.6 MiB an account on average, so `history_space` can fire before the account cap does. Writes are one small request per queue batch per device.
+under $0.25. At the 5,000-account cap the 8 GiB server cap is 1.6 MiB an account on average, so `history_space` can fire before the account cap does. Writes are one small request per queue batch per device.
 
 **Media.** Plain sends no photo or video messages yet; the only attachments are card pictures
 (at most 2 MB, deleted 30 days after upload, api §9). A restored card keeps its sealed 2 KiB
@@ -402,7 +431,7 @@ to expire; until then no bucket storage is added. This is the deferred part of t
   session, a deleted account; the settings record by revision and its stream event.
 - Engine tests (fake server): settings restore on a new phone (Read Receipts Off until restored,
   pins, marks, deletions, verified marks); profile and group name resends.
-- **Convergence under the hard cases (round 2):** a phone offline past the queue's 30 days while
+- **Convergence under the hard cases:** a phone offline past the queue's 30 days while
   the friend changes key and the account adds a phone, a friend whose account and keys are gone,
   a server restore, and a phone added after it all: every phone ends identical, unread count
   included (`convergesThroughOutagesKeyChangesDeletionAndRestore`, run 20 times).

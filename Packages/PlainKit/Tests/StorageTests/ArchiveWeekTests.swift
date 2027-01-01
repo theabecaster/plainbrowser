@@ -4,16 +4,14 @@ import PlainSQLite
 @testable import Storage
 import Testing
 
-/// `v21.archiveOneWeek`, the owner's one-time reset of Archive Tabs (docs/decisions.md, "Archive
-/// after a week, for everyone"): once per database, before anything reads the settings, and never
-/// over a choice made after it.
+/// `v21.archiveOneWeek`, the one-time reset of Archive Tabs (docs/decisions.md, "Archive after a
+/// week, for everyone"): once per database, before anything reads the settings, and never over a
+/// choice made after it.
 @Suite struct ArchiveWeekTests {
     private static let step = "v21.archiveOneWeek"
-    /// The last migration 1.0 shipped with.
     private static let lastOf10 = "v19.downloadFileNumber"
 
-    /// A database file as 1.0 leaves it: its migrations, then `rows` in `setting`. The folder is
-    /// removed when the test ends.
+    /// Its migrations, then `rows` in `setting`.
     private final class Install {
         let folder = FileManager.default.temporaryDirectory.appending(path: "plain-archive-week-\(UUID().uuidString)")
         var url: URL { folder.appending(path: "Plain.sqlite") }
@@ -31,7 +29,6 @@ import Testing
             }
         }
 
-        /// What every start of the app does.
         func start() async throws -> AppDatabase { try await AppDatabase.openWithoutBackgroundWork(at: url) }
     }
 
@@ -42,13 +39,11 @@ import Testing
             "searchEngine": "kagi", "tabLayout": "right", "archiveAfter": old.rawValue, "appearance": "dark",
             "pageAppearance": "light", "archiveDayApplied": "1",
         ])
-        // Only the archive choice changes.
         let expected = BrowserSettings(
             searchEngine: .kagi, tabLayout: .right, archiveAfter: .oneWeek, appearance: .dark, pageAppearance: .light)
         #expect(try await install.start().settings() == expected)
     }
 
-    /// Chosen after the reset, every value stays over many starts.
     @Test(arguments: ArchiveAfter.allCases)
     func aLaterChoiceStaysOverManyStarts(_ choice: ArchiveAfter) async throws {
         let install = try Install()
@@ -59,7 +54,6 @@ import Testing
         }
     }
 
-    /// Later updates bring migrations of their own: none runs the reset again.
     @Test(arguments: ArchiveAfter.allCases)
     func aLaterChoiceStaysOverLaterMigrations(_ choice: ArchiveAfter) async throws {
         let install = try Install()
@@ -73,7 +67,6 @@ import Testing
             try migrator.migrate(database.writer)
             #expect(try await database.settings().archiveAfter == choice)
         }
-        // And back on a build that does not know them.
         #expect(try await install.start().settings().archiveAfter == choice)
     }
 
@@ -84,7 +77,6 @@ import Testing
             for _ in 0 ..< 5 {
                 #expect(try await install.start().settings().archiveAfter == .oneWeek)
             }
-            // Saving another setting keeps it there too.
             _ = try await install.start().updateSettings { $0.appearance = .dark }
             #expect(try await install.start().settings().archiveAfter == .oneWeek)
         }
@@ -97,7 +89,7 @@ import Testing
         for _ in 0 ..< 3 { #expect(try await install.start().settings().archiveAfter == choice) }
     }
 
-    /// A kill in the middle leaves neither the value nor the step's record; the next start does both.
+    /// A kill in the middle: neither the value nor the step's record stays.
     @Test func aStepCutShortLeavesNothingAndRunsAtTheNextStart() async throws {
         let install = try Install()
         try install.seed10(["archiveAfter": "oneDay", "archiveDayApplied": "1"])
@@ -118,8 +110,8 @@ import Testing
         #expect(try await install.start().settings().archiveAfter == .oneWeek)
     }
 
-    /// 1.0 put back over this version: its one-time change (One Week to One Day, unless
-    /// `archiveDayApplied` is there) finds its mark, so a week is still a week after the next update.
+    /// 1.0's one-time change (One Week to One Day, unless `archiveDayApplied` is there) must find
+    /// its mark.
     @Test func a10PutBackDoesNotTurnTheWeekIntoADay() async throws {
         let install = try Install()
         let database = try await install.start()
@@ -128,7 +120,7 @@ import Testing
             guard try String.fetchOne(db, sql: "SELECT value FROM setting WHERE key = 'archiveDayApplied'") == nil else { return }
             try db.execute(sql: "UPDATE setting SET value = 'oneDay' WHERE key = 'archiveAfter' AND value = 'oneWeek'")
         }
-        // 1.0 reads the saved row; without one its own default, a day, would apply.
+        // Without a row 1.0's own default, a day, would apply.
         let saved = try await database.writer.read { db in
             try String.fetchOne(db, sql: "SELECT value FROM setting WHERE key = 'archiveAfter'")
         }

@@ -2,8 +2,8 @@ import Foundation
 import Network
 import UIKit
 
-/// A tiny HTTP server on localhost for the UI tests, so they never depend on the network.
-/// The simulator shares the Mac's loopback, so the app reaches it at `localhost:<port>`.
+/// So the UI tests never depend on the network. The simulator shares the Mac's loopback, so the app
+/// reaches it at `localhost:<port>`.
 ///
 /// Pages:
 /// - `/a`: "Page A", with a link to `/b`.
@@ -19,7 +19,8 @@ import UIKit
 /// - `/fixed-header`, `/sticky-header`, `/dark-header`: long pages with a fixed, a sticky, and a
 ///   dark page's fixed black header, for the top bar's inset on the Duo's inner screen. A
 ///   `headerBox` image spans each header, for its frame.
-/// - `/app-bar`: a long page whose fixed app bar hides as it scrolls down and shows as it scrolls up.
+/// - `/app-bar`: a long page whose fixed app bar hides as it scrolls down and shows as it scrolls
+///   up.
 /// - `/ua`: "Desktop UA" or "Mobile UA", from the request's user agent (Desktop Site).
 /// - `/blocking`: "Ad blocked" or "Ad loaded", whether `/jquery.overlayad.js` (an EasyList rule
 ///   that matches any site) was blocked.
@@ -35,8 +36,8 @@ import UIKit
 /// - `/details`: a phone number, an address, a date, a flight and an order number in text.
 /// - `/special`: links to a calendar file, a contact card, a 3D model and a two-event calendar.
 /// - `/echo?...`: shows its query as the server got it (link tracking parameters).
-/// - `/photo-decoy`: a linked picture whose page dispatches a press of its own after each real
-///   one, to hide the image items if dispatched presses counted.
+/// - `/photo-decoy`: a linked picture whose page dispatches a press of its own after each real one,
+///   to hide the image items if dispatched presses counted.
 /// - `/login`: a sign-in form with the `autocomplete` hints AutoFill reads.
 /// - `/passkey`: "Sign In with a Passkey", which asks for a passkey; the heading says how it ended.
 /// - `/french`: a page in French (`lang="fr"`) whose sentences the app's test translator knows.
@@ -49,30 +50,30 @@ import UIKit
 ///   `/audio-tail` plays until the page leaves the screen, then the clip's last four seconds
 ///   ("Audio ended").
 /// - `/video`, `/video-bare`, `/custom-player`, `/autoplay`: media pages (`mediaPage`) with
-///   `/media-clip.mp4`: a video with controls and `playsinline`; one with neither (iPhone plays
-///   it in the native player); a site's own player box that asks for fullscreen the way YouTube's
+///   `/media-clip.mp4`: a video with controls and `playsinline`; one with neither (iPhone plays it
+///   in the native player); a site's own player box that asks for fullscreen the way YouTube's
 ///   does; a muted video that autoplays inline. Their heading says what happened.
 /// - `/site-player`: a site that serves its desktop player to a desktop user agent and its mobile
 ///   player otherwise, as YouTube, Vimeo and X do. The desktop player fullscreens its box when the
-///   page may and otherwise says "Your browser doesn't support full screen" (the owner saw this on
-///   the Duo's inner screen with the desktop site); the mobile one opens the video's own
-///   fullscreen, the native player. `site` says which player it is.
-/// - `/to-app`, `/hop-app`, `/hop-b`: redirects (302), for links that end in an app: to a
-///   link the simulator's Shortcuts claims (`TestServer.appLink`), to `/to-app` (a two-hop
-///   chain), and to `/b` (a tracker that ends on a plain page).
-/// - `/frameless-link?<address>` and its kin (`-focus`, `-short`, `-inner`, `-endless`, `-menu`): pages of FramelessTests
-///   with one link to that address; `/frameless-hop?<address>` gets to the short one, on the other site, by two redirects.
+///   page may and otherwise says "Your browser doesn't support full screen"; the mobile one opens
+///   the video's own fullscreen, the native player. `site` says which player it is.
+/// - `/to-app`, `/hop-app`, `/hop-b`: redirects (302), for links that end in an app: to a link the
+///   simulator's Shortcuts claims (`TestServer.appLink`), to `/to-app` (a two-hop chain), and to
+///   `/b` (a tracker that ends on a plain page).
+/// - `/frameless-link?<address>` and its kin (`-focus`, `-short`, `-inner`, `-endless`, `-menu`):
+///   pages of FramelessTests with one link to that address; `/frameless-hop?<address>` gets to the
+///   short one, on the other site, by two redirects.
 /// - `/schemes`: links to other apps' schemes (`spotify:`, `shortcuts:`, `mailto:`), and buttons
 ///   whose script clicks one a moment later with no touch (AppLinkTests).
 /// - `/carrier/<carrier host>/<path>`: "Carrier Tracking", a carrier's page at that address for the
 ///   pill's package glyph (`-PlainPackagePagesTestSite`, PillPackageTests).
-/// - `/post-links`, `/post/<host>/<path>`, `/embed/<platform>/<id>`: Post View's stand-ins for
-///   the platforms (`-PlainPostViewTestSite`): a page linking to the posts, a post's own page and
-///   its embed (`ABC123` shows, `GONE99` never measures, `LONG123` runs past the screen,
-///   `SHORT123` ends on it, `WAIT123` and the video `7000000000000000000` wait as `/held` does; an
-///   X post is dark, a TikTok one is a player that fills its frame).
-/// - `/held`: a page whose answer waits until the test calls `releaseHeld()` (at most
-///   `heldLimit`): it stays loading for as long as the test needs, however slow the steps before.
+/// - `/post-links`, `/post/<host>/<path>`, `/embed/<platform>/<id>`: Post View's stand-ins for the
+///   platforms (`-PlainPostViewTestSite`): a page linking to the posts, a post's own page and its
+///   embed (`ABC123` shows, `GONE99` never measures, `LONG123` runs past the screen, `SHORT123`
+///   ends on it, `WAIT123` and the video `7000000000000000000` wait as `/held` does; an X post is
+///   dark, a TikTok one is a player that fills its frame).
+/// - `/held`: a page whose answer waits until the test calls `releaseHeld()` (at most `heldLimit`):
+///   it stays loading for as long as the test needs, however slow the steps before.
 /// - `/held-style`: a page that commits at once and can't paint until its style sheet comes, which
 ///   waits as `/held` does; `/held-link`: a page with a link to `/held`, and one that opens an
 ///   empty window and writes a page into it; `/held-dropped`: no answer at all until
@@ -81,23 +82,22 @@ import UIKit
 ///   can't show (zip, dmg, pkg), a PDF shown and one as an attachment, an `<a download>` link, a
 ///   `blob:` and a `data:` link made by the page's script, a large slow file, one that fails half
 ///   way the first time, and one slow enough to cancel or leave the app during.
-/// - `/wallet`: "Add to Apple Wallet" links (WalletPassTests): a pass, a bundle of two, a pass
-///   in a new tab (`target=_blank`), and a pass Wallet can't read (`WalletTestPasses`).
-/// - `/keep?set=1`, `/keep`: a site's five kinds of data (a session cookie with no expiry, as
-///   most sign-ins use; a persistent cookie; localStorage; sessionStorage; an IndexedDB record).
+/// - `/wallet`: "Add to Apple Wallet" links (WalletPassTests): a pass, a bundle of two, a pass in a
+///   new tab (`target=_blank`), and a pass Wallet can't read (`WalletTestPasses`).
+/// - `/keep?set=1`, `/keep`: a site's five kinds of data (a session cookie with no expiry, as most
+///   sign-ins use; a persistent cookie; localStorage; sessionStorage; an IndexedDB record).
 ///   `?set=1` stores all five and replaces itself with `/keep`, which says which are still there:
 ///   "Kept 5 of 5", and a line per kind ("Session cookie kept" or "Session cookie lost").
 /// - `/place/<kind>`: measures the reader's place through a change of size (`PlacePage`, `places`).
-/// - `/big`: a large light-only page (3,000 paragraphs, 4,000 style rules, 300 background
-///   pictures; the same as WebEngineTests' `DarkPagesTests.bigPage`), for the heavy scroll test.
+/// - `/big`: a large light-only page (3,000 paragraphs, 4,000 style rules, 300 background pictures;
+///   the same as WebEngineTests' `DarkPagesTests.bigPage`), for the heavy scroll test.
 final class TestServer: @unchecked Sendable {
     private let listener: NWListener
     private let queue = DispatchQueue(label: "TestServer")
     private var loads = 0
-    /// Requests for `/long?reload=slow` so far: the first answers at once, later ones slowly.
+    /// The first answers at once, later ones slowly.
     private var slowReloads = 0
-    /// Requests for `/launch-slow` so far: the first answers at once, later ones after 5 s (a
-    /// relaunch over a slow network, fix-relaunch-white).
+    /// The first answers at once, later ones after 5 s (a relaunch over a slow network).
     private var slowLaunches = 0
     private var freshLoads = 0
     private var heavyLoads: [Int: Int] = [:]
@@ -109,9 +109,8 @@ final class TestServer: @unchecked Sendable {
     /// The longest a `/held` answer waits, so a test that never releases it leaves no connection open.
     private static let heldLimit: Double = 600
     private var freshPictureLoads = 0
-    /// What `/place/<kind>` pages reported, in order (JSON), read by `places`.
+    /// In order (JSON), read by `places`.
     private var placeNotes: [String] = []
-    /// The last request's `Cache-Control` and `Pragma` values, for `/fresh`.
     private var cacheHeaders = ""
     private(set) var port: UInt16 = 0
 
@@ -119,7 +118,7 @@ final class TestServer: @unchecked Sendable {
         listener = try NWListener(using: .tcp, on: .any)
     }
 
-    /// Starts listening and returns once the port is known.
+    /// Returns once the port is known.
     func start() throws {
         let ready = DispatchSemaphore(value: 0)
         listener.stateUpdateHandler = { [weak self] state in
@@ -139,7 +138,7 @@ final class TestServer: @unchecked Sendable {
         listener.cancel()
     }
 
-    /// What `/place/<kind>` pages have reported so far (JSON, `PlacePage`).
+    /// JSON (`PlacePage`).
     var places: [String] { queue.sync { placeNotes } }
 
     /// The address as typed into the address bar.
@@ -163,7 +162,6 @@ final class TestServer: @unchecked Sendable {
                 self.serveDownload(connection, path: path)
                 return
             }
-            // Another site that sends on to one of its pages, in two hops.
             let hop = path.hasPrefix("/frameless-hop?") ? "/frameless-hop-on?" + path.dropFirst(15)
                 : path.hasPrefix("/frameless-hop-on?") ? "http://127.0.0.1:\(self.port)/frameless-short?" + path.dropFirst(18) : nil
             if let location = hop ?? Self.redirects[path] {
@@ -181,7 +179,6 @@ final class TestServer: @unchecked Sendable {
             let isFile = path.hasPrefix("/file.txt")
             let type = path.hasSuffix(".js") ? "application/javascript"
                 : path.hasSuffix(".svg") ? "image/svg+xml" : (isFile ? "text/plain" : "text/html; charset=utf-8")
-            // A download: the browser saves it instead of showing it.
             let disposition = isFile ? "Content-Disposition: attachment; filename=\"plain-notes.txt\"\r\n" : ""
             let header = """
             HTTP/1.1 \(status)\r
@@ -193,8 +190,8 @@ final class TestServer: @unchecked Sendable {
             \r
 
             """
-            // `/slow` answers after a few seconds: a page that stays loading (Stop, the progress bar).
-            // `/long?reload=slow` loads at once and reloads slowly: a pull to refresh keeps spinning.
+            // A page that stays loading (Stop, the progress bar). `/long?reload=slow` loads at once
+            // and reloads slowly: a pull to refresh keeps spinning.
             var delay: Double = path.hasPrefix("/slow") ? 8 : 0
             // Counted in `page(for:)`, which also gives the late answer its own colour.
             if path.hasPrefix("/launch-slow"), self.slowLaunches > 1 { delay = 5 }
@@ -207,7 +204,6 @@ final class TestServer: @unchecked Sendable {
                     connection.cancel()
                 })
             }
-            // The page a style sheet holds back comes at once, and its sheet waits.
             if path.hasPrefix("/held") && !path.hasPrefix("/held-style") && !path.hasPrefix("/held-link")
                 || path.hasPrefix("/embed/") && (path.contains("WAIT123") || path.contains("7000000000000000000")) {
                 if path.hasPrefix("/held-dropped"), self.dropsHeld { return connection.cancel() }
@@ -263,17 +259,14 @@ final class TestServer: @unchecked Sendable {
         </script>
         """
 
-    /// A link an app in every simulator claims: Shortcuts takes `www.icloud.com/shortcuts/<id>`
-    /// (docs/research/app-links.md, section 3). Not Maps, whose `maps.apple.com/?q=` link works
-    /// too: its first launches on a new simulator ask for location and then contacts, and those
-    /// system alerts stay over Plain when the test comes back and take its next tap. Shortcuts
-    /// opens with a screen of its own and asks the system for nothing. The id names no shortcut.
+    /// Shortcuts takes `www.icloud.com/shortcuts/<id>` in every simulator; the id names no
+    /// shortcut. Not Maps: its first launches on a new simulator ask for location and contacts, and
+    /// those alerts stay over Plain when the test comes back and take its next tap.
     static let appLink = "https://www.icloud.com/shortcuts/0123456789abcdef0123456789abcdef"
     private static let redirects = ["/to-app": appLink, "/hop-app": "/to-app", "/hop-b": "/b"]
 
-    /// Sends every `/held` answer waiting `seconds` from now: the load ends while the test is busy
-    /// (a press under way).
-    /// A request not in yet is sent as it comes (looked for every 50 ms, up to 2 s).
+    /// The load ends while the test is busy (a press under way). A request not in yet is sent as it
+    /// comes (looked for every 50 ms, up to 2 s).
     func releaseHeld(after seconds: Double) {
         queue.asyncAfter(deadline: .now() + seconds) { [weak self] in self?.sendHeldWhenIn(tries: 40) }
     }
@@ -292,7 +285,6 @@ final class TestServer: @unchecked Sendable {
     /// `/held-dropped` waits like `/held` from here on.
     func stopDroppingHeld() { queue.sync { dropsHeld = false } }
 
-    /// Sends every `/held` answer waiting so far.
     func releaseHeld() {
         queue.sync {
             let waiting = held.values
@@ -301,9 +293,9 @@ final class TestServer: @unchecked Sendable {
         }
     }
 
-    /// The test clip (`media-clip.mp4`: 60 s, 256x144 H.264 with a quiet AAC tone, so a playing
-    /// page is audible as a real video is). WebKit's media loader asks for byte ranges and plays
-    /// nothing from a server that ignores them, so this answers `Range` with 206.
+    /// 60 s, 256x144 H.264 with a quiet AAC tone, so a playing page is audible as a real video is.
+    /// WebKit's media loader plays nothing from a server that ignores byte ranges, so this answers
+    /// `Range` with 206.
     private static let clip: Data = {
         let url = Bundle(for: TestServer.self).url(forResource: "media-clip", withExtension: "mp4")
         return url.flatMap { try? Data(contentsOf: $0) } ?? Data()
@@ -337,17 +329,16 @@ final class TestServer: @unchecked Sendable {
         })
     }
 
-    /// Requests for `/dl/flaky.zip` so far: the first stops half way, later ones finish.
+    /// The first stops half way, later ones finish.
     private var flakyLoads = 0
 
-    /// A minimal one-page PDF.
     private static let pdf: Data = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 300, height: 300)).pdfData { context in
         context.beginPage()
         ("A PDF from the Plain test server" as NSString).draw(at: CGPoint(x: 20, y: 20), withAttributes: nil)
     }
 
-    /// `/dl/...`: the downloads page's files. Bodies go in chunks with pauses, so a large file
-    /// shows progress for a while; `flaky.zip` closes its first answer half way.
+    /// Bodies go in chunks with pauses, so a large file shows progress for a while; `flaky.zip`
+    /// closes its first answer half way.
     private func serveDownload(_ connection: NWConnection, path: String) {
         let name = String(path.dropFirst("/dl/".count).split(separator: "?").first ?? "")
         let query = path.split(separator: "?", maxSplits: 1).dropFirst().first.map(String.init) ?? ""
@@ -496,8 +487,7 @@ final class TestServer: @unchecked Sendable {
 
     private static let mediaButton = "font-size:20px;padding:10px 16px;margin:6px 6px 0 0"
 
-    /// The media pages: a heading that reports what happened (`mediaScript`), a tall block above
-    /// the player so fullscreen starts from a scrolled page, and the player.
+    /// A tall block above the player, so fullscreen starts from a scrolled page.
     private func mediaPage(
         _ title: String, video: String, wrapped: Bool = false, autoplay: Bool = false, desktopPlayer: Bool? = nil,
         top: String = ""
@@ -521,7 +511,7 @@ final class TestServer: @unchecked Sendable {
     }
 
     private func page(for path: String, userAgent: String) -> (String, String) {
-        // `/echo?...`: the query as the server got it (link tracking parameters).
+        // The query as the server got it (link tracking parameters).
         if path.hasPrefix("/echo") {
             let query = path.split(separator: "?", maxSplits: 1).dropFirst().first.map(String.init) ?? ""
             return ("200 OK", html("Plain Echo", "<h1>Echo</h1><p id=\"query\">query=\(query)</p>"))
@@ -531,7 +521,7 @@ final class TestServer: @unchecked Sendable {
             return ("200 OK", "")
         }
         let route = path
-        // Query strings don't change the page (tests use long tracking addresses).
+        // Tests use long tracking addresses.
         let path = path.split(separator: "?", maxSplits: 1).first.map(String.init) ?? path
         // `/tab<n>`: a page in its own strong color with a big number, so frames of the switcher's
         // motion tell every card apart (the strip walks in CaptureTests).
@@ -562,9 +552,9 @@ final class TestServer: @unchecked Sendable {
                 </script>
                 """))
         }
-        // `/upright`: two bands of color at the page's top, magenta then green, each named for
-        // accessibility: a screenshot is the right way up when each is found in its own frame
-        // (FocusCaptureTests). The page has its own dark style, so Plain never recolors it.
+        // Two bands of color at the page's top, magenta then green, each named for accessibility: a
+        // screenshot is the right way up when each is found in its own frame (FocusCaptureTests).
+        // The page has its own dark style, so Plain never recolors it.
         if path == "/upright" {
             let css = ":root{color-scheme:light dark}body{margin:0}h1,h2{margin:0;height:60px;font-size:20px;line-height:60px}"
                 + "h1{background:#f0f;color:#f0f}h2{background:#0f0;color:#0f0}"
@@ -634,8 +624,8 @@ final class TestServer: @unchecked Sendable {
             // An address the bundled pages list blocks (`$document`: `/_meetups/r.php?click_id=`).
             return ("200 OK", html("Plain Ad Landing", "<h1>Ad Landing</h1><p>Opened anyway.</p>"))
         case "/checkout", "/checkout-card":
-            // A shop's checkout as real ones are built (AutoFillTests): labelled fields with the
-            // standard's autocomplete names, a state list, and the card with its security code.
+            // As real ones are built (AutoFillTests): labelled fields with the standard's
+            // autocomplete names, a state list, and the card with its security code.
             // `/checkout-card` is the payment step alone.
             return ("200 OK", styled("Plain Checkout", Self.checkoutCSS, Self.checkoutPage(cardOnly: path == "/checkout-card")))
         case "/checkout-done":
@@ -669,15 +659,14 @@ final class TestServer: @unchecked Sendable {
         case "/b":
             return ("200 OK", html("Plain Test B", "<h1>Page B</h1>"))
         case "/key-count", "/tally":
-            // Count the key presses the page itself receives (GestureTests: a key typed right
-            // after a tab switch reaches the page on screen, never the one that left).
+            // A key typed right after a tab switch reaches the page on screen, never the one that
+            // left (GestureTests).
             let heading = path == "/key-count" ? "Key Count" : "Key Count Two"
             return ("200 OK", html("Plain " + heading, "<h1>\(heading)</h1><p id=\"n\">Keys 0</p>"
                 + "<script>let n = 0; addEventListener('keydown', () => { n += 1; "
                 + "document.getElementById('n').textContent = 'Keys ' + n })</script>"))
         case "/popper":
-            // A page that opens a window by itself, a moment after it shows, with no tap
-            // (PopupNoticeTests): Plain holds it back and says so once.
+            // With no tap, a moment after it shows (PopupNoticeTests).
             let paragraphs = (1...30).map { "<p>Line \($0) of a page that opens a pop-up by itself.</p>" }
             return ("200 OK", html("Plain Popper", "<h1>Popper Page</h1>" + paragraphs.joined()
                 + "<script>setTimeout(() => window.open('/popped'), 1200)</script>"))
@@ -702,8 +691,8 @@ final class TestServer: @unchecked Sendable {
             return ("200 OK", html("Plain Closer", "<h1>Closer Page</h1>"
                 + "<p><button id=\"close\" onclick=\"window.close()\">Close this tab</button></p>"))
         case "/history-later":
-            // History that changes on its own, 4 s after a tap (StateRulesTests: Forward waits
-            // for a finger on the bar): a pushed entry ends the forward list, a back makes one.
+            // 4 s after a tap (StateRulesTests: Forward waits for a finger on the bar): a pushed
+            // entry ends the forward list, a back makes one.
             let later = { (js: String) in "onclick=\"setTimeout(function(){\(js)},4000)\"" }
             return ("200 OK", html("Plain History Later", "<h1>History Later</h1>"
                 + "<p><a href=\"/b\">Go to B</a></p>"
@@ -712,15 +701,15 @@ final class TestServer: @unchecked Sendable {
         case "/c":
             return ("200 OK", html("Plain Test C", "<h1>Page C</h1><p>A third page, for tab switching.</p>"))
         case "/launch-slow":
-            // The first answer is the page left behind (blue, as `/launch`); a later one is the live
-            // page after a relaunch, green, so a shot tells the picture from the page.
+            // The first answer is the page left behind (blue, as `/launch`), a later one the live
+            // page after a relaunch, green.
             slowLaunches += 1
             let ground = slowLaunches > 1 ? "#1FA855" : "#2973FF"
             return ("200 OK", html("Plain Launch", "<style>html,body{background:\(ground);color:#fff;min-height:100%}</style>"
                 + "<h1>Launch Page</h1><p>The last tab, back from the first frame.</p>"))
         case "/launch":
-            // A page in one strong color, so a screenshot tells it from Plain's paper at a glance
-            // (the launch tests: the last tab's picture must be on the very first screen).
+            // One strong color, so a screenshot tells the page from Plain's paper (the launch
+            // tests: the last tab's picture must be on the very first screen).
             return ("200 OK", html("Plain Launch", "<style>html,body{background:#2973FF;color:#fff;min-height:100%}</style>"
                 + "<h1>Launch Page</h1><p>The last tab, back from the first frame.</p>"))
         case "/downloads":
@@ -784,11 +773,10 @@ final class TestServer: @unchecked Sendable {
             loads += 1
             return ("200 OK", html("Plain Counter", "<h1>Load \(loads)</h1>"))
         case "/turn":
-            // A long page that says where it is: `Turn band` spans the page's content box (its
-            // frame on screen gives the margins either side), `turn` shows its scroll position and width once
-            // it rests, `widths` every width it stayed at for 100 ms or more since it loaded (a
-            // turn of the phone must rest only at the two the screen has, and bring the reader
-            // back exactly), `every` each width a resize brought, however briefly.
+            // `Turn band` spans the page's content box (its frame on screen gives the margins
+            // either side), `turn` shows its scroll position and width once it rests, `widths`
+            // every width it stayed at for 100 ms or more since it loaded, `every` each width a
+            // resize brought, however briefly.
             let paragraphs = (1...90).map {
                 "<p>Paragraph \($0). A turn of the phone lays the page out for the other width, and back upright it must be where the reader left it.</p>"
             }
@@ -945,7 +933,7 @@ final class TestServer: @unchecked Sendable {
                 + "onclick=\"window.scrollTo({top: 0, behavior: 'smooth'})\">Back to top</button>"
             return ("200 OK", html("Plain Smooth Top", "<h1>Long Read</h1>" + paragraphs.joined() + button))
         case "/long-count":
-            // The long page with a load count: a reload says it came back ("Load 2").
+            // A reload says it came back ("Load 2").
             loads += 1
             let paragraphs = (1...80).map { "<p>Paragraph \($0). A reload from the page's top lands at its top.</p>" }
             return ("200 OK", html("Plain Long Count", "<h1>Long Count</h1><p>Load \(loads)</p>" + paragraphs.joined()))
@@ -956,11 +944,10 @@ final class TestServer: @unchecked Sendable {
                                      "<main><h1>Light Theme</h1>" + paragraphs.joined() + "</main>",
                                      head: "<meta name=\"theme-color\" content=\"#ffffff\">"))
         case "/light-sticky", "/sticky-solid", "/light-sticky-glass", "/light-sticky-theme":
-            // A light-only page with a white sticky header, solid or translucent glass (a
-            // documentation site's local nav). Darkened by Page Appearance, the status area above
-            // the header must follow its converted color, not its own white.
-            // "/sticky-solid": the solid page under an address no other one starts with, for a
-            // test that types it after the glass one (the field would complete "-glass").
+            // White sticky header, solid or translucent glass. Darkened by Page Appearance, the
+            // status area above the header must follow its converted color, not its own white.
+            // "/sticky-solid": the solid page under an address no other one starts with, for a test
+            // that types it after the glass one (the field would complete "-glass").
             let glass = path != "/light-sticky" && path != "/sticky-solid"
             let ground = glass ? "background:rgba(255,255,255,.72);-webkit-backdrop-filter:saturate(180%) blur(20px)" : "background:#fff"
             let header = "<header style=\"position:sticky;top:0;height:52px;\(ground);border-bottom:1px solid #d2d2d7;"
@@ -971,8 +958,7 @@ final class TestServer: @unchecked Sendable {
                                         + "<main><h1>Light Sticky</h1>" + paragraphs.joined() + "</main>",
                                      head: path == "/light-sticky-theme" ? "<meta name=\"theme-color\" content=\"#ffffff\">" : ""))
         case "/footer":
-            // A long page with a fixed footer, like a cookie bar or an app's tab bar: the resting
-            // toolbar must never cover it.
+            // The resting toolbar must never cover it.
             let paragraphs = (1...60).map {
                 "<p>Line \($0). Fixed page footers sit on the page's bottom edge, which the toolbar covers unless the page knows about it.</p>"
             }
@@ -980,8 +966,8 @@ final class TestServer: @unchecked Sendable {
                 + "background:#2973FF;color:#fff;font-weight:600\">Fixed Footer</div>"
             return ("200 OK", html("Plain Footer", "<h1>Footer Page</h1>" + paragraphs.joined() + "<p>End of page.</p>" + footer))
         case "/app-bar":
-            // The common site app bar: fixed, slides away as the page scrolls down and comes back
-            // as it scrolls up (StickyHeaderTests). `headerBox` spans it, for its frame.
+            // Slides away as the page scrolls down and comes back as it scrolls up
+            // (StickyHeaderTests). `headerBox` spans it, for its frame.
             let paragraphs = (1...80).map { "<p>Line \($0). The app bar hides while you read and comes back when you scroll up.</p>" }
             let bar = "<header id=\"bar\" style=\"position:fixed;top:0;left:0;right:0;height:56px;background:#6A3FB5;color:#fff;"
                 + "font-weight:700;display:flex;align-items:center;padding:0 16px;z-index:2;transition:transform .2s\">"
@@ -992,10 +978,10 @@ final class TestServer: @unchecked Sendable {
             return ("200 OK", styled("Plain App Bar Page", "body{margin:0;background:#fff;color:#222}main{padding:56px 16px 0}",
                 bar + "<main><h1>App Bar Page</h1>" + paragraphs.joined() + "<p>End of page.</p></main>" + script))
         case "/fixed-header", "/sticky-header", "/dark-header":
-            // Long pages with a header like most news and shop sites have: `position: fixed`
-            // (the body leaves room for it), `position: sticky`, and a dark page with a fixed
-            // black header. On the Duo's inner screen WebKit fills an obscured top inset above
-            // such a header with its color; the top bar's inset must leave no such band.
+            // `position: fixed` (the body leaves room for it), `position: sticky`, and a dark page
+            // with a fixed black header. WebKit fills an obscured top inset above such a header
+            // with its color; the top bar's inset on the Duo's inner screen must leave no such
+            // band.
             let fixed = path != "/sticky-header"
             let dark = path == "/dark-header"
             let color = dark ? "#000" : fixed ? "#C0392B" : "#1F6F43"
@@ -1012,8 +998,7 @@ final class TestServer: @unchecked Sendable {
             return ("200 OK", styled("Plain \(name)", css, header + "<main><h1>\(name)</h1><p>First line of the page.</p>"
                 + paragraphs.joined() + "<p>End of page.</p></main>"))
         case "/light-site", "/light-site-2":
-            // A site designed only in light: white page, a colored header, a grey card, pictures,
-            // an emoji. Dark pages darkens it while Plain is dark.
+            // Designed only in light. Dark pages darkens it while Plain is dark.
             let photo = "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='300' height='120'>"
                 + "<defs><linearGradient id='g' x1='0' x2='1'><stop offset='0' stop-color='%23ff9a3c'/>"
                 + "<stop offset='1' stop-color='%233c7dff'/></linearGradient></defs><rect width='300' height='120' fill='url(%23g)'/>"
@@ -1030,8 +1015,7 @@ final class TestServer: @unchecked Sendable {
                 + "<div style=\"background:#f2f2f2;border:1px solid #ddd;border-radius:8px;padding:12px;margin:12px 0\">"
                 + "A grey card with a <a href=\"/a\">blue link</a> and an emoji 🌅.</div>"
                 + paragraphs.joined() + "</main>"
-                // The scroll proxy for the dark pages perf test: frames drawn while scrolling,
-                // and how many took longer than 25 ms.
+                // Frames drawn while scrolling, and how many took longer than 25 ms.
                 + "<p id=\"stats\" style=\"padding:0 16px\">Frames: 0, long: 0, worst: 0</p><script>"
                 + "let last = 0, frames = 0, long = 0, worst = 0, scrolled = 0, shown = '';"
                 + "addEventListener('scroll', () => { scrolled = performance.now(); }, { passive: true });"
@@ -1043,8 +1027,7 @@ final class TestServer: @unchecked Sendable {
                 + "</script>"
             return ("200 OK", styled("Plain Light Site", "body{background:#fff;color:#222;margin:0}", body))
         case "/dark-only-site":
-            // A site designed only in dark, the mirror of `/light-site`: a near-black page, a
-            // colored header, a raised card, a picture, an emoji. Light lightens it.
+            // Designed only in dark, the mirror of `/light-site`. Light lightens it.
             let photo = "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='300' height='120'>"
                 + "<defs><linearGradient id='g' x1='0' x2='1'><stop offset='0' stop-color='%23ff9a3c'/>"
                 + "<stop offset='1' stop-color='%233c7dff'/></linearGradient></defs><rect width='300' height='120' fill='url(%23g)'/>"
@@ -1069,7 +1052,7 @@ final class TestServer: @unchecked Sendable {
                 + "video{display:block;width:100vw;height:60vh;background:#000}"
             return ("200 OK", styled("Plain Dark Player", css, "<video></video><main><h1>Dark Player</h1><p>1 h 52 min</p></main>"))
         case "/dark-site":
-            // A site with its own dark design: Plain leaves it alone.
+            // Plain leaves it alone.
             let paragraphs = (1...30).map { "<p>Paragraph \($0). This site has its own dark design.</p>" }
             let css = "body{background:#fff;color:#222;margin:0;padding:0 16px}"
                 + "@media (prefers-color-scheme: dark){body{background:#1b1430;color:#e9e3ff}h1{color:#c8b6ff}}"
@@ -1093,8 +1076,8 @@ final class TestServer: @unchecked Sendable {
                 <script>function done(text) { document.getElementById('state').textContent = text; }</script>
                 <script src="/jquery.overlayad.js" onload="done('Ad loaded')" onerror="done('Ad blocked')"></script>
                 """))
-        // Google Tag Manager, which the bundled lists block outright (the Privacy Report): blocked
-        // before it reaches the network, so nothing leaves the simulator.
+        // Google Tag Manager, which the bundled lists block outright: blocked before it reaches the
+        // network, so nothing leaves the simulator.
         case "/trackers":
             return ("200 OK", html("Plain Trackers", """
                 <h1 id="state">Checking</h1>
@@ -1134,13 +1117,13 @@ final class TestServer: @unchecked Sendable {
                 """
             return ("200 OK", html("Le marché", body).replacingOccurrences(of: "<html>", with: "<html lang=\"fr\">"))
         case "/order":
-            // A shop's order page with a UPS tracking code: the page menu's Save Package.
+            // The page menu's Save Package.
             let body = "<h1>Your order</h1><p>Order 4417-2209 has shipped.</p>"
                 + "<p>Carrier: UPS. Tracking number: <b>1Z999AA10123456784</b></p><p>Thanks for shopping.</p>"
             return ("200 OK", html("Your order", body))
         case "/french-article":
-            // Readerable and foreign at once: the page menu's tallest page state (Show Reader and
-            // Translate Page both apply).
+            // Readerable and foreign: the page menu's tallest page state (Show Reader and Translate
+            // Page both apply).
             let paragraphs = (1...12).map {
                 "<p>Paragraphe \($0) de l'article. Lire sur un téléphone devrait être calme : le texte donne le "
                     + "rythme, les marges lui laissent de la place, et rien ne bouge sauf si vous le demandez. "
@@ -1196,8 +1179,7 @@ final class TestServer: @unchecked Sendable {
                 + "<p><a id=\"back\" href=\"/paint-start\" style=\"display:block;font-size:32px;padding:48px 0\">Back to Paint Start</a></p>"
             return ("200 OK", html("Plain Paint Target", body + script))
         case "/audio-tail":
-            // The clip, looping until the page leaves the screen, then its last four seconds: it ends
-            // while the app is away, however long the app took to leave.
+            // It ends while the app is away, however long the app took to leave.
             let script = "<script>const a = document.getElementById('a');"
                 + "a.onplaying = () => document.getElementById('state').textContent = 'Audio playing';"
                 + "a.onended = () => document.getElementById('state').textContent = 'Audio ended';"
@@ -1275,8 +1257,7 @@ final class TestServer: @unchecked Sendable {
                 <a href="/a"><img src="/sunset.svg" alt="Framed sunset" style="width:100%;height:260px"></a>
                 """))
         case "/photo-decoy":
-            // After each real press, the page dispatches a press of its own on the heading, which
-            // would move the pressed element off the image if dispatched presses counted.
+            // It would move the pressed element off the image if dispatched presses counted.
             return ("200 OK", html("Plain Photo Decoy", """
                 <h1 id="title">Photo Decoy</h1>
                 <a href="/a"><img src="/sunset.svg" alt="Decoy sunset" style="width:100%;height:260px;border-radius:8px"></a>
@@ -1328,8 +1309,8 @@ final class TestServer: @unchecked Sendable {
                 </form>
                 """))
         case "/cookie":
-            // A site login stand-in: `?set` signs in with a cookie; the heading says whether this
-            // website data store has it (profiles keep theirs apart).
+            // `?set` signs in with a cookie; the heading says whether this website data store has
+            // it (profiles keep theirs apart).
             return ("200 OK", html("Plain Cookie", """
                 <h1 id="state">Checking</h1>
                 <script>
@@ -1370,8 +1351,7 @@ final class TestServer: @unchecked Sendable {
             """
     }()
 
-    /// A post's embed that says its own height, as the platform's does: a picture, a caption and a
-    /// last line that links to the post. `SHORT...` ends mid-screen, the others run past it. X's
+    /// As the platform's does. `SHORT...` ends mid-screen, the others run past it. X's
     /// (`Dark post`) is dark; the others are white, as Instagram's is in both looks.
     private func embeddedPost(_ id: String, platform: String) -> String {
         let isShort = id.hasPrefix("SHORT"), isX = platform == "x"
@@ -1387,7 +1367,7 @@ final class TestServer: @unchecked Sendable {
         )
     }
 
-    /// A video's embed: a player that fills its frame, edged in yellow, its controls on the last row.
+    /// A player that fills its frame, edged in yellow, its controls on the last row.
     private func embeddedPlayer(_ id: String) -> String {
         styled(
             "Player \(id)",

@@ -2,28 +2,24 @@ import PerfSignposts
 import XCTest
 
 /// The perf gate's measurements (perf/budgets.json). They mean something only on the device, in a
-/// Release build: scripts/perf-gate.sh runs them that way through Perf.xctestplan. The smoke plan
-/// skips them.
+/// Release build: scripts/perf-gate.sh runs them that way through Perf.xctestplan.
 @MainActor
 final class PerfTests: XCTestCase {
     private static let iterations = 5
-    /// Long enough for the bar swipe's spring (`Motion.tabSwitchSpring`, 0.35 s) to settle with a
-    /// wide margin for a loaded simulator; the interval ends well inside it.
+    /// For the bar swipe's spring (`Motion.tabSwitchSpring`, 0.35 s), with a wide margin for a
+    /// loaded simulator.
     private static let swipeSettleWait: TimeInterval = 2
-    /// Long enough for the gallery's zoom (`Motion.galleryZoom`, 0.3 s; Core Animation settles it
-    /// near 1 s) to bring the gallery's bar in, with a margin for a loaded simulator.
+    /// For the gallery's zoom (`Motion.galleryZoom`, 0.3 s; Core Animation settles it near 1 s) to
+    /// bring the gallery's bar in.
     private static let galleryZoomWait: TimeInterval = 1.5
-    /// The motion's 0.32 s spring (a card's flight 0.3 s plus the reflow) settles well inside 1.5 s
-    /// on a loaded simulator; the signpost interval ends at rest inside the window, which is what
-    /// the metric reads (waits stay fixed, as the file's other motion tests do, because a query
-    /// during the motion costs the app's main thread).
+    /// For a card's flight (0.3 s) and the reflow on a loaded simulator. A fixed wait, because a
+    /// query during the motion costs the app's main thread.
     private static let closeMotionWait: TimeInterval = 1.5
 
-    /// Long enough for the keyboard's rise (about 0.3–0.5 s) to finish, so `keyboardDidShow` ends
-    /// the focus and new tab intervals inside the measured block, with a margin for a loaded
-    /// simulator. The app is not queried meanwhile.
+    /// For the keyboard's rise (0.3 to 0.5 s), so `keyboardDidShow` ends the interval inside the
+    /// measured block. The app is not queried meanwhile.
     private static let keyboardWait: TimeInterval = 1.5
-    /// Long enough for the local suggestions (a database read) to reach the screen.
+    /// For the local suggestions (a database read) to reach the screen.
     private static let suggestionsWait: TimeInterval = 1
 
     private struct SetupFailed: Error {}
@@ -34,10 +30,9 @@ final class PerfTests: XCTestCase {
         return options
     }
 
-    /// Cold launch with no tab (search first): from `main` to the first display-link callback after
-    /// the window is visible (the `launch.firstFrame` interval). Not XCTApplicationLaunchMetric: on
-    /// iOS 27 it records nothing for Plain on the device and only in some runs on a simulator. The
-    /// test store holds no tab (`prepareLaunchStore`), so it stays a search-first launch.
+    /// From `main` to the first display-link callback after the window is visible
+    /// (`launch.firstFrame`), no tab. Not XCTApplicationLaunchMetric: on iOS 27 it records nothing
+    /// for Plain on the device and only in some runs on a simulator.
     func testLaunch() {
         let metric = XCTOSSignpostMetric(
             subsystem: Signposts.subsystem, category: Signposts.category, name: Signposts.name(Signposts.launchFirstFrame)
@@ -48,7 +43,7 @@ final class PerfTests: XCTestCase {
         }
     }
 
-    /// From `main` to the search field becoming first responder (the `launch` interval), no tab.
+    /// The `launch` interval, no tab.
     func testLaunchToSearchFieldReady() {
         let metric = XCTOSSignpostMetric(
             subsystem: Signposts.subsystem, category: Signposts.category, name: Signposts.name(Signposts.launch)
@@ -61,11 +56,9 @@ final class PerfTests: XCTestCase {
 
     // MARK: The reference (not budgeted)
 
-    /// The first-run intro with its soundtrack running (the whole engine, output at zero) and its
-    /// haptic companion (docs/research/intro-haptics.md): the
-    /// first frame, the splash and the step changes keep their timings with the music on. Not in
-    /// the gate's plan: the intro shows by argument in Debug builds only. Run by hand for an A/B
-    /// against a build without the soundtrack (docs/research/intro-sound.md §8).
+    /// The first frame, the splash and the step changes with the music on (the whole engine, output
+    /// at zero) and the haptic companion. Not in the gate's plan: the intro shows by argument in
+    /// Debug builds only. Run by hand for an A/B against a build without the soundtrack.
     func testIntroWithSoundtrack() throws {
         let names = [Signposts.launchFirstFrame, Signposts.introSplash, Signposts.introStep]
         let metrics = names.map {
@@ -73,11 +66,9 @@ final class PerfTests: XCTestCase {
         }
         measure(metrics: metrics, options: options) {
             let app = XCUIApplication.isolated()
-            // The haptic companion runs too, with a recorder in place of the Taptic Engine (the
-            // simulator has none): its rules, its patterns and the glyph are in the numbers.
+            // A recorder stands in for the Taptic Engine (the simulator has none).
             app.launchArguments += ["-PlainShowIntro", "-PlainAlternateIcons", "on", "-PlainSoundtrack", "silent", "-PlainIntroHaptics", "fake"]
             app.launch()
-            // Two step changes with the music playing: promise to inside, inside to icon.
             for step in ["inside", "icon"] {
                 let next = app.buttons["introNext"]
                 XCTAssertTrue(next.waitForExistence(timeout: 10), "the intro did not show")
@@ -89,22 +80,22 @@ final class PerfTests: XCTestCase {
         }
     }
 
-    /// The perf reference runs only when asked (`TEST_RUNNER_PLAIN_PERF_REFERENCE=1`): it measures
-    /// UIKit's floor on the device, not Plain, so the gate's every run doesn't need it.
+    /// Runs only when asked (`TEST_RUNNER_PLAIN_PERF_REFERENCE=1`): it measures UIKit's floor on
+    /// the device, not Plain.
     private func requireReference() throws {
         try XCTSkipUnless(
             ProcessInfo.processInfo.environment["PLAIN_PERF_REFERENCE"] == "1", "the perf reference runs only when asked"
         )
     }
 
-    /// The bare UIKit screen's cold launch (`-PlainPerfReference`): `main` to the first frame and
-    /// to its field focused, the same intervals as `testLaunch` and `testLaunchToSearchFieldReady`.
+    /// The bare UIKit screen (`-PlainPerfReference`), with the same intervals as `testLaunch` and
+    /// `testLaunchToSearchFieldReady`.
     func testReferenceLaunch() throws {
         try requireReference()
         measureReferenceLaunch([])
     }
 
-    /// The same with the field left unfocused (no keyboard at launch): `testLaunchToLastTab`'s floor.
+    /// No keyboard at launch: `testLaunchToLastTab`'s floor.
     func testReferenceLaunchUnfocused() throws {
         try requireReference()
         measureReferenceLaunch(["-PlainPerfReferenceUnfocused"])
@@ -122,9 +113,8 @@ final class PerfTests: XCTestCase {
         }
     }
 
-    /// The bare UIKit screen's footprint with its keyboard up, read as `testMemoryWithTenTabs` reads
-    /// Plain's (XCTMemoryMetric's absolute physical): what UIKit, the keyboard and the test runner's
-    /// accessibility hold before an app adds anything.
+    /// With its keyboard up, read as `testMemoryWithTenTabs` reads Plain's: what UIKit, the
+    /// keyboard and the test runner's accessibility hold before an app adds anything.
     func testReferenceMemory() throws {
         try requireReference()
         let app = XCUIApplication.introSeen()
@@ -143,15 +133,14 @@ final class PerfTests: XCTestCase {
     }
 
     /// `testMemoryWithTenTabs` with the address field's prediction traits off
-    /// (`-PlainPerfLeanField`, AddressPill): what inline predictions, Writing Tools, grammar
-    /// checking and smart punctuation hold in the keyboard on this device. Runs with the reference.
+    /// (`-PlainPerfLeanField`, AddressPill): what they hold in the keyboard. Runs with the
+    /// reference.
     func testMemoryWithTenTabsLeanField() throws {
         try requireReference()
         try measureMemoryWithTenTabs(extraArguments: ["-PlainPerfLeanField"])
     }
 
-    /// The bare UIKit field's keystroke (`reference.keystroke`), typed as `testKeystrokeToSuggestions`
-    /// types: its floor, the keyboard's and the test runner's own work per keystroke.
+    /// Typed as `testKeystrokeToSuggestions` types: its floor (`reference.keystroke`).
     func testReferenceKeystroke() throws {
         try requireReference()
         let app = XCUIApplication.introSeen()
@@ -175,8 +164,8 @@ final class PerfTests: XCTestCase {
         }
     }
 
-    /// The bare UIKit screen's button to its keyboard at rest (`reference.ready`), and to the
-    /// keyboard starting (`reference.keyboardStart`): `testAddressBarFocus`'s floor.
+    /// To the keyboard at rest (`reference.ready`) and to its start (`reference.keyboardStart`):
+    /// `testAddressBarFocus`'s floor.
     func testReferenceFocus() throws {
         try requireReference()
         let app = XCUIApplication.introSeen()
@@ -204,9 +193,9 @@ final class PerfTests: XCTestCase {
         return app
     }
 
-    /// Cold launch with a last tab: from `main` to the first frame with the tab's picture and the
-    /// resting bar on it (`launch.firstFrame`; the picture's decode, and any wait for it, is
-    /// inside). The tab is left once in a fresh test store; each iteration relaunches into it.
+    /// From `main` to the first frame with the tab's picture and the resting bar on it
+    /// (`launch.firstFrame`; the picture's decode, and any wait for it, is inside). The tab is left
+    /// once in a fresh test store; each iteration relaunches into it.
     func testLaunchToLastTab() throws {
         let server = try TestServer()
         try server.start()
@@ -232,20 +221,18 @@ final class PerfTests: XCTestCase {
         }
     }
 
-    /// The measured launches play the launch splash, as a user's cold launch does (an isolated
-    /// run has none unless it asks): the splash's window, layers and pictures are inside
-    /// `launch.firstFrame`, so the budget holds the launch people get.
+    /// The measured launches play the launch splash, as a user's cold launch does (an isolated run
+    /// has none unless it asks).
     private static let splashArgument = "-PlainSplash"
 
-    /// The launch tests open a database on disk like a real launch, not the in-memory one: the
-    /// isolated test store, emptied and migrated once here, then reopened by every measured launch.
+    /// A database on disk like a real launch, not the in-memory one: emptied and migrated once
+    /// here, then reopened by every measured launch.
     private func prepareLaunchStore() {
         let app = XCUIApplication.introSeen()
         app.launchArguments += ["-PlainTestStore", "-PlainResetStore"]
         app.launch()
-        // The search field shows before the database opens. The isolation marker reports the
-        // store once it is created, migrated and attached; no UI is driven, so any layout works
-        // (the Duo's outer bottom bar or inner top bar, any keyboard).
+        // The search field shows before the database opens, so the isolation marker says when it is
+        // ready.
         XCTAssertTrue(app.waitForStoreReady(), "the test store did not open")
         app.terminate()
     }
@@ -256,10 +243,9 @@ final class PerfTests: XCTestCase {
         return app
     }
 
-    /// Two local pages in two tabs, side by side and both live, with the search sheet closed: the
-    /// start of the tab tests. Always the same: the store starts empty each launch
-    /// (`-PlainTestStore -PlainResetStore`, honored in Release), so tabs left by earlier runs (or,
-    /// on the device, the owner's own) are never restored, archived at launch or made neighbours.
+    /// Side by side and both live, with the search sheet closed. The store starts empty each launch
+    /// (`-PlainTestStore -PlainResetStore`, honored in Release), so tabs left by earlier runs are
+    /// never restored, archived at launch or made neighbours.
     private func launchWithTwoTabs(_ server: TestServer) throws -> XCUIApplication {
         let app = XCUIApplication.introSeen()
         app.launchArguments += ["-PlainTestStore", "-PlainResetStore"]
@@ -268,8 +254,7 @@ final class PerfTests: XCTestCase {
         XCTAssertTrue(field.waitFor(timeout: 5))
         field.typeText(server.address("/a") + "\n")
         XCTAssertTrue(app.webViews.staticTexts["Page A"].waitFor(timeout: 10))
-        // The tabs slot's long-press menu (in every layout: the outer bottom bar, the inner top
-        // bar), then its New Tab by identifier: a label match could find another "New Tab".
+        // New Tab by identifier: a label match could find another "New Tab".
         app.openTabsMenu()
         let newTab = app.buttons["menu.newTab"]
         XCTAssertTrue(newTab.waitFor(timeout: 3))
@@ -277,8 +262,7 @@ final class PerfTests: XCTestCase {
         XCTAssertTrue(field.waitFor(timeout: 2))
         field.typeText(server.address("/long") + "\n")
         XCTAssertTrue(app.webViews.staticTexts["Long Read"].waitFor(timeout: 10))
-        // Two tabs: the slot is Tabs, so a tap opens the gallery (docs/state-rules.md §3); the
-        // phone bar has no Tabs button and its address carries the count.
+        // The phone bar has no Tabs button; its address carries the count.
         let tabs = app.tabsButton
         let twoTabs = app.hasPhoneBar() ? app.barTabCount() == "2 tabs" : tabs.waitFor(timeout: 3) && tabs.label == "Tabs"
         guard twoTabs else {
@@ -288,7 +272,7 @@ final class PerfTests: XCTestCase {
         return app
     }
 
-    /// The tabs button to the gallery settled (`gallery.show`: the page zooming into its card).
+    /// The tabs button to the page at rest on its card (`gallery.show`).
     func testGalleryOpen() throws {
         let server = try TestServer()
         try server.start()
@@ -306,10 +290,9 @@ final class PerfTests: XCTestCase {
         let phoneBar = app.hasPhoneBar()
         measure(metrics: [metric, firstFrame], options: options) {
             app.openSwitcherDirectly(phoneBar: phoneBar)
-            // The cards' scroll view exists from the first frame, but the gallery's bar (Done)
-            // fades in over the zoom's second half: until then Done is not on screen, and a tap
-            // finds no match. Wait out the zoom without querying the app (a query costs its main
-            // thread mid-interval; `gallery.show` ends inside this wait), then wait for Done.
+            // The cards' scroll view exists from the first frame, but Done fades in over the zoom's
+            // second half, and a tap before then finds no match. Wait out the zoom without querying
+            // the app (a query costs its main thread mid-interval), then wait for Done.
             _ = XCTWaiter.wait(for: [XCTestExpectation(description: "gallery settles")], timeout: Self.galleryZoomWait)
             XCTAssertTrue(done.waitForExistence(timeout: 3), "the gallery did not open")
             done.tap()
@@ -317,8 +300,8 @@ final class PerfTests: XCTestCase {
         }
     }
 
-    /// A fast swipe along the address bar to the neighbour tab, from the finger lifting until the
-    /// page settles (`tab.swipeSettle`; the drag itself is the test's scripted gesture). Alternates direction, so each iteration has a neighbour.
+    /// From the finger lifting until the page settles (`tab.swipeSettle`). Alternates direction, so
+    /// each iteration has a neighbour.
     func testBarSwipe() throws {
         let server = try TestServer()
         try server.start()
@@ -329,15 +312,14 @@ final class PerfTests: XCTestCase {
         )
         let pill = app.buttons["addressPill"]
         var toPrevious = true
-        // The hand-off inside it (the new tab taking the page), for the per-step numbers.
         let handoff = XCTOSSignpostMetric(
             subsystem: Signposts.subsystem, category: Signposts.category, name: Signposts.name(Signposts.tabSwipeHandoff)
         )
         measure(metrics: [metric, handoff], options: options) {
             if toPrevious { pill.swipeRight(velocity: .fast) } else { pill.swipeLeft(velocity: .fast) }
-            // The swipe call returns when the finger lifts, while the page still springs. The
-            // metric only counts an interval that ends inside this block, so wait out the settle
-            // here, without querying the app (a query costs its main thread mid-interval).
+            // The swipe call returns when the finger lifts, while the page still springs, and the
+            // metric only counts an interval that ends inside this block. No query meanwhile: it
+            // costs the app's main thread mid-interval.
             _ = XCTWaiter.wait(for: [XCTestExpectation(description: "page settles")], timeout: Self.swipeSettleWait)
             // Then check the swipe really switched: the page it left is out of the window.
             let left = toPrevious ? "Long Read" : "Page A"
@@ -348,7 +330,7 @@ final class PerfTests: XCTestCase {
 
     // MARK: Interactions after launch
 
-    /// One local page, in an isolated in-memory store: the start of the interaction tests.
+    /// In an isolated in-memory store.
     private func launchOnPage(
         _ server: TestServer, _ path: String, heading: String, extraArguments: [String] = []
     ) -> XCUIApplication {
@@ -362,11 +344,8 @@ final class PerfTests: XCTestCase {
         return app
     }
 
-    /// A tap on the address pill until the keyboard rests under the focused field (`urlBar.ready`).
-    /// Each iteration then loads the other page from the field, which closes the search sheet.
     /// Settings, from the page sheet's Settings until its sheet is on screen and settled
-    /// (`settings.show`). Measured, not budgeted (not in the Perf plan): run it by name to compare
-    /// two builds on one host, as the settings-clean lane did (2026-12-09).
+    /// (`settings.show`). Not in the Perf plan: run it by name to compare two builds on one host.
     func testSettingsOpen() throws {
         let server = try TestServer()
         try server.start()
@@ -420,11 +399,10 @@ final class PerfTests: XCTestCase {
         }
     }
 
-    /// One keystroke until its local suggestions (history) are on screen (`search.suggestions`).
-    /// Two visited pages give the history rows. With "Plain Tes" typed, each iteration types the
-    /// next letter and stops measuring before deleting it, so one keystroke is measured. Before each
-    /// measured keystroke, outside the measured span, the field is found again, and the search
-    /// reopened and "Plain Tes" retyped when it went away (a device rerun once lost the field).
+    /// One keystroke until its history rows are on screen (`search.suggestions`). With "Plain Tes"
+    /// typed, each iteration types the next letter and stops measuring before deleting it. Before
+    /// each measured keystroke, outside the measured span, the field is found again, and the search
+    /// reopened and the text retyped when it went away.
     func testKeystrokeToSuggestions() throws {
         let server = try TestServer()
         try server.start()
@@ -458,14 +436,11 @@ final class PerfTests: XCTestCase {
         }
     }
 
-    /// The text `testKeystrokeToSuggestions` types its keystroke after: it finds the visited pages
-    /// ("Plain Test A", "Plain Test B").
+    /// It finds the visited pages ("Plain Test A", "Plain Test B").
     private static let keystrokeQuery = "Plain Tes"
 
-    /// The search field focused with `keystrokeQuery` in it and the history row for page A on
-    /// screen, found afresh: when the field is gone the address pill reopens the search, when it
-    /// lost focus a tap gives it back, and other text is cleared and the query retyped. Nil when
-    /// that fails.
+    /// Focused, with `keystrokeQuery` in it and page A's history row on screen, found afresh and
+    /// repaired when the field, its focus or its text is gone. Nil when that fails.
     private func readyKeystrokeQuery(_ app: XCUIApplication) -> XCUIElement? {
         let field = app.textFields["searchField"]
         if !field.exists {
@@ -487,9 +462,8 @@ final class PerfTests: XCTestCase {
         return field
     }
 
-    /// A link tap on a local page until the next page's first contentful paint, as the pages
-    /// measure it (TestServer `/paint-start`, `/paint-target`): the start page notes the finger
-    /// lifting, the target reports its Paint Timing entry. Each iteration goes back by a link.
+    /// As the pages measure it (TestServer `/paint-start`, `/paint-target`): the start page notes
+    /// the finger lifting, the target reports its Paint Timing entry.
     func testLinkTapToFirstPaint() throws {
         let server = try TestServer()
         try server.start()
@@ -519,8 +493,7 @@ final class PerfTests: XCTestCase {
         }
     }
 
-    /// A card tapped in the gallery until its page is visibly at rest (`gallery.openTab`: the card
-    /// zooming into the page). Alternates between the two tabs.
+    /// Until the page is visibly at rest (`gallery.openTab`). Alternates between the two tabs.
     func testGalleryTabOpen() throws {
         let server = try TestServer()
         try server.start()
@@ -544,10 +517,9 @@ final class PerfTests: XCTestCase {
             let card = gallery.descendants(matching: .any).matching(identifier: "tabCard")
                 .matching(NSPredicate(format: "label BEGINSWITH %@", target.card)).firstMatch
             XCTAssertTrue(card.waitForExistence(timeout: 3))
-            // The cascade (compact width, TabGalleryMetrics) focuses the current tab's card and
-            // stacks the others over and under it, so the other card's middle is covered. Scroll
-            // it into focus first (with two tabs a swipe can only land on it); a focused card's
-            // middle shows. A grid shows every card whole and needs no scroll.
+            // The cascade (compact width, TabGalleryMetrics) stacks the other cards over and under
+            // the current tab's, so the other card's middle is covered until it is scrolled into
+            // focus. A grid shows every card whole.
             let frame = Self.restingFrame(of: card)
             let current = gallery.descendants(matching: .any).matching(identifier: "tabCard")
                 .matching(NSPredicate(format: "NOT (label BEGINSWITH %@)", target.card)).firstMatch.frame
@@ -565,9 +537,9 @@ final class PerfTests: XCTestCase {
         }
     }
 
-    /// The tabs menu's New Tab until the keyboard rests under the new tab's focused search field
-    /// (`tab.newReady`). Each iteration then loads a page in it, so the next New Tab opens a tab
-    /// rather than refocusing an empty one.
+    /// Until the keyboard rests under the new tab's search field (`tab.newReady`). Each iteration
+    /// then loads a page in it, so the next New Tab opens a tab rather than refocusing an empty
+    /// one.
     func testNewTabToSearchField() throws {
         let server = try TestServer()
         try server.start()
@@ -591,10 +563,8 @@ final class PerfTests: XCTestCase {
         }
     }
 
-    /// The app's memory with ten tabs (local pages): XCTMemoryMetric's absolute physical footprint
-    /// at the end of each block, after the gallery showed all ten cards (the gate reads it; its
-    /// peak over the block is reported too). The pages' own memory is in WebKit's processes, not
-    /// counted here.
+    /// XCTMemoryMetric's absolute physical footprint at the end of each block, after the gallery
+    /// showed all ten cards. The pages' own memory is in WebKit's processes, not counted here.
     func testMemoryWithTenTabs() throws {
         try measureMemoryWithTenTabs()
     }
@@ -628,8 +598,7 @@ final class PerfTests: XCTestCase {
         }
     }
 
-    /// Scrolling a large light-only page darkened by dark pages (TestServer `/big`, with Plain's
-    /// appearance set to Dark in the isolated store). Local, so no network.
+    /// A large light-only page (TestServer `/big`) darkened by dark pages.
     func testHeavyPageScrollHitches() throws {
         let server = try TestServer()
         try server.start()
@@ -642,7 +611,7 @@ final class PerfTests: XCTestCase {
         field.typeText(server.address("/big") + "\n")
         let webView = app.webViews.firstMatch
         XCTAssertTrue(webView.staticTexts["Big Page"].waitFor(timeout: 20), "the big page did not load")
-        // Dark pages finish judging the page after load (docs/research/dark-mode.md: well under 1 s).
+        // Dark pages finish judging the page after load.
         _ = XCTWaiter.wait(for: [XCTestExpectation(description: "page darkened")], timeout: 2)
 
         let options = self.options
@@ -655,10 +624,9 @@ final class PerfTests: XCTestCase {
         }
     }
 
-    /// The bottom bar's collapse and return while scrolling a long local page (a TestFlight
-    /// tester, 2026-12-09: the bar stuttered as it turned into the small pill): a slow drag that
-    /// collapses it 1:1 and lets go (its snap), a flick whose coast hides it, and a flick back up
-    /// that brings it out. Hitches over those motions, and the `toolbar.collapse` intervals.
+    /// A slow drag that collapses the bar 1:1 and lets go (its snap), a flick whose coast hides it,
+    /// and a flick back up that brings it out: hitches over those motions, and the
+    /// `toolbar.collapse` intervals.
     func testBarCollapseHitches() throws {
         let server = try TestServer()
         try server.start()
@@ -679,32 +647,29 @@ final class PerfTests: XCTestCase {
             start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.1)
             webView.swipeUp(velocity: .fast)
             webView.swipeDown(velocity: .fast)
-            // The flick's coast and the bar's return (a 0.25 s spring) inside the measured
-            // window: nothing to wait for that would not load the app while it moves.
+            // Nothing to wait for here that would not load the app while it moves.
             _ = XCTWaiter.wait(for: [XCTestExpectation(description: "the bar comes back")], timeout: Self.barRevealWait)
             stopMeasuring()
-            // Back to the top for the next iteration: the bar out, the page at rest.
             for _ in 0..<4 { webView.swipeDown(velocity: .fast) }
             _ = Self.restingFrame(of: pill)
         }
     }
 
-    /// The bar's return after a flick up: the page's coast and the 0.25 s snap, on a loaded Mac.
+    /// The page's coast and the 0.25 s snap, on a loaded Mac.
     private static let barRevealWait: TimeInterval = 1.5
 
-    /// Local pages cycled by `ensureOpenTabs` so each measured close has distinct headings and
-    /// never empties the tab list.
+    /// Cycled by `ensureOpenTabs`, so each measured close has distinct headings and never empties
+    /// the tab list.
     private static let closeTestPages: [(path: String, heading: String)] = [
         ("/b", "Page B"), ("/c", "Page C"), ("/article", "The Quiet Page"), ("/footer", "Footer Page"),
     ]
 
-    /// Opens local pages via the tabs menu until `openTabs` reaches `target` (outside any measured
-    /// window). Returns the headings of the pages opened, in order.
+    /// Outside any measured window. Returns the headings of the pages opened, in order.
     @discardableResult
     private func ensureOpenTabs(
         _ target: Int, in app: XCUIApplication, server: TestServer, openTabs: inout Int, pageIndex: inout Int
     ) -> [String] {
-        // The tabs menu's owner: Tabs, or More on the phone bar (its hold is the tabs menu there).
+        // Tabs, or More on the phone bar (its hold is the tabs menu there).
         let tabs = app.hasPhoneBar() ? app.buttons["more"].firstMatch : app.tabsButton
         let field = app.textFields["searchField"]
         let focused = NSPredicate(format: "hasKeyboardFocus == true")
@@ -743,12 +708,10 @@ final class PerfTests: XCTestCase {
         return opened
     }
 
-    /// Closing a tab from the tabs menu (the leaving page's cover, `tab.closeMotion`), and from
-    /// the tab strip on a wide window (`tab.closeMotion`), with hitches over those motions. Each
-    /// iteration opens tabs and presents the tabs menu outside the measured window, then verifies
-    /// the closed page left after stopping measurement.
+    /// From the tabs menu, and from the tab strip on a wide window (`tab.closeMotion`), with
+    /// hitches over those motions. Only the motion is inside the measured window.
     func testTabCloseHitches() throws {
-        // 5 top-up-and-close iterations run ~150 s on a simulator, over test.sh's 120 s default allowance.
+        // 5 iterations run about 150 s on a simulator, over test.sh's 120 s default allowance.
         executionTimeAllowance = 300
         let server = try TestServer()
         try server.start()
@@ -762,11 +725,10 @@ final class PerfTests: XCTestCase {
         ]
         let options = self.options
         options.invocationOptions = [.manuallyStart, .manuallyStop]
-        // The tabs menu's owner: Tabs, or More on the phone bar (its hold is the tabs menu there).
+        // Tabs, or More on the phone bar (its hold is the tabs menu there).
         let tabs = app.hasPhoneBar() ? app.buttons["more"].firstMatch : app.tabsButton
         let strip = app.otherElements["tabStrip"]
-        // The strip exists only on wide windows (iPad, the Duo's inner screen); launchWithTwoTabs
-        // leaves two page tabs open, so the strip is already present when the window is wide.
+        // Wide windows only (iPad, the Duo's inner screen), with two page tabs open.
         let hasStrip = strip.exists
         var openHeadings = ["Page A", "Long Read"]
         var pageIndex = 0
@@ -827,11 +789,10 @@ final class PerfTests: XCTestCase {
         }
     }
 
-    /// Closing a tab from a gallery card's close button (`gallery.cardClose`: card flight and
-    /// reflow), with hitches over that motion. Each iteration opens tabs and presents the gallery
-    /// outside the measured window, then verifies the card count dropped after stopping measurement.
+    /// From the card's close button (`gallery.cardClose`: card flight and reflow), with hitches
+    /// over that motion. Only the motion is inside the measured window.
     func testGalleryCardCloseHitches() throws {
-        // 5 top-up-and-close iterations run ~150 s on a simulator, over test.sh's 120 s default allowance.
+        // 5 iterations run about 150 s on a simulator, over test.sh's 120 s default allowance.
         executionTimeAllowance = 300
         let server = try TestServer()
         try server.start()
@@ -845,8 +806,7 @@ final class PerfTests: XCTestCase {
         ]
         let options = self.options
         options.invocationOptions = [.manuallyStart, .manuallyStop]
-        // The bar's way to the switcher with no sheet on the way (`openSwitcherDirectly`); More
-        // stands on the phone bar where Tabs would.
+        // More stands on the phone bar where Tabs would.
         let phoneBar = app.hasPhoneBar()
         let tabs = phoneBar ? app.buttons["more"].firstMatch : app.tabsButton
         let gallery = app.scrollViews["tabGallery"]
@@ -915,8 +875,8 @@ final class PerfTests: XCTestCase {
         }
     }
 
-    /// The element's frame once it stops moving (a zoom or scroll can outlast a fixed wait on a
-    /// loaded machine), checked every 0.15 s for up to 3 s.
+    /// Once it stops moving: a zoom or scroll can outlast a fixed wait on a loaded machine. Up to 3
+    /// s.
     private static func restingFrame(of element: XCUIElement) -> CGRect {
         var frame = element.frame
         for _ in 0..<20 {
@@ -928,15 +888,13 @@ final class PerfTests: XCTestCase {
         return frame
     }
 
-    /// New Tab (a regular tab from a regular page): the bar's "+" where the bar has one (the
-    /// Duo), else the tabs menu's first item, the phone bar's one-gesture New Tab (the phone bar
-    /// has no "+"; owner, 2026-11-29). `tab.newReady` starts in `openNewTab` either way, so the
-    /// numbers compare across layouts and with the rows before the button.
+    /// The bar's "+" where it has one (the Duo), else the tabs menu's first item. `tab.newReady`
+    /// starts in `openNewTab` either way, so the numbers compare across layouts.
     private func openNewTab(_ app: XCUIApplication) {
         XCTAssertTrue(app.buttons["more"].firstMatch.waitForExistence(timeout: 3))
-        // A bar that has a "+" (the Duo) can be mid-change as the page arrives: the "+" is in the
-        // tree but not hittable yet (fading back in as the search sheet leaves). Wait for it
-        // rather than fall to the tabs menu, whose long press lands on the same moving bar.
+        // The "+" can be in the tree but not hittable yet (fading back in as the search sheet
+        // leaves). Wait for it rather than fall to the tabs menu, whose long press lands on the
+        // same moving bar.
         let plus = app.buttons["newTab"].firstMatch
         if plus.exists {
             let hittable = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isHittable == true"), object: plus)
@@ -951,7 +909,6 @@ final class PerfTests: XCTestCase {
         item.tap()
     }
 
-    /// Settings > Appearance > Dark, then Done (the isolated store keeps it for this launch).
     private func setAppearanceDark(_ app: XCUIApplication) {
         let more = app.buttons["more"]
         XCTAssertTrue(more.waitFor(timeout: 3))
@@ -979,12 +936,11 @@ final class PerfTests: XCTestCase {
         XCTAssertTrue(more.waitFor(timeout: 3))
     }
 
-    /// Summarize Page with Apple's on-device model, from the tap to the first words of the summary
-    /// on screen (`summary.firstWords`: reading the page, fitting it, the model's first tokens).
-    /// Skips where the model can't run (the item is left out): on a simulator it runs only when the
-    /// Mac has Apple Intelligence on, and the Mac's model is not the phone's. No budget in
-    /// perf/budgets.json and no gate reports it, so it is not in Perf.xctestplan: run it by name
-    /// (`-only-testing:PlainUITests/PerfTests/testSummaryStart`) when Summarize's start matters.
+    /// With Apple's on-device model, from the tap to the first words on screen
+    /// (`summary.firstWords`). Skips where the model can't run: on a simulator it runs only when
+    /// the Mac has Apple Intelligence on, and the Mac's model is not the phone's. Not in
+    /// Perf.xctestplan and without a budget: run it by name
+    /// (`-only-testing:PlainUITests/PerfTests/testSummaryStart`).
     func testSummaryStart() throws {
         let server = try TestServer()
         try server.start()
@@ -1004,14 +960,13 @@ final class PerfTests: XCTestCase {
         }
         closePageMenu(app)
         // One summary first, unmeasured: the item can show while the model still can't write
-        // (a simulator borrows the Mac's model, which may be downloading, busy or refuse), and
-        // a run that never gets words is not a perf regression. It also loads the model, so
-        // every measured run starts from the same warm state.
+        // (downloading, busy or refusing), and that is not a perf regression. It also loads the
+        // model, so every measured run starts warm.
         more.tap()
         let probe = app.buttons["menu.summarize"]
         guard probe.waitFor(timeout: 3) else {
-            // The item follows the model's answer, which can change between two menus (a phone's
-            // model loading or busy). On the same article (checked) that is not a regression.
+            // The item follows the model's answer, which can change between two menus (loading or
+            // busy): not a regression.
             XCTAssertTrue(app.buttons["menu.settings"].exists, "More did not open the page menu again")
             XCTAssertTrue(app.webViews.staticTexts["The Quiet Page"].exists, "the menu's close left the article")
             app.tapOutsideOverlay()
@@ -1047,20 +1002,17 @@ final class PerfTests: XCTestCase {
         }
     }
 
-    /// Closes the page menu with a tap where this screen's bar and menu put nothing
-    /// (`tapOutsideOverlay`; a fixed point near the top hit the top bar on the Duo's inner screen),
-    /// then waits until the menu is gone, so the next tap on More opens it again.
+    /// With a tap where this screen's bar and menu put nothing, then waits until the menu is gone,
+    /// so the next tap on More opens it again.
     private func closePageMenu(_ app: XCUIApplication) {
         app.tapOutsideOverlay()
         XCTAssertTrue(app.buttons["menu.settings"].waitForNonExistence(timeout: 3), "a tap outside closes the page menu")
         Thread.sleep(forTimeInterval: 0.3)
     }
 
-    /// The signed-out sign-in sheet dragged down and back with the email keyboard up (owner,
-    /// 2026-12-09: it "stutters a bunch as I drag the dialog up and down with the keyboard out").
-    /// The hitch ratio of the drags and their springs back; device only (XCTHitchMetric reports
-    /// nothing on a simulator). On a simulator `SheetDragTests` guards the cause instead: no
-    /// relayout and no body of the page while the sheet moves.
+    /// The signed-out sheet dragged down and back with the email keyboard up. Device only
+    /// (XCTHitchMetric reports nothing on a simulator); on a simulator `SheetDragTests` guards the
+    /// cause: no relayout and no body of the page while the sheet moves.
     func testSignInSheetDragHitches() throws {
         let app = XCUIApplication.introSeen()
         app.launch()
@@ -1082,25 +1034,25 @@ final class PerfTests: XCTestCase {
         let options = self.options
         options.invocationOptions = [.manuallyStart, .manuallyStop]
         measure(metrics: [XCTHitchMetric(application: app)], options: options) {
-            // A drag that springs back can end the editing: each run starts with the keyboard
-            // up, raised outside the measured span.
+            // A drag that springs back can end the editing: the keyboard is raised again outside
+            // the measured span.
             if !keyboard.exists {
                 emailField.tap()
                 XCTAssertTrue(keyboard.waitFor(timeout: 10) && keyboard.waitForStableFrame(timeout: 5), "the keyboard is up")
             }
             startMeasuring()
-            // Slow, held still before the finger lifts: the sheet springs back, it never closes.
+            // Held still before the finger lifts: the sheet springs back, it never closes.
             start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 220)),
                         withVelocity: XCUIGestureVelocity(300), thenHoldForDuration: 0.1)
             start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -120)),
                         withVelocity: XCUIGestureVelocity(300), thenHoldForDuration: 0.1)
-            // The second spring back, inside the measured span; the app is not queried meanwhile.
+            // The app is not queried meanwhile.
             _ = XCTWaiter.wait(for: [XCTestExpectation(description: "sheet settles")], timeout: 1)
             stopMeasuring()
         }
     }
 
-    /// Scrolling a long real page. Needs the network: it loads a Wikipedia article.
+    /// Needs the network: it loads a Wikipedia article.
     func testPageScrollHitches() {
         let app = XCUIApplication.introSeen()
         app.launch()
@@ -1117,7 +1069,8 @@ final class PerfTests: XCTestCase {
         let options = self.options
         options.invocationOptions = [.manuallyStop]
         // XCTHitchMetric gives the hitch time ratio (ms/s) the budget is set in;
-        // scrollingAndDecelerationMetric adds the scroll's duration and, on a device, its frame stats.
+        // scrollingAndDecelerationMetric adds the scroll's duration and, on a device, its frame
+        // stats.
         let metrics: [any XCTMetric] = [XCTHitchMetric(application: app), XCTOSSignpostMetric.scrollingAndDecelerationMetric]
         measure(metrics: metrics, options: options) {
             webView.swipeUp(velocity: .fast)
@@ -1126,14 +1079,10 @@ final class PerfTests: XCTestCase {
         }
     }
 
-    /// A long group conversation (chat-send-scroll lane; owner, 2026-12-10: "bad message scrolling
-    /// shows bad quality right off the bat"), in its worst case: 3,000 messages of text short and
-    /// long, photos, cards, quotes, reactions and mentions on the made-up data, all of them read
-    /// (as after reading to the top, the `scrollDeep` scenario), while someone writes every 1.5 s:
-    /// each message slides the whole window, so each is read, measured and shown at 3,000 rows
-    /// under the scroll (Codex review, round 9). Flicks up and down through the middle of the
-    /// history, never back at the newest message (there the earlier pages would go). Hitches over
-    /// those motions, and the rows shown (`messages.apply`).
+    /// The worst case: 3,000 made-up messages of every kind, all read, while someone writes every
+    /// 1.5 s, so each new message slides the whole window under the scroll. Flicks stay in the
+    /// middle of the history: at the newest message the earlier pages would go. Hitches, and the
+    /// rows shown (`messages.apply`).
     func testLongChatScrollHitches() {
         let app = XCUIApplication.introSeen()
         app.launchArguments += ["-PlainMessagesDesign", "scrollDeep", "-PlainMessagesOpen", "conversation:0"]
@@ -1158,10 +1107,9 @@ final class PerfTests: XCTestCase {
     }
 }
 
-/// A number the page measured on its own clock (the link test's tap to first paint), handed to
-/// XCTest as one measurement per iteration, so it lands in the result bundle like any metric.
+/// A number the page measured on its own clock, handed to XCTest as one measurement per iteration.
 /// XCTest asks for every iteration's measurements only after the last one, so each value is kept
-/// with the time it was recorded and reported for the iteration whose span holds that time.
+/// with its time and reported for the iteration whose span holds it.
 final class PageReportedMetric: NSObject, XCTMetric, @unchecked Sendable {
     /// Shared by every copy XCTest makes.
     private final class Box: @unchecked Sendable {

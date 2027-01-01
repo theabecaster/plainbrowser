@@ -14,10 +14,9 @@ import (
 	"plainbrowser.com/server/internal/ids"
 )
 
-// NormalizeInvite applies auth §6.3: remove spaces and '-', uppercase
-// ASCII, map I and L to 1 and O to 0, refuse U and anything outside
-// Crockford's alphabet, refuse a length other than 12. It returns the 12
-// normalised characters (vector V8).
+// NormalizeInvite applies auth §6.3: remove spaces and '-', uppercase ASCII,
+// map I and L to 1 and O to 0, refuse anything else outside Crockford's
+// alphabet or a length other than 12.
 func NormalizeInvite(code string) (string, bool) {
 	var sb strings.Builder
 	for i := 0; i < len(code); i++ {
@@ -53,9 +52,8 @@ func InviteHash(normalised string) []byte { return sha([]byte(normalised)) }
 
 const crockford = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 
-// MintInvite creates a code from 60 random bits with a 7-day life
-// (moderation §8). inviter nil is an owner-minted code. It returns the id
-// and the code, which is stored only as a hash.
+// MintInvite creates a code from 60 random bits with a 7-day life (moderation
+// §8), stored only as a hash. A nil inviter is an owner-minted code.
 func MintInvite(ctx context.Context, q db.Querier, inviter *ids.ID, now time.Time) (id []byte, code string, err error) {
 	raw := randomBytes(8)
 	var bits uint64
@@ -80,8 +78,8 @@ type gate struct {
 	max   int
 }
 
-// readGate reads the counter and the settings. With lock it takes them in
-// auth §6.6's order: the counter FOR UPDATE (1), the settings FOR SHARE (2).
+// readGate reads the counter and the settings. With lock it takes them in auth
+// §6.6's order: the counter FOR UPDATE (1), the settings FOR SHARE (2).
 func readGate(ctx context.Context, q db.Querier, now time.Time, lock bool) (gate, error) {
 	var g gate
 	var away *time.Time
@@ -89,9 +87,8 @@ func readGate(ctx context.Context, q db.Querier, now time.Time, lock bool) (gate
 	if lock {
 		forUpdate, forShare = " FOR UPDATE", " FOR SHARE"
 	}
-	// The counter row serializes creations (lock 1). The cap counts the
-	// accounts with a handle (M20): one that stops at the handle step
-	// holds no place, so a run of such sign-ups cannot fill it.
+	// The counter row serializes creations (lock 1). The cap counts accounts
+	// with a handle, so sign-ups that stop at the handle step cannot fill it.
 	if _, err := q.Exec(ctx, `SELECT 1 FROM account_counter`+forUpdate); err != nil {
 		return g, err
 	}
@@ -105,18 +102,17 @@ func readGate(ctx context.Context, q db.Querier, now time.Time, lock bool) (gate
 	return g, nil
 }
 
-// closed reports the conditions that answer invite_required whatever the
-// code: the cap, and the away switch while the gate is on.
+// closed reports the conditions that answer invite_required whatever the code:
+// the cap, and the away switch while the gate is on.
 func (g gate) closed() bool { return g.count >= g.max || (g.on && g.away) }
 
-// redeemInvite is "redemption at commit" (auth §6.3): inside the account
-// transaction, after the counter and settings locks, it locks the inviter
-// (3) and the invite (4) and rechecks everything. challenge is the passkey
-// challenge that reserved the code, or nil on the Apple path (the code
-// must then be unreserved). It returns the inviter.
+// redeemInvite is "redemption at commit" (auth §6.3): after the counter and
+// settings locks, it locks the inviter (3) and the invite (4) and rechecks
+// everything. challenge is the passkey challenge that reserved the code, or nil
+// on the Apple path (the code must then be unreserved). It returns the inviter.
 func redeemInvite(ctx context.Context, tx pgx.Tx, codeHash, challenge []byte, newAccount ids.ID, now time.Time) (*ids.ID, error) {
-	// The inviter is read first without a lock, then locked in order, then
-	// the invite row is locked and compared again.
+	// The inviter is read without a lock, then locked in order, then the invite
+	// row is locked and compared again.
 	var inviter *ids.ID
 	err := tx.QueryRow(ctx, `SELECT inviter FROM invites WHERE code_hash = $1`, codeHash).Scan(&inviter)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -171,9 +167,8 @@ func redeemInvite(ctx context.Context, tx pgx.Tx, codeHash, challenge []byte, ne
 	return inviter, nil
 }
 
-// reserveInvite holds a valid code for a passkey challenge for 5 minutes
-// (auth §6.3, passkey path). A code reserved by another live challenge is
-// invite_invalid.
+// reserveInvite holds a valid code for a passkey challenge for 5 minutes (auth
+// §6.3). A code reserved by another live challenge is invite_invalid.
 func reserveInvite(ctx context.Context, tx pgx.Tx, codeHash, challenge []byte, now time.Time) error {
 	var inviter *ids.ID
 	err := tx.QueryRow(ctx, `SELECT inviter FROM invites WHERE code_hash = $1`, codeHash).Scan(&inviter)
@@ -212,9 +207,9 @@ func (s *Service) releaseInvite(ctx context.Context, challenge []byte) {
 		WHERE reserved_challenge = $1`, challenge)
 }
 
-// inviteAttempt runs before any redeem attempt: the per-address (and
-// per-subject) failure limits, and the 2-second delay once the service has
-// counted 500 failures in the UTC day (auth §6.3, moderation §8).
+// inviteAttempt runs before any redeem attempt: the per-address and per-subject
+// failure limits, and the 2-second delay once the service has counted 500
+// failures in the UTC day (auth §6.3, moderation §8).
 func (s *Service) inviteAttempt(ctx context.Context, addrKey []byte, sub string) error {
 	if sub != "" {
 		if err := s.check(ctx, limInviteSub, sha([]byte("sub\x00"+sub))); err != nil {
@@ -239,11 +234,10 @@ func (s *Service) inviteFailed(ctx context.Context, addrKey []byte, sub string) 
 	s.fail(ctx, limInviteDay, serviceKey)
 }
 
-// HandleInvitePreview is POST /v1/invites/preview (wire §11, share-plain
-// §6): the code travels in the body, so no invite code is ever in a
-// request line. No session. It counts against the same per-address redeem
-// attempt limits as a failed redemption, so it is no cheaper oracle than
-// redeeming.
+// HandleInvitePreview is POST /v1/invites/preview (wire §11), without a
+// session. The code travels in the body, never in a request line. It counts
+// against the same per-address limits as a failed redemption, so it is no
+// cheaper oracle.
 func (s *Service) HandleInvitePreview(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	var req struct {
@@ -292,9 +286,8 @@ func (s *Service) HandleInvitePreview(w http.ResponseWriter, r *http.Request) er
 	return nil
 }
 
-// CapCheck reports "accounts_cap" once the accounts with a handle reach
-// 90 % of max_accounts (M20), so the owner raises the cap or turns the
-// invite gate on before sign-up closes for everyone.
+// CapCheck reports "accounts_cap" once the accounts with a handle reach 90 % of
+// max_accounts, before sign-up closes.
 func (s *Service) CapCheck() func(ctx context.Context) []string {
 	return func(ctx context.Context) []string {
 		var n, limit int

@@ -1,7 +1,7 @@
 import BrowserCore
 import Foundation
 
-/// One item of the link context menu (docs/ui-reference.md, "Context menus on links").
+/// docs/ui-reference.md, "Context menus on links".
 nonisolated public enum LinkMenuItem: String, Sendable, Equatable, CaseIterable {
     case openInNewTab, openInPrivateTab, openInBackground, openInOtherPane, openInNewWindow
     case copyLink, share
@@ -17,7 +17,7 @@ nonisolated public enum LinkMenuItem: String, Sendable, Equatable, CaseIterable 
         case .openInNewWindow: String(localized: "Open in New Window")
         case .copyLink: String(localized: "Copy Link")
         case .share: String(localized: "Share")
-        // Short, so it never wraps in the menu beside a preview: the link is what was pressed.
+        // Short, so it never wraps in the menu beside a preview.
         case .downloadLinkedFile: String(localized: "Download File")
         case .saveImage: String(localized: "Save Image")
         case .copyImage: String(localized: "Copy Image")
@@ -51,15 +51,15 @@ nonisolated public struct LinkElement: Sendable, Equatable {
     }
 }
 
-/// Which items the link menu shows, in sections. Pure, so it tests without a web view.
+/// Which items the link menu shows, in sections.
 nonisolated enum LinkMenuRules {
     /// - Parameters:
     ///   - canOpenInOtherPane: the shell has a second pane on screen.
     ///   - canOpenInNewWindow: the system takes another window here (the Duo's inner screen).
-    ///   - canSaveImages: the app may add to Photos (it declares `NSPhotoLibraryAddUsageDescription`).
-    ///   - inPrivateTab: the page is private. Its Open in New Tab is private already, so Open in
-    ///     Private Tab shows on regular pages only (a quiet way into private on every screen,
-    ///     docs/research/private-mode-edges.md).
+    ///   - canSaveImages: the app may add to Photos (it declares
+    ///     `NSPhotoLibraryAddUsageDescription`).
+    ///   - inPrivateTab: Open in New Tab is private already, so Open in Private Tab shows on
+    ///     regular pages only.
     static func sections(
         for element: LinkElement, canOpenInOtherPane: Bool, canOpenInNewWindow: Bool = false, canSaveImages: Bool,
         inPrivateTab: Bool = false
@@ -83,21 +83,19 @@ nonisolated enum LinkMenuRules {
         return sections
     }
 
-    /// Only web links get a live preview; `mailto:` and app links have nothing to show.
+    /// Only web links: `mailto:` and app links have nothing to show.
     static func hasPreview(_ element: LinkElement) -> Bool {
         element.linkURL.map { NavigationRules.schemeKind(of: $0) == .web } ?? false
     }
 
-    /// The live preview's size, so the whole menu fits beside or under it on every screen. Left to
-    /// itself UIKit made the preview nearly full height, and the menu's last item ("Download
-    /// File") ran off the bottom edge of an iPhone. Safari keeps its preview smaller.
+    /// The live preview's size, so the whole menu fits beside or under it: left to itself UIKit
+    /// makes the preview nearly full height, and the menu's last item runs off the bottom edge.
     ///
     /// - Parameters:
-    ///   - window: the window's size; `safeTop` and `safeBottom` its safe-area insets.
     ///   - rows: the menu's items; `sections` its groups (a gap between each).
     ///   - rowHeight: one item's height at the current text size.
     ///   - menuBeside: the menu sits beside the preview (compact height), not under it.
-    /// - Returns: nil when the menu leaves no room for a useful preview: show the menu alone.
+    /// - Returns: nil when the menu leaves no room for a useful preview.
     static func previewSize(
         window: CGSize, safeTop: CGFloat, safeBottom: CGFloat, rows: Int, sections: Int, rowHeight: CGFloat,
         menuBeside: Bool
@@ -112,24 +110,23 @@ nonisolated enum LinkMenuRules {
         let width = window.width - 2 * margin
         let menu = CGFloat(rows) * rowHeight + CGFloat(max(0, sections - 1)) * previewSectionGap + 2 * margin
         let room = usableHeight - menu - margin
-        // Never taller than a page-shaped card; none at all when it would be a sliver (the
-        // largest text sizes, a long image menu): the menu needs the room more.
+        // Never taller than a page-shaped card; none at all when it would be a sliver.
         guard room >= previewMinimumHeight else { return nil }
         let height = min(room, width * previewMaximumAspect).rounded()
         return CGSize(width: width.rounded(), height: height)
     }
 
-    /// Around the preview and the menu, and between them (`FixedChoices.linkPreviewMargin`).
+    /// Around the preview and the menu, and between them.
     static let previewMargin = CGFloat(FixedChoices.linkPreviewMargin)
     /// UIKit's gap between two sections of a context menu, with room to spare.
     static let previewSectionGap: CGFloat = 12
-    /// A menu item's height at the default text size, with room to spare (UIKit's is about 44).
+    /// At the default text size, with room to spare (UIKit's is about 44).
     static let menuRowHeight: CGFloat = 48
     static let previewMinimumHeight = CGFloat(FixedChoices.linkPreviewMinimumHeight)
-    /// Height over width: about a page's shape.
+    /// Height over width.
     static let previewMaximumAspect = CGFloat(FixedChoices.linkPreviewMaximumAspect)
 
-    /// An image address the engine can fetch: http, https or data.
+    /// http, https or data.
     static func fetchableImageURL(_ string: String?) -> URL? {
         guard let string, let url = URL(string: string), let scheme = url.scheme?.lowercased() else { return nil }
         return ["http", "https", "data"].contains(scheme) ? url : nil

@@ -15,7 +15,7 @@ Plain uses a merge train. A lane runs tier 1 (the suites its change touches) and
 The lead merges READY lanes into `dev`, and a push that changes the app becomes a TestFlight build by
 itself (`docs/development.md`, "TestFlight"): lint and a Release compile gate it there, never the test sets. The full regression
 set (tier 3) runs once, on the release branch after the freeze, and what it finds is fixed there
-(owner, 2026-12-23; `AGENTS.md`, "Git"). A lane
+(`AGENTS.md`, "Git"). A lane
 whose files do not overlap `dev`'s new commits merges without a retest.
 
 | Tier | Command | When | What runs |
@@ -59,7 +59,8 @@ From `git diff dev...HEAD` plus uncommitted and untracked files:
   one exception: a change in `tools/plain-friends/` or `docs/help/` runs it, "Plain Team's eval"). A change to the job queue
   (`scripts/lib/plain-remote.zsh`) runs its own tests with `scripts/check.sh --lint`
   (`scripts/lib/plain-remote-test.zsh`: fake hosts in a temp folder, no test Mac, no real slot; its
-  tests run 12 at a time, about 40 s on a quiet Mac).
+  tests run 12 at a time, about 40 s on a quiet Mac). So does one to the simulator sets
+  (`scripts/lib/sim.zsh`): `scripts/lib/sim-test.zsh`, with a stand-in for `simctl`.
 
 ## Waiting in the queue
 
@@ -95,8 +96,7 @@ alarm, not a test result. A job stopped while it waited never ran. A job stopped
 ends on the host too: kill its `plain-remote.zsh` client (TERM, INT, HUP or KILL, or its ssh dies)
 and the host stops the job's whole process tree (TERM, KILL 30 s later) and frees its slot, at
 once (within 5 s for KILL). A network drop does not stop it: only 10 minutes without a word from
-the client do. Clients from before 2026-12-15 lack this: their jobs keep running until killed on
-the host by pid. How it works: `docs/development.md`, "Test
+the client do. How it works: `docs/development.md`, "Test
 Macs".
 
 ## The plans
@@ -113,7 +113,7 @@ type and go, back and forward, suggestions, the bars, pull to refresh, the addre
 switcher, the phone bar's grabber, tab swipes, restore after a relaunch, new tab, close and reopen, tab search, private tabs
 and the private lock, the search sheet, Reader, the reading list's offline copy, downloads, the
 blocked page, import, History, a favorite added and edited from the field (its sheet's Done
-returns to the field; missed until fix-hold-keyboard-guard broke it, 2026-12-16), Appearance, the edge swipe back, a link from another app, and a
+returns to the field), Appearance, the edge swipe back, a link from another app, and a
 held message and a held countdown under their menu (nothing moves; on the test Macs they skip, see
 "A keyboard with no first responder").
 
@@ -128,13 +128,9 @@ can't tell. Tests that fold the Duo themselves (through Device Hub) don't ask th
 A software keyboard that XCUITest sees while no field in Plain holds the focus is the simulator's,
 not Plain's. On a Mac with no real keyboard attached (the test Macs; this Mac has one, and its
 simulators hide the software keyboard), XCUITest's long press draws one over the context menu, and
-the menu and the lifted message move up for it (fix-hold-keyboard, 2026-12-16: on test Mac 1 the
-keyboard count is 0 at the list, in the chat and at rest, and 1 under the held message's menu, with
-no launch search). A real phone shows none (the 14 Pro, 6 of 6 clean). Check on the phone before
+the menu and the lifted message move up for it. A real phone shows none. Check on the phone before
 calling it a bug. The iPhone Duo's simulator (its own runtime) draws it on this Mac too, where
-the iPhone 17 on this Mac shows none (fix-duo-menu-keyboard, 2026-12-19: on 17, duo-outer and duo-inner no field held the focus,
-the app's first responder stayed the browser and no keyboard-will-show came; probes in
-`build/fix-duo-menu-keyboard-proof/`).
+the iPhone 17 on this Mac shows none.
 
 The hold tests (`MessageHoldTests`, `CountdownHoldTests`) check it right after the press
 (`skipForTheSimulatorsKeyboard`): a keyboard with a field in focus fails, and a keyboard with none
@@ -162,9 +158,8 @@ unless its size is held. Drag from the address's middle or above it
 ## A stuck SpringBoard
 
 XCUITest waits for the simulator's SpringBoard to idle before each tap, as it does for Plain.
-SpringBoard can lose the end of one of its own animations and then never idles again: on 2026-12-23
-an iPad turned back upright at the end of a split test, and every later test waited 60 s a step
-(49 waits, all on SpringBoard; Plain answered each time). `scripts/test.sh` reads the run's log
+SpringBoard can lose the end of one of its own animations and then never idles again, and every
+later test waits 60 s a step. `scripts/test.sh` reads the run's log
 (`scripts/lib/system-stall.zsh`): at a 60 s wait on SpringBoard it restarts SpringBoard, writes
 `SPRINGBOARD STUCK` with the test's name in the summary, and the run goes on. The test in progress
 ends there and gets the second try. A 60 s wait on Plain is never touched: it is Plain's until proved
@@ -174,8 +169,7 @@ notification not received" in the log names the app that was waited for.
 ## "Observation tracking feedback loop detected"
 
 UIKit prints this thousands of times in the iOS package tests (about 7,000 in `ShellUITests`). It
-is not a loop in Plain, and nothing works around it in the tests. Measured on iOS 27.2 simulators,
-2026-12-25 and 26:
+is not a loop in Plain, and nothing works around it in the tests. Measured on iOS 27.2 simulators:
 
 - UIKit tracks the `@Observable` values a view or controller reads in its layout methods. After 42
   invalidations of one object it prints the message **and stops calling that object's layout when a
@@ -217,8 +211,8 @@ commit; `scripts/tf.sh status` lists what is still open. It never blocks, and ne
 A failure means a hotfix, and the lead expires the build in App Store Connect.
 
 Before a TestFlight cut on a Mac, `scripts/testflight.sh` runs `scripts/phone-check.sh` on the test
-iPhone (never the owner's Duo) beside the archive, through the queue's device host, and waits for
-it before the upload (at most 10 minutes). It checks what a simulator cannot (b91 passed every
+iPhone (never the owner's Duo) beside the archive, through the queue's `device` host (on the test Mac
+`PLAIN_PHONE_HOST` names, else on this one; `docs/development.md`, "Device setup"), and waits for it before the upload (at most 10 minutes). It checks what a simulator cannot (a build once passed every
 simulator test and crashed on every phone at the Passport's first motion sample), and each check
 proves the hardware answered, from Debug's `-PlainHardwareProbe` counts:
 
@@ -229,17 +223,17 @@ proves the hardware answered, from Debug's `-PlainHardwareProbe` counts:
 - the Passport's scanner: camera frames counted.
 
 A crash or a failed check stops the upload, with the reason; the phone's crash reports, the
-evidence and the result bundle stay in `build/testflight-phone`. The phone away, locked or not
+evidence and the result bundle come to `build/testflight-phone` on this Mac, the verdict first. The phone away, locked or not
 paired, or no verdict in 10 minutes: the log says so loudly and the cut goes on, so a cut never hangs
 on the cable. A phone with under 1 GB free is not run either: the log says how much is free.
 No build writes coverage files (every test plan has `codeCoverage` off): each launch left 5 MB in
-Plain Dev on the phone, 2.9 GB when it was full (2026-12-23). On Xcode Cloud, which uploads by
+Plain Dev on the phone. On Xcode Cloud, which uploads by
 itself, the check is waited for before the cloud build starts. Each cut has a token, so a late run
 never answers another cut. A normal Plain Dev goes back on the phone after, read back by its build
 number; its account is never touched. The gate's self-test (`scripts/lib/phone-gate-test.zsh`)
 runs in `check.sh --lint`.
 
-Never record the test iPhone with Instruments (`xctrace`): 60 s filled it, 3 GB (2026-12-23). Use the
+Never record the test iPhone with Instruments (`xctrace`): 60 s fills it (3 GB). Use the
 app's own frame timing instead.
 
 ## Flaky tests
@@ -260,18 +254,15 @@ app's own frame timing instead.
 - A key test whose launch got no key from the simulator skips (`typeKeyReachingPlain`;
   docs/decisions.md, "⌘-key UI tests on the Duo simulator"). The summary names each one as
   **KEY-SKIPPED**, so a key test that skips in every run is seen, never only counted; so does
-  `scripts/matrix.sh`'s summary
-  (fix-cmdz-undo-close, 2026-12-18: TabCloseTests' ⌘Z test failed on test Mac 1 after
-  KeyCommandTests, keys:0 before and after the key).
-- A package test process that dies is a **CRASH**, never FLAKY (2026-12-16: ShellUITests' death
-  hid behind eight test names). `scripts/test.sh` finds the crash report the run left (an
+  `scripts/matrix.sh`'s summary.
+- A package test process that dies is a **CRASH**, never FLAKY. `scripts/test.sh` finds the crash report the run left (an
   `xctest-*.ips` from a bundle this checkout built, matched by UUID), names it `CRASH` in the
   summary with its signature, keeps the `.ips` in `build/test`, and names the tests it took with no
   second try; the run fails. A report written late is waited for (20 s, when xcodebuild says a test
   process stopped), the second try is checked too, and a check that cannot run fails the run
-  (`scripts/lib/test_crashes.py`, its self-test in `check.sh --lint`). ShellUITests' process died
-  this way four times (2026-12-11 to 12-16, `-[UIView(CALayerDelegate) layoutSublayersOfLayer:]`
-  on a freed view; test only: no TestFlight or device report has it).
+  (`scripts/lib/test_crashes.py`, its self-test in `check.sh --lint`). Known: ShellUITests'
+  process has died in `-[UIView(CALayerDelegate) layoutSublayersOfLayer:]` on a freed view (test
+  only: no TestFlight or device report has it).
 - A run that ended cleanly but where every test asked skipped itself (a test for another kind of
   screen) reads **SKIPPED**, never PASS, and names them; it does not fail the run. A run that
   asked for tests and ran none, or fewer than its list holds, is never a pass.
@@ -281,14 +272,14 @@ app's own frame timing instead.
   flakes twice in a week gets a fix lane from the lead at once.
 - Flaked once, not studied yet (a second time within a week needs its fix lane):
   `MessagesTests/MessagesEngineTests/unsendCommittedRecordsGalleryRemovalBeforeMessagesChanged()`
-  (macOS run, 2026-12-22, lane files-video).
+  (macOS run, 2026-12-22).
 - A test that fails twice is a failure.
 
 Seen flaking, once each so far (a second time within a week sends a UI test to the quarantine):
 
 - `PlainUITests/SiteClaimTests/testHidingAndUnhiding`, iPhone 17, 2026-12-22, `SiteClaimTests.swift`
   line 94: Hide did not show within 5 s of the tap on a comment's More; it passed alone. Cause not
-  found (lane switcher-no-pane, which does not touch that screen).
+  found.
 
 An idle guard (`xcb_idle_guard` in `scripts/lib/sim.zsh`) watches each simulator `xcodebuild` run
 and stops it (`TERM`, then `KILL` after 30 s) if it writes nothing to its log for too long,
@@ -306,15 +297,14 @@ Every UI test reaches the switcher and the tabs menu through `UITestSupport.swif
 `openTabsMenu`, `pickInTabsMenu`, `barTabCount`, and `tabsButton` for tests about the button
 itself. The phone bar has no Tabs button (the grabber in the pill stands for it), so the helpers
 take the bar's own way in: the page sheet's Show All Tabs and More's hold there, Tabs elsewhere.
-A change to the bar's way in changes these helpers, not the tests (lane phone-bar-plain,
-2026-12-11). The perf runs open the switcher with `openSwitcherDirectly`, which keeps a sheet out
+A change to the bar's way in changes these helpers, not the tests. The perf runs open the switcher with `openSwitcherDirectly`, which keeps a sheet out
 of the measured transition.
 
 ## Writing tests that survive load
 
-The test Macs run several lanes at once: load averages of 50 to 400 are normal (2026-12-09). A
+The test Macs run several lanes at once: load averages of 50 to 400 are normal. A
 test that passes on a quiet Mac and fails there is broken, not unlucky. The patterns that broke,
-and what replaced them (lane flaky-load):
+and what replaced them:
 
 - **Never sleep, then check.** A sleep is a guess about how long something takes. Wait for the
   thing the check reads: the model's own task (`HistoryModel.searchSettled()`), the text the page
@@ -337,20 +327,18 @@ and what replaced them (lane flaky-load):
 - **A product's own time limit is a deadline too.** Where the code under test gives up after a
   short window (the address bar holds the old engine rows 120 ms for an answer), a test whose
   answer is meant to come in time passes a long window (`LiveAddressBarData(holdWindow:)`): a
-  loaded Mac delivered even a fake's instant answer past 120 ms (AddressBarDataTests, twice,
-  2026-12-10). A test of the late case keeps the real window and a delay well past it.
+  loaded Mac delivered even a fake's instant answer past 120 ms (AddressBarDataTests). A test of the late case keeps the real window and a delay well past it.
 - **A sleep is fine only for "nothing happens".** A check that something did not happen may wait a
   short while first: a slow Mac makes it pass, never fail. Say so in a comment.
 - **Polls stay bounded and say what they waited for**, so a failure names the step.
 - **A hang guard on a long pipeline times a stall, not the whole.** The countdown fakes count their
   calls (`FakeProgress`, per test), and `awaitBounded` fails only when none came for its bound: a
-  pass with failing stores took over 10 s in a full parallel run while every step went on
-  (2026-12-15). Any call of the test's fakes counts, a background one or another case's of the
+  pass with failing stores took over 10 s in a full parallel run while every step went on. Any call of the test's fakes counts, a background one or another case's of the
   same parameterized test too, so a stall that such work hides ends at the suite's time limit
   instead, which cancels the wait and names it.
 - **Hold a hook until the work before it has ended.** A test hook installed while an earlier
   publication was still reading ran in that read, and the subscriber the test then waited for
-  read too and waited on the hook: the run hung (CommentMentionsEngineTests, 2026-12-15). Wait
+  read too and waited on the hook: the run hung (CommentMentionsEngineTests). Wait
   for the earlier work (`commentsDeletingUnderWay == 0`) first, and give a test's own waits a way
   out on cancellation so its time limit can end them.
 - **A product timer under test runs on the test's clock.** A countdown that ends "in a quarter
@@ -367,7 +355,7 @@ and what replaced them (lane flaky-load):
   An absolute frame budget is read in instructions at a fixed rate (`GalleryWorkClock`, 4.5 a
   nanosecond: the 8.3 ms frame is 37 million instructions).
 - **What the process has one of, a test never leaves to chance.** Package suites run side by side in
-  one process and one scene. Found on 2026-12-26 behind failures seen only in whole runs:
+  one process and one scene. Behind failures seen only in whole runs:
   - A test posts one of the app's own notifications (the background, a memory warning) to the whole
     process, which changes shared state for later suites. It takes its turn: `.ownMotion`.
   - The scene keeps the side pane and the sidebar for the next window. A test's browser sets
@@ -381,7 +369,7 @@ and what replaced them (lane flaky-load):
     (`SpringDriver.debugTimeScale`) and puts the speed back before its next `await`.
 - **A page's own scroll can jump for a moment under load.** A page that scrolls itself again and again
   found itself elsewhere for one tick, up to three seconds after Plain's last move (3 of 8 runs with the
-  Mac busy, 2026-12-26). Recorded beside it, the scroll view never went back and none of Plain's scripts
+  Mac busy). Recorded beside it, the scroll view never went back and none of Plain's scripts
   moved the page. Four of the five jumps recorded put the page 50 to 150 pt back, exactly where the
   scroll view then stood: most likely WebKit brings the page the position the app side has, older than
   the page's newest scroll. The fifth read one window's height too far, for a reason not found. To judge
@@ -400,8 +388,8 @@ a comment at the sleep (`python3 scripts/lib/test_sleeps.py --update` after remo
 
 A cost gate that misses on some hosts is never loosened to pass. When its cause is not fixed yet,
 it is parked for the end-of-work perf pass: it keeps a ceiling that still fails, prints its value
-every run, and docs/perf-log.md names what is known and the limit the pass restores. Parked now
-(2026-12-16): `ChatGalleryCostTests`' round 5 held Save (large gallery) and Hide Media's worst
+every run, and docs/perf-log.md names what is known and the limit the pass restores. Parked now:
+`ChatGalleryCostTests`' round 5 held Save (large gallery) and Hide Media's worst
 hold, ceiling 25 ms, target 8.3 ms. Measured, not guessed: the same code reads about 16 and 20 ms
 on one Mac and 1 to 5 ms on the test Macs, with the same Xcode on all three (so not the
 toolchain), and no display effect (every host has one); the work runs inside a held Save when a
@@ -410,24 +398,22 @@ model change orders before its read. The phone opens the gallery's viewer with n
 ## Cost gates hold one turn
 
 What a person sees as a dropped frame is one main-thread turn over its budget, so a cost gate holds
-each turn to the frame, never a sum across turns (lead, 2026-12-16). A gallery landing is two turns
+each turn to the frame, never a sum across turns. A gallery landing is two turns
 (the one its read lands in, and the apply), and a pin move up to three (its tap, the landing that
 lets it go on, the apply): `ChatGalleryCostTests` holds the busiest turn to 8.3 ms and prints the
-sum, which is the latency the person waits (two frames for a pin made while a read is due). Before,
-the sum was held to one frame: a pin made while a read was due read 8.2-8.6 ms (the read's landing,
-about 2 ms, in a turn before the apply) though no turn passed 6.9 ms. A pin's tap counts only for
+sum, which is the latency the person waits (two frames for a pin made while a read is due). A pin's tap counts only for
 its own move (its tap turn).
 
 ## No AI provider's name
 
 `scripts/check.sh --lint` (every tier) runs `scripts/provider-name-lint.py`, with its `--self-test`
-first (owner, 2026-12-10; docs/ui-reference.md, "Wording"). It fails when a provider's name is in
+first (docs/ui-reference.md, "Wording"). It fails when a provider's name is in
 a string literal of `Packages/PlainKit/Sources`, the app's text resources (the shipped `help.json`
 among them; not ContentBlocking's filter lists), `docs/help` (release notes and pending articles
 included) or the bot's `help-dev.json`. Server code, `docs/privacy.md`, the server's privacy
 template and research docs are out of its scope: the policy names the provider. The same lint
 fails on the list's `[words]`, "AI provider" and its Spanish ("proveedor de IA"): the app says
-Plain's AI (owner, 2026-12-10). It skips what a person may type and the app never shows: the
+Plain's AI. It skips what a person may type and the app never shows: the
 help's `keys:` and `asks:` and the compiled `keys`, `asks` and `phrases`. Plain Team's answer check
 refuses a reply with those words too.
 - The names are one list, `tools/plain-friends/assist/provider_names.txt`: OpenAI, ChatGPT, GPT
@@ -438,7 +424,7 @@ refuses a reply with those words too.
   and Perplexity where the search engine list is.
 - Plain Team's answer check reads the same list (`assist/provider_names.go`): a reply that names a
   provider its articles don't hold is refused.
-- The one exception is the consent card's line "Processed by <company>." (owner, 2026-12-10). The
+- The one exception is the consent card's line "Processed by <company>." The
   company is the server's (`team_ai_processor`); the app holds only `TeamWording`'s two templates,
   "Processed by %@." and "Procesado por %@.", once each in `TeamChat.swift`. The lint fails on any
   other "Processed by" or "Procesado por" in what the app shows, so a typed company name cannot
@@ -479,7 +465,7 @@ seeds) run only with `PLAIN_SLOW_TESTS=1`. Tier 3 sets it; tiers 1 and 2 leave i
   reaches, `owedAtOnce`, `stopStep`, and every `recordIntent` / `recordResult` / `reconciled`
   transition, plus asserts that the product's 2 s tolerance never changes a whole-tick decision and
   that every pure-core rule reached by the model is emitted by the product on the same state. Three
-  approved departures exist (lead, 2026-12-13): row 8's drain-counter stand-in (`drainsCompleted`
+  approved departures exist: row 8's drain-counter stand-in (`drainsCompleted`
   mapped from `fullReadLc >= seenLc`), ending a local card on Delete Conversation when the product
   no longer holds the message (mapped with `held: true, deleted: true` so both emit `13.4#7`), and
   the edit rule `edit.deliveredRowGoes` (the model has no edits, so it never triggers on model
@@ -487,14 +473,18 @@ seeds) run only with `PLAIN_SLOW_TESTS=1`. Tier 3 sets it; tiers 1 and 2 leave i
 
 ## Phone smoke
 
-A short real-phone check of Messages before a new Messages feature's **first TestFlight** (owner,
-2026-12-15, after countdowns shipped broken): the notification extension and countdowns on the
+A short real-phone check of Messages before a new Messages feature's **first TestFlight**: the notification extension and countdowns on the
 spare test iPhone, which a simulator cannot show (no APNs, no Live Activity pushes). It never holds
 a build that does not touch Messages, and it does not replace the tiers.
 
 ```sh
-~/.claude/scripts/plain-remote.zsh device <lane> 'scripts/phone-smoke.sh [--tap-in]'
+PLAIN_PHONE_HOST= ~/.claude/scripts/plain-remote.zsh device <lane> 'scripts/phone-smoke.sh [--tap-in]'
 ```
+
+- **On this Mac only.** The sender's keys are here and stay here, so the smoke never runs on the test Mac
+  that has the phone (`PLAIN_PHONE_HOST`): there it stops and says so. `PLAIN_PHONE_HOST=` keeps it
+  here; the phone must answer this Mac, by cable or Wi-Fi, and no other phone job may run meanwhile
+  (this Mac's phone lock is not the test Mac's).
 
 - **Setup.** Plain Dev (Release, `scripts/install-duo.sh` through the `device` host) on the test
   iPhone, signed in to the dev-server account named by `PLAIN_SMOKE_TO` in `scripts/local.env`,
@@ -509,13 +499,12 @@ a build that does not touch Messages, and it does not replace the tiers.
   A, with Plain Dev terminated, a message's banner shows its decrypted words (the extension ran; a
   screenshot read with Vision, `scripts/lib/ocr.swift`); B, a 2-minute countdown is taken by the
   server and Plain holds exactly one Live Activity card for it; D, the sender's second, longer
-  countdown while it runs replaces it (owner, 2026-12-15) and the card changes in place: the
+  countdown while it runs replaces it and the card changes in place: the
   screenshots before and after (`B-activity.png`, `D-activity.png`) show one activity whose time
   moved, and Plain, opened for one pass and closed again, holds exactly one card, D's, none for B
   (both read from Plain's database: NOT OBSERVABLE while Plain has not stored the countdown, then
   the screenshots are the evidence; the notification extension never stores messages, Plain does
-  when it runs: on the test iPhone on 2026-12-15 none of a run's messages were stored while Plain
-  Dev was terminated, all eight after one 40 s launch). Where the dev server does not move cards
+  when it runs). Where the dev server does not move cards
   yet, it ends B's card and starts D's: still one card, but the screenshots cannot tell a moved
   card from a new one (no tool lists activities); C, with Plain Dev terminated, the cancel reaches the extension (a decrypted
   banner or a new extension process; iOS reuses one extension process across pushes, so a
@@ -524,12 +513,11 @@ a build that does not touch Messages, and it does not replace the tiers.
   a step whose Plain Dev cannot be confirmed terminated is a FAIL.
 - **T, TD: the time moves.** Shots of the island at +5, +15 and +25 s after B (T) and after D
   (TD), with Plain closed; the time read off each (Vision OCR on the island's right half, ImageMagick
-  crop) must differ: a FAIL when two read the same (b84 to b88 froze it, a gradient on the timer
-  text), NOT OBSERVABLE when fewer than two can be read. The Lock Screen card and the expanded
+  crop) must differ: a FAIL when two read the same (a gradient on the timer
+  text freezes it), NOT OBSERVABLE when fewer than two can be read. The Lock Screen card and the expanded
   island cannot be shown by a script (the phone stays unlocked, no long-press): there the source
   check in `CountdownCardThemeTests` holds.
-- **`--after-zero`**: D comes 76 s after B's zero instead of while B runs (TestFlight b84, the
-  owner's case: two cards). `B-now.png` shows B's card at Now before D; D passes only with one card,
+- **`--after-zero`**: D comes 76 s after B's zero instead of while B runs. `B-now.png` shows B's card at Now before D; D passes only with one card,
   D's, and none for B, as above.
 - **`--tap-in`** (one tap per run: "I'm In" on the countdown when the script asks; the countdown
   is then 4 minutes): R, Plain's record shows the reminder armed and its verification record
@@ -543,13 +531,12 @@ a build that does not touch Messages, and it does not replace the tiers.
   own list of Live Activities and of pending or delivered notifications (no tool lists them);
   device logs (`log collect --device` needs root on this Mac), so ActivityKit's start and end
   lines are not read.
-- **Limits.** No hourly or daily countdown cap (owner, 2026-12-15); a run starts two countdowns
+- **Limits.** No hourly or daily countdown cap; a run starts two countdowns
   (B, then D replacing it). A run cut short can leave D running: the next run's B replaces it.
 
 ## CI
 
-GitHub's hosted Macs are one more test machine, for when the test Macs have a long line (owner,
-2026-12-23). They are free because the repository is public. Use them only through the queue:
+GitHub's hosted Macs are one more test machine, for when the test Macs have a long line. They are free because the repository is public. Use them only through the queue:
 
 ```sh
 git commit ...    # the job runs the commit it was queued with, never uncommitted changes
@@ -608,7 +595,7 @@ from `main` (`docs/messages-prod-deploy.md`, section 1). How the host works: `do
   `ConversationStateCostTests` the instructions it retired), and `@Suite(.serialized)` orders
   only inside one suite, so other suites' parallel main-actor tests would be counted in the
   measured window (`ShellUITests/ConversationStateCostTests/aMessageComingIn` went FLAKY in tier 1
-  on 2026-12-13 for this reason). The cost invocation itself runs its tests one at a time
+  for this reason). The cost invocation itself runs its tests one at a time
   (`swift test --no-parallel`, `-parallel-testing-enabled NO`), so two cost suites never measure
   each other. Name any new cost test suite `...CostTests` (in a `*CostTests.swift` file) so it is
   isolated automatically.
@@ -620,7 +607,7 @@ from `main` (`docs/messages-prod-deploy.md`, section 1). How the host works: `do
 
 An x86-64 Linux PC runs UI tests on Apple's iOS simulator through x86sim (github.com/x86sim/x86sim,
 GPL-3.0; Darling, an ARM64 translator and Metal on Vulkan). **Tests only.** Apple's license
-allows its simulators and Xcode's parts only on Apple computers; the owner decided on 2026-12-16 to
+allows its simulators and Xcode's parts only on Apple computers; the owner decided to
 run tests there and nothing else. The box compiles, signs, uploads and publishes nothing, holds no
 Apple ID, key, certificate or `scripts/local.env`, and listens on 127.0.0.1 only.
 
@@ -646,8 +633,7 @@ Apple ID, key, certificate or `scripts/local.env`, and listens on 127.0.0.1 only
 
 ## Plain Team's eval
 
-Plain Team's AI answers are tested through the dev bot, never with a key on a Mac
-(`docs/research/team-friend-design.md` §12.4). From `tools/plain-friends`:
+Plain Team's AI answers are tested through the dev bot, never with a key on a Mac. From `tools/plain-friends`:
 
 - **Smoke** (`go run ./cmd/plain-team-eval -suite smoke`): the rows marked smoke, a few cents.
   Run it after any change to the prompt, the model or the help; `-record-smoke` then writes
@@ -681,14 +667,13 @@ The dev bot serves only what is deployed on dev, so the live eval runs after the
   (tier 1, `--lint` too) skips the gate when nothing it reads changed since the base:
   `tools/plain-friends/` or `docs/help/`, committed, uncommitted or new (the same diff as "How
   tier 1 picks"). `--merge` and `--all` always run it (on `dev` after a merge the diff is empty),
-  and so does a run on the base itself or one whose diff can't be read. It used to run on every
-  `check.sh` call, on this Mac outside the queue; the skip saves that minute and is safe because
-  the gate reads nothing else (2026-12-17).
+  and so does a run on the base itself or one whose diff can't be read. The skip is safe because
+  the gate reads nothing else.
 - `check.sh --merge` says when the change touches `tools/plain-friends/assist/`,
   `tools/plain-friends/help/` or `docs/help/`.
 - Once dev is deployed, run the smoke eval with `-record-smoke` and commit `last-smoke.json`.
 
-**No eval number blocks a TestFlight build** (the lead, 2026-12-10). `scripts/testflight.sh` checks
+**No eval number blocks a TestFlight build.** `scripts/testflight.sh` checks
 only Plain Team's release notes (`docs/help/releases/next.md` not empty), builds the help and the
 notes, and holds the help to the lead's `--diff`/`--approve`. The risk is the assistant's AI
 answering in production, so the bars sit on the production bot instead:

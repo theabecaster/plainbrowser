@@ -45,9 +45,7 @@ nonisolated enum PreviewJoin {
     }
 }
 
-/// A join code with fixed bytes: the same picture in every capture and preview.
 public nonisolated enum DeviceJoinSample {
-    /// A join code's text starts so (protocol §6A); Plain's scanner tells it from a friend's code.
     public static let prefix = DeviceJoin.prefix
     public static let text: String = {
         func bytes(_ r: Range<Int>) -> Data { Data(r.map { UInt8($0) }) }

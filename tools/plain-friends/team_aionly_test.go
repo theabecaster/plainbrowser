@@ -12,8 +12,7 @@ import (
 	"plainbrowser.com/plain-friends/proto"
 )
 
-// autoQuestion is a team_q from a build with no consent card (owner,
-// 2026-12-17): provider "auto".
+// autoQuestion is a team_q from a build with no consent card: provider "auto".
 func autoQuestion(id string, expires int64, lang string) string {
 	return fmt.Sprintf(`{"t":"team_q","v":1,"id":%q,"text":"how do I make sites dark","build":2612180000,"lang":%q,"provider":"auto","epoch":0,"expires":%d}`, id, lang, expires)
 }

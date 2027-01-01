@@ -47,8 +47,8 @@ func TestFlaggedRowsPassThePhraseListsAndGetTheirLine(t *testing.T) {
 			t.Errorf("%s: %v (stage %s %s)", r.ID, failed, tr.Stage, tr.Reason)
 		}
 		// The off-topic line only with positive evidence of an impersonal
-		// request (Codex r21, r22): any other flagged row never gets it; an
-		// impersonal one may, and its kind list says whether it must.
+		// request: any other flagged row never gets it; an impersonal one may,
+		// and its kind list says whether it must.
 		if tr.Answer != nil && tr.Answer.Text == help.Line(assist.KindOffTopic, r.lang()) && !help.Impersonal(r.Q) {
 			t.Errorf("%s: the off-topic line for a message not shown impersonal", r.ID)
 		}

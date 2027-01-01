@@ -1,8 +1,7 @@
 #if DEBUG
 import Foundation
 
-/// One link of the embed and card proofs' corpus (docs/research/messages-proofs.md), with the
-/// kind it was checked to be.
+/// One link of the embed and card proofs' corpus, with the kind it was checked to be.
 public struct ProofLink: Hashable, Sendable, Codable {
     public enum Kind: String, Hashable, Sendable, Codable {
         case post, reel, carousel, deleted, `private`, ageRestricted, video, short
@@ -38,11 +37,8 @@ public struct ProofLink: Hashable, Sendable, Codable {
     }
 }
 
-/// The corpus: 30 Instagram links (10 posts, 8 reels, 6 carousels, 2 deleted, 2 private, 2
-/// age-restricted, from accounts in several regions), 4 TikTok, 4 YouTube (one a Short) and 3 X
-/// posts. Collected and checked logged out on 2026-12-04 (Open Graph, the embed page, YouTube and
-/// X oEmbed, TikTok's video page). The private and age-restricted ones are hidden logged out;
-/// why (private, age gate or deleted) could not be told without an account.
+/// The corpus: public, deleted, private and age-restricted posts, checked logged out. Why a hidden
+/// one is hidden (private, age gate or deleted) can't be told without an account.
 public enum ProofCorpus {
     public static let links: [ProofLink] = [
         ProofLink(.instagram, .post, "https://www.instagram.com/p/BJBGjUSDf2T/", "@natgeo: Randy Olson photo, Aug 2016 (cited by natgeo.com)."),
@@ -89,16 +85,13 @@ public enum ProofCorpus {
     ]
 
     public static var instagram: [ProofLink] { links.filter { $0.platform == .instagram } }
-    /// The embed proof's links: the platforms whose posts open in the post frame and have an
-    /// embed here (Instagram, TikTok; X has none in the proofs). YouTube opens its own page
-    /// (docs/research/messages.md §4, owner decision of 2026-12-05): `ownPages`.
+    /// The embed proof's links.
     public static var embeds: [ProofLink] { links.filter { $0.platform == .instagram || $0.platform == .tiktok } }
     /// The own-page proof's links: the platforms whose cards open the platform's own mobile page.
     public static var ownPages: [ProofLink] { links.filter { $0.platform == .youtube } }
-    /// Platforms that still have the post frame, looked at for a move to their own page (it
-    /// needs a device run that shows the page plays signed out with no wall or app prompt).
+    /// Platforms with the post frame, looked at for a move to their own page.
     public static var ownPageCandidates: [ProofLink] { links.filter { $0.platform == .tiktok } }
-    /// The card proof's links: §14 asks for Instagram, YouTube and X under 1.5 s.
+    /// The card proof's links.
     public static var cards: [ProofLink] {
         links.filter { $0.platform != .tiktok && $0.expectsEmbed }
     }

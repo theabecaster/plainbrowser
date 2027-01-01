@@ -1,25 +1,20 @@
 package ops
 
-// The testers command (dev only): test friends for the owner's review
-// on the dev server (docs/decisions.md, "Messages: test friends").
+// The testers command (dev only): test friends for the owner's review on the
+// dev server (docs/decisions.md, "Messages: test friends").
 //
 //	plain-server testers [--invites n] [name ...]
 //
-// It mints n owner invite codes (default 0: sign-up is open, so codes are
-// only for a gate the owner turned back on), then, for each name (default
-// ana, robin, kai), makes sure an account exists that POST /v1/auth/dev
-// with the name "friend_<name>" signs in to (an apple_identities row with
-// sub "dev:friend_<name>", as auth/dev.go makes; the prefix keeps other
-// dev sign-ins from landing in a friend), and gives it the handle
-// "plain.<name>". Those handles are reserved (auth §6.4 rule 6), so no
-// real person can take one, and only this owner command can assign them.
-// The account keys, device keys and prekeys are not made here: the
-// tools/plain-friends bot generates them when it signs in, and publishes
-// them through the same enrollment endpoints the app uses, so every
-// friend's private keys exist only on the bot's machine.
+// It mints n owner invite codes (default 0), then, for each name (default ana,
+// robin, kai), makes sure an account exists that POST /v1/auth/dev with the
+// name "friend_<name>" signs in to, and gives it the handle "plain.<name>". The
+// prefix keeps other dev sign-ins from landing in a friend. Those handles are
+// reserved (auth §6.4 rule 6), so no real person can take one. No keys are made
+// here: the tools/plain-friends bot generates and publishes them when it signs
+// in, so every friend's private keys exist only on the bot's machine.
 //
-// It refuses to run unless PLAIN_ENV is dev. It prints no secret except
-// the invite codes.
+// It refuses to run unless PLAIN_ENV is dev. It prints no secret except the
+// invite codes.
 
 import (
 	"context"

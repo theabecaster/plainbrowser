@@ -6,10 +6,9 @@ import UIKit
 import DesignSystem
 @testable import FeatureUI
 
-/// The reactions' card (reaction-who): it fits its pane on every width, scrolls past its cap, and
-/// stays inside the safe area; its filter by emoji (reaction-details) narrows the list and keeps
-/// every row's view. With `build/reaction-details-proof/shots` present in the checkout it also
-/// writes pictures of each case there (light and dark), for the design review.
+/// It fits its pane on every width, scrolls past its cap, and stays inside the safe area; its
+/// filter narrows the list and keeps every row's view. With `build/reaction-details-proof/shots`
+/// present in the checkout it also writes pictures of each case there (light and dark).
 @MainActor
 @Suite(.serialized) struct ChatReactionsCardTests {
     static let me = ChatPerson(id: UUID(), name: "Abe", handle: "abe")
@@ -23,7 +22,7 @@ import DesignSystem
 
     static func p(_ i: Int) -> ChatPerson { people[i] }
 
-    /// Thirty people over six emoji, and the user's own 👍 (31 rows): the card at its busiest.
+    /// Over six emoji, and the user's own 👍 (31 rows).
     static let thirty: [ChatReaction] = {
         let crowd = people + ["Rosa", "Yuki", "Elena", "Kwame", "Liam", "Sofia", "Diego", "Aiko", "Nina", "Femi"]
             .enumerated().map { ChatPerson(id: UUID(), name: "\($0.element) \(["Ruiz", "Ito", "Petrova", "Asante", "Byrne"][$0.offset % 5])", handle: $0.element.lowercased()) }
@@ -58,7 +57,7 @@ import DesignSystem
         ]),
     ]
 
-    /// A conversation's stand-in: the paper, one bubble and its reactions' pill near the bottom.
+    /// The paper, one bubble and its reactions' pill near the bottom.
     static func stage(
         width: CGFloat, height: CGFloat, own: Bool, reactions: [ChatReaction], style: UIUserInterfaceStyle = .light
     ) -> (UIView, CGRect, CGRect) {
@@ -117,7 +116,6 @@ import DesignSystem
             #expect(frame.minX >= 0 && frame.maxX <= size.0, "\(c.name) at \(size.0)")
             #expect(frame.minY >= 0 && frame.maxY <= size.1, "\(c.name) at \(size.0)")
             if c.name == "five", size.1 > 800 {
-                // Room above: the card stands over the message, never on it.
                 #expect(frame.maxY <= bubble.minY, "\(c.name) at \(size.0)")
             }
             if c.name == "twenty" || c.name == "thirty" {
@@ -128,9 +126,8 @@ import DesignSystem
         }
     }
 
-    /// The filter: none for one kind; with more, All and each emoji with its count. A pick shows
-    /// only its rows and the card follows their height; going back to All shows the same row views
-    /// (the pictures are never made again); a live change keeps the pick while its emoji is there.
+    /// None for one kind; with more, All and each emoji with its count. Going back to All shows the
+    /// same row views, so the pictures are never made again.
     @Test func filterNarrowsAndKeepsRows() throws {
         UIView.setAnimationsEnabled(false)
         defer { UIView.setAnimationsEnabled(true) }
@@ -167,7 +164,7 @@ import DesignSystem
         stage.layoutIfNeeded()
         #expect(Self.visibleRows(in: card).count == 5)
         #expect(Self.find("chat.reactions.mine", in: card) === mine, "the same row view: its picture is never drawn again")
-        // A live change: the pick stays while its emoji does, and goes back to All when it goes.
+        // The pick goes back to All when its emoji goes.
         card.select("❤️")
         var next = c.reactions
         next[0].people.append(Self.p(9))
@@ -179,7 +176,6 @@ import DesignSystem
         card.update(ChatReactors(next, me: Self.me, countdown: false))
         #expect(card.filter == nil)
         #expect(Self.find("chat.reactions.mine", in: card) === mine)
-        // The selection stands under the picked tab after a live change and a text size change.
         @MainActor func selectionUnderPick() throws {
             stage.layoutIfNeeded()
             let strip = try #require(Self.find("chat.reactions.filters", in: card) as? UIScrollView)
@@ -195,13 +191,12 @@ import DesignSystem
         card.dismiss(animated: false)
     }
 
-    /// A card that opened below the message (no room above) stays below when a pick shortens it.
+    /// The card opened below the message, with no room above.
     @Test func aPickKeepsTheSide() throws {
         UIView.setAnimationsEnabled(false)
         defer { UIView.setAnimationsEnabled(true) }
         let c = Self.cases[3]
         let (stage, _, _) = Self.stage(width: 402, height: 874, own: false, reactions: c.reactions)
-        // The message near the top: the thirty do not fit above it.
         let bubble = CGRect(x: 16, y: 120, width: 220, height: 40), pill = CGRect(x: 150, y: 152, width: 120, height: 26)
         let card = ChatReactionsCard(ChatReactors(c.reactions, me: Self.me, countdown: false))
         card.show(from: pill, message: bubble, in: stage, own: false)
@@ -254,7 +249,7 @@ import DesignSystem
                 }
             }
         }
-        // A filter picked: the thirty narrowed to 👍 (yours first), and the countdown's Late.
+        // The thirty narrowed to 👍 (the user's first), and the countdown's Late.
         for (name, index, pick) in [("thirty-filter-thumbs", 3, "👍"), ("countdown-filter-late", 4, "⏳")] {
             for style in [UIUserInterfaceStyle.light, .dark] {
                 let c = Self.cases[index]
@@ -267,7 +262,7 @@ import DesignSystem
                 try Self.write(stage, style: style, to: folder.appending(path: "iphone17-\(name)-\(style == .dark ? "dark" : "light").png"))
             }
         }
-        // Large text: the five and the thirty on the iPhone 17 (the strip scrolls sideways).
+        // The strip scrolls sideways.
         for index in [3] {
             let c = Self.cases[index]
             let (stage, pill, bubble) = Self.stage(width: 402, height: 874, own: false, reactions: c.reactions)
@@ -290,7 +285,7 @@ import DesignSystem
     }
 
     static func write(_ view: UIView, style: UIUserInterfaceStyle, to url: URL) throws {
-        // In a window, so the stage's colors resolve for its style.
+        // So the stage's colors resolve for its style.
         let window = UIWindow(frame: view.bounds)
         window.overrideUserInterfaceStyle = style
         window.addSubview(view)
@@ -310,7 +305,7 @@ import DesignSystem
         (view.accessibilityIdentifier == id ? [view] : []) + view.subviews.flatMap { all(id, in: $0) }
     }
 
-    /// The person rows in the card's list now (a filter takes the others out of it).
+    /// A filter takes the others out of the list.
     static func visibleRows(in card: ChatReactionsCard) -> [UIView] {
         all("chat.reactions.row", in: card) + all("chat.reactions.mine", in: card)
     }

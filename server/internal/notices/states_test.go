@@ -10,9 +10,8 @@ import (
 	"plainbrowser.com/server/internal/ids"
 )
 
-// The event's transitions (design §8, E1 to E11) and the appeal's (A1 to
-// A5), each with its side effects; and every rejection, with nothing
-// changed.
+// The event's transitions (E1 to E11) and the appeal's (A1 to A5), each with
+// its side effects; and every rejection, with nothing changed.
 
 func (e *env) outbox(event string) string {
 	e.t.Helper()
@@ -90,8 +89,8 @@ func TestE1AutoHold(t *testing.T) {
 	}
 }
 
-// E2: a visible comment removed; reports closed as removed, reporters
-// told quietly that Plain acted; a toast; nothing sent.
+// A visible comment removed; reports closed as removed, reporters told quietly
+// that Plain acted; a toast; nothing sent.
 func TestE2Remove(t *testing.T) {
 	e := newEnv(t)
 	ana, ben := e.user("ana"), e.user("ben")
@@ -131,9 +130,8 @@ func TestE2HeldWithoutEvent(t *testing.T) {
 	}
 }
 
-// E3: a hidden comment's decision becomes its removal: a new decision,
-// its window cleared to start again when shown; refused while an appeal of
-// the hold waits.
+// A hidden comment's decision becomes its removal: a new decision, its window
+// cleared to start again when shown; refused while an appeal of the hold waits.
 func TestE3HoldToRemoval(t *testing.T) {
 	e := newEnv(t)
 	ana := e.user("ana")
@@ -174,8 +172,8 @@ func TestE3HoldToRemoval(t *testing.T) {
 	}
 }
 
-// E4: a hold restored: quiet without an appeal; with a waiting appeal it
-// answers it (A3), with a toast and a push.
+// A hold restored: quiet without an appeal; with a waiting appeal it answers it
+// (A3), with a toast and a push.
 func TestE4RestoreHold(t *testing.T) {
 	e := newEnv(t)
 	ana, ben := e.user("ana"), e.user("ben")
@@ -219,8 +217,8 @@ func TestE4RestoreHold(t *testing.T) {
 	e.refused("it is visible", "comments", "restore", c.String(), "--account", "@ana")
 }
 
-// E5: a removal undone. The comment is readable again (restored true); a
-// push only when the removal had been shown.
+// A removal undone. The comment is readable again (restored true); a push only
+// when the removal had been shown.
 func TestE5RestoreRemoval(t *testing.T) {
 	e := newEnv(t)
 	ana := e.user("ana")
@@ -329,9 +327,9 @@ func TestE6E7BanUnban(t *testing.T) {
 	e.refused("not for a ban", "ban", "@ana", "--rule", "3", "--reason", "account", "--silent")
 }
 
-// E8: --mistake retracts a decision nobody was told of (never listed,
-// nothing sent); once an app showed it, or a push left, it is an ordinary
-// reversal and the person is told.
+// --mistake retracts a decision nobody was told of (never listed, nothing
+// sent); once an app showed it, or a push left, it is an ordinary reversal and
+// the person is told.
 func TestE8Mistake(t *testing.T) {
 	e := newEnv(t)
 	ana, ben := e.user("ana"), e.user("ben")
@@ -403,9 +401,9 @@ func TestE9AuthorDeletes(t *testing.T) {
 	e.refused("no longer active", "appeals", "reverse", ev.ID, "--account", "@ana", "--rev", "2")
 }
 
-// E10: a silent removal (rule 6 and a reason; never listed) becomes an
-// ordinary one. --silent is refused on a hold, a ban, a comment with a
-// decision, another rule and without a reason.
+// A silent removal (rule 6 and a reason; never listed) becomes an ordinary one.
+// --silent is refused on a hold, a ban, a comment with a decision, another rule
+// and without a reason.
 func TestE10Silent(t *testing.T) {
 	e := newEnv(t)
 	ana := e.user("ana")
@@ -422,7 +420,6 @@ func TestE10Silent(t *testing.T) {
 	d := e.post(ana, "held first")
 	e.mustOps("comments", "hold", d.String(), "--account", "@ana")
 	e.refused("its author may have seen", "comments", "remove", d.String(), "--account", "@ana", "--rule", "6", "--rev", "1", "--silent", "--reason", "x")
-	// Unsilence.
 	e.refused("pass --rev 1", "comments", "unsilence", c.String(), "--account", "@ana")
 	e.mustOps("comments", "unsilence", c.String(), "--account", "@ana", "--rev", "1")
 	ev = e.commentEvent(c)
@@ -466,7 +463,7 @@ func TestE11DeleteAccount(t *testing.T) {
 			t.Fatalf("%s kept %d rows", table, n)
 		}
 	}
-	// The counters keyed by the account go with it (design §9); another's stay.
+	// The counters keyed by the account go with it; another's stay.
 	if counters(ana) != 0 || counters(ben) != 1 {
 		t.Fatalf("Notices counters after the deletion: Ana's %d (want 0), Ben's %d (want 1)", counters(ana), counters(ben))
 	}
@@ -686,8 +683,8 @@ func TestANoticesReadOverTheLimitIsCounted(t *testing.T) {
 }
 
 // A malformed appeal (a bad body, phase or text) counts as a read before
-// anything is looked at: repeated, it is refused like any other read past
-// the allowance (review 51).
+// anything is looked at: repeated, it is refused like any other read past the
+// allowance.
 func TestAMalformedAppealCountsAsARead(t *testing.T) {
 	e := newEnv(t)
 	ana := e.user("ana")
@@ -703,8 +700,8 @@ func TestAMalformedAppealCountsAsARead(t *testing.T) {
 	}
 }
 
-// An appeal that waits for the account's lock past its window is judged
-// when it acts: refused as closed, nothing stored (review 54).
+// An appeal that waits for the account's lock past its window is judged when it
+// acts: refused as closed, nothing stored.
 func TestAnAppealThatWaitedPastItsWindowIsClosed(t *testing.T) {
 	e := newEnv(t)
 	ana := e.user("ana")
@@ -737,10 +734,9 @@ func TestAnAppealThatWaitedPastItsWindowIsClosed(t *testing.T) {
 	}
 }
 
-// With PLAIN_AUTO_HOLD_REPORTERS at 2, a hold two people's reports made is
-// not said to be after reports: the notice says a person will decide
-// (review 56). A backfilled hold reads the count from its log note: three
-// say it, two do not (TestE1AutoHold: three, live).
+// With PLAIN_AUTO_HOLD_REPORTERS at 2, a hold two people's reports made is not
+// said to be after reports: the notice says a person will decide. A backfilled
+// hold reads the count from its log note.
 func TestAnAutoHoldByTwoIsNotSaidToBeAfterReports(t *testing.T) {
 	e := newEnvWith(t, func(c *config.Config) { c.ReportAlerts.HoldReporters = 2 })
 	ana := e.user("ana")

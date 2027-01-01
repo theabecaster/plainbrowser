@@ -10,17 +10,15 @@ import Synchronization
 import Testing
 import UniformTypeIdentifiers
 
-/// Photos, videos and files (protocol §9 `media` and `file`, wire §9, storage §12; owner
-/// 2026-12-07), end to end through the scripted server: what goes up is sealed, what comes down
-/// opens to the same bytes, failures retry, cancel stops, and old builds degrade.
+/// Photos, videos and files (protocol §9 `media` and `file`, wire §9, storage §12), end to end
+/// through the scripted server.
 @Suite(.serialized) struct MediaTests {
-    /// A folder of picked files for one test, removed at the end.
     final class Picks: @unchecked Sendable {
         let folder = FileManager.default.temporaryDirectory.appending(path: "plain-media-tests-\(UUID().uuidString)")
         init() { try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
         deinit { try? FileManager.default.removeItem(at: folder) }
 
-        /// A JPEG of `w` × `h` with a gradient, as the camera would leave it (with a location tag).
+        /// As the camera would leave it (with a location tag).
         func photo(_ w: Int = 1200, _ h: Int = 900, png: Bool = false) -> URL {
             let context = CGContext(
                 data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
@@ -47,7 +45,7 @@ import UniformTypeIdentifiers
         }
     }
 
-    /// An extension that fills the limit alone leaves no room for a name: the whole name is cut.
+    /// It leaves no room for a name.
     @Test(arguments: ["x", "😀"], [254, 255, 300])
     func aNameThatIsAllExtensionIsCut(letter: String, length: Int) {
         let raw = "name." + String(repeating: letter, count: length)
@@ -59,7 +57,6 @@ import UniformTypeIdentifiers
 
     @Test func aLongNameKeepsItsExtension() {
         #expect(MediaPreparer.fileName(String(repeating: "a", count: 300) + ".pdf") == String(repeating: "a", count: 251) + ".pdf")
-        // The longest extension with room for one letter before it.
         let ext = "." + String(repeating: "x", count: 253)
         #expect(MediaPreparer.fileName("name" + ext) == "n" + ext)
         #expect(MediaPreparer.fileName(String(repeating: "a", count: 300)) == String(repeating: "a", count: 255))
@@ -87,7 +84,6 @@ import UniformTypeIdentifiers
         return id
     }
 
-    /// Ben has the conversation (its first message reached him).
     func introduce(_ pair: Pair) async throws {
         _ = await pair.ana.send("hi", in: pair.conversation)
         try await eventually("Ben has it") { await pair.ben.texts(in: pair.conversation).contains("hi") }
@@ -99,7 +95,6 @@ import UniformTypeIdentifiers
         try await introduce(pair)
         let photos = (0..<count).map { _ in OutgoingAttachment(kind: .photo, file: picks.photo(3000, 2000)) }
         let id = await send(photos, text: "the trip", from: pair.ana, in: pair.conversation)
-        // The bubble is there at once, uploading.
         let first = await item(id, on: pair.ana, in: pair.conversation)
         #expect(Self.media(first).count == count && Self.media(first).allSatisfy { $0.state == .uploading } && first?.text == "the trip")
         try await eventually("Ben's photos are here", seconds: 30) {
@@ -110,14 +105,13 @@ import UniformTypeIdentifiers
         let mine = Self.media(await item(id, on: pair.ana, in: pair.conversation))
         #expect(mine.allSatisfy { $0.state == .ready })
         for (a, b) in zip(mine, theirs) {
-            // The same downscaled JPEG on both sides, 2,048 px on the long side, no location.
+            // 2,048 px on the long side, no location.
             let sent = try Data(contentsOf: try #require(a.file)), got = try Data(contentsOf: try #require(b.file))
             #expect(sent == got && b.mimeType == "image/jpeg" && max(b.width, b.height) == FixedChoices.messagesPhotoMaxPixels)
             let source = try #require(CGImageSourceCreateWithData(got as CFData, nil))
             let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
             #expect(properties?[kCGImagePropertyGPSDictionary] == nil)
             #expect(b.thumb.map { $0.count <= 2048 } == true)
-            // The server held only sealed bytes.
             #expect(await !pair.server.finalObjects.contains(sent))
         }
         #expect(await pair.server.reservedKinds.allSatisfy { $0 == "image" })
@@ -126,10 +120,8 @@ import UniformTypeIdentifiers
         await pair.stop()
     }
 
-    /// An upright video from the photo library, the whole way: made smaller, sealed, sent, opened
-    /// and playable on both phones. The sender's bubble plays from the start, and after its smaller
-    /// file took the picked one's place the message names the new file (the viewer asks again).
-    /// `PLAIN_FILM` sends a real one instead.
+    /// The sender's bubble plays from the start; once its smaller file took the picked one's place,
+    /// the message names the new file. `PLAIN_FILM` sends a real video instead.
     @Test(.timeLimit(.minutes(5))) func anUprightVideoPlaysOnBothPhones() async throws {
         let pair = try await Pair.make()
         let picks = Picks()
@@ -165,7 +157,7 @@ import UniformTypeIdentifiers
         let pair = try await Pair.make()
         let picks = Picks()
         try await introduce(pair)
-        // A video already in its sent form (the preparer's own work is AVFoundation's).
+        // Already in its sent form (the preparer's own work is AVFoundation's).
         let video = OutgoingAttachment(
             kind: .video, file: picks.file("clip.mp4", bytes: 200_000), mimeType: "video/mp4", width: 1280, height: 720, durationMs: 12_500,
             isPrepared: true
@@ -182,24 +174,21 @@ import UniformTypeIdentifiers
         }
         let v = try #require(Self.media(await item(clip, on: pair.ben, in: pair.conversation)).first)
         #expect(v.kind == .video && v.durationMs == 12_500 && v.width == 1280 && v.height == 720 && v.byteSize == 200_000)
-        // A file waits for a tap, with its name, type and size.
         let f = try #require(Self.file(await item(doc, on: pair.ben, in: pair.conversation)))
         #expect(f.state == .remote && f.name == "Q3 report.pdf" && f.mimeType == "application/pdf" && f.byteSize == 150_000)
         #expect(await item(doc, on: pair.ben, in: pair.conversation)?.text == "numbers")
-        // Files and videos go in the server's 100 MiB size class: it never learns which is which.
+        // Both in the server's 100 MiB size class: it never learns which is which.
         #expect(await pair.server.reservedKinds == ["video", "video"])
         await pair.ben.engine.loadAttachment(messageID: doc, index: 0, conversationID: pair.conversation)
         try await eventually("the file loads") { Self.file(await self.item(doc, on: pair.ben, in: pair.conversation))?.state == .ready }
         let loaded = try #require(Self.file(await item(doc, on: pair.ben, in: pair.conversation))?.file)
         #expect(try Data(contentsOf: loaded) == Data(contentsOf: picks.folder.appending(path: "Q3 report.pdf")))
-        // Stored under the type's extension, never the sender's name.
+        // Never under the sender's name.
         #expect(loaded.pathExtension == "pdf" && !loaded.lastPathComponent.contains("Q3"))
         await pair.stop()
     }
 
-    /// A photo message's line is made when it is read, in the reader's language, from its photos
-    /// and videos: a title stored in another language (the one Plain had when the message came)
-    /// never shows.
+    /// In the reader's language: a title stored in another one never shows.
     @Test func aMediaLineIsWordedWhenRead() async throws {
         let pair = try await Pair.make()
         let picks = Picks()
@@ -228,7 +217,6 @@ import UniformTypeIdentifiers
         let pair = try await Pair.make()
         let picks = Picks()
         try await introduce(pair)
-        // No network for the reservation, then a lost PUT: it keeps trying on its ladder.
         await pair.server.fail("/v1/attachments", times: 2)
         await pair.server.fail("PUT /bucket/", times: 1)
         let id = await send([OutgoingAttachment(kind: .photo, file: picks.photo())], from: pair.ana, in: pair.conversation)
@@ -257,7 +245,7 @@ import UniformTypeIdentifiers
     /// AVError.operationInterrupted, which has no name on the Mac.
     private static let interrupted = NSError(domain: AVFoundationErrorDomain, code: -11847)
 
-    /// iOS took the encoder away in the middle: the video is made again by itself and goes.
+    /// iOS took the encoder away in the middle.
     @Test func anInterruptedExportIsTriedAgain() async throws {
         let pair = try await Pair.make()
         let picks = Picks()
@@ -276,7 +264,6 @@ import UniformTypeIdentifiers
         await pair.stop()
     }
 
-    /// Interrupted every time: "Not Delivered", the video kept, and Retry sends it.
     @Test func anExportInterruptedForGoodCanBeRetried() async throws {
         let pair = try await Pair.make()
         let picks = Picks()
@@ -296,8 +283,8 @@ import UniformTypeIdentifiers
         await pair.stop()
     }
 
-    /// Plain leaves the screen and iOS takes the encoder, more often than the ladder has steps: the
-    /// video waits, is made again each time Plain is back, and is never "Not Delivered" for it.
+    /// More often than the ladder has steps: the video is made again each time Plain is back, and
+    /// is never "Not Delivered" for it.
     @Test(.timeLimit(.minutes(2))) func anExportCutShortByLeavingWaitsForTheReturn() async throws {
         let pair = try await Pair.make()
         let picks = Picks()
@@ -310,7 +297,6 @@ import UniformTypeIdentifiers
             tell.yield()
             for await _ in cuts { break }
             left.withLock { $0 -= 1 }
-            // Not every error iOS gives then has a name we know.
             throw NSError(domain: AVFoundationErrorDomain, code: AVError.Code.unknown.rawValue)
         }
         let id = await send([OutgoingAttachment(kind: .video, file: picks.file("clip.mov", bytes: 90_000))], from: pair.ana, in: pair.conversation)
@@ -322,7 +308,7 @@ import UniformTypeIdentifiers
             cut.yield()
             try await eventually("the export stopped") { await pair.ana.engine.uploadTasks.isEmpty && left.withLock { $0 } == before - 1 }
             #expect(await item(id, on: pair.ana, in: pair.conversation)?.delivery == .sending)
-            // Something else asks for transfers while Plain is away: the export still waits.
+            // Something else asks for transfers while Plain is away.
             await pair.ana.engine.startDueTransfers()
             #expect(await pair.ana.engine.uploadTasks.isEmpty)
             await pair.ana.engine.setActive(true)
@@ -333,19 +319,18 @@ import UniformTypeIdentifiers
         await pair.stop()
     }
 
-    /// What iOS's short background time is held for ends when everything has gone.
     @Test(.timeLimit(.minutes(1))) func theSendsEndIsHeardOnceAllIsSent() async throws {
         let pair = try await Pair.make()
         let picks = Picks()
         try await introduce(pair)
-        await pair.ana.engine.mediaSendsEnd()
+        await pair.ana.engine.sendsEnd()
         await pair.server.hold("/bucket/")
         let id = await send([OutgoingAttachment(kind: .photo, file: picks.photo())], from: pair.ana, in: pair.conversation)
         try await eventually("uploading") { await pair.server.waitingCount("/bucket/") == 1 }
         await pair.ana.engine.setActive(false)
-        // What it says is judged the moment the wait ends, begun while the upload stands still.
+        // Judged the moment the wait ends, begun while the upload stands still.
         async let atTheEnd: MessageItem.Delivery? = {
-            await pair.ana.engine.mediaSendsEnd()
+            await pair.ana.engine.sendsEnd()
             return await self.item(id, on: pair.ana, in: pair.conversation)?.delivery
         }()
         await pair.server.release("/bucket/")
@@ -353,8 +338,7 @@ import UniformTypeIdentifiers
         await pair.stop()
     }
 
-    /// Videos over the size that loads anywhere: by themselves only while their chat is open on a
-    /// network that costs nothing, the newest few, and no longer than the chat is open.
+    /// Only while their chat is open on a network that costs nothing.
     @Test(.timeLimit(.minutes(4))) func anOpenChatLoadsItsNewestLargeVideos() async throws {
         let pair = try await Pair.make()
         let picks = Picks()
@@ -371,13 +355,12 @@ import UniformTypeIdentifiers
         }
         try await eventually("Ben has them all, none loaded", seconds: 60) { await states().allSatisfy { $0 == .remote } }
         let ben = pair.ben.engine
-        // Open, but on cellular; then free, but closed: nothing.
+        // Open, but on cellular; then free, but closed.
         await ben.setVisible(true, conversationID: pair.conversation)
         #expect(await ben.openChatLoads.isEmpty)
         await ben.setVisible(false, conversationID: pair.conversation)
         await ben.setNetworkIsFree(true)
         #expect(await ben.openChatLoads.isEmpty)
-        // Both: the newest start, and stop when the chat is left.
         await pair.server.hold("GET /bucket/")
         await ben.setVisible(true, conversationID: pair.conversation)
         #expect(await ben.openChatLoads.count == FixedChoices.messagesOpenChatVideos)
@@ -386,14 +369,12 @@ import UniformTypeIdentifiers
         await pair.server.release("GET /bucket/")
         try await eventually("they stopped") { await ben.loadTasks.isEmpty }
         #expect(await states().allSatisfy { $0 == .remote })
-        // Open again: the newest are here, the oldest still waits for a tap.
         await ben.setVisible(true, conversationID: pair.conversation)
         try await eventually("the newest are here", seconds: 60) { await states().dropFirst().allSatisfy { $0 == .ready } }
         #expect(await states().first == .remote)
         await pair.stop()
     }
 
-    /// A video that loads only in an open chat.
     private static func largeVideo(_ picks: Picks) throws -> OutgoingAttachment {
         let file = picks.folder.appending(path: "\(UUID().uuidString).mp4")
         #expect(FileManager.default.createFile(atPath: file.path, contents: nil))
@@ -427,7 +408,6 @@ import UniformTypeIdentifiers
         await pair.stop()
     }
 
-    /// A server that keeps failing is asked on the ladder and no more, until a tap.
     @Test(.timeLimit(.minutes(3))) func anOpenChatsLoadGivesUp() async throws {
         let pair = try await Pair.make()
         let picks = Picks()
@@ -452,7 +432,6 @@ import UniformTypeIdentifiers
             Issue.record("\(await asked() - before) of \(tries) tries, \(await ben.loadTasks.count) loading, \(String(describing: await state()))")
             throw error
         }
-        // Another message, or the chat opened again, brings no more tries.
         await ben.syncOpenChatLoads()
         #expect(await ben.openChatLoads.isEmpty)
         #expect(await asked() == before + tries)
@@ -462,7 +441,6 @@ import UniformTypeIdentifiers
         await pair.stop()
     }
 
-    /// The × while a video is being made smaller: that work stops, and nothing is sent or left.
     @Test func cancelStopsTheExport() async throws {
         let pair = try await Pair.make()
         let picks = Picks()
@@ -509,7 +487,6 @@ import UniformTypeIdentifiers
         #expect(await item(id, on: pair.ana, in: pair.conversation) == nil)
         #expect(await pair.server.count("POST /v1/bundles") == bundles)
         #expect(await pair.server.count("/finalize") == 0)
-        // Nothing of it is left on the device.
         let store = try #require(await pair.ana.engine.store)
         #expect(try await store.read { db in try Int.fetchOne(db, sql: "SELECT count(*) FROM attachment") } == 0)
         await pair.stop()
@@ -532,7 +509,7 @@ import UniformTypeIdentifiers
         let goneID = try #require(byName["a.txt"].flatMap(ID16.init(uuidString:))), badID = try #require(byName["b.txt"].flatMap(ID16.init(uuidString:)))
         #expect(ids.contains(goneID))
         await pair.server.expire(goneID)
-        // The same length, other bytes: the hash refuses it whole.
+        // The same length, other bytes.
         await pair.server.tamper(badID, with: Data(repeating: 1, count: AttachmentCipher.sealedLength(plaintextLength: 3000)))
         await pair.ben.engine.loadAttachment(messageID: gone, index: 0, conversationID: pair.conversation)
         await pair.ben.engine.loadAttachment(messageID: bad, index: 0, conversationID: pair.conversation)
@@ -556,7 +533,6 @@ import UniformTypeIdentifiers
             let m = await self.item(id, on: pair.ben, in: pair.conversation)
             return m?.text == "sunrise" && m?.editHistory == ["sunset"] && Self.media(m).count == 1
         }
-        // A reply quotes it; a reaction lands on it.
         let reply = await pair.ben.send("wow", in: pair.conversation, replyTo: id)
         try await pair.ben.engine.react(emoji: "❤️", messageID: id, conversationID: pair.conversation)
         try await eventually("Ana sees both") {
@@ -564,11 +540,10 @@ import UniformTypeIdentifiers
             let m = await self.item(id, on: pair.ana, in: pair.conversation)
             return r?.reply?.messageID == id && r?.reply?.text == "sunrise" && m?.reactions.first?.emoji == "❤️"
         }
-        // A photo with no caption has nothing to edit.
         let bare = await send([OutgoingAttachment(kind: .photo, file: picks.photo())], from: pair.ana, in: pair.conversation)
         try await eventually("sent") { await self.item(bare, on: pair.ana, in: pair.conversation)?.delivery ?? .sending >= .sent }
         #expect(await item(bare, on: pair.ana, in: pair.conversation)?.canEdit == false)
-        // Unsend takes the photo off both phones, files included, at once (S12.5).
+        // Files included, at once (S12.5).
         let files = [
             Self.media(await item(id, on: pair.ana, in: pair.conversation)).first?.file,
             Self.media(await item(id, on: pair.ben, in: pair.conversation)).first?.file,
@@ -587,8 +562,7 @@ import UniformTypeIdentifiers
         await pair.stop()
     }
 
-    /// A removal record stays until its file is really gone (security round 3, 2026-12-07): an
-    /// unlink that fails is tried again at the next sweep instead of being forgotten.
+    /// An unlink that fails is tried again at the next sweep.
     @Test func aRemovalRecordStaysUntilItsFileIsGone() async throws {
         let pair = try await Pair.make(activate: false)
         let engine = pair.ana.engine
@@ -612,8 +586,8 @@ import UniformTypeIdentifiers
     }
 
     @Test func receiverTakesALegacyUnsendInsideADay() async throws {
-        // A build before 2026-12-07 offers Unsend for 24 hours; a newer recipient still takes it,
-        // so the sender's phone and the friend's never disagree (protocol §9 `unsend`).
+        // Older builds offer Unsend for 24 hours; a newer recipient still takes it, so the two
+        // phones never disagree (protocol §9 `unsend`).
         var ledger = ConversationLedger(ownAccount: .random(), ownDevice: .random())
         let ben = ID16.random(), device = ID16.random(), m = ID16.random()
         let at: UInt64 = 1_800_000_000_000
@@ -631,8 +605,8 @@ import UniformTypeIdentifiers
     }
 
     @Test func olderBuildsSeeAFileAsANewerKind() throws {
-        // A `file` body is a kind a build before it does not know: class `message`, shown as
-        // "This message needs a newer version of Plain." (§9), never refused or dropped.
+        // A build that does not know `file` shows "This message needs a newer version of Plain."
+        // (§9), never refuses or drops it.
         let body = BodyEncoder.file([
             "id": ID16.random().uuidString, "key": Base64URL.encode(Crypto.random32()), "sha256": Base64URL.encode(Crypto.random32()),
             "size": 100, "type": "application/pdf", "name": "a.pdf", "expires_at": 1,
@@ -646,13 +620,12 @@ import UniformTypeIdentifiers
         o["t"] = "file-v0"
         #expect(try Body.parse(try JSONSerialization.data(withJSONObject: o)) == .unknown(kind: "file-v0"))
         #expect(EnvelopeMatrix.allows(kind: nil, envelopeClass: .message, notify: .normal))
-        // A `media` item is still only a picture or an MP4: a file never rides in one.
+        // A file never rides in a `media` item: only a picture or an MP4.
         let media = BodyEncoder.media([[
             "id": ID16.random().uuidString, "key": Base64URL.encode(Crypto.random32()), "sha256": Base64URL.encode(Crypto.random32()),
             "size": 100, "type": "application/pdf", "w": 1, "h": 1, "expires_at": 1,
         ]], text: nil)
         #expect(throws: BodyError.malformed) { try Body.parse(media) }
-        // Names and types a recipient can't trust are refused.
         for (name, type) in [("../etc", "application/pdf"), (".hidden", "text/plain"), ("a.pdf", "Application/PDF"), ("a.pdf", "pdf")] {
             let bad = BodyEncoder.file([
                 "id": ID16.random().uuidString, "key": Base64URL.encode(Crypto.random32()), "sha256": Base64URL.encode(Crypto.random32()),
@@ -670,11 +643,10 @@ import UniformTypeIdentifiers
         let key = Crypto.random32()
         let (size, sha) = try AttachmentCipher.sealFile(from: source, to: sealed, key: key)
         #expect(size == AttachmentCipher.sealedLength(plaintextLength: 65_536 * 3 + 17))
-        // The streamed object is the whole-object form's, byte for byte.
+        // The whole-object form's, byte for byte.
         #expect(try Data(contentsOf: sealed) == AttachmentCipher.seal(Data(contentsOf: source), key: key))
         try AttachmentCipher.openFile(from: sealed, to: opened, key: key, expectedSize: size, expectedSHA256: sha)
         #expect(try Data(contentsOf: opened) == Data(contentsOf: source))
-        // Cut at a chunk boundary: refused, and nothing is left behind.
         let cut = picks.folder.appending(path: "cut")
         try Data(contentsOf: sealed).prefix(65_552 * 3).write(to: cut)
         try? FileManager.default.removeItem(at: opened)
@@ -684,7 +656,7 @@ import UniformTypeIdentifiers
         #expect(!FileManager.default.fileExists(atPath: opened.path))
     }
 
-    // MARK: Review round 1 media and staging fixes (C2/A1, A2, C5/A6)
+    // MARK: Media and staging fixes
 
     private actor StageGate {
         private var continuation: CheckedContinuation<Void, Never>?
@@ -740,9 +712,8 @@ import UniformTypeIdentifiers
         }
     }
 
-    /// C2 / A1: cancelling a media send while its admission DB write is queued behind another
-    /// writer is observed inside the DB closure via the synchronized cancellation flag, so
-    /// nothing is moved into `Attachments/Outgoing`, nothing is stored, and no upload starts.
+    /// The write is queued behind another writer; the cancellation flag is seen inside the database
+    /// closure.
     @Test(.timeLimit(.minutes(2)))
     func cancelWhileMediaAdmissionWriteIsQueuedStoresNothingAndStartsNoUpload() async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: "plain-c2-queued-cancel-\(UUID().uuidString)")
@@ -857,9 +828,8 @@ import UniformTypeIdentifiers
         await ben.probe.stop()
     }
 
-    /// C2 / A1: right after the admission DB write commits and before `publishAll()` suspends,
-    /// `pendingAdmissions` is cleared atomically so Undo Send during a held post-commit publish
-    /// runs the normal committed-message undo path and no upload starts when publish resumes.
+    /// `pendingAdmissions` is cleared when the write commits, before `publishAll()` suspends, so
+    /// Undo Send takes the committed message's path.
     @Test(.timeLimit(.minutes(2)))
     func cancelDuringHeldPostCommitPublishUsesNormalUndoPathAndStartsNoUpload() async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: "plain-c2-publish-cancel-\(UUID().uuidString)")
@@ -915,7 +885,6 @@ import UniformTypeIdentifiers
             }
             #expect(committedBeforeUndo == 1)
 
-            // Undo Send during the held publish must take the normal durable-message DB path.
             unsendTask = Task {
                 try await ana.engine.unsend(messageID: id, conversationID: dm)
             }
@@ -964,9 +933,8 @@ import UniformTypeIdentifiers
         await ben.probe.stop()
     }
 
-    /// A2: cancelling a staged media send (Undo Send, local Delete, or engine-side cancellation)
-    /// returns an explicit `.cancelled` outcome to `MessagesService` and removes the optimistic
-    /// bubble so it never lingers across thread reloads.
+    /// The backend returns an explicit `.cancelled` outcome, so the optimistic bubble never lingers
+    /// across thread reloads.
     @MainActor @Test(.timeLimit(.minutes(2)))
     func cancellingStagedMediaSendRemovesOptimisticBubbleAfterReload() async throws {
         let pair = try await Pair.make()
@@ -980,7 +948,6 @@ import UniformTypeIdentifiers
 
         let attachmentsBefore = await pair.server.count("/v1/attachments")
 
-        // 1. Undo Send via MessagesService while staging is held.
         do {
             let gate = StageGate()
             await pair.ana.engine.setStagingHook { await gate.hold() }
@@ -1010,7 +977,6 @@ import UniformTypeIdentifiers
             #expect(rows == 0)
         }
 
-        // 2. Local Delete via MessagesService while staging is held.
         do {
             let gate = StageGate()
             await pair.ana.engine.setStagingHook { await gate.hold() }
@@ -1044,7 +1010,6 @@ import UniformTypeIdentifiers
             #expect(rows == 0)
         }
 
-        // 3. Direct engine cancel during staging: `MessagesService.save` receives `.cancelled` and drops the optimistic bubble.
         do {
             let gate = StageGate()
             await pair.ana.engine.setStagingHook { await gate.hold() }
@@ -1080,9 +1045,8 @@ import UniformTypeIdentifiers
         await pair.stop()
     }
 
-    /// C5 / A6 (hole 6, design §5): replacing session A with B while A's detached download
-    /// decryption is paused after hashing its encrypted source and before creating its
-    /// destination never writes any file of A's into B's `Attachments` directory.
+    /// A's download decryption is paused after it hashed its encrypted source and before it creates
+    /// its destination.
     @Test(.timeLimit(.minutes(2)))
     func replacingSessionDuringDecryptionWritesNothingIntoSuccessorsAttachments() async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: "plain-c5-decrypt-replace-\(UUID().uuidString)")
@@ -1127,8 +1091,6 @@ import UniformTypeIdentifiers
         do {
             try await eventually("A's decryption paused before creating destination") { decryptEntered.isSet }
 
-            // Replace A with B on the same folder while A's detached `openFile` holds the open
-            // encrypted source and is poised right before creating its destination file.
             try await within("sign out A during decryption") {
                 try await phone.engine.signOut()
                 await phone.engine.leavingTask?.value
@@ -1154,7 +1116,6 @@ import UniformTypeIdentifiers
             throw error
         }
 
-        // Release A's detached decryption now that B owns `Attachments/`.
         decryptRelease.signal()
         try await eventually("A's detached decryption finished") { decryptFinished.isSet }
 
@@ -1173,10 +1134,10 @@ import UniformTypeIdentifiers
         await phone.probe.stop()
     }
 
-    // MARK: Review round 2 media, service, and transfer refusal fixes (C1/A1, C3/A3, C6)
+    // MARK: Media, service, and transfer refusal fixes
 
-    /// Helper: creates an owner + friend DM and joins a second phone for `"ana"` by scan so the
-    /// joined phone holds a `.joined` local account key and join checkpoint, then quiets all loops.
+    /// An owner and friend DM, and a second phone for "ana" joined by scan, so it holds a `.joined`
+    /// local account key and a join checkpoint. All loops are quiet afterwards.
     private func setupJoinedMediaPhone(
         directory: URL, on targetServer: FakeServer
     ) async throws -> (owner: TestDevice, ben: TestDevice, joined: TestDevice, account: ID16, dm: String, device: ID16, key: Bytes32) {
@@ -1230,9 +1191,8 @@ import UniformTypeIdentifiers
         return (owner, ben, joined, account, dm, joinedDevice, joinedKey)
     }
 
-    /// C1 / A1: pausing inside the admission DB transaction AFTER `claimCommit()` transitions the
-    /// ownership object to `.committing` forces Undo Send onto the normal serialized durable-message
-    /// path, never returning `.cancelled` for a committed row and leaving nothing sendable on disk.
+    /// Paused after `claimCommit()`, inside the transaction: Undo Send must take the durable path,
+    /// never answer `.cancelled` for a committed row.
     @Test(.timeLimit(.minutes(2)))
     func cancelAfterMediaAdmissionClaimUsesDurableUndoPath() async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: "plain-c1-after-claim-\(UUID().uuidString)")
@@ -1296,8 +1256,8 @@ import UniformTypeIdentifiers
                 unsendFinished.set()
                 return ok
             }
-            // Undo must NOT complete via in-memory cancel once commit is claimed; wait for the
-            // explicit hook proving it entered SQLite's serialized durable committed-message path.
+            // Undo must not complete in memory once the commit is claimed: the hook proves it
+            // entered the durable path.
             try await eventually("Undo entered durable path after claimCommit") { durableUndoEntered.isSet }
             #expect(!unsendFinished.isSet, "Undo after claimCommit must take the serialized durable path")
         } catch {
@@ -1347,9 +1307,7 @@ import UniformTypeIdentifiers
         #expect(rows.0 == 0 && rows.1 == 0 && rows.2 == 0)
     }
 
-    /// C1 / A1: cancelling inside the transaction BEFORE `claimCommit()` rolls back the transaction
-    /// with no compensating write; reopening the store and booting a fresh engine leaves zero rows
-    /// and cannot send anything.
+    /// The transaction rolls back with no compensating write.
     @Test(.timeLimit(.minutes(2)))
     func cancelBeforeMediaAdmissionClaimRollsBackAndCannotSendAfterReopen() async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: "plain-c1-before-claim-\(UUID().uuidString)")
@@ -1424,7 +1382,6 @@ import UniformTypeIdentifiers
         try await ana.engine.closeForTest()
         await ana.probe.stop()
 
-        // Reopen the SQLite store directly: nothing was ever committed.
         do {
             let direct = try MessagesStore.open(directory: directory)
             defer { direct.close() }
@@ -1437,7 +1394,6 @@ import UniformTypeIdentifiers
             #expect(rows.0 == 0 && rows.1 == 0 && rows.2 == 0)
         }
 
-        // Reopen a fresh engine on the same folder and activate it: nothing can send.
         let reopened = await TestDevice.make(
             transport: server, baseURL: Pair.base, secret: "x", secrets: anaSecrets, directory: directory, cloud: anaCloud
         )
@@ -1458,16 +1414,15 @@ import UniformTypeIdentifiers
         await ben.probe.stop()
     }
 
-    /// C3 / A3 (hole 1): on a scan-joined phone, when attachment reserve, finalize, or download is
-    /// individually the first and only request to receive `401 session_invalid` (`device_removed`),
-    /// the joined key is revoked, the join checkpoint is dropped, transfers stop without permanent
-    /// failure, and a same-account sign-in does not reuse the joined key. Signed bucket URL 401
-    /// responses are kept separate and never end the session or revoke the joined key.
+    /// Each call in turn is the first and only one to hear `401 session_invalid`
+    /// (`device_removed`): the joined key is revoked, the join checkpoint dropped, and a
+    /// same-account sign-in does not reuse the key. A 401 from a signed bucket URL never ends the
+    /// session.
     @Test(.timeLimit(.minutes(2)))
     func joinedPhoneRevokesKeyOnAttachmentReserveFinalizeAndDownloadDeviceRemoved() async throws {
         let picks = Picks()
 
-        // 1. Reserve (`POST /v1/attachments`) is the first request to receive `device_removed`.
+        // 1. Reserve.
         do {
             let directory = FileManager.default.temporaryDirectory.appending(path: "plain-c3-reserve-\(UUID().uuidString)")
             defer { try? FileManager.default.removeItem(at: directory) }
@@ -1527,7 +1482,7 @@ import UniformTypeIdentifiers
             await owner.probe.stop(); await ben.probe.stop(); await joined.probe.stop()
         }
 
-        // 2. Finalize (`POST /v1/attachments/{id}/finalize`) is the first request to receive `device_removed`.
+        // 2. Finalize.
         do {
             let directory = FileManager.default.temporaryDirectory.appending(path: "plain-c3-finalize-\(UUID().uuidString)")
             defer { try? FileManager.default.removeItem(at: directory) }
@@ -1587,7 +1542,7 @@ import UniformTypeIdentifiers
             await owner.probe.stop(); await ben.probe.stop(); await joined.probe.stop()
         }
 
-        // 3. Download (`GET /v1/attachments/{id}`) is the first request to receive `device_removed`.
+        // 3. Download.
         do {
             let directory = FileManager.default.temporaryDirectory.appending(path: "plain-c3-download-\(UUID().uuidString)")
             defer { try? FileManager.default.removeItem(at: directory) }
@@ -1654,7 +1609,7 @@ import UniformTypeIdentifiers
             await owner.probe.stop(); await ben.probe.stop(); await joined.probe.stop()
         }
 
-        // 4. Signed object-storage URL 401 responses (bucket PUT & GET) are NEVER session refusals.
+        // 4. The bucket's own 401s are never session refusals.
         do {
             let directory = FileManager.default.temporaryDirectory.appending(path: "plain-c3-bucket401-\(UUID().uuidString)")
             defer { try? FileManager.default.removeItem(at: directory) }
@@ -1670,7 +1625,6 @@ import UniformTypeIdentifiers
             try await joined.engine.closeForTest()
             try await ben.engine.closeForTest()
 
-            // Bucket PUT 401: upload fails locally, session and joined key stay intact.
             await phaseServer.refuse("PUT /bucket/", times: 1, status: 401, code: "session_invalid")
             let upID = await send([OutgoingAttachment(kind: .photo, file: picks.photo())], from: joined, in: dm)
             try await eventually("bucket PUT 401 fails upload locally") {
@@ -1684,7 +1638,6 @@ import UniformTypeIdentifiers
             #expect(putSession?.joinCheckpointKey == joinedKey.hex)
             #expect(putSession?.joinRevoked == nil)
 
-            // Bucket GET 401: download fails locally, session and joined key stay intact.
             await phaseServer.refuse("GET /bucket/", times: 1, status: 401, code: "session_invalid")
             await joined.engine.loadAttachment(messageID: docID, index: 0, conversationID: dm)
             try await eventually("bucket GET 401 marks attachment unavailable locally") {
@@ -1703,10 +1656,9 @@ import UniformTypeIdentifiers
         }
     }
 
-    /// C6: deleting an optimistic send while its initial conversation or draft read is held cancels
-    /// the synchronously registered admission so nothing is sent, and `MessagesService` removes the
-    /// bubble only after backend confirmation. When a send fails without confirmed deletion, the
-    /// bubble remains and `markUnsaved` transitions it to `.failed` so Retry works.
+    /// The admission is registered synchronously, so the delete cancels it. `MessagesService`
+    /// removes the bubble only once the backend confirms; otherwise `markUnsaved` makes it
+    /// `.failed`, so Retry works.
     @MainActor @Test(.timeLimit(.minutes(2)))
     func deleteWhileInitialConversationOrDraftReadIsHeldCancelsAndOnlyRemovesBubbleAfterBackendConfirms() async throws {
         let pair = try await Pair.make()
@@ -1721,7 +1673,7 @@ import UniformTypeIdentifiers
         let attachmentsBefore = await pair.server.count("/v1/attachments")
         let bundlesBefore = await pair.server.count("POST /v1/bundles")
 
-        // 1. Delete while the initial conversation read (`sendOutcome`) is held.
+        // 1. During the initial conversation read (`sendOutcome`).
         do {
             let convGate = StageGate()
             await pair.ana.engine.setSendReadHookForTest { stage in
@@ -1736,7 +1688,6 @@ import UniformTypeIdentifiers
                 #expect(await pair.ana.engine.pendingAdmissionCount == 1, "admission must register synchronously before initial conversation read")
                 let bubble = try #require(thread.message(id))
                 service.deleteLocally(bubble)
-                // Must NOT drop the bubble synchronously before backend confirmation (C6).
                 #expect(thread.message(id) != nil, "bubble must stay until backend confirms deletion/cancellation")
                 try await eventually("backend confirms cancellation and drops bubble") {
                     let cancelled = await pair.ana.engine.cancelledPendingAdmissionCount == 1
@@ -1764,7 +1715,7 @@ import UniformTypeIdentifiers
             #expect(rows.0 == 0 && rows.1 == 0 && rows.2 == 0)
         }
 
-        // 2. Delete while the initial draft read (`storeMedia`) is held.
+        // 2. During the initial draft read (`storeMedia`).
         do {
             let draftGate = StageGate()
             await pair.ana.engine.setSendReadHookForTest { stage in
@@ -1809,8 +1760,8 @@ import UniformTypeIdentifiers
         #expect(await pair.server.count("/v1/attachments") == attachmentsBefore)
         #expect(await pair.server.count("POST /v1/bundles") == bundlesBefore)
 
-        // 3. When a send fails after commit claim (so durable delete finds no row and returns false),
-        // the bubble is NOT removed and `markUnsaved` marks it `.failed` so Retry delivers it.
+        // 3. The send fails after the commit was claimed: the durable delete finds no row and
+        // returns false, so the bubble stays, marked `.failed`.
         do {
             let afterClaimEntered = Flag()
             let afterClaimRelease = BlockingGate()
@@ -1820,8 +1771,8 @@ import UniformTypeIdentifiers
             await pair.ana.engine.setAdmissionWriteAfterClaimForTest {
                 afterClaimEntered.set()
                 afterClaimRelease.wait()
-                // Remove staged files right before `moveItem` so the admission transaction fails
-                // and rolls back after `claimCommit()`.
+                // Staged files removed right before `moveItem`: the transaction fails and rolls
+                // back after `claimCommit()`.
                 if let dirs = try? FileManager.default.contentsOfDirectory(atPath: scratchRoot.path) {
                     for name in dirs where name.hasPrefix("staging-") {
                         let folder = scratchRoot.appending(path: name)
@@ -1842,8 +1793,7 @@ import UniformTypeIdentifiers
                 try await eventually("admission paused after claim for failure test") { afterClaimEntered.isSet }
                 let bubble = try #require(thread.message(id))
                 service.deleteLocally(bubble)
-                // Wait for the explicit hook proving Delete rejected in-memory cancel and entered
-                // the serialized durable delete path behind the held admission transaction.
+                // The hook proves Delete entered the durable path, behind the held transaction.
                 try await eventually("Delete entered durable path after claimCommit") { durableDeleteEntered.isSet }
                 #expect(thread.message(id) != nil, "bubble must stay until backend confirms deletion")
             } catch {
@@ -1857,8 +1807,6 @@ import UniformTypeIdentifiers
             await pair.ana.engine.setAdmissionWriteAfterClaimForTest(nil)
             await pair.ana.engine.setDurableCancelSubmittedForTest(nil)
 
-            // Durable delete sees no committed row (returns false), so bubble stays and `markUnsaved`
-            // marks it `.failed`; Retry then delivers it cleanly.
             try await eventually("failed send bubble marked .failed via markUnsaved") {
                 await MainActor.run { thread.message(id)?.delivery == .failed }
             }
@@ -1872,9 +1820,8 @@ import UniformTypeIdentifiers
         await pair.stop()
     }
 
-    /// A6: `boot()` waits for boot COMPLETION (distinct from the `booted` started flag) before
-    /// the store path runs, while `sendOutcome` registers its pending admission synchronously
-    /// before awaiting that boot barrier so Delete/Undo cancels cleanly during boot.
+    /// `boot()` waits for boot to complete, not for the `booted` started flag. `sendOutcome`
+    /// registers its admission before that wait, so Delete and Undo cancel cleanly during boot.
     @Test(.timeLimit(.minutes(2)))
     func sendWaitsForInProgressBootCompletionAndRegistersAdmissionBeforeBootBarrier() async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: "plain-a6-boot-barrier-\(UUID().uuidString)")
@@ -1986,13 +1933,11 @@ import UniformTypeIdentifiers
         try await cold.closeForTest()
     }
 
-    // MARK: Pinned regression tests for review rounds 1-3 remaining subcases (R1-C5/A6, R2-C1/A1, R2-A-minor/R3-C7)
+    // MARK: Remaining subcases
 
-    /// R1-C5 / R1-A6 (detached media preparation): replacing session A with B while A's detached
-    /// `MediaPreparer.preparePhoto` is paused after decoding pixels and before creating its output
-    /// file writes ONLY into A's per-session staging folder — never into B's `Attachments/Outgoing/`
-    /// (checked both right after `CGImageDestinationFinalize`, before post-prepare cleanup runs, and
-    /// after A's upload task finishes).
+    /// A's photo preparation is paused after decoding and before it creates its output file: it
+    /// writes only into A's own staging folder. Checked right after `CGImageDestinationFinalize`,
+    /// before any cleanup runs, and again after A's upload task ends.
     @Test(.timeLimit(.minutes(2)))
     func replacingSessionDuringPreparationWritesNothingIntoSuccessorsAttachments() async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: "plain-c5-prepare-replace-\(UUID().uuidString)")
@@ -2030,9 +1975,8 @@ import UniformTypeIdentifiers
             prepareBeforeRelease.wait()
         }
         await phone.engine.setPrepareAfterCreateHook {
-            // Inspect the successor's `Attachments` and `Attachments/Outgoing` right after
-            // `CGImageDestinationFinalize` (BEFORE post-prepare `!s.live` cleanup runs), so a
-            // regression that writes into `Attachments/Outgoing` and then cleans up still fails.
+            // Looked at before the cleanup for a dead session runs, so writing here and cleaning up
+            // after would still fail.
             guard let dir = successorAttachments.withLock({ $0 }) else { return }
             let top = (try? FileManager.default.contentsOfDirectory(atPath: dir.path).filter { $0 != "Outgoing" }) ?? []
             let out = (try? FileManager.default.contentsOfDirectory(atPath: dir.appending(path: "Outgoing").path)) ?? []
@@ -2048,8 +1992,6 @@ import UniformTypeIdentifiers
         do {
             try await eventually("A's detached preparation paused before creating output") { prepareEntered.isSet }
 
-            // Replace A with C on the same folder while A's detached prepare holds the decoded
-            // image in memory right before creating its destination file.
             try await within("sign out A during preparation") {
                 try await phone.engine.signOut()
                 await phone.engine.leavingTask?.value
@@ -2078,7 +2020,6 @@ import UniformTypeIdentifiers
             throw error
         }
 
-        // Release A's detached preparation now that C owns `Attachments/Outgoing`.
         prepareBeforeRelease.signal()
         try await eventually("A's detached preparation finished") { prepareFinished.isSet }
 
@@ -2105,10 +2046,8 @@ import UniformTypeIdentifiers
         await phone.probe.stop()
     }
 
-    /// R2-C1 / R2-A1 (durable cancel write-failure subcase): once the admission transaction passes
-    /// `claimCommit()`, a durable Undo Send or Delete Locally that fails on SQLite must report the
-    /// failure (Undo throws; Delete returns `false`) rather than claiming in-memory cancellation,
-    /// leaving the committed message durable until a subsequent retry succeeds.
+    /// After `claimCommit()`, a durable Undo Send or Delete that fails in SQLite reports it (Undo
+    /// throws, Delete returns `false`); the message stays until a retry succeeds.
     @Test(.timeLimit(.minutes(2)))
     func failedDurableCancelAfterMediaAdmissionClaimReportsFailure() async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: "plain-c1-durable-cancel-fail-\(UUID().uuidString)")
@@ -2140,8 +2079,8 @@ import UniformTypeIdentifiers
 
         let store = try #require(await ana.engine.store)
 
-        // Inject a SQLite failure on `DELETE FROM message` (hit by both durable Undo and durable
-        // Local Delete) while leaving admission's `INSERT`/`UPDATE` untouched.
+        // `DELETE FROM message` is hit by both, while the admission's `INSERT` and `UPDATE` are
+        // not.
         try await store.write { db in
             try db.execute(sql: """
                 CREATE TRIGGER test_fail_message_delete BEFORE DELETE ON message
@@ -2149,7 +2088,6 @@ import UniformTypeIdentifiers
                 """)
         }
 
-        // 1. Durable Undo Send failing in SQLite after `claimCommit()` must throw.
         do {
             let afterClaimEntered = Flag()
             let afterClaimRelease = BlockingGate()
@@ -2208,7 +2146,6 @@ import UniformTypeIdentifiers
             }
             #expect(surviving == 1, "committed row must remain durable after failed Undo")
 
-            // Dropping the fault trigger lets a retry of Undo succeed cleanly.
             try await store.write { db in try db.execute(sql: "DROP TRIGGER test_fail_message_delete") }
             let retriedUndo = try await within("retried durable Undo succeeds once writes recover") {
                 try await ana.engine.unsendOutcome(messageID: id, conversationID: dm)
@@ -2220,7 +2157,6 @@ import UniformTypeIdentifiers
             #expect(afterRetry == 0)
         }
 
-        // 2. Durable Local Delete failing in SQLite after `claimCommit()` must return `false`.
         try await store.write { db in
             try db.execute(sql: """
                 CREATE TRIGGER test_fail_message_delete BEFORE DELETE ON message
@@ -2280,7 +2216,6 @@ import UniformTypeIdentifiers
             }
             #expect(surviving == 1, "committed row must remain durable after failed Delete")
 
-            // Dropping the fault trigger lets a retry of Delete succeed cleanly.
             try await store.write { db in try db.execute(sql: "DROP TRIGGER test_fail_message_delete") }
             let retriedDelete = try await within("retried durable Delete succeeds once writes recover") {
                 await ana.engine.deleteLocallyOutcome(messageID: id, conversationID: dm)
@@ -2297,19 +2232,15 @@ import UniformTypeIdentifiers
         await ben.probe.stop()
     }
 
-    /// R2-A-minor & R3-C7 / R3-A-minor1 / R4-A3: verifies the single-table `PendingAdmissions`
-    /// value-handle mutual-exclusion state machine, pins `storeOutcome` reusing `existingAdmission`'s
-    /// parsed `ID16` values without reparsing UUID strings, and asserts via the engine's UUID-parse
-    /// counter seam that `sendOutcome` (both ordinary text send and unknown-conversation retry after
-    /// `drainQueue()`) parses client ID and conversation ID exactly once each.
+    /// The states of a pending admission exclude each other, and a send parses its client id and
+    /// conversation id once each, also when an unknown conversation is tried again after
+    /// `drainQueue()`. The engine's parse counter shows it.
     @Test(.timeLimit(.minutes(2)))
     func pendingAdmissionsMutualExclusionAndStoreOutcomeReusesParsedIDs() async throws {
-        // 1. Direct state-machine invariants on `PendingAdmissions`.
         let table = PendingAdmissions()
         let conv = ID16.random()
         let otherConv = ID16.random()
 
-        // Cancel before `claimCommit()` blocks commit and reports cancelled.
         let c1 = ID16.random()
         let h1 = table.register(client: c1, conversation: conv)
         #expect(table.count == 1)
@@ -2323,7 +2254,8 @@ import UniformTypeIdentifiers
         h1.unregister()
         #expect(table.count == 0)
 
-        // Cancel after `claimCommit()` returns false (durable path) and sets `finishCommit() == true`.
+        // Cancel after `claimCommit()` returns false (the durable path), and `finishCommit()` is
+        // true.
         let c2 = ID16.random()
         let h2 = table.register(client: c2, conversation: conv)
         #expect(h2.claimCommit() == true)
@@ -2336,15 +2268,13 @@ import UniformTypeIdentifiers
         h2.unregister()
         #expect(table.count == 0)
 
-        // `retireAll()` cancels pending handles and empties the table.
         let h3 = table.register(client: ID16.random(), conversation: conv)
         table.retireAll()
         #expect(table.count == 0)
         #expect(h3.isCancelled)
         #expect(h3.claimCommit() == false)
 
-        // 2. `storeOutcome` reuses `existingAdmission.client` and `existingAdmission.conversation`
-        // rather than reparsing `id` / `conversationID` strings.
+        // 2. `storeOutcome` uses the ids the admission already parsed.
         let pair = try await Pair.make()
         try await introduce(pair)
         try await pair.ana.engine.closeForTest()
@@ -2370,7 +2300,7 @@ import UniformTypeIdentifiers
         #expect(await pair.ana.engine.sendClientIDParsesForTest == storeClientBefore)
         #expect(await pair.ana.engine.sendConversationIDParsesForTest == storeConvBefore)
 
-        // Without an admission handle, invalid UUID strings must fail after parsing client ID once.
+        // With no admission, an invalid id fails after one parse.
         let unparsedOutcome = try await within("storeOutcome without handle rejects invalid UUIDs") {
             await pair.ana.engine.storeOutcome(
                 OutgoingMessage(text: "should-fail"),
@@ -2392,7 +2322,7 @@ import UniformTypeIdentifiers
         }
         #expect(storedText == "reused-parsed-ids")
 
-        // 3. Ordinary text send through `sendOutcome` parses client ID and conversation ID once each.
+        // 3. An ordinary text send.
         let ordinaryClientID = Identifiers.makeClientID(nowMs: await pair.ana.engine.nowMs + 1)
         let anaClientBefore = await pair.ana.engine.sendClientIDParsesForTest
         let anaConvBefore = await pair.ana.engine.sendConversationIDParsesForTest
@@ -2416,8 +2346,7 @@ import UniformTypeIdentifiers
         }
         #expect(ordinaryBody == "ordinary-text-send")
 
-        // 4. Unknown-conversation retry through `sendOutcome` (initial miss -> `drainQueue()` ->
-        // second `storeParsedOutcome`) still parses client ID and conversation ID exactly once each.
+        // 4. An unknown conversation: a miss, `drainQueue()`, then a second `storeParsedOutcome`.
         let cora = await TestDevice.make(
             transport: pair.server, baseURL: Pair.base, secret: "x", cloud: InMemorySecretStore()
         )

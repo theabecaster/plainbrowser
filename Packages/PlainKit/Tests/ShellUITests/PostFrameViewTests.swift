@@ -8,15 +8,14 @@ import UIKit
 @testable import ShellUI
 import WebKit
 
-/// Post View's stage against the bar (owner, 2026-12-27: a post was cut above the address bar,
-/// with a flat block behind it): it runs to the bottom edge, a post's scroll range ends above the
-/// bar, and a player stands clear of it. The embeds' addresses go to a closed local port.
+/// The stage runs to the bottom edge, a post's scroll range ends above the bar, and a player stands
+/// clear of it. The embeds' addresses go to a closed local port.
 @MainActor @Suite(.serialized, .timeLimit(.minutes(5)))
 struct PostFrameViewTests {
     private static let size = CGSize(width: 390, height: 844)
     private static let bar: CGFloat = 96
 
-    /// `address`'s post in a tab on screen, under a bar `bar` points tall.
+    /// Under a bar `bar` points tall.
     private func withPost(_ address: String, bar: CGFloat = bar, _ check: (PostFrameView, WKWebView, Tab, WebViewPool) throws -> Void) throws {
         let link = try #require(SocialLink(URL(string: address)!))
         let origin = PostViewTestSite.origin
@@ -56,7 +55,6 @@ struct PostFrameViewTests {
             #expect(webView.scrollView.adjustedContentInset.bottom == Self.bar, "its scroll range ends above the bar")
             #expect(view.embedSize == webView.bounds.size, "the embed loads at the size it shows at")
 
-            // The bar's room follows it, and the post keeps the bottom edge.
             setBar(60, tab, pool)
             view.layoutIfNeeded()
             #expect(webView.scrollView.adjustedContentInset.bottom == max(60, view.safeAreaInsets.bottom))
@@ -74,21 +72,20 @@ struct PostFrameViewTests {
             #expect(stage.convert(stage.bounds, to: view).maxY == view.bounds.maxY, "its ground reaches the bottom edge")
             #expect(webView.convert(webView.bounds, to: view).maxY == view.bounds.maxY - Self.bar)
             #expect(webView.scrollView.adjustedContentInset.bottom == 0)
-            // Facebook's landscape video keeps its own size on Plain's ground; the others stand on black.
+            // Facebook's landscape video keeps its own size on Plain's ground.
             #expect(stage.backgroundColor == (address.contains("facebook") ? .clear : .black))
             #expect(view.embedSize == webView.bounds.size)
         }
     }
 
-    /// No bar tells of itself (the post viewer): the home indicator is kept clear.
+    /// In the post viewer: the home indicator is kept clear.
     @Test func withNoBarThePostEndsAboveTheHomeIndicator() throws {
         try withPost("https://www.instagram.com/p/ABC123/", bar: 0) { view, webView, _, _ in
             #expect(webView.scrollView.adjustedContentInset.bottom == view.safeAreaInsets.bottom)
         }
     }
 
-    /// Instagram's embed is white in both looks, so its white goes on below the post; the others
-    /// take Plain's look and keep Plain's ground.
+    /// Its white goes on below the post; the others take Plain's look and keep Plain's ground.
     @Test func whatShowsBelowAPost() throws {
         try withPost("https://www.instagram.com/p/ABC123/") { _, webView, _, _ in #expect(webView.backgroundColor == .white) }
         try withPost("https://x.com/NASA/status/20") { _, webView, _, _ in #expect(webView.backgroundColor == .clear) }
@@ -102,7 +99,6 @@ struct PostFrameViewTests {
         return PostFrameView.standIn(for: FramedPost(link: link), picture: picture, size: CGSize(width: 390, height: 740), top: 0, bottom: 34)
     }
 
-    /// Turned or folded while the post loads, the card's picture and the spinner take the new size.
     @Test(arguments: ["https://www.instagram.com/p/ABC123/", "https://www.tiktok.com/@nba/video/7255379108241198378"])
     func theStandInFollowsTheScreen(_ address: String) throws {
         let view = try standIn(address)
@@ -123,7 +119,7 @@ struct PostFrameViewTests {
         }
     }
 
-    /// The viewer tells its cover what the screen covers now, not what it covered at the tap.
+    /// Not what it covered at the tap.
     @Test func theViewersCoverKeepsTheScreensOwnBottom() throws {
         let window = UIWindow(frame: CGRect(origin: .zero, size: Self.size))
         let host = UIViewController()
@@ -148,8 +144,7 @@ struct PostFrameViewTests {
         }
     }
 
-    /// Over a chat the viewer keeps to the page's own sides, whichever side the vertical bar's column
-    /// takes, fills the window's height, and takes the touches in the column.
+    /// Whichever side the vertical bar's column takes.
     @Test func theViewerEndsWhereThePageDoes() async throws {
         let database = try AppDatabase.inMemory()
         let stores = AppStores(database: { database }, profileData: ProfileDataLocation(directory: nil))
@@ -187,8 +182,8 @@ struct PostFrameViewTests {
 
     // MARK: The Page Appearance question
 
-    /// The question is the website's: it is dropped for a post in the tab, waits under the post
-    /// viewer, and has its whole moment once the page is in front.
+    /// It is dropped for a post in the tab, waits under the post viewer, and has its whole moment
+    /// once the page is in front.
     @Test func thePageAppearanceQuestionWaitsForTheWebsite() async throws {
         let database = try AppDatabase.inMemory()
         let stores = AppStores(database: { database }, profileData: ProfileDataLocation(directory: nil))
@@ -233,7 +228,6 @@ struct PostFrameViewTests {
         browser.darkPagesPageChanged(from: post, to: TabSnapshot(tab))
         #expect(ui.pending != nil, "the page is back, with its whole moment")
 
-        // The post viewer over the page area: the moment is held, then starts again.
         let key = PostViewerKey(message: UUID(), url: post.url!)
         _ = browser.messagesUI.viewer.rules.open(key, now: Date())
         #expect(ui.pending == nil && ui.momentTab === tab)
@@ -243,7 +237,6 @@ struct PostFrameViewTests {
 }
 
 private extension UIView {
-    /// The first view of `type` under this one that `matches`.
     func firstSubview<V: UIView>(_ type: V.Type, _ matches: (V) -> Bool) -> V? {
         for view in subviews {
             if let found = view as? V, matches(found) { return found }

@@ -1,8 +1,7 @@
 import XCTest
 
-/// Private mode you can't miss (docs/decisions.md): being in it shows on the pill, the start
-/// screen and the switcher; leaving takes one tap; Close All Private Tabs is where people look
-/// for it; a relaunch never comes back private. Pages come from the local TestServer.
+/// Being in private shows on the pill, the start screen and the switcher; a relaunch never comes
+/// back private. Pages come from the local TestServer.
 @MainActor
 final class PrivateModeTests: XCTestCase {
     private var server: TestServer!
@@ -30,8 +29,8 @@ final class PrivateModeTests: XCTestCase {
         field.typeText(server.address(path) + "\n")
     }
 
-    /// The page shows and has finished loading (the pill's Reload is back), as
-    /// `LaunchTests.leaveWithLaunchPage` waits: a hold on Tabs next never overlaps a load's end.
+    /// It has finished loading too (the pill's Reload is back): a hold on Tabs next never overlaps
+    /// a load's end.
     private func waitForPage(_ app: XCUIApplication, _ heading: String, file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertTrue(
             app.webViews.staticTexts[heading].waitFor(timeout: 10), "page \"\(heading)\" did not show",
@@ -50,7 +49,7 @@ final class PrivateModeTests: XCTestCase {
         action.tap()
     }
 
-    /// Closes the search field (its sheet's Close or Cancel, or a tap outside it).
+    /// Its sheet's Close or Cancel, or a tap outside it.
     private func closeSearch(_ app: XCUIApplication) {
         app.closeSearchSheet()
         XCTAssertTrue(app.buttons["addressPill"].waitFor(timeout: 2))
@@ -77,9 +76,8 @@ final class PrivateModeTests: XCTestCase {
 
     // MARK: Tests
 
-    /// Entering private shows everywhere the user looks: the pill's label and the switcher's
-    /// selected Private side with both counts (the start screen: `testStartScreenLeavesPrivate`
-    /// and `testEveryCloseStaysPrivate`).
+    /// The pill's label and the switcher's selected Private side with both counts; the start screen
+    /// is in `testStartScreenLeavesPrivate` and `testEveryCloseStaysPrivate`.
     func testPrivateIsVisibleEverywhere() throws {
         let app = try launch()
         go(app, to: "/a")
@@ -101,7 +99,7 @@ final class PrivateModeTests: XCTestCase {
         XCTAssertEqual(tabsSide.value as? String, "1 tab", "the other side's count shows too")
     }
 
-    /// Leaving private takes one tap in the switcher, and the regular tab opens as it was.
+    /// The regular tab opens as it was.
     func testLeavePrivateInOneTap() throws {
         let app = try launch()
         go(app, to: "/a")
@@ -121,8 +119,8 @@ final class PrivateModeTests: XCTestCase {
         XCTAssertEqual(app.buttons["addressPill"].label, "Address", "out of private")
     }
 
-    /// The empty Private side stays when the space around its words is tapped or swiped; the Tabs
-    /// side's empty space still goes back to its page (owner, 2026-12-23).
+    /// The space around its words is tapped and swiped; the Tabs side's empty space still goes back
+    /// to its page.
     func testEmptyPrivateSwitcherStaysPrivate() throws {
         let app = try launch()
         go(app, to: "/a")
@@ -152,7 +150,7 @@ final class PrivateModeTests: XCTestCase {
         waitForPage(app, "Page A")
     }
 
-    /// A page seen only in a private tab never becomes a suggestion; a regular tab's page does.
+    /// A regular tab's page does.
     func testPrivatePagesNeverBecomeSuggestions() throws {
         let app = try launch()
         go(app, to: "/a")
@@ -171,7 +169,6 @@ final class PrivateModeTests: XCTestCase {
         XCTAssertFalse(app.buttons["Plain Test B"].exists, "the private tab's page is not")
     }
 
-    /// The start screen of an empty private tab says Private, and leaves private in one tap.
     func testStartScreenLeavesPrivate() throws {
         let app = try launch()
         close(app, .grabber)
@@ -188,8 +185,7 @@ final class PrivateModeTests: XCTestCase {
         XCTAssertTrue(app.buttons["start.privateTab"].exists)
     }
 
-    /// Close All Private Tabs in the switcher's More menu, even with one private card; afterwards
-    /// the regular tab is back and nothing private is left.
+    /// Even with one private card; afterwards the regular tab is back and nothing private is left.
     func testCloseAllPrivateTabsFromTheSwitcher() throws {
         let app = try launch()
         go(app, to: "/a")
@@ -211,8 +207,8 @@ final class PrivateModeTests: XCTestCase {
         let confirm = app.buttons["Close All 2 Private Tabs"]
         XCTAssertTrue(confirm.waitFor(timeout: 3))
         confirm.tap()
-        // Never an empty switcher, and never out of private (owner D3, D10): the switcher leaves
-        // for a fresh empty private tab, its field up, in a new private session.
+        // Never an empty switcher, and never out of private: the switcher leaves for a fresh empty
+        // private tab, its field up, in a new private session.
         XCTAssertTrue(gallery.waitForNonExistence(timeout: 3), "the switcher leaves")
         expectNoField(app, "Close All rests on the private start screen")
         XCTAssertFalse(app.buttons["toastButton"].exists, "private tabs never come back")
@@ -221,9 +217,9 @@ final class PrivateModeTests: XCTestCase {
         XCTAssertFalse(app.webViews.staticTexts["Page C"].exists)
     }
 
-    // MARK: No tabs (owner, 2026-12-07)
+    // MARK: No tabs
 
-    /// The search field stays closed: the screen rests with the keyboard down.
+    /// The screen rests with the keyboard down.
     private func expectNoField(_ app: XCUIApplication, _ why: String, file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertTrue(app.buttons["addressPill"].waitFor(timeout: 3), "\(why): the bar", file: file, line: line)
         Thread.sleep(forTimeInterval: 0.8)
@@ -231,7 +227,7 @@ final class PrivateModeTests: XCTestCase {
         XCTAssertFalse(field.exists && field.hasKeyboardFocus, "\(why): no field opens by itself", file: file, line: line)
     }
 
-    /// The tabs menu offers no Close Tab: nothing is open in this list.
+    /// Nothing is open in this list.
     private func expectNoCloseTab(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
         app.openTabsMenu(file: file, line: line)
         // By its identifier: the bar's own "+" is named New Tab too, and shows with no tabs.
@@ -243,11 +239,9 @@ final class PrivateModeTests: XCTestCase {
         XCTAssertTrue(menuShown.waitForNonExistence(timeout: 3), file: file, line: line)
     }
 
-    /// Closing the last private tab leaves Private with no tabs, as closing the last regular tab
-    /// leaves no tabs (owner, 2026-12-07: "I should be able to go to the no tabs state by closing
-    /// the last tab in both regular and private mode"): the private start screen with its field,
-    /// no Close Tab, and a switcher whose Private side holds nothing. New Private Tab from there
-    /// adds no second tab, and Leave Private leaves nothing private behind.
+    /// The private start screen with its field, no Close Tab, and a switcher whose Private side
+    /// holds nothing. New Private Tab from there adds no second tab, and Leave Private leaves
+    /// nothing private behind.
     func testClosingTheLastPrivateTabLeavesNoPrivateTabs() throws {
         let app = try launch()
         go(app, to: "/a")
@@ -256,7 +250,7 @@ final class PrivateModeTests: XCTestCase {
         go(app, to: "/b")
         waitForPage(app, "Page B")
         tabsMenu(app, pick: "Close Tab")
-        // The "no tabs" screen, at rest: no field opens by itself (owner, 2026-12-07).
+        // The "no tabs" screen, at rest: no field opens by itself.
         expectNoField(app, "the last private close rests")
         expectPrivateStart(app, "the last private tab closed")
         let field = app.textFields["searchField"]
@@ -275,7 +269,6 @@ final class PrivateModeTests: XCTestCase {
         close(app, .grabber)
         expectPrivateStart(app, "a new private tab")
 
-        // Leave Private from there: regular again, and nothing private is left.
         app.buttons["start.regularTab"].tap()
         XCTAssertTrue(field.waitFor(timeout: 3))
         close(app, .grabber)
@@ -286,9 +279,8 @@ final class PrivateModeTests: XCTestCase {
         XCTAssertEqual(app.buttons["galleryPrivate"].value as? String, "0 tabs", "nothing private left")
     }
 
-    /// Closing the last regular tab with private tabs open leaves no regular tabs: the start
-    /// screen, no Close Tab, and the switcher's Tabs side empty with the private tab one tap away
-    /// (owner, 2026-12-07). Before, the private tab made the new empty tab a tab like any other.
+    /// The start screen, no Close Tab, and the switcher's Tabs side empty with the private tab one
+    /// tap away.
     func testClosingTheLastRegularTabLeavesNoTabsBesidePrivateOnes() throws {
         let app = try launch()
         go(app, to: "/a")
@@ -315,27 +307,26 @@ final class PrivateModeTests: XCTestCase {
         XCTAssertTrue(waitForTabCount(switcher, 0), "no regular tabs; found \(String(describing: switcher.value))")
         XCTAssertEqual(app.buttons["galleryPrivate"].value as? String, "1 tab")
         XCTAssertTrue(app.buttons["emptyNewTab"].exists)
-        // Done goes back to the screen with no tabs, as it was.
         app.buttons["galleryDone"].tap()
         XCTAssertTrue(switcher.waitForNonExistence(timeout: 3))
         XCTAssertTrue(app.otherElements["emptyTab"].waitFor(timeout: 3))
         XCTAssertEqual(app.buttons["addressPill"].label, "Address")
     }
 
-    // MARK: Closing the field never changes the mode (docs/research/private-mode-edges.md)
+    // MARK: Closing the field never changes the mode
 
-    /// A regular-width window (the Duo's inner screen): typed keys there are unreliable in the
-    /// simulator, so the key-driven steps run on the other screens only.
+    /// The Duo's inner screen: typed keys there are unreliable in the simulator, so the key-driven
+    /// steps run on the other screens only.
     private func isWide(_ app: XCUIApplication) -> Bool {
         app.windows.firstMatch.frame.width >= 640
     }
 
-    /// The ways a person closes the search sheet by hand. `key` is ⌘. (Cancel's shortcut, the
-    /// same close as Escape: the simulator's typed Escape reaches no key command, GestureTests).
+    /// By hand. `key` is ⌘. (Cancel's shortcut, the same close as Escape: the simulator's typed
+    /// Escape reaches no key command).
     private enum Close: String, CaseIterable { case grabber, outside, swipe, key }
 
-    /// Closes the sheet `how`, then waits for the field to let go of the keyboard. The grabber
-    /// stands for Cancel where the field sits in a top bar.
+    /// Then waits for the field to let go of the keyboard. The grabber stands for Cancel where the
+    /// field sits in a top bar.
     private func close(_ app: XCUIApplication, _ how: Close, file: StaticString = #filePath, line: UInt = #line) {
         let grabber = app.buttons["search.close"]
         let cancel = app.buttons["search.cancel"]
@@ -379,7 +370,7 @@ final class PrivateModeTests: XCTestCase {
         Thread.sleep(forTimeInterval: 0.6)
     }
 
-    /// The private start screen is on screen with the private chrome, and the regular page is not.
+    /// With the private chrome, and the regular page is not on screen.
     private func expectPrivateStart(_ app: XCUIApplication, _ why: String, file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertTrue(app.staticTexts["start.privateTitle"].waitFor(timeout: 3), "\(why): the private start screen", file: file, line: line)
         XCTAssertTrue(app.buttons["start.regularTab"].exists, "\(why): Leave Private is on it", file: file, line: line)
@@ -387,9 +378,8 @@ final class PrivateModeTests: XCTestCase {
         XCTAssertFalse(app.webViews.staticTexts["Page A"].exists, "\(why): not back on the regular page", file: file, line: line)
     }
 
-    /// Every way to close the sheet by hand keeps the mode. Its grabber round is the owner's
-    /// steps (TestFlight, 2026-11-28): on a page, go private, close the new tab's sheet without
-    /// going anywhere; still private, on the private start screen.
+    /// The grabber round: on a page, go private, close the new tab's sheet without going anywhere;
+    /// still private, on the private start screen.
     func testEveryCloseStaysPrivate() throws {
         let app = try launch()
         for how in Close.allCases {
@@ -401,7 +391,7 @@ final class PrivateModeTests: XCTestCase {
             app.buttons["start.regularTab"].tap()
             XCTAssertTrue(app.textFields["searchField"].waitFor(timeout: 2))
             guard how == .grabber else { continue }
-            // The owner's steps end on the regular start screen, not back on Page A.
+            // On the regular start screen, not back on Page A.
             close(app, .grabber)
             XCTAssertEqual(app.buttons["addressPill"].label, "Address", "Leave Private left")
             XCTAssertTrue(app.buttons["start.privateTab"].waitFor(timeout: 2), "the regular start screen")
@@ -409,8 +399,8 @@ final class PrivateModeTests: XCTestCase {
         }
     }
 
-    /// Every way in to private from a regular page keeps the mode when its field closes
-    /// untouched, with no private tabs yet and with some.
+    /// Every way in from a regular page, its field closed untouched, with no private tabs yet and
+    /// with some.
     func testEveryEntryStaysPrivate() throws {
         // Eight entries, each a page, a sheet and its close: about 120 s on a loaded test Mac,
         // all of it steady steps (no stall), so the run's 2-minute default cuts it at the end.
@@ -421,7 +411,6 @@ final class PrivateModeTests: XCTestCase {
             ("+ long press", {
                 app.tapNewTabOfOtherKind(toPrivate: true)
             }),
-            // The switcher's Private side and its "+" (New Private Tab left the page sheet).
             ("switcher", {
                 app.openSwitcher()
                 XCTAssertTrue(app.buttons["galleryPrivate"].waitFor(timeout: 3))
@@ -434,13 +423,12 @@ final class PrivateModeTests: XCTestCase {
         ])
     }
 
-    /// The same with ⇧⌘N. A test of its own, as are the other keys here: where the simulator loses the
-    /// key it is skipped (`typeKeyReachingPlain`), and nothing else with it.
+    /// ⇧⌘N. A test of its own, as are the other keys here: where the simulator loses the key it is
+    /// skipped (`typeKeyReachingPlain`), and nothing else with it.
     func testShiftCommandNStaysPrivate() throws {
         executionTimeAllowance = 240
         let app = try launch()
-        // Not on the Duo's inner screen, where a key typed right after a sheet closes is lost
-        // (GestureTests notes the same).
+        // Not on the Duo's inner screen, where a key typed right after a sheet closes is lost.
         try XCTSkipIf(isWide(app), "the simulator loses keys on the Duo's inner screen")
         try expectEveryEntryStaysPrivate(app, [
             ("shift-command-N", { try app.typeKeyReachingPlain("n", modifierFlags: [.command, .shift]) }),
@@ -469,7 +457,7 @@ final class PrivateModeTests: XCTestCase {
         }
     }
 
-    /// The reverse: New Tab from a private page, closed untouched, stays regular.
+    /// Closed untouched.
     func testNewTabFromPrivateStaysRegular() throws {
         let app = try launch()
         go(app, to: "/a")
@@ -485,8 +473,7 @@ final class PrivateModeTests: XCTestCase {
         XCTAssertTrue(app.buttons["start.privateTab"].waitFor(timeout: 2), "the regular start screen")
     }
 
-    /// Same mode: a private "+" closed untouched stays, on the private start screen (owner,
-    /// 2026-11-30: "It stays"; until then it went back to the private page).
+    /// It stays on the private start screen.
     func testPrivatePlusClosedUntouchedStaysPrivate() throws {
         let app = try launch()
         // First run: no cards yet, so the start screen's Private Tab (the tabs button is hidden).
@@ -501,8 +488,8 @@ final class PrivateModeTests: XCTestCase {
         XCTAssertFalse(app.webViews.staticTexts["Page B"].exists, "the new tab stays, not the page")
     }
 
-    /// A link's Open in Private Tab (a quiet way in, no chrome): the page opens in a private tab,
-    /// on screen, the bar private. A private page's link menu has no such item.
+    /// The page opens in a private tab, on screen, the bar private. A private page's link menu has
+    /// no such item.
     func testOpenLinkInPrivateTab() throws {
         // The link's menu without WebKit's drag lift under it, which XCUITest would wait 60 s on
         // at each step (`TestIsolation.disablesMenuDrag`); this test drags nothing.
@@ -534,9 +521,8 @@ final class PrivateModeTests: XCTestCase {
         XCTAssertFalse(again.buttons[L("Open in Private Tab")].exists)
     }
 
-    /// Forward in a private tab follows the same rule as in a regular one (state rules §3): no
-    /// Forward while there is nowhere forward, then it joins Back once there is, and goes again
-    /// when it is used up (design review 2026-12-01 saw none on a private page with no history).
+    /// As in a regular tab (docs/state-rules.md §3): no Forward while there is nowhere forward, and
+    /// it goes again when it is used up.
     func testPrivateForwardJoinsBackWhenThereIsSomewhereForward() throws {
         let app = try launch()
         close(app, .grabber)
@@ -562,7 +548,7 @@ final class PrivateModeTests: XCTestCase {
         XCTAssertEqual(pill.label, "Private Address", "still private")
     }
 
-    /// The app backgrounded with the new private tab's sheet up comes back private.
+    /// With the new private tab's sheet up.
     func testBackgroundingStaysPrivate() throws {
         let app = try launch()
         go(app, to: "/a")
@@ -576,13 +562,10 @@ final class PrivateModeTests: XCTestCase {
         expectPrivateStart(app, "after the background")
     }
 
-    /// The switcher opened from the private start screen (no private pages, a regular one open)
-    /// stays private: it opens on the private list, where the empty private tab is its card, on
-    /// Coal (owner, 2026-11-29: "it should stay in private if I'm in private regardless of the
-    /// amount of actual tabs open on private"; and an empty tab is a tab, the same day). Leaving it
-    /// without a choice (the empty space, Escape, also after a look at the Tabs side) comes back to
-    /// the private start. A regular card leaves, and so does the Tabs side's empty space: it goes to
-    /// that list's own tab (owner, 2026-12-23).
+    /// With no private pages and a regular one open, it opens on the private list, where the empty
+    /// private tab is its card, on Coal. Leaving it without a choice (the empty space, Escape, also
+    /// after a look at the Tabs side) comes back to the private start. A regular card leaves, and
+    /// so does the Tabs side's empty space: it goes to that list's own tab.
     func testSwitcherFromPrivateStartComesBackPrivate() throws {
         let app = try launch()
         go(app, to: "/a")
@@ -635,10 +618,9 @@ final class PrivateModeTests: XCTestCase {
         }
     }
 
-    /// Every way into the switcher from an empty private tab, with a regular page open, opens the
-    /// private list (the mode on screen) with that tab's card, never the regular one: the tabs
-    /// button, the tabs menu's Show All Tabs, the swipe up on a bottom bar and ⌘⇧\. Its "+" adds a
-    /// second private tab.
+    /// From an empty private tab with a regular page open: the private list with that tab's card.
+    /// The ways: the tabs button, the tabs menu's Show All Tabs, the swipe up on a bottom bar and
+    /// ⌘⇧\. Its "+" adds a second private tab.
     func testEveryWayIntoTheSwitcherStaysPrivate() throws {
         let app = try launch()
         go(app, to: "/a")
@@ -677,7 +659,7 @@ final class PrivateModeTests: XCTestCase {
         XCTAssertTrue(waitForTabCount(again, 2), "a second private tab beside the first")
     }
 
-    /// ⌘⇧\ from the empty private tab: it opens the switcher on the private list, and leaves it for the
+    /// ⌘⇧\ from the empty private tab opens the switcher on the private list, and leaves it for the
     /// private start again, also after a look at the Tabs side. It stands for Escape too (the same
     /// `tabsButtonTapped`; the simulator's typed Escape reaches no key command).
     func testShowAllTabsKeyStaysPrivate() throws {
@@ -723,9 +705,8 @@ final class PrivateModeTests: XCTestCase {
         expectPrivateStart(app, "after \(why)", file: file, line: line)
     }
 
-    /// The switcher shows the empty private tab as a card of the private list: Private selected,
-    /// one card ("New Tab, Private"), the one on screen, no empty state, the regular count on the
-    /// Tabs side, on Coal.
+    /// The empty private tab as a card of the private list: Private selected, one card ("New Tab,
+    /// Private"), no empty state, the regular count on the Tabs side, on Coal.
     private func expectPrivateNewTabCard(
         _ app: XCUIApplication, _ gallery: XCUIElement, _ why: String, file: StaticString = #filePath, line: UInt = #line
     ) {
@@ -746,7 +727,7 @@ final class PrivateModeTests: XCTestCase {
                       file: file, line: line)
     }
 
-    /// Taps the switcher's empty space under its card, above its bar: leaving without a choice.
+    /// Above the switcher's bar: leaving without a choice.
     private func tapUnderTheCard(_ app: XCUIApplication, _ gallery: XCUIElement) {
         let card = gallery.descendants(matching: .any).matching(identifier: "tabCard").firstMatch
         XCTAssertTrue(card.waitFor(timeout: 2))
@@ -756,8 +737,8 @@ final class PrivateModeTests: XCTestCase {
             .withOffset(CGVector(dx: card.frame.midX, dy: (card.frame.maxY + barTop) / 2)).tap()
     }
 
-    /// Mean color (0 to 1) of a patch near the window's top leading corner, under
-    /// the status bar: Coal there is the private look, paper the regular one (light appearance).
+    /// The mean, 0 to 1, of a patch near the window's top leading corner, under the status bar:
+    /// Coal there is the private look, paper the regular one (light appearance).
     private func topColor(_ app: XCUIApplication) -> (r: Double, g: Double, b: Double) {
         guard let image = app.windows.firstMatch.screenshot().image.cgImage else { return (1, 1, 1) }
         let patch = CGRect(x: image.width / 20, y: image.height * 9 / 100, width: image.width / 6, height: max(4, image.height / 40))
@@ -776,7 +757,7 @@ final class PrivateModeTests: XCTestCase {
 
     // MARK: Captures
 
-    /// Screenshots of each private state for design review, with `PLAIN_CAPTURE=1` only.
+    /// With `PLAIN_CAPTURE=1` only.
     func testCapturePrivateStates() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         let app = try launch()
@@ -816,8 +797,8 @@ final class PrivateModeTests: XCTestCase {
         shot("p3-private-start")
     }
 
-    /// The switcher opened from an empty private tab with a regular page open: the private list
-    /// with that tab's card, for design review, with `PLAIN_CAPTURE=1` only. Run once per appearance.
+    /// The switcher opened from an empty private tab with a regular page open, with
+    /// `PLAIN_CAPTURE=1` only. Run once per appearance.
     func testCaptureEmptyPrivateList() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         let app = try launch()
@@ -837,8 +818,8 @@ final class PrivateModeTests: XCTestCase {
         shotScreens("ep-3-tabs-side")
     }
 
-    /// The private "no tabs" screen after the last private tab closed, and its switcher, for
-    /// design review, with `PLAIN_CAPTURE=1` only. Every screen.
+    /// After the last private tab closed, and its switcher, with `PLAIN_CAPTURE=1` only. Every
+    /// screen.
     func testCapturePrivateNoTabs() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         let app = try launch()
@@ -859,8 +840,8 @@ final class PrivateModeTests: XCTestCase {
         }
     }
 
-    /// The owner's steps, frame by frame for review, with `PLAIN_CAPTURE=1` only: a regular page,
-    /// New Private Tab, the sheet up, closed untouched, the screen it lands on; then the reverse.
+    /// Frame by frame, with `PLAIN_CAPTURE=1` only: a regular page, New Private Tab, the sheet up,
+    /// closed untouched, the screen it lands on; then the reverse.
     func testCaptureOwnerSteps() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         let app = try launch()
@@ -885,8 +866,8 @@ final class PrivateModeTests: XCTestCase {
         shotScreens("os-5-reverse-closed-untouched")
     }
 
-    /// The start screen and the private one, for the sentence's ink on paper (design review), with
-    /// `PLAIN_CAPTURE=1` only. Every screen: the Duo's inner one is not `XCUIScreen.main`.
+    /// The regular one and the private one, for the sentence's ink on paper, with `PLAIN_CAPTURE=1`
+    /// only. Every screen: the Duo's inner one is not `XCUIScreen.main`.
     func testCaptureStartScreens() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         let app = try launch()

@@ -8,11 +8,11 @@ import MessagesCore
 import PlainSQLite
 import Testing
 
-/// Photos, videos and files between two real accounts on a real server with a real bucket: the
-/// dev server (`PLAIN_MESSAGES_TEST_URL`, `PLAIN_DEV_AUTH_SECRET`). The local server's in-memory
-/// bucket hands out `memory://` URLs no phone can reach, so these are skipped against it
-/// (`PLAIN_MESSAGES_TEST_BUCKET=1` marks a server whose bucket is real). Every attachment is
-/// compared byte for byte: what the sender kept after preparing is what the receiver opened.
+/// Photos, videos and files on a real server with a real bucket: the dev server
+/// (`PLAIN_MESSAGES_TEST_URL`, `PLAIN_DEV_AUTH_SECRET`). The local server's in-memory bucket hands
+/// out `memory://` URLs no phone can reach, so these are skipped against it;
+/// `PLAIN_MESSAGES_TEST_BUCKET=1` marks a server whose bucket is real. What the receiver opened is
+/// compared byte for byte with what the sender kept.
 @Suite(.serialized)
 struct LiveMediaTests {
     static let url = ProcessInfo.processInfo.environment["PLAIN_MESSAGES_TEST_URL"].flatMap(URL.init(string:))
@@ -32,7 +32,6 @@ struct LiveMediaTests {
         return id
     }
 
-    /// The sender's prepared files and the receiver's opened ones, in order, once all are ready.
     func readyPair(_ id: String, _ count: Int, ana: TestDevice, ben: TestDevice, in conversation: String, seconds: Double = 90)
         async throws -> [(sent: Data, got: Data, attachment: MessageAttachment)]
     {
@@ -70,8 +69,7 @@ struct LiveMediaTests {
         try await ben.acceptRequest(conversation)
         try await eventually("Ben has it", seconds: 30) { await ben.said(in: conversation).contains("hi") }
 
-        // One photo with a caption: downscaled, re-encoded without its location, sealed, up to the
-        // bucket and down again to the same bytes.
+        // Downscaled, and re-encoded without its location.
         let one = await send([OutgoingAttachment(kind: .photo, file: picks.photo(3000, 2000))], text: "sunset", from: ana, in: conversation)
         let onePair = try await readyPair(one, 1, ana: ana, ben: ben, in: conversation)
         for p in onePair {
@@ -80,8 +78,7 @@ struct LiveMediaTests {
         }
         #expect(await item(one, on: ben, in: conversation)?.text == "sunset")
 
-        // The notification extension's path for the same photo: the download URL with Ben's
-        // token, the bucket, the check and the opening, a downscaled picture for the row.
+        // The notification extension's path for the same photo.
         let store = try #require(await ben.engine.store)
         let client = try #require(ID16(uuidString: one))
         struct Ref: Sendable { let id: String, key: Data, sha: Data, size: Int64 }
@@ -104,13 +101,12 @@ struct LiveMediaTests {
         let properties = try #require(CGImageSourceCopyPropertiesAtIndex(shownImage, 0, nil) as? [CFString: Any])
         #expect((properties[kCGImagePropertyPixelWidth] as? Int) == NotificationChoices.picturePixels)
 
-        // Ten photos in one message, in the order picked.
         let ten = await send((0..<10).map { i in OutgoingAttachment(kind: .photo, file: picks.photo(1600 + i * 40, 1200)) }, from: ana, in: conversation)
         let tenPairs = try await readyPair(ten, 10, ana: ana, ben: ben, in: conversation, seconds: 180)
         #expect(tenPairs.count == 10 && tenPairs.allSatisfy { $0.sent == $0.got && !$0.got.isEmpty })
         #expect(tenPairs.map(\.attachment.width) == (0..<10).map { 1600 + $0 * 40 })
 
-        // A real video, made here and prepared as the app does (H.264 MP4, 720p at most).
+        // Prepared as the app does (H.264 MP4, 720p at most).
         let movie = try await Self.movie(in: picks.folder, width: 1920, height: 1080, seconds: 2)
         let clip = await send([OutgoingAttachment(kind: .video, file: movie)], from: ana, in: conversation)
         let clipPair = try await readyPair(clip, 1, ana: ana, ben: ben, in: conversation, seconds: 180)
@@ -119,7 +115,6 @@ struct LiveMediaTests {
         #expect(v.attachment.kind == .video && v.attachment.mimeType == "video/mp4" && max(v.attachment.width, v.attachment.height) <= 1280)
         #expect((1500...2500).contains(Int(v.attachment.durationMs ?? 0)))
 
-        // A file: as it is, opened on a tap, under its type's extension.
         let source = picks.file("Plan v2.pdf", bytes: 300_017)
         let doc = await send([OutgoingAttachment(kind: .file, file: source, name: "Plan v2.pdf")], text: "the plan", from: ana, in: conversation)
         try await eventually("Ben's file", seconds: 90) { MediaTests.file(await self.item(doc, on: ben, in: conversation)) != nil }
@@ -131,7 +126,6 @@ struct LiveMediaTests {
         #expect(try Data(contentsOf: opened) == Data(contentsOf: source))
         #expect(opened.pathExtension == "pdf")
 
-        // The caption is edited; Ben sees the new one with the old in its history, photo kept.
         try await eventually("sent") { await self.item(one, on: ana, in: conversation)?.delivery ?? .sending >= .sent }
         try await ana.engine.edit(messageID: one, conversationID: conversation, text: "sunrise")
         try await eventually("Ben sees the new caption", seconds: 30) {
@@ -139,7 +133,6 @@ struct LiveMediaTests {
             return m?.text == "sunrise" && m?.editHistory == ["sunset"] && MediaTests.media(m).first?.state == .ready
         }
 
-        // Ben reacts to the photo and replies to it.
         try await ben.engine.react(emoji: "❤️", messageID: one, conversationID: conversation)
         let reply = await ben.send("wow", in: conversation, replyTo: one)
         try await eventually("Ana sees the reaction and the reply", seconds: 30) {
@@ -147,7 +140,6 @@ struct LiveMediaTests {
             return r?.reply?.messageID == one && r?.reply?.text == "sunrise" && m?.reactions.first?.emoji == "❤️"
         }
 
-        // Undo Send of a photo: gone from both phones, files too.
         let oops = await send([OutgoingAttachment(kind: .photo, file: picks.photo())], from: ana, in: conversation)
         let oopsPair = try await readyPair(oops, 1, ana: ana, ben: ben, in: conversation)
         #expect(oopsPair.first.map { $0.sent == $0.got } == true)
@@ -166,7 +158,6 @@ struct LiveMediaTests {
         try await ben.engine.signOut()
     }
 
-    /// A movie of `seconds` at 30 fps, frames of moving bars, written with H.264.
     static func movie(in folder: URL, width: Int, height: Int, seconds: Int) async throws -> URL {
         let url = folder.appending(path: "clip-\(UUID().uuidString).mov")
         let writer = try AVAssetWriter(outputURL: url, fileType: .mov)

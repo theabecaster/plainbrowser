@@ -4,11 +4,9 @@ import os
 @testable import Soundtrack
 import Testing
 
-/// The real graph, rendered offline from the shipped clips: what the engine would play, sample
-/// by sample, with no speaker and no wall clock.
+/// Rendered offline from the shipped clips, with no speaker and no wall clock.
 @Suite struct SoundtrackGraphTests {
-    /// Passes the players report as taken; the test queues the next ones between render chunks,
-    /// as the player does from its queue.
+    /// The test queues the next passes between render chunks, as the player does from its queue.
     private final class Consumed: Sendable {
         private let stems = OSAllocatedUnfairLock(initialState: [Int]())
         func add(_ stem: Int) { stems.withLock { $0.append(stem) } }
@@ -18,7 +16,6 @@ import Testing
     private struct Rendered {
         var left: [Float] = []
         var right: [Float] = []
-        /// Passes queued after the first two of each stem.
         var refills = 0
     }
 
@@ -32,9 +29,9 @@ import Testing
         score = try SoundtrackScore.load(from: directory)
     }
 
-    /// Renders `frames` frames in 5 ms chunks. Before each chunk `step` may change levels or
-    /// schedule clips (it gets the graph and the chunk's first frame); levels are then applied
-    /// for the chunk's middle and taken passes are refilled.
+    /// Before each 5 ms chunk `step` may change levels or schedule clips (it gets the graph and the
+    /// chunk's first frame); levels are then applied for the chunk's middle and taken passes are
+    /// refilled.
     private func render(
         _ graph: SoundtrackGraph, consumed: Consumed, frames: Int, refill: Bool = true,
         step: (SoundtrackGraph, Int64) -> Void = { _, _ in }
@@ -66,7 +63,7 @@ import Testing
         )
     }
 
-    /// A stem's loop as one continuous decode of its file: what the engine's passes must equal.
+    /// What the engine's passes must equal.
     private func loop(_ stem: SoundtrackScore.Stem) throws -> (left: [Float], right: [Float]) {
         let file = try AVAudioFile(forReading: directory.appending(path: stem.file))
         let buffer = try #require(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length)))
@@ -94,7 +91,6 @@ import Testing
         for stem in score.stems {
             let file = try AVAudioFile(forReading: directory.appending(path: stem.file))
             #expect(file.processingFormat.sampleRate == 48_000)
-            // The loop, with its end before it and its start after it.
             #expect(file.length == AVAudioFramePosition(stem.loopStart * 2 + score.loopFrames))
         }
         for clip in score.oneShots {
@@ -110,12 +106,12 @@ import Testing
         }
         #expect(score.stingers.count == 3)
         #expect(score.clip(SoundtrackScore.endingClip) != nil && score.clip(SoundtrackScore.stampClip) != nil)
-        // A stinger is shorter than two stinger gaps, so two voices are enough.
+        // So two voices are enough.
         for name in score.stingers { #expect(try #require(score.clip(name)).frames <= 4 * score.beatFrames) }
         #expect(SoundtrackCredits.noticeURL.map { FileManager.default.fileExists(atPath: $0.path) } == true)
     }
 
-    /// The note data other consumers (haptics) read from the same file.
+    /// Haptics read it from the same file.
     @Test func theScoreCarriesEveryNote() throws {
         let json = try JSONSerialization.jsonObject(with: Data(contentsOf: directory.appending(path: "score.json"))) as? [String: Any]
         let stems = try #require(json?["stems"] as? [[String: Any]])
@@ -137,8 +133,8 @@ import Testing
         #expect(clips.first { $0["name"] as? String == "ending" }?["accentBeats"] as? Double == 1)
     }
 
-    /// Five passes of every stem at once: the refill path runs three times per stem, the stems
-    /// stay on one clock, and every pass (its seam included) equals a continuous decode.
+    /// The refill path runs three times per stem, the stems stay on one clock, and every pass, its
+    /// seam included, equals a continuous decode.
     @Test func loopsHoldInSyncAndSeamlessly() throws {
         let consumed = Consumed()
         let graph = try fileGraph(consumed)
@@ -165,13 +161,12 @@ import Testing
                 if i < 480 || i >= score.loopFrames - 480 { worstSeam = max(worstSeam, error) }
             }
         }
-        // Within -60 dB of the mix's peak everywhere, the seams included: no pass drifts by even
-        // a sample (a one-sample slip of this music is far larger), and no seam adds a click.
+        // Within -60 dB of the mix's peak: a pass one sample late is far larger, and so is a click
+        // at a seam.
         #expect(worst < level * 0.001, "passes differ from the file by \(worst) (peak \(level))")
         #expect(worstSeam < level * 0.001, "a seam differs from the file by \(worstSeam)")
     }
 
-    /// A one-shot starts on exactly the frame asked for, and two overlapping stingers both ring.
     @Test func oneShotsLandOnTheirSampleAndOverlap() throws {
         let consumed = Consumed()
         let graph = try fileGraph(consumed)
@@ -194,12 +189,10 @@ import Testing
             worst = max(worst, abs(out.left[i] - l), abs(out.right[i] - r))
         }
         #expect(worst < 1e-5, "one-shots differ from their clips by \(worst)")
-        // The overlap is real: the first is still ringing when the second starts.
         #expect(peak(first.left[(secondAt - firstAt)...]) > 0.001)
     }
 
-    /// Clearing the stingers (an ending) silences a ringing one and one still waiting: not one
-    /// sample of the waiting one is heard.
+    /// Not one sample of the waiting one is heard.
     @Test func clearedStingersAreSilent() throws {
         let consumed = Consumed()
         let graph = try fileGraph(consumed)
@@ -215,8 +208,8 @@ import Testing
         #expect(peak(out.left[(48_000 + Int(cut) + 480)...]) == 0)
     }
 
-    /// A level ramp is smooth: a tone under a 0.4 s ramp stays within -40 dB (RMS, against the
-    /// full-level tone) of the same tone under the ideal ramp. No zipper noise.
+    /// Within -40 dB (RMS, against the full-level tone) of the same tone under the ideal ramp: no
+    /// zipper noise.
     @Test func rampsAddNoZipperNoise() throws {
         let format = SoundtrackGraph.outputFormat
         let tone = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 48_000))

@@ -2,13 +2,12 @@ import BrowserCore
 import CryptoKit
 import Foundation
 
-/// The App Group the app and its widget extension share. Both targets list it in their
-/// entitlements; automatic signing registers it (docs/development.md, "Widgets and App Group").
+/// The App Group the app and its widget extension share (docs/development.md, "Widgets and App
+/// Group").
 public enum AppGroup {
     /// The group's id, from the `PlainAppGroup` key both Info.plists carry (`PLAIN_APP_GROUP` in
-    /// project.yml): `group.dev.abrahamgonzalez.plainbrowser`, plus `.dev` for Plain Dev, so the
-    /// device build and the TestFlight app never share a group. Nil in a process without the key
-    /// (unit tests on macOS).
+    /// project.yml), with `.dev` for Plain Dev so the two apps never share a group. Nil in a
+    /// process without the key (unit tests on macOS).
     public static let identifier: String? = {
         guard let value = Bundle.main.object(forInfoDictionaryKey: "PlainAppGroup") as? String,
               value.hasPrefix("group.") else { return nil }
@@ -17,8 +16,8 @@ public enum AppGroup {
 
     /// The shared folder, or nil when the process is not signed with the group (unit tests on
     /// macOS, an unsigned build). An isolated test run gets a folder of its own under
-    /// `TestIsolation.directory` instead: it never reads or writes the owner's group, so the
-    /// owner's widgets and Shortcuts never see a test's favorites.
+    /// `TestIsolation.directory` instead, so real widgets and Shortcuts never see a test's
+    /// favorites.
     public static var containerURL: URL? {
         if TestIsolation.isActive { return TestIsolation.folder("AppGroup") }
         guard let identifier else { return nil }
@@ -27,7 +26,7 @@ public enum AppGroup {
 
     #if DEBUG
     /// The group's real folder even in an isolated run: only the countdown card probe uses it, so
-    /// a design proof's card (in the widget extension, which is never isolated) finds its record.
+    /// its card (in the widget extension, which is never isolated) finds its record.
     public static var realContainerURLForProbe: URL? {
         identifier.flatMap { FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: $0) }
     }
@@ -44,8 +43,8 @@ public struct SharedFavorite: Hashable, Sendable, Codable, Identifiable {
 
     public var id: String { url.absoluteString }
 
-    /// The favorite's name is its title, or the site's host without "www." when it has none. The
-    /// same rule as the favorites above the keyboard, so a favorite reads the same everywhere.
+    /// The name is the title, or the site's host without "www." when it has none: the rule of the
+    /// favorites above the keyboard.
     public init(url: URL, title: String?, icon: String? = nil) {
         let trimmed = title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         self.url = url
@@ -53,15 +52,14 @@ public struct SharedFavorite: Hashable, Sendable, Codable, Identifiable {
         self.icon = icon
     }
 
-    /// The same favorite without its icon.
     public var withoutIcon: SharedFavorite {
         var copy = self
         copy.icon = nil
         return copy
     }
 
-    /// The key site icons are stored under: the host, lowercased, without a leading "www." (as
-    /// `FaviconService` keeps them). Nil for anything but a web page.
+    /// The key site icons are stored under: the host, lowercased, without a leading "www.". Nil for
+    /// anything but a web page.
     public var iconSite: String? {
         guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
               var host = url.host()?.lowercased(), !host.isEmpty else { return nil }
@@ -69,7 +67,6 @@ public struct SharedFavorite: Hashable, Sendable, Codable, Identifiable {
         return host.isEmpty ? nil : host
     }
 
-    /// The disc's letter: the name's first letter or digit, uppercased.
     public var monogram: String {
         title.first { $0.isLetter || $0.isNumber }.map { String($0).uppercased() } ?? "•"
     }
@@ -81,11 +78,9 @@ public struct SharedFavorite: Hashable, Sendable, Codable, Identifiable {
     }
 }
 
-/// The favorites list written for other processes: the widget extension and App Intents read it
-/// without opening the database. The app writes it whenever favorites change (`SystemSync`).
-///
-/// One small JSON file in the App Group folder. Reads and writes touch the disk, so callers run
-/// them off the main thread.
+/// The favorites list as one small JSON file in the App Group folder, written by the app whenever
+/// favorites change (`SystemSync`): the widget extension and App Intents read it without opening
+/// the database. Reads and writes touch the disk, so callers run them off the main thread.
 public struct SharedFavoritesFile: Sendable {
     public let url: URL
 
@@ -93,12 +88,10 @@ public struct SharedFavoritesFile: Sendable {
         self.url = url
     }
 
-    /// The file in the App Group folder, or nil when the group is not available.
     public static var shared: SharedFavoritesFile? {
         AppGroup.containerURL.map { SharedFavoritesFile(url: $0.appending(path: "favorites.json")) }
     }
 
-    /// The saved favorites in order; empty when there is no file or it can't be read.
     public func read() -> [SharedFavorite] {
         readIfPresent() ?? []
     }
@@ -118,19 +111,16 @@ public struct SharedFavoritesFile: Sendable {
 
     // MARK: Site icons
 
-    /// Where the favorites' icons are, next to the file: one small PNG per icon.
     public var iconsDirectory: URL {
         url.deletingLastPathComponent().appending(path: "icons", directoryHint: .isDirectory)
     }
 
-    /// The favorite's icon as stored (PNG), or nil when it has none or the file is gone.
     public func iconData(for favorite: SharedFavorite) -> Data? {
         guard let name = favorite.icon, Self.isIconName(name) else { return nil }
         return try? Data(contentsOf: iconsDirectory.appending(path: name))
     }
 
-    /// Writes `data` under a name made from its content and returns the name. The same icon
-    /// twice is one file, written once.
+    /// Writes `data` under a name made from its content and returns the name.
     public func writeIcon(_ data: Data) throws -> String {
         let name = SHA256.hash(data: data).prefix(12).map { String(format: "%02x", $0) }.joined() + ".png"
         let file = iconsDirectory.appending(path: name)
@@ -155,16 +145,13 @@ public struct SharedFavoritesFile: Sendable {
     }
 }
 
-/// What the search widget shows: the first favorites that fit its row. Plain values, so the
-/// widget's timeline is tested on macOS.
 public struct SearchWidgetContent: Hashable, Sendable {
-    /// The medium widget's row holds four 44 pt targets with their names.
     public static let favoriteSlots = 4
 
-    /// How long a widget that could not read the file waits to read it again (bug audit W13). The
-    /// app reloads the widget only when the list changes, so without a retry one failed read
-    /// (before the first unlock, say) would leave it empty until the next change. A quarter hour
-    /// is about as often as WidgetKit's budget lets a widget refresh all day.
+    /// How long a widget that could not read the file waits to read it again. The app reloads the
+    /// widget only when the list changes, so without a retry one failed read (before the first
+    /// unlock, say) would leave it empty until then. A quarter hour is about as often as
+    /// WidgetKit's budget lets a widget refresh all day.
     public static let retryAfterFailedRead: TimeInterval = 15 * 60
 
     public var favorites: [SharedFavorite]
@@ -180,10 +167,9 @@ public struct SearchWidgetContent: Hashable, Sendable {
         self.readFailed = readFailed
     }
 
-    /// From the App Group file (empty when there is none), with the icons of the favorites shown.
     public init(file: SharedFavoritesFile?) {
-        // No file yet is an empty list (the app writes one and reloads the widget); any other
-        // failure (a file the lock keeps closed, a damaged one) is a failed read.
+        // No file yet is an empty list; any other failure (a file the lock keeps closed, a damaged
+        // one) is a failed read.
         var failed = false
         var read: [SharedFavorite]?
         if let file {
@@ -203,7 +189,6 @@ public struct SearchWidgetContent: Hashable, Sendable {
         self.init(favorites: favorites, icons: icons, readFailed: failed)
     }
 
-    /// The widget gallery's sample, before the user has favorites of their own.
     public static let sample = SearchWidgetContent(favorites: [
         SharedFavorite(url: URL(string: "https://en.wikipedia.org")!, title: "Wikipedia"),
         SharedFavorite(url: URL(string: "https://news.ycombinator.com")!, title: "Hacker News"),

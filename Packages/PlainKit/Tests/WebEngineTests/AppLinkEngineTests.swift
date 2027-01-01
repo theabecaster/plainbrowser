@@ -5,8 +5,6 @@ import UIKit
 import WebKit
 @testable import WebEngine
 
-/// Links that belong to an app, in the engine (docs/research/app-links.md): the redirect hops of
-/// a load Plain started from outside, a tab held for a late answer, and custom schemes.
 @MainActor
 @Suite(.serialized) struct AppLinkEngineTests {
     @Sendable nonisolated static func route(_ request: TestServer.Request) -> TestServer.Response {
@@ -43,8 +41,8 @@ import WebKit
 
     // MARK: Redirect hops
 
-    /// Also the proof that a server redirect keeps the load's `mainFrameNavigation` (were it
-    /// another navigation, no hop would be offered).
+    /// Also proves that a server redirect keeps the load's `mainFrameNavigation`: were it another
+    /// navigation, no hop would be offered.
     @Test func eachRedirectHopOfAnOutsideLoadIsOfferedOnceUntilThePageCommits() async throws {
         let (harness, tab) = try await makeHarness()
         defer { harness.cleanUp() }
@@ -113,7 +111,7 @@ import WebKit
         tab.stopLoading()
         #expect(harness.pool.slot(for: tab)?.appLinks.window == nil)
         try await waitUntil("the load to stop") { !tab.isLoading }
-        // The app answers late: the tab is the user's, nothing closes and nothing loads.
+        // The app answers late.
         harness.host.holdsAppAnswers = false
         try await Task.sleep(for: .milliseconds(300))
         #expect(harness.host.tabsTakenByApps.isEmpty)
@@ -135,7 +133,7 @@ import WebKit
         #expect(slot.appLinks.lastTap == nil)
         tab.loadFromOutside(harness.server.url("/hop1"), closesTabOnHandoff: true)
         try await waitUntil("the second offer") { harness.host.appOffers.count == 2 }
-        // Another load replaces it: the held hop is cancelled and the new page loads unchecked.
+        // The held hop is cancelled and the new page loads unchecked.
         harness.host.holdsAppAnswers = false
         try await harness.load("/a", in: tab)
         #expect(harness.host.tabsTakenByApps.isEmpty)
@@ -160,7 +158,7 @@ import WebKit
         defer { harness.cleanUp() }
         try await harness.load("/a", in: tab)
         let before = tab.navigationCount
-        // A link in the page (a script's click here; a tap is the same navigation).
+        // A script's click here; a tap is the same navigation.
         _ = try await harness.evaluate("document.getElementById('next').click(); 0", in: tab)
         try await harness.waitForLoad(of: harness.server.url("/b"), in: tab)
         #expect(tab.navigationCount > before)
@@ -189,7 +187,7 @@ import WebKit
     }
 
     /// WebKit raises (NSInternalInconsistencyException) when a decision handler goes away
-    /// unanswered: a held hop dropped without an answer is cancelled, and is answered only once.
+    /// unanswered.
     @Test func aHeldDecisionIsAnsweredExactlyOnce() {
         var answers: [WKNavigationActionPolicy] = []
         do { _ = WebViewPool.HeldDecision { answers.append($0) } }
@@ -203,9 +201,8 @@ import WebKit
         #expect(answers == [.allow])
     }
 
-    /// The window (its scene) goes while a hop waits for the app check: the pool goes with it,
-    /// and the late answer finds no pool. Before the fix the hop's handler was dropped unanswered
-    /// and WebKit raised, crashing the app.
+    /// The pool goes with the window, and the late answer finds none. A handler dropped unanswered
+    /// would make WebKit raise and end the app.
     @Test func losingThePoolWhileAHopWaitsAnswersWebKit() async throws {
         var harness: Harness? = try await Harness(route: Self.route)
         let host = try #require(harness?.host)
@@ -319,7 +316,7 @@ import WebKit
         try await waitUntil("the tapped question") { harness.host.externalOpens.count == 2 }
         // A load from Plain resets it.
         try await harness.load("/schemes", in: tab)
-        // Past the prompt limit's window, so only the gate decides.
+        // So only the gate decides.
         harness.pool.externalLimiter.reset(tab.id)
         try await click("app", in: tab, harness, tapped: false)
         try await waitUntil("the question after a load") { harness.host.externalOpens.count == 3 }
@@ -360,7 +357,6 @@ import WebKit
         try await waitUntil("the iframe's question") { harness.host.externalOpens.count == 1 }
         try await click("own", in: tab, harness, tapped: true)
         try await waitUntil("Plain's own link") { harness.host.plainLinks.count == 1 }
-        // intent: is never handed to iOS; its web fallback loads in the tab.
         try await click("intent", in: tab, harness, tapped: true)
         try await harness.waitForLoad(of: harness.server.url("/b"), in: tab)
         #expect(harness.host.externalOpens.count == 1)

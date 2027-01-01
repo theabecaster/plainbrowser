@@ -1,10 +1,9 @@
 #if DEBUG
 import XCTest
 
-/// A photo on the pasteboard pastes into the chat's composer (TestFlight, 2026-12-09: "they can't
-/// paste images from the phone clipboard"): Paste is offered, the photo waits in the tray as a
-/// picked one does, and Send sends it with the text as its caption. The made-up conversation
-/// (`-PlainMessagesDesign media`), so nothing leaves the simulator.
+/// The photo waits in the tray as a picked one does, and Send sends it with the text as its
+/// caption. The made-up conversation (`-PlainMessagesDesign media`), so nothing leaves the
+/// simulator.
 @MainActor
 final class MessagesPasteTests: XCTestCase {
     override func setUp() async throws {
@@ -87,8 +86,7 @@ final class MessagesPasteTests: XCTestCase {
         XCTContext.runActivity(named: "paste: attached and sent through \(way)") { _ in }
     }
 
-    /// Words copied beside a photo (two items on the pasteboard): the photo goes to the tray and
-    /// the words into the field.
+    /// Two items on the pasteboard.
     func testWordsCopiedBesideAPhotoGoIntoTheField() throws {
         #if !targetEnvironment(simulator)
         throw XCTSkip("runs on a simulator only: it replaces the pasteboard")
@@ -127,7 +125,7 @@ final class MessagesPasteTests: XCTestCase {
         add(attachment)
     }
 
-    /// A small landscape picture with a horizon, so the tray's square reads as a photo.
+    /// With a horizon, so the tray's square reads as a photo.
     private static func photo() -> UIImage {
         let size = CGSize(width: 600, height: 400)
         let format = UIGraphicsImageRendererFormat()

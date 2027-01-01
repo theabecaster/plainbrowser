@@ -2,13 +2,12 @@
 import Testing
 import simd
 
-/// The notice sticker's life as a function of time (docs/research/in-app-notices.md, "The sticker").
 @Suite struct NoticeStickerMotionTests {
     private func motion(_ seed: UInt64) -> NoticeStickerMotion {
         NoticeStickerMotion(area: SIMD2(402, 330), sheet: SIMD2(386, 65), radius: 22, middle: SIMD2(0, -66), seed: seed)
     }
 
-    /// Level and in its place once stuck: under 3 pt from end to end, so the words read straight.
+    /// Under 3 pt from end to end, so the words read straight.
     @Test(arguments: 1...40) func itLiesLevelOnceStuck(seed: UInt64) {
         let u = motion(seed).uniforms(.press(NoticeStickerMotion.stuck))
         #expect(abs(u.row1.x) * 386 < 3)
@@ -16,8 +15,7 @@ import simd
         #expect(u.light.w == 1)
     }
 
-    /// It is smoothed on in one go: what is still loose only gets less, the words' first half is
-    /// down before a third of a second, and it is still within half of one.
+    /// What is still loose only gets less.
     @Test(arguments: 1...40) func itIsSmoothedOnFromOneEdge(seed: UInt64) {
         let motion = motion(seed)
         var last = Float.infinity

@@ -8,34 +8,23 @@ import Observation
 import PerfSignposts
 import UIKit
 
-/// People Nearby for any screen (docs/research/nearby.md, "The API"): the live list
-/// (`session.people`), where each person stands with you (`relation`), the people who added you
-/// from People Nearby (`incoming`), and Add, Accept and Message in place. Add sends the request and
-/// the other phone shows it at once; Add on someone who already added you accepts, so two people
-/// who both tap Add are friends. The radio runs only while a screen shows it (`setShown`): Add
-/// Friends, which also stops showing it while Plain is in the background.
+/// People Nearby for any screen. Add on someone who already added you accepts, so two people who both
+/// tap Add are friends. The radio runs only while a screen shows it (`setShown`).
 @MainActor
 @Observable
 public final class PassportNearby {
-    /// Where you stand with one person nearby.
     public enum Relation: Equatable, Sendable {
-        /// Add.
         case none
         case adding
-        /// Sent: their phone shows it live; they accept there.
         case sent
-        /// They added you: Accept (Add does the same).
         case wantsYou(requestID: String)
         case accepting
-        /// Friends now (or already): Message opens the conversation.
         case friends(conversationID: String?)
         /// A friend on this phone whose acceptance the server is asked about (a moment).
         case checking
-        /// The one line under the row; Add again tries again.
         case failed(String)
     }
 
-    /// Someone who added this phone from People Nearby while it was shown.
     public struct Incoming: Identifiable, Equatable, Sendable {
         public var id: String { from.id }
         public var from: Friend
@@ -74,7 +63,6 @@ public final class PassportNearby {
         for listener in listeners { listener.cancel() }
     }
 
-    /// The account's own card: its profile name, handle and key fingerprint.
     public static func me(_ service: any PassportService) -> @MainActor () -> NearbySession.Me? {
         { [weak service] in
             guard let service, let handle = service.account.account?.handle else { return nil }
@@ -84,8 +72,8 @@ public final class PassportNearby {
 
     // MARK: When it runs
 
-    /// A screen that shows People Nearby (Add Friends) says true while it is on screen and Plain is
-    /// in front. Counted, so two screens can each say so.
+    /// Call with true while the screen is visible and Plain is in front, false after. Counted, so two
+    /// screens can each say so.
     public func setShown(_ shown: Bool) {
         shownCount = max(0, shownCount + (shown ? 1 : -1))
         apply()
@@ -97,7 +85,7 @@ public final class PassportNearby {
             listen()
         } else {
             session.close()
-            // Nothing is told while nothing shows it: a late add is an ordinary request.
+            // While nothing shows it, a late add is an ordinary request.
             for listener in listeners { listener.cancel() }
             listeners = []
             incoming = []
@@ -108,15 +96,14 @@ public final class PassportNearby {
         }
     }
 
-    /// Adds from People Nearby and accepts of this phone's requests, live, while it runs.
     private func listen() {
         guard listeners.isEmpty, let service else { return }
         let scans = service.scans(), accepts = service.accepts()
         listeners.append(Task { [weak self] in
             for await scan in scans where scan.via == .nearby {
                 guard let self, !Task.isCancelled, self.session.isOpen, let requestID = scan.requestID, !scan.from.isBlocked else { continue }
-                // Only someone this phone found nearby: the meet code comes from an id the server
-                // knows, so an add from anyone else is an ordinary request, never "nearby".
+                // Only someone this phone found nearby: an add from anyone else is an ordinary request, never
+                // "nearby".
                 guard self.session.people.contains(where: { $0.accountID.lowercased() == scan.from.id.lowercased() }) else { continue }
                 self.incoming.removeAll { $0.from.id == scan.from.id }
                 self.incoming.append(Incoming(from: scan.from, requestID: requestID))
@@ -166,7 +153,6 @@ public final class PassportNearby {
             case true?: return .friends(conversationID: friend.conversationID)
             case false?: return .sent
             case nil:
-                // Unknown is never "Friends": a DM this account started lists as a friend early.
                 confirm(account)
                 return .checking
             }
@@ -186,7 +172,6 @@ public final class PassportNearby {
             if let accepted {
                 self.confirmed[account] = accepted
             } else {
-                // No answer: asked again a little later (a relation read then retries).
                 self.confirmFailed[account] = Date()
                 self.confirmed[account] = nil
             }
@@ -249,7 +234,6 @@ public final class PassportNearby {
         }
     }
 
-    /// Accept on someone who added you from People Nearby.
     public func accept(_ incoming: Incoming) async {
         await accept(requestID: incoming.requestID, from: incoming.from)
     }
@@ -271,7 +255,6 @@ public final class PassportNearby {
         }
     }
 
-    /// Message on a friend: opens the conversation.
     public func open(accountID: String, coordinator: PassportCoordinator) {
         guard case .friends(let conversation?) = relation(accountID: accountID) else { return }
         coordinator.onOpenConversation?(conversation)

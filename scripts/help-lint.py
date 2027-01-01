@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Lints Plain Team's help (docs/research/team-friend-design.md §5.4). Run by scripts/check.sh.
+"""Lints Plain Team's help. Run by scripts/check.sh.
 
     python3 -I scripts/help-lint.py
     python3 -I scripts/help-lint.py --self-test   # rules 6 and 7 on made-up rows; check.sh runs it first

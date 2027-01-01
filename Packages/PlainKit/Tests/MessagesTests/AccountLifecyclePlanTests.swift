@@ -4,11 +4,9 @@ import Foundation
 import MessagesCore
 import Testing
 
-/// Unit tests of `AccountLifecycle.plan` / `AccountLifecycle.owed`, explicit regression tests for
-/// review round 25 findings 1-7, and a 40-seed property test driving the shared `AccountLifecycle.run`
-/// executor over `InMemorySecretStore`, `ResetProofVault`, and a model server with per-operation
-/// faults, mid-operation crashes with volatile state rebuilt, deterministic overlapping runs, and
-/// an independent I4 oracle (docs/messages-auth.md §7.8).
+/// `AccountLifecycle.plan` and `AccountLifecycle.owed`, and a 40-seed property test that drives the
+/// shared `AccountLifecycle.run` over a model server with faults, crashes and overlapping runs,
+/// checked by an independent I4 oracle (docs/messages-auth.md §7.8).
 @Suite struct AccountLifecyclePlanTests {
     static let a = ID16(Data(repeating: 0xA1, count: 16))!
     static let b = ID16(Data(repeating: 0xB2, count: 16))!
@@ -217,14 +215,13 @@ import Testing
             .init(.erase(deleteAccountKey: true, expected: expectedErase, pendingDeleteAccounts: [Self.a]), onFailure: .continueAndOwe),
             .init(.deleteEverything(account: Self.a, scope: .wholeVault), onFailure: .continueAndOwe),
         ])
-        // When the session is absent or belongs to another generation (F1), Delete Account plans
-        // only account-scoped debt (`localErased = true`) and secret cleanup, never `.erase`.
+        // With the session absent or of another generation, Delete Account plans only
+        // account-scoped debt (`localErased = true`) and secret cleanup, never `.erase`.
         #expect(AccountLifecycle.plan(AccountLifecycle.State(), .deleteAccount(account: Self.a, askedGeneration: 5)) == [
             .init(.recordPendingDelete(account: Self.a, scope: .accountOnly, localErased: true, expectedEpoch: nil), onFailure: .abort),
             .init(.deleteEverything(account: Self.a, scope: .accountOnly), onFailure: .continueAndOwe),
         ])
 
-        // Crash between `.recordPendingDelete` and `.erase`: `owed` plans `.erase` before `.deleteEverything`.
         var interrupted = state
         interrupted.pendingDeletes = [Self.a: .init(scope: .wholeVault)]
         let owed = AccountLifecycle.owed(interrupted)
@@ -252,8 +249,8 @@ import Testing
             #expect(scopeIdx < writeIdx)
         }
 
-        // Switching accounts finishes any pending folder erase before `.scopePendingDeletes` and
-        // `.writeSession`, so a failed erase never downgrades `.wholeVault` prematurely.
+        // A pending folder erase finishes before `.scopePendingDeletes` and `.writeSession`, so a
+        // failed erase never downgrades `.wholeVault` too early.
         let switchState = AccountLifecycle.State(
             session: .init(account: Self.a, tokenID: Self.t1, invalid: true, fileNamesSessionItem: true),
             sessionItemTokenID: Self.t1,
@@ -271,7 +268,6 @@ import Testing
             #expect(swScopeIdx < swWriteIdx)
         }
 
-        // Already account-scoped pending deletes need no `.scopePendingDeletes`.
         let alreadyScoped = AccountLifecycle.State(
             session: nil,
             pendingDeletes: [Self.a: .init(scope: .accountOnly, localErased: true, secretsDeleted: false)],
@@ -285,7 +281,6 @@ import Testing
         let baseSession = AccountLifecycle.State.Session(account: Self.a, tokenID: Self.t1, invalid: false, fileNamesSessionItem: true)
         let abortPlan: [AccountLifecycle.PlannedStep] = [.init(.fail(.unreadableState), onFailure: .abort)]
 
-        // signIn and confirmSwitch depend on all eight durable facts.
         for fact in AccountLifecycle.Fact.allCases {
             let sameAccountState = AccountLifecycle.State(session: baseSession, sessionItemTokenID: Self.t1, unreadable: [fact])
             #expect(
@@ -298,7 +293,6 @@ import Testing
             )
         }
 
-        // signOut, endLocal, and sessionEnded depend on sessionItem, check, and vault.
         for fact in [AccountLifecycle.Fact.sessionItem, .check, .vault] {
             let state = AccountLifecycle.State(session: baseSession, sessionItemTokenID: Self.t1, unreadable: [fact])
             #expect(
@@ -315,7 +309,6 @@ import Testing
             )
         }
 
-        // deleteAccount and active-check accountDeleted depend on pendingDeletes.
         let deleteUnreadable = AccountLifecycle.State(session: baseSession, unreadable: [.pendingDeletes])
         #expect(AccountLifecycle.plan(deleteUnreadable, .deleteAccount(account: Self.a, askedGeneration: 0)) == abortPlan)
         let activeCheckUnreadable = AccountLifecycle.State(
@@ -325,11 +318,9 @@ import Testing
         )
         #expect(AccountLifecycle.plan(activeCheckUnreadable, .answered(tokenID: Self.t1, word: .accountDeleted)) == abortPlan)
 
-        // startFresh depends on vault listing.
         let sfUnreadable = AccountLifecycle.State(session: baseSession, unreadable: [.vault])
         #expect(AccountLifecycle.plan(sfUnreadable, .startFresh) == abortPlan)
 
-        // `owed` skips ONLY steps whose facts are unknown and keeps independent cleanups.
         let partialUnknown = AccountLifecycle.State(
             session: baseSession,
             sessionItemTokenID: Self.t1,
@@ -398,7 +389,6 @@ import Testing
             .init(.recordAnswer(Self.t1, .cannotSay, expectedGeneration: 9), onFailure: .abort),
         ])
 
-        // ResetProofVault.token(withID:) looks up both `.endedSession` and `.resetProof` items.
         let store = InMemorySecretStore()
         let vault = ResetProofVault(store)
         let checkRaw = Crypto.random32()
@@ -434,11 +424,9 @@ import Testing
 
         try store.deleteEverything(account: Self.a, wholeVault: false)
 
-        // Account A's keys and vault entries are gone.
         #expect(try store.read(.accountKey(Self.a)) == nil)
         #expect(try store.read(.localAccountKey(Self.a)) == nil)
         #expect(try !vault.holds(proofA))
-        // Account B's keys, proof, unknown-account entries, and device items survive untouched.
         #expect(try store.read(.accountKey(Self.b)) != nil)
         #expect(try vault.holds(proofB))
         #expect(try vault.holds(unknownToken))
@@ -454,14 +442,12 @@ import Testing
         let (_, t2) = await harness.signInNewSession(account: Self.a)
         #expect(t1 != t2)
 
-        // Executing the stale `.erase` step throws `.sessionChanged` and leaves `t2` intact.
         await #expect(throws: AccountLifecycle.StaleError.sessionChanged) {
             try await harness.executeStepDirectly(.erase(deleteAccountKey: false, expected: staleExpectation))
         }
         #expect(await harness.currentSessionTokenID() == t2)
         #expect(await harness.durableSessionAccount() == Self.a)
 
-        // Even with matching epoch, if Keychain `.session` now holds a different token, `.erase` aborts.
         var wrongItemExpectation = await harness.currentEraseExpectation()
         wrongItemExpectation.sessionItemTokenID = t1
         await #expect(throws: AccountLifecycle.StaleError.sessionChanged) {
@@ -566,8 +552,8 @@ import Testing
     }
 
     @Test func answeredAccountDeletedRequiresMatchingSessionTokenIDOrLegacyFile() {
-        // Stale check credential from another account's old session (`session.tokenID != checkTokenID`):
-        // never triggers destructive cleanup; records `.no` and drops the stale check.
+        // A stale check credential from another account's old session never triggers destructive
+        // cleanup.
         let staleState = AccountLifecycle.State(
             session: .init(account: Self.b, tokenID: Self.t2, invalid: true, fileNamesSessionItem: false),
             checkTokenID: Self.t1,
@@ -583,7 +569,6 @@ import Testing
             .init(.dropCheck(expectedTokenID: Self.t1, expectedEpoch: 4), onFailure: .continueAndOwe),
         ])
 
-        // Matching token id triggers whole-vault deletion for the current invalid session's account.
         let matchingState = AccountLifecycle.State(
             session: .init(account: Self.b, tokenID: Self.t2, invalid: true, fileNamesSessionItem: false),
             checkTokenID: Self.t2,
@@ -602,7 +587,7 @@ import Testing
             .init(.deleteEverything(account: Self.b, scope: .wholeVault), onFailure: .continueAndOwe),
         ])
 
-        // Legacy session file without a recorded token id keeps today's destructive behaviour.
+        // A legacy session file has no recorded token id.
         let legacyState = AccountLifecycle.State(
             session: .init(account: Self.b, tokenID: nil, invalid: true, fileNamesSessionItem: false),
             checkTokenID: Self.t1,
@@ -660,7 +645,6 @@ import Testing
             .init(.recordAnswer(Self.t1, .proof(Self.a, endedMs: 55), expectedGeneration: 8), onFailure: .continueAndOwe),
         ])
 
-        // Without a removal/replacement reason, no revocation step is added.
         #expect(AccountLifecycle.plan(state, .answered(tokenID: Self.t1, word: .ended(.cannotSay, reason: nil))) == [
             .init(.recordAnswer(Self.t1, .cannotSay, expectedGeneration: 8), onFailure: .continueAndOwe),
         ])
@@ -686,7 +670,6 @@ import Testing
         ])
         #expect(!steps.contains { if case .revokeJoinedKey = $0.step { true } else { false } })
 
-        // Even when signed out, a vault token with no known account never plans `.revokeJoinedKey`.
         let signedOutState = AccountLifecycle.State(
             session: nil,
             vault: [Self.t2: .init(.toAsk, ResetProofVault.unknownAccount)],
@@ -702,7 +685,6 @@ import Testing
     }
 
     @Test func anEndedReplyWhoseTokenIsNotTheSessionsPlansNoRevocation() {
-        // Active check token differs from `session.tokenID`.
         let mismatched = AccountLifecycle.State(
             session: .init(account: Self.a, tokenID: Self.t2, invalid: true, fileNamesSessionItem: false),
             checkTokenID: Self.t1,
@@ -718,7 +700,7 @@ import Testing
             .init(.recordAnswer(Self.t1, .no, expectedGeneration: 8), onFailure: .continueAndOwe),
         ])
 
-        // Legacy session file with `tokenID == nil` cannot prove the check belongs to this session.
+        // A legacy session file with no `tokenID` cannot prove the check belongs to this session.
         let legacy = AccountLifecycle.State(
             session: .init(account: Self.a, tokenID: nil, invalid: true, fileNamesSessionItem: false),
             checkTokenID: Self.t1,
@@ -734,7 +716,6 @@ import Testing
             .init(.recordAnswer(Self.t1, .proof(Self.a, endedMs: 12), expectedGeneration: 8), onFailure: .continueAndOwe),
         ])
 
-        // Non-check vault token belonging to the same account, or a live session (`invalid: false`).
         let liveSession = AccountLifecycle.State(
             session: .init(account: Self.a, tokenID: Self.t1, invalid: false, fileNamesSessionItem: true),
             sessionItemTokenID: Self.t1,
@@ -753,7 +734,7 @@ import Testing
     }
 
     @Test func deleteAccountForAnotherGenerationPlansAccountOnlyWithoutErase() {
-        // B signed in at epoch 6 while A's Delete Account was asked at epoch 5 (F1).
+        // B signed in at epoch 6 while A's Delete Account was asked at epoch 5.
         let state = AccountLifecycle.State(
             session: .init(account: Self.b, tokenID: Self.t2, invalid: false, fileNamesSessionItem: true),
             sessionItemTokenID: Self.t2,
@@ -769,7 +750,6 @@ import Testing
     }
 
     @Test func owedRebuildsMatchingCheckBeforeDeletingInvalidSession() {
-        // Older check `t2` present; invalid session's `.session` item is `t1` (F4).
         let state = AccountLifecycle.State(
             session: .init(account: Self.a, tokenID: Self.t1, invalid: true, fileNamesSessionItem: true),
             sessionItemTokenID: Self.t1,
@@ -788,7 +768,6 @@ import Testing
             #expect(keepIdx < delIdx)
         }
 
-        // Unreadable check or vault skips `.deleteInvalidSession`.
         for fact in [AccountLifecycle.Fact.check, .vault] {
             var blocked = state
             blocked.unreadable = [fact]
@@ -799,7 +778,7 @@ import Testing
     }
 
     @Test func pendingDeleteCompletionBitsAndAbsenceRecomputation() {
-        // Database survived deletion after session.json and secrets were removed (F5, r31).
+        // The database survived deletion after session.json and the secrets were removed.
         let leftoverDB = AccountLifecycle.State(
             session: nil,
             pendingDeletes: [Self.a: .init(scope: .wholeVault, localErased: false, secretsDeleted: true)],
@@ -818,7 +797,7 @@ import Testing
                 onFailure: .continueAndOwe
             ),
         ])
-        // Adoption of B must erase the folder with `.abort` before `.writeSession`.
+        // Adopting B must erase the folder with `.abort` before `.writeSession`.
         let adoptB = AccountLifecycle.plan(leftoverDB, .signIn(account: Self.b, tokenID: Self.t2))
         let eraseIdx = adoptB.firstIndex {
             $0 == .init(
@@ -834,7 +813,7 @@ import Testing
         #expect(eraseIdx != nil && writeIdx != nil)
         if let eraseIdx, let writeIdx { #expect(eraseIdx < writeIdx) }
 
-        // Crash between file removal and setting `localErased = true` (r30): `owed` plans `.confirmLocalErased`.
+        // A crash between the file removal and setting `localErased = true`.
         let absentOnDisk = AccountLifecycle.State(
             session: nil,
             pendingDeletes: [Self.a: .init(scope: .wholeVault, localErased: false, secretsDeleted: true)],
@@ -846,7 +825,6 @@ import Testing
             .init(.confirmLocalErased(account: Self.a), onFailure: .continueAndOwe),
         ])
 
-        // F1 account-only debt with `localErased = true` while B is signed in never erases B's files.
         let accountOnlyDebt = AccountLifecycle.State(
             session: .init(account: Self.b, tokenID: Self.t2, invalid: false, fileNamesSessionItem: true),
             sessionItemTokenID: Self.t2,
@@ -862,8 +840,8 @@ import Testing
 
     @Test(.timeLimit(.minutes(2)))
     func staleDeleteAccountPreservesIncompleteLocalErase() {
-        // C1 (F1/F5): a stale Delete Account answer for A when A already has an incomplete local
-        // erase (`localErased: false`) and leftover store files must never plan `localErased: true`.
+        // A stale Delete Account answer for A, whose local erase is incomplete and whose store
+        // files remain, must never plan `localErased: true`.
         let leftoverDB = AccountLifecycle.State(
             session: nil,
             pendingDeletes: [Self.a: .init(scope: .wholeVault, localErased: false, secretsDeleted: true)],
@@ -875,8 +853,7 @@ import Testing
             .init(.deleteEverything(account: Self.a, scope: .accountOnly), onFailure: .continueAndOwe),
         ])
 
-        // Even with no existing record yet, leftover files without another account owning the
-        // folder keep `localErased: false`.
+        // No record yet, and leftover files that no other account owns.
         let unrecordedLeftover = AccountLifecycle.State(
             session: nil,
             localFiles: .init(sessionFilePresent: false, sessionFileAccount: nil, storeFilesPresent: true),
@@ -887,8 +864,8 @@ import Testing
             .init(.deleteEverything(account: Self.a, scope: .accountOnly), onFailure: .continueAndOwe),
         ])
 
-        // An existing `localErased: false` record is preserved even if another account is present;
-        // only `.confirmLocalErased` / `.erase` completes it.
+        // An existing `localErased: false` record stays even if another account is present; only
+        // `.confirmLocalErased` or `.erase` completes it.
         let existingIncomplete = AccountLifecycle.State(
             session: .init(account: Self.b, tokenID: Self.t2, invalid: false, fileNamesSessionItem: true),
             sessionItemTokenID: Self.t2,
@@ -901,9 +878,9 @@ import Testing
             .init(.deleteEverything(account: Self.a, scope: .accountOnly), onFailure: .continueAndOwe),
         ])
 
-        // C5 (F1): with no prior incomplete record, a stale Delete Account answer whose account
-        // equals a newer same-account successor's records `localErased: true` so the successor's
-        // folder is never erased on a later `.start` or adoption.
+        // With no incomplete record before, a stale answer for the account of a newer same-account
+        // session records `localErased: true`, so that session's folder is never erased on a later
+        // `.start` or adoption.
         let sameAccountSuccessor = AccountLifecycle.State(
             session: .init(account: Self.a, tokenID: Self.t2, invalid: false, fileNamesSessionItem: true),
             sessionItemTokenID: Self.t2,
@@ -925,11 +902,8 @@ import Testing
         #expect(AccountLifecycle.owed(withSameAccountDebt) == [
             .init(.deleteEverything(account: Self.a, scope: .accountOnly), onFailure: .continueAndOwe),
         ])
-        // A different account signing in over a live same-account successor with account-only debt
-        // still requires switch confirmation.
         #expect(AccountLifecycle.plan(withSameAccountDebt, .signIn(account: Self.b, tokenID: Self.t3)).isEmpty)
 
-        // An existing incomplete record (`localErased: false`) keeps its false bit even for the same account (C1).
         var sameAccountIncomplete = sameAccountSuccessor
         sameAccountIncomplete.pendingDeletes = [Self.a: .init(scope: .wholeVault, localErased: false, secretsDeleted: true)]
         #expect(AccountLifecycle.plan(sameAccountIncomplete, .deleteAccount(account: Self.a, askedGeneration: 1)) == [
@@ -937,10 +911,8 @@ import Testing
             .init(.deleteEverything(account: Self.a, scope: .accountOnly), onFailure: .continueAndOwe),
         ])
 
-        // A3 (F1): an unreadable `pending-folder-erase` marker during a stale Delete Account answer
-        // never manufactures fresh `localErased = false` debt against a same-account (or
-        // different-account) successor when no prior incomplete record exists, while preserving an
-        // existing incomplete record's false bit.
+        // An unreadable `pending-folder-erase` marker never makes new `localErased = false` debt
+        // against a newer session, and an existing incomplete record keeps its false bit.
         var sameAccountUnreadableMarker = sameAccountSuccessor
         sameAccountUnreadableMarker.unreadable = [.pendingFolderErase]
         #expect(AccountLifecycle.plan(sameAccountUnreadableMarker, .deleteAccount(account: Self.a, askedGeneration: 1)) == [
@@ -968,8 +940,7 @@ import Testing
 
     @Test(.timeLimit(.minutes(2)))
     func profilePhotoPresenceCountsTowardVerifiedLocalErasure() {
-        // A5: a surviving `profile-photo.jpg` alone keeps `anyPresent == true`, `isLocallyErased == false`,
-        // and `hasPendingFolderErase == true` for a pending deletion.
+        // A surviving `profile-photo.jpg` alone keeps the erase owed.
         let leftoverPhoto = AccountLifecycle.LocalFiles(
             sessionFilePresent: false,
             sessionFileAccount: nil,
@@ -1003,8 +974,8 @@ import Testing
 
     @Test(.timeLimit(.minutes(2)))
     func pendingFolderEraseBlocksOpenAndPlansEraseBeforeAdoptionAndOnStart() {
-        // C6 / A5: an incomplete non-delete folder erase blocks store open, retries on `.start`,
-        // and forces `.erase(..., onFailure: .abort)` before `.writeSession` on adoption.
+        // An incomplete non-delete folder erase blocks store open, retries on `.start`, and is
+        // finished with `.abort` before `.writeSession` on adoption.
         let leftoverSwitch = AccountLifecycle.State(
             session: nil,
             pendingFolderErase: true,
@@ -1035,9 +1006,8 @@ import Testing
         #expect(eraseIdx != nil && writeIdx != nil)
         if let eraseIdx, let writeIdx { #expect(eraseIdx < writeIdx) }
 
-        // If A's stale `session.json` also survived beside `pendingFolderErase`, signing in as B
-        // proceeds directly to adoption with `.erase(..., onFailure: .abort)` rather than prompting
-        // for switch confirmation again.
+        // With A's stale `session.json` still beside the marker, signing in as B goes straight to
+        // adoption, with no second switch prompt.
         let staleSessionAndFolder = AccountLifecycle.State(
             session: .init(account: Self.a, tokenID: Self.t1, invalid: false, fileNamesSessionItem: false),
             pendingFolderErase: true,
@@ -1056,7 +1026,6 @@ import Testing
         })
         #expect(adoptOverStale.contains { $0.step == .writeSession(account: Self.b, tokenID: Self.t2, expectedEpoch: 4) })
 
-        // Unreadable `.pendingFolderErase` blocks store open and fails adoption with `.unreadableState`.
         let unreadableMarker = AccountLifecycle.State(
             session: nil,
             unreadable: [.pendingFolderErase],
@@ -1072,10 +1041,7 @@ import Testing
                 == [.init(.fail(.unreadableState), onFailure: .abort)]
         )
 
-        // C4 / A4: ownerless Messages files (`profile-photo.jpg`, store, or attachments with no
-        // session file and no `pending-folder-erase` marker) are treated as an owed folder erase
-        // that blocks store open, retries on `.start`, and runs `.erase(..., onFailure: .abort)`
-        // before `.writeSession` on adoption.
+        // Messages files with no session file and no marker are treated as an owed folder erase.
         for ownerlessFiles in [
             AccountLifecycle.LocalFiles(profilePhotoPresent: true),
             AccountLifecycle.LocalFiles(storeFilesPresent: true),
@@ -1119,9 +1085,8 @@ import Testing
 
     @Test(.timeLimit(.minutes(2)))
     func unreadableSessionFileBlocksOpenAndAdoptionWithoutPlanningErase() {
-        // R4-C1 / R4-A1: an unreadable or undecodable `session.json` (unknown ownership) must
-        // NEVER be classified as ownerless local files and must NEVER plan `.erase` or delete
-        // `.session` in `owed`/`.start`, while still blocking store open and session adoption.
+        // An unreadable `session.json` means unknown ownership: never plan `.erase` or delete
+        // `.session`, and still block store open and adoption.
         let unreadableSession = AccountLifecycle.State(
             session: nil,
             sessionItemTokenID: Self.t1,
@@ -1151,8 +1116,7 @@ import Testing
                 == [.init(.fail(.unreadableState), onFailure: .abort)]
         )
 
-        // Even without `.sessionFile` in `unreadable`, local files are NOT ownerless unless
-        // `session.json` is positively verified absent (`sessionFilePresent == false`).
+        // Local files are ownerless only when `session.json` is verified absent.
         let presentSessionFile = AccountLifecycle.State(
             session: nil,
             localFiles: .init(
@@ -1171,10 +1135,8 @@ import Testing
 
     @Test(.timeLimit(.minutes(2)))
     func unreadableLocalFilesBlockOpenEraseAndAdoptionWithoutClearingDebt() {
-        // Round 12 (A5): unreadable presence checks on store files or `profile-photo.jpg` must
-        // keep erase debt (`isLocallyErased == false`, `hasPendingFolderErase == true`), must NOT
-        // classify as ownerless or plan `.erase`/`.confirmLocalErased`, and must block adoption
-        // and destructive transitions with `.fail(.unreadableState)`.
+        // An unreadable presence check on a store file keeps the erase debt, never counts as
+        // ownerless, and blocks adoption.
         for unreadableFiles in [
             AccountLifecycle.LocalFiles(storeFilesUnreadable: true),
             AccountLifecycle.LocalFiles(profilePhotoUnreadable: true),
@@ -1230,9 +1192,9 @@ import Testing
     }
 
     @Test func startWithAccountOnlyDebtAndOtherAccountsProofNeverWipesVault() {
-        // B is signed in with a kept proof `t3`; A has account-only secret debt after A's vault
-        // entry was already removed. `owed` plans only `.deleteEverything(A, .accountOnly)` and
-        // `.start` adds only `.askStatus([t3])` so the server confirms or expires B's proof.
+        // B is signed in with a kept proof `t3`; A has account-only secret debt after its vault
+        // entry was removed. `.start` adds only `.askStatus([t3])`, so the server confirms or
+        // expires B's proof.
         let state = AccountLifecycle.State(
             session: .init(account: Self.b, tokenID: Self.t2, invalid: false, fileNamesSessionItem: true),
             sessionItemTokenID: Self.t2,
@@ -1249,9 +1211,8 @@ import Testing
             .init(.askStatus([Self.t3]), onFailure: .continueAndOwe),
         ])
 
-        // Even if A's vault entry `t1` still sits beside B's proof `t3`, neither `owed` nor `.start`
-        // plans `.erase` or `.wholeVault` deletion: only account-scoped deletion of A, `.forget`
-        // preserving B, and `.askStatus` for B's proof alone.
+        // A's vault entry `t1` beside B's proof still leads to no `.erase` or `.wholeVault`
+        // deletion.
         var withBothProofs = state
         withBothProofs.vault[Self.t1] = .init(.proof, Self.a)
         #expect(AccountLifecycle.owed(withBothProofs) == [
@@ -1266,8 +1227,8 @@ import Testing
     }
 
     @Test func owedPlansInterruptedSignOutEraseBeforeDeletingSessionOrSigningOut() {
-        // Boot marked `invalid = true` after a failed recovery; the interrupted Sign Out obligation
-        // remains visible to `owed`, which erases locally before releasing the check or signing out.
+        // Boot marked `invalid = true` after a failed recovery; the interrupted Sign Out stays
+        // visible to `owed`, which erases locally before it signs out.
         let invalidInterrupted = AccountLifecycle.State(
             session: .init(account: Self.a, tokenID: Self.t1, invalid: true, fileNamesSessionItem: true),
             sessionItemTokenID: Self.t1,
@@ -1291,8 +1252,8 @@ import Testing
             .init(.signOutOnServer(Self.t1), onFailure: .continueAndOwe),
         ])
 
-        // Held only as an orphan `.signOutToken` item beside a live session file (list write failed):
-        // `owed` still plans the local erase before listing/signing out and does not plan `.forget`.
+        // Held only as an orphan `.signOutToken` item beside a live session file (the list write
+        // failed).
         let orphanInterrupted = AccountLifecycle.State(
             session: .init(account: Self.a, tokenID: Self.t1, invalid: false, fileNamesSessionItem: true),
             sessionItemTokenID: Self.t1,
@@ -1315,8 +1276,6 @@ import Testing
             .init(.signOutOnServer(Self.t1), onFailure: .continueAndOwe),
         ])
 
-        // When `.vault` or `.check` is unreadable, `owed` neither deletes `.session` nor schedules
-        // `.signOutOnServer` for the interrupted Sign Out token.
         for blockedFact in [AccountLifecycle.Fact.vault, .check] {
             var blocked = invalidInterrupted
             blocked.unreadable = [blockedFact]
@@ -1326,8 +1285,8 @@ import Testing
             #expect(!steps.contains { $0.step == .signOutOnServer(Self.t1) })
         }
 
-        // When `pendingList` is unreadable, `owed` cannot tell whether `.session` is an interrupted
-        // Sign Out, so it does not delete `.session`.
+        // With `pendingList` unreadable, `owed` cannot tell whether `.session` is an interrupted
+        // Sign Out, so it keeps it.
         let unknownPending = AccountLifecycle.State(
             session: .init(account: Self.a, tokenID: Self.t1, invalid: true, fileNamesSessionItem: true),
             sessionItemTokenID: Self.t1,
@@ -1364,7 +1323,6 @@ import Testing
             .init(.dropPending(Self.t1), onFailure: .continueAndOwe),
         ])
 
-        // If any required fact is unreadable while a session file is present, abort before `.dropPending`.
         for fact in [AccountLifecycle.Fact.sessionItem, .check, .vault] {
             var unreadable = state
             unreadable.unreadable = [fact]
@@ -1374,7 +1332,6 @@ import Testing
             )
         }
 
-        // Confirming an unrelated pending token while another session is active does not erase it.
         #expect(AccountLifecycle.plan(state, .signOutConfirmed(tokenID: Self.t3, word: .cannotSay)) == [
             .init(.recordAnswer(Self.t3, .cannotSay, expectedGeneration: 9), onFailure: .abort),
             .init(.dropPending(Self.t3), onFailure: .continueAndOwe),
@@ -1397,8 +1354,6 @@ import Testing
             sessionEpoch: 3
         )
 
-        // Same-account `.signIn` finishes the interrupted Sign Out's erase before `.writeSession`,
-        // with every step through `.writeSession` using `.abort`.
         let signInSteps = AccountLifecycle.plan(invalidInterrupted, .signIn(account: Self.a, tokenID: Self.t4))
         #expect(signInSteps == [
             .init(.sweep(ending: true), onFailure: .abort),
@@ -1411,8 +1366,6 @@ import Testing
             .init(.forget(except: Self.a, expectedEpoch: 5), onFailure: .continueAndOwe),
         ])
 
-        // Same-account `.confirmSwitch` and cross-account `.confirmSwitch` also plan one `.erase`
-        // (`.abort`) before `.writeSession`.
         #expect(AccountLifecycle.plan(invalidInterrupted, .confirmSwitch(to: Self.a, tokenID: Self.t4)) == signInSteps)
         #expect(AccountLifecycle.plan(invalidInterrupted, .confirmSwitch(to: Self.b, tokenID: Self.t4)) == [
             .init(.sweep(ending: true), onFailure: .abort),
@@ -1425,7 +1378,7 @@ import Testing
             .init(.forget(except: Self.b, expectedEpoch: 5), onFailure: .continueAndOwe),
         ])
 
-        // An orphan `.signOutToken` item (not yet in `pendingList`) is also recognized and erased.
+        // An orphan `.signOutToken` item, not yet in `pendingList`.
         let orphanInterrupted = AccountLifecycle.State(
             session: .init(account: Self.a, tokenID: Self.t1, invalid: false, fileNamesSessionItem: true),
             sessionItemTokenID: Self.t1,
@@ -1448,8 +1401,8 @@ import Testing
             .init(.forget(except: Self.a, expectedEpoch: 4), onFailure: .continueAndOwe),
         ])
 
-        // Same incoming and existing token ID during an interrupted Sign Out still requires
-        // `.ensureHeld(Self.t1)` before `.erase`, with `.abort` throughout adoption.
+        // The same token ID incoming and existing still requires `.ensureHeld(Self.t1)` before
+        // `.erase`.
         let sameTokenSteps = AccountLifecycle.plan(orphanInterrupted, .signIn(account: Self.a, tokenID: Self.t1))
         #expect(sameTokenSteps == [
             .init(.sweep(ending: true), onFailure: .abort),
@@ -1487,7 +1440,6 @@ import Testing
             #expect(checkIdx + 1 == writeIdx)
         }
 
-        // Even without an erase, adoption checks joined-key notes immediately before `.writeSession`.
         let signedOutSteps = AccountLifecycle.plan(AccountLifecycle.State(sessionEpoch: 1), .signIn(account: Self.a, tokenID: Self.t4))
         let cleanCheckIdx = signedOutSteps.firstIndex { $0 == .init(.checkJoinedKeyNotes(account: Self.a), onFailure: .abort) }
         let cleanWriteIdx = signedOutSteps.firstIndex { $0 == .init(.writeSession(account: Self.a, tokenID: Self.t4, expectedEpoch: 1), onFailure: .abort) }
@@ -1564,7 +1516,7 @@ import Testing
     }
 
     @Test func retryPendingReconcilesOrphansBeforeSigningOut() {
-        // Orphan only: lists it (`.continueAndOwe`) then signs it out on the server.
+        // Orphan only.
         let orphanOnly = AccountLifecycle.State(
             pendingList: [],
             pendingItems: [Self.t2]
@@ -1575,8 +1527,8 @@ import Testing
             .init(.signOutOnServer(Self.t2), onFailure: .continueAndOwe),
         ])
 
-        // Listed ids and multiple orphans: orphans are listed first (sorted), then listed ids are
-        // signed out before orphans, each id at most once.
+        // Orphans are listed first (sorted), then listed ids are signed out before orphans, each id
+        // at most once.
         let mixed = AccountLifecycle.State(
             pendingList: [Self.t2, Self.t2],
             pendingItems: [Self.t2, Self.t3, Self.t1]
@@ -1590,7 +1542,6 @@ import Testing
             .init(.signOutOnServer(Self.t3), onFailure: .continueAndOwe),
         ])
 
-        // Unreadable `.pendingItems` skips orphans while still retrying readable listed ids.
         let unreadableItems = AccountLifecycle.State(
             pendingList: [Self.t1],
             pendingItems: [Self.t2],
@@ -1607,8 +1558,8 @@ import Testing
         )
         #expect(AccountLifecycle.plan(unreadableItemsOnly, .retryPending).isEmpty)
 
-        // Unreadable `.pendingList` skips `.listOrphan` and ignores `pendingList`, but still signs
-        // out independently readable `.signOutToken` items through `.signOutOnServer`.
+        // An unreadable `.pendingList` skips `.listOrphan`, but readable `.signOutToken` items are
+        // still signed out.
         let unreadableList = AccountLifecycle.State(
             pendingList: [Self.t1],
             pendingItems: [Self.t2],
@@ -1619,7 +1570,6 @@ import Testing
             .init(.signOutOnServer(Self.t2), onFailure: .continueAndOwe),
         ])
 
-        // When both `.pendingList` and `.pendingItems` are unreadable (or no items exist), nothing runs.
         let unreadableBoth = AccountLifecycle.State(
             pendingList: [Self.t1],
             pendingItems: [Self.t2],
@@ -1635,8 +1585,6 @@ import Testing
     }
 
     @Test func unreadablePendingListSignsOutItemsAndUnblocksAdoption() {
-        // `owed` and `.start` sign out readable `.signOutToken` items without `.listOrphan` and
-        // without asking status for those items.
         let itemOnly = AccountLifecycle.State(
             vault: [Self.t2: .init(.toAsk, Self.a)],
             pendingList: [],
@@ -1651,8 +1599,6 @@ import Testing
             .init(.signOutOnServer(Self.t2), onFailure: .continueAndOwe),
         ])
 
-        // Interrupted Sign Out recognized from `pendingItems` still erases locally before signing
-        // out when `.pendingList` is unreadable, and still blocks sign-out if `.vault` is unreadable.
         let interrupted = AccountLifecycle.State(
             session: .init(account: Self.a, tokenID: Self.t1, invalid: false, fileNamesSessionItem: true),
             sessionItemTokenID: Self.t1,
@@ -1680,8 +1626,8 @@ import Testing
         #expect(!blockedOwed.contains { if case .deleteInvalidSession = $0.step { true } else { false } })
         #expect(!blockedOwed.contains { $0.step == .signOutOnServer(Self.t1) })
 
-        // `.answered(.live)` with an unreadable list still persists an unkept live token to
-        // `.signOutToken` via `.keepPending`, and skips `.listOrphan` when already in `pendingItems`.
+        // `.answered(.live)` with an unreadable list still keeps a live token that nothing holds
+        // yet.
         let liveUnkept = AccountLifecycle.State(
             vault: [Self.t2: .init(.toAsk, Self.a)],
             pendingItems: [],
@@ -1697,8 +1643,8 @@ import Testing
         )
         #expect(AccountLifecycle.plan(liveKept, .answered(tokenID: Self.t2, word: .live)).isEmpty)
 
-        // Adoption succeeds when `.pendingList` is unreadable and cannot decide an interrupted erase:
-        // signed out, invalid session without `.session`, or interrupted Sign Out already in `pendingItems`.
+        // An unreadable `.pendingList` does not block adoption when it cannot decide an interrupted
+        // erase.
         let signedOut = AccountLifecycle.State(
             session: nil,
             vault: [Self.t3: .init(.toAsk, Self.b), Self.t4: .init(.toAsk, Self.b)],
@@ -1738,8 +1684,8 @@ import Testing
             .init(.forget(except: Self.a, expectedEpoch: 4), onFailure: .continueAndOwe),
         ])
 
-        // Adoption still aborts when `.pendingList` decides whether a leftover `.session` item is
-        // an interrupted Sign Out that must be erased first.
+        // Here `.pendingList` decides whether a leftover `.session` item is an interrupted Sign Out
+        // that must be erased first, so adoption aborts.
         let unknownInterrupted = AccountLifecycle.State(
             session: .init(account: Self.a, tokenID: Self.t1, invalid: true, fileNamesSessionItem: true),
             sessionItemTokenID: Self.t1,
@@ -1754,16 +1700,14 @@ import Testing
     // MARK: Explicit regression tests for findings 1-4 and 7
 
     @Test func finding1SignOutInterleavedWithSignInPreservesNewSession() async throws {
-        // Test across multiple scheduler seeds so both pre-gate and in-gate interleavings run.
+        // Several seeds, so interleavings both before and inside the gate run.
         for seed in UInt64(1)...UInt64(12) {
             let harness = ModelHarness(rng: SeededRNG(state: seed &* 0x9E37_79B9_7F4A_7C15 &+ 1))
             let (_, oldTokenID) = await harness.signInNewSession(account: Self.a)
             let (_, newTokenID) = await harness.runOverlappingSignOutAndSignIn(account: Self.a)
 
-            // The new session is never destroyed by the racing Sign Out.
             #expect(await harness.currentSessionTokenID() == newTokenID, "seed \(seed): Sign Out destroyed newer session")
             #expect(await harness.durableSessionAccount() == Self.a, "seed \(seed): session file lost")
-            // After a fault-free start, the old session is no longer live on the server and invariants hold.
             try await harness.runCleanStartAndAssert(note: "finding1 signOut+signIn seed \(seed)")
             #expect(await harness.isLiveOnServer(oldTokenID) == false, "seed \(seed): old session stayed live")
             #expect(await harness.isLiveOnServer(newTokenID) == true, "seed \(seed): new session was signed out")
@@ -1784,18 +1728,14 @@ import Testing
         let harness = ModelHarness(rng: SeededRNG(state: 0x2002))
         let (_, tokenA) = await harness.signInNewSession(account: Self.a)
 
-        // Refuse `.session` read ONCE (right at Sign Out's `lifecycleState()` snapshot); every
-        // subsequent Keychain operation succeeds.
+        // Refuses only the `.session` read of Sign Out's `lifecycleState()` snapshot.
         harness.faultController.setOneShotReadSessionRefusal(true)
         await #expect(throws: MessagesError.server(code: "keychain")) {
             try await harness.runSignOutFromCurrentEpoch()
         }
-        // Because Sign Out aborted on the unknown `.session` fact, A's session was NOT erased.
         #expect(await harness.durableSessionAccount() == Self.a)
         #expect(await harness.currentSessionTokenID() == tokenA)
 
-        // Now Sign Out succeeds cleanly, keeps `tokenA` pending, B signs in and forgets A's vault
-        // entry, and a clean start confirms A's session is ended on the server (I2).
         try await harness.runSignOutFromCurrentEpoch()
         _ = await harness.signInNewSession(account: Self.b)
         try await harness.runCleanStartAndAssert(note: "finding2 transient session read refusal")
@@ -1806,21 +1746,20 @@ import Testing
         let harness = ModelHarness(rng: SeededRNG(state: 0x3003))
         _ = await harness.signInNewSession(account: Self.a)
 
-        // Delete Account A fails Keychain cleanup on A's account key -> leaves `[A: .wholeVault]`.
+        // Leaves `[A: .wholeVault]`.
         harness.faultController.setRefuseDeleteAccountKey(Self.a)
         try await harness.runDeleteAccount(account: Self.a)
         #expect(await harness.pendingDeleteScope(for: Self.a) == .wholeVault)
 
-        // B signs in -> `.scopePendingDeletes` turns A's pending deletion to `.accountOnly` before writing B's session.
+        // `.scopePendingDeletes` turns A's pending deletion to `.accountOnly` before writing B's
+        // session.
         let (_, tokenB) = await harness.signInNewSession(account: Self.b)
         #expect(await harness.pendingDeleteScope(for: Self.a) == .accountOnly)
 
-        // B gets a proof from a remote Start Fresh and hears it, then B signs out (`session == nil`).
         try await harness.simulateRemoteStartFresh(hearImmediately: true)
         try await harness.runSignOutFromCurrentEpoch()
         #expect(await harness.durableSessionAccount() == nil)
 
-        // Keychain recovers; fault-free `.start` finishes A's account-scoped cleanup WITHOUT wiping B's proof.
         harness.faultController.setRefuseDeleteAccountKey(nil)
         try await harness.runCleanStartAndAssert(note: "finding3 scoped delete retry")
         #expect(await harness.phoneHoldsToken(tokenB), "I1: A's Delete Account retry wiped B's proof")
@@ -1831,16 +1770,13 @@ import Testing
         let harness = ModelHarness(rng: SeededRNG(state: 0x4004))
         let (_, tokenA) = await harness.signInNewSession(account: Self.a)
 
-        // Refuse writing `pending-deletes.json` during Delete Account.
         harness.faultController.setRefusePendingDeletesWrite(true)
         await #expect(throws: ModelFaultError.pendingDeletesWrite) {
             try await harness.runDeleteAccount(account: Self.a)
         }
-        // Nothing was erased: session file and `.session` stay as the recoverable reference.
         #expect(await harness.durableSessionAccount() == Self.a)
         #expect(await harness.currentSessionTokenID() == tokenA)
 
-        // Disk recovers; next fault-free start recovers via the surviving reference and deletes A's keys.
         harness.faultController.setRefusePendingDeletesWrite(false)
         try await harness.runCleanStartAndAssert(note: "finding4 pending delete write refused")
         #expect(await harness.durableSessionAccount() == nil)
@@ -1848,7 +1784,6 @@ import Testing
     }
 
     @Test func finding4CrashBetweenRecordingAndDeleteEverythingRecovers() async throws {
-        // Subcase A: crash right after `.recordPendingDelete` (before `.erase`).
         let harnessA = ModelHarness(rng: SeededRNG(state: 0x400A))
         _ = await harnessA.signInNewSession(account: Self.a)
         harnessA.faultController.setCrashTrigger(.afterRecordPendingDelete)
@@ -1860,7 +1795,6 @@ import Testing
         #expect(await harnessA.durableSessionAccount() == nil)
         #expect(await harnessA.hasAccountKey(Self.a) == false)
 
-        // Subcase B: crash right after `.erase` (before `.deleteEverything`).
         let harnessB = ModelHarness(rng: SeededRNG(state: 0x400B))
         _ = await harnessB.signInNewSession(account: Self.a)
         harnessB.faultController.setCrashTrigger(.afterErase)
@@ -1878,17 +1812,14 @@ import Testing
         _ = await harness.signInNewSession(account: Self.a)
         await harness.injectOverflowCandidates()
 
-        // Unresolved overflow (network offline) -> `.offline`, nothing sent.
         harness.faultController.setForceNetworkOffline(true)
         await harness.assertStartFreshFails(expected: .offline, note: "overflow offline")
         harness.faultController.setForceNetworkOffline(false)
 
-        // Unreadable Keychain (listing refused) -> `.server(code: "keychain")`, nothing sent.
         harness.faultController.setRefuseVaultListing(true)
         await harness.assertStartFreshFails(expected: .server(code: "keychain"), note: "listing refused")
         harness.faultController.setRefuseVaultListing(false)
 
-        // Unreadable Keychain (read refused) -> `.server(code: "keychain")`, nothing sent.
         harness.faultController.setRefuseVaultRead(true)
         await harness.assertStartFreshFails(expected: .server(code: "keychain"), note: "vault read refused")
         harness.faultController.setRefuseVaultRead(false)
@@ -1955,8 +1886,8 @@ private enum HarnessSchedulerContext {
     @TaskLocal static var holdsGate = false
 }
 
-/// Decides faults independently for every individual Keychain, file, and network operation, plus
-/// scripted single-shot faults and mid-operation crash triggers.
+/// Decides faults for every single Keychain, file and network operation, plus scripted one-shot
+/// faults and crashes in mid-operation.
 private final class OperationFaultController: @unchecked Sendable {
     private let lock = NSLock()
     private var rng: SeededRNG
@@ -2184,8 +2115,8 @@ private struct HarnessStatusSnapshot: Sendable {
     var check: Data?
 }
 
-/// Per-transition driver mirroring `LifecycleDriver` on `MessagesEngine`, so overlapping runs on
-/// the same `ModelHarness` keep isolated per-run snapshots and inputs.
+/// Mirrors `LifecycleDriver` on `MessagesEngine`, one per transition, so overlapping runs keep
+/// their own snapshots.
 private final class HarnessDriver: AccountLifecycleExecutor, @unchecked Sendable {
     private let lock = NSLock()
     let harness: ModelHarness
@@ -2308,10 +2239,9 @@ private final class HarnessDriver: AccountLifecycleExecutor, @unchecked Sendable
     }
 }
 
-/// Drives `AccountLifecycle.run` over `InMemorySecretStore`, `ResetProofVault`, durable files,
-/// volatile engine memory, a FIFO lifecycle gate, a deterministic cooperative scheduler for
-/// overlapping transitions, and an in-memory model server, verifying I1-I4 after every step and
-/// after every fault-free `.start`.
+/// Drives `AccountLifecycle.run` over durable files and Keychain, volatile engine memory, a FIFO
+/// gate, a deterministic scheduler for overlapping transitions, and a model server. Verifies I1 to
+/// I4 after every step and every fault-free `.start`.
 private actor ModelHarness {
     enum ServerEnded: Equatable, Sendable {
         case proof(account: ID16, endedMs: UInt64)
@@ -2380,7 +2310,7 @@ private actor ModelHarness {
         self.faultController = controller
         self.activeAccounts = [a, b]
 
-        // Assign explicit `@Sendable` closures without ternaries (Swift 6 type-checker requirement).
+        // No ternaries: the Swift 6 type checker needs explicit `@Sendable` closures.
         let readHook: @Sendable (SecretItem) -> Bool = { item in
             controller.shouldFailRead(item)
         }
@@ -2505,8 +2435,8 @@ private actor ModelHarness {
 
     // MARK: Crash and durable-storage rebuild
 
-    /// Drops every piece of volatile engine memory and rebuilds from durable Keychain + files,
-    /// mirroring a fresh `MessagesEngine.bootOnce()`.
+    /// Drops all volatile memory and rebuilds from durable storage, as `MessagesEngine.bootOnce()`
+    /// does.
     func rebootFromDurableStorage() {
         processDead = false
         liveTokens = []
@@ -2747,7 +2677,7 @@ private actor ModelHarness {
 
         await runOverlapping(
             { harness in
-                // Pre-gate flush suspension point (models `flushBeforeSignOut`).
+                // Models `flushBeforeSignOut`.
                 await harness.schedulerYield()
                 let driver = HarnessDriver(harness: harness, expectedEpoch: signOutEpoch)
                 do {
@@ -2767,7 +2697,7 @@ private actor ModelHarness {
 
     func runOverlappingAccountDeletedCheckAndSignIn(oldAccount: ID16, newAccount: ID16) async throws -> ID16 {
         let (oldRaw, oldID) = await signInNewSession(account: oldAccount)
-        // End A's session so phone shows "Sign in again" with check credential `oldID`.
+        // The phone shows "Sign in again", with check credential `oldID`.
         liveSessions[oldID] = nil
         endedSessions[oldID] = .removed
         session?.invalid = true
@@ -2776,7 +2706,6 @@ private actor ModelHarness {
         try await AccountLifecycle.run(.sessionEnded(tokenID: oldID, word: .no, sessionSaved: true), on: endedDriver)
         inMemoryToken = nil
 
-        // Now account A is deleted on the server while B is about to sign in on this phone.
         deleteAccountOnServer(oldAccount)
         ensureAccountKeyExists(for: newAccount)
         let (newID, newRaw) = makeToken()
@@ -2820,9 +2749,8 @@ private actor ModelHarness {
         faultController.clearAllFaults()
         if processDead { rebootFromDurableStorage() }
         reconcileSessionItem()
-        // Mirror the app's first server contact on launch when a live session's account was
-        // deleted on the server (e.g. after `.recordPendingDelete` failed and kept the session
-        // file as the recoverable reference).
+        // The app's first server contact on launch when a live session's account was deleted on the
+        // server.
         if let s = session, !s.invalid, let raw = inMemoryToken, let id = AccountLifecycle.tokenID(of: raw),
            endedSessions[id] == .accountDeleted
         {
@@ -2939,8 +2867,7 @@ private actor ModelHarness {
             let (local, rest) = AccountLifecycle.splitAtNetwork(steps)
             for planned in local {
                 guard !self.processDead else { return [] }
-                // Yield inside the gate under overlapping scheduling to actively test that the
-                // FIFO gate blocks concurrent transitions until this local phase completes.
+                // Yields inside the gate, to test that the gate blocks concurrent transitions.
                 await self.schedulerYield()
                 guard !self.processDead else { return [] }
                 do {
@@ -3023,7 +2950,6 @@ private actor ModelHarness {
         guard !processDead, vaultGeneration == context.generation, driver.statusSnapshot().tokens[id] != nil else {
             return nil
         }
-        // Network suspension point outside the lifecycle gate.
         await schedulerYield()
         guard !processDead, !faultController.shouldFailNetwork() else { return nil }
         if liveSessions[id] != nil {
@@ -3106,11 +3032,10 @@ private actor ModelHarness {
         guard driver.signOutRaw(for: ticket.id) != nil else {
             return AccountLifecycle.SignOutConfirmation(word: nil)
         }
-        // Network suspension point outside the lifecycle gate.
         await schedulerYield()
         guard !processDead, !faultController.shouldFailNetwork() else { return nil }
-        // Mirror `finishSignOut`: `DELETE /devices/me/push` returns 401 when already ended, so
-        // `POST /auth/sign-out` is only called while the session is live on the server.
+        // As `finishSignOut`: `DELETE /devices/me/push` returns 401 when already ended, so `POST
+        // /auth/sign-out` is only called while the session is live on the server.
         if liveSessions[ticket.id] == nil {
             let word: ResetProofVault.Word = switch endedSessions[ticket.id] {
             case .proof(let account, let endedMs)?: .proof(account, endedMs: endedMs)
@@ -3277,8 +3202,7 @@ private actor ModelHarness {
             session = next
             durableStoreFilesPresent = true
             _ = writeSessionFile(next)
-            // Oracle (I1): another account's session has now been written, so other accounts'
-            // proofs may legitimately be forgotten.
+            // I1: another account's session is written, so other accounts' proofs may be forgotten.
             for other in trackedProofs.keys where other != account {
                 trackedProofs[other] = nil
             }
@@ -3518,7 +3442,6 @@ private actor ModelHarness {
             clockMs += 1 + rng.next() % 50
             let faultyStep = rng.next() % 100 >= 30
             faultController.setRandomEnabled(faultyStep, ratePercent: 10 + rng.next() % 15)
-            // Occasionally arm a random mid-operation crash.
             if faultyStep, rng.next() % 7 == 0 {
                 faultController.setCrashCountdown(Int(1 + rng.next() % 4))
             } else {
@@ -3549,8 +3472,6 @@ private actor ModelHarness {
                 }
 
             case 2:
-                // Account switch to the other active account (only after ending any live old session,
-                // mirroring "Sign in again" -> switch).
                 let other = activeAccounts.first { $0 != session?.account } ?? activeAccounts[0]
                 if let cur = session, cur.account != other, !cur.invalid,
                    let curID = currentSessionTokenID(), liveSessions[curID] == cur.account
@@ -3626,12 +3547,10 @@ private actor ModelHarness {
                 try await simulateStartFresh(seed: seed, step: stepIndex, history: history)
 
             case 11:
-                // Explicit crash & reboot from durable storage (drops all volatile state).
                 label = "crashReboot"
                 rebootFromDurableStorage()
 
             case 12:
-                // Deterministic overlapping pair of concurrent lifecycle transitions.
                 label = try await runRandomOverlappingPair(seed: seed, step: stepIndex, history: history)
 
             default:
@@ -3673,7 +3592,6 @@ private actor ModelHarness {
         let kind = Int(rng.next() % 3)
         switch kind {
         case 0:
-            // Sign Out interleaved with Sign In (same account).
             let account: ID16
             if let current = session?.account, activeAccounts.contains(current) {
                 account = current
@@ -3708,7 +3626,6 @@ private actor ModelHarness {
             return "overlap(signOut+signIn)"
 
         case 1:
-            // Start check interleaved with Sign In.
             let account: ID16
             if let current = session?.account {
                 guard activeAccounts.contains(current) else {
@@ -3737,7 +3654,6 @@ private actor ModelHarness {
             return "overlap(start+signIn)"
 
         default:
-            // Start Fresh (with overflow if signed in) interleaved with Start check.
             if session != nil, session?.invalid == false {
                 injectOverflowCandidates()
             }
@@ -3809,9 +3725,9 @@ private actor ModelHarness {
         }
     }
 
-    /// Independent I4 oracle: determines from the model server's proof record and raw durable
-    /// Keychain places (never from `startFreshCandidates` or `startFreshTokens`) whether the phone
-    /// holds `account`'s current run's token.
+    /// The independent I4 oracle: whether the phone holds `account`'s current run's token, from the
+    /// server's proof record and the raw Keychain, never from `startFreshCandidates` or
+    /// `startFreshTokens`.
     private func independentOracleHoldsCurrentRunProof(for account: ID16) -> ID16? {
         guard let current = currentRunProof[account],
               case .proof(let owner, _) = endedSessions[current],
@@ -3840,7 +3756,6 @@ private actor ModelHarness {
     }
 
     private func simulateStartFresh(seed: Int, step: Int, history: [String]) async throws {
-        // Start Fresh can only be sent from a live session that is still live on the server.
         guard let s = session, !s.invalid,
               let sid = inMemoryToken.flatMap(AccountLifecycle.tokenID(of:)),
               liveSessions[sid] == s.account
@@ -3875,8 +3790,8 @@ private actor ModelHarness {
                 }
             }
         } catch let error as MessagesError {
-            // I4: failed Start Fresh sends nothing; unresolved overflow fails with `.offline`
-            // and an unreadable Keychain fails with `.server(code: "keychain")`.
+            // I4: a failed Start Fresh sends nothing; unresolved overflow fails with `.offline`, an
+            // unreadable Keychain with `.server(code: "keychain")`.
             #expect(startFreshSent.count == sentBefore, "I4 failed Start Fresh still sent; seed \(seed) step \(step)")
             if error == .notSignedIn { return }
             if !faultController.sawKeychainReadFailure {
@@ -3941,8 +3856,8 @@ private actor ModelHarness {
     }
 
     private func assertStepInvariants(note: String) throws {
-        // I1: a proof token is never lost except by the server's no, the room of 8 by server time,
-        // Delete Account of ITS account, or another account's session being written.
+        // I1: a proof token is lost only by the server's no, the room of 8 by server time, Delete
+        // Account of its own account, or another account's session being written.
         let vaultNames = try faultController.withoutFaults { try store.resetProofNames() }
         let vaultEntries = AccountLifecycle.vaultEntries(from: vaultNames)
         for (account, ids) in trackedProofs {
@@ -3962,7 +3877,7 @@ private actor ModelHarness {
             }
         }
 
-        // I2 (every step): the server heard each sign-out at most once per token.
+        // I2: the server heard each sign-out at most once per token.
         for (id, count) in signOutCounts {
             #expect(count <= 1, "I2 sign-out heard \(count) times for \(id.hex.prefix(6)); \(note)")
         }
@@ -3971,7 +3886,7 @@ private actor ModelHarness {
     private func assertCleanStartInvariants(note: String) throws {
         try assertStepInvariants(note: note)
 
-        // I2 (after fault-free `.start` with network): no signed-out token remains live on server.
+        // I2: after a fault-free `.start` with network, no signed-out token stays live.
         for id in signedOutTokens {
             #expect(liveSessions[id] == nil, "I2 signed-out token \(id.hex.prefix(6)) still live on server; \(note)")
         }

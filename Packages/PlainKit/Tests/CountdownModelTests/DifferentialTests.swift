@@ -2,28 +2,19 @@ import Foundation
 @testable import Messages
 import Testing
 
-/// Differential proof of the countdown effects and order core (`CountdownEffects` +
-/// `CountdownOrder` in `Messages` vs. the executable model in `Model/`). Runs the same seeded
-/// random walks as `ExplorerTests` (following `ExplorerTests.Cap` via `PLAIN_COUNTDOWN_MODEL`:
-/// quick by default, smoke under `smoke`, full under `full`, slow under `slow`) and compares
-/// model vs. product at every state for every phone:
-/// - `CountdownOrder`: `outcome`, `latestAction`, `effective` (answer + source), `lifted`,
-///   `selection` (answer + source), `stopActive`, `drainDecision`, `promoteDecision`, and
-///   `leaveCutDecision`
-/// - `desired` (request, add, rowGoes, ends with rules, needRecord, start)
-/// - `effectWork` across all 5 `Scope`s and all 3 `Reach`es
-/// - `owedAtOnce` and `stopStep` across all 3 `Reach`es
-/// - `reconciled`, `recordIntent`, `recordResult`, `.drain`, `.promote`, and `.leaveCut` at every
-///   event where the model invokes them
-/// - 2 s tolerance invariance on whole-tick inputs (`CountdownChoices.dueWindowMs`)
-/// - rule-name coverage against `Rules.swift` so the differential comparison is provably non-vacuous
+/// Compares the product's countdown core (`CountdownEffects` and `CountdownOrder` in `Messages`)
+/// with the executable model in `Model/`, at every state for every phone, on the same seeded random
+/// walks as `ExplorerTests` (sized by `PLAIN_COUNTDOWN_MODEL`, see `ExplorerTests.Cap`).
+///
+/// It also checks that a 2 s tolerance (`CountdownChoices.dueWindowMs`) changes nothing on
+/// whole-tick inputs, and that every rule name in `Rules.swift` is reached, so the comparison is
+/// not vacuous.
 @Suite struct DifferentialTests {
     private static let allScopes: [Scope] = [.pass, .first, .stop, .atOnce, .redraw]
     private static let allReaches: [Reach] = [.pending, .owned, .hide]
 
-    /// `Rules.branches` tags fired by OS/APNs/runner events rather than returned by the pure
-    /// `CountdownEffects` functions (`deliverStart`, `cardStart` verification read-back in the
-    /// runner, `deliverContent`, `reboot`, dead-app `tick`).
+    /// `Rules.branches` tags that OS, APNs or runner events fire, not the pure `CountdownEffects`
+    /// functions.
     private static let nonCoreTableRules: Set<String> = [
         "13.4#1", "13.4#2", "13.4#6", "13.4#8", "13.4#10", "13.4#12", "13.4#13",
     ]
@@ -78,11 +69,9 @@ import Testing
         var firedEvidenceBefore = false
     }
 
-    /// Product-side shadow tracker for multi-step reminder calls (`waiting` taps across a local
-    /// card start, `.remRemove` phase 0 -> phase 2, and `.remAdd` fire-while-in-flight). Derives
-    /// every `fired`, `rang`, and `pending` input strictly from `ProductMapping.ProductBundle` and
-    /// `CountdownEffects` (plus the tap event's `fromRow`), never from model `waiting.fired`,
-    /// `waiting.rang`, or `op.sawFire` (L2 r1 F3 / r2 H1).
+    /// The product's own view of multi-step reminder calls. Every `fired`, `rang` and `pending`
+    /// input comes from product state and the tap event's `fromRow`, never from the model's
+    /// `waiting` or `op.sawFire`: the model must not feed the side it is compared with.
     private struct ProductWalkTracker: Sendable {
         var phones: [ProductPhoneTracker]
         var pre: [ProductPreEventSnapshot]
@@ -205,7 +194,6 @@ import Testing
                 break
             }
 
-            // Detect a due pending request firing while an op is in flight strictly from product state.
             for p in w.phones.indices where (phones[p].queueOpActive || phones[p].fastOpActive) && pre[p].hadPendingRequest {
                 let bundleAfter = ProductMapping.mapPhone(w, phone: p, cfg)
                 if bundleAfter.main.pendingRequest == nil {
@@ -246,8 +234,8 @@ import Testing
         var stats = Stats()
         var firstMismatch: Mismatch?
 
-        // 1. Exact same 3 random-walk variants, seeds, prefixes, walk counts, length, and PRNG
-        //    seeds as `ExplorerTests.randomWalks(_:)`.
+        // 1. The same variants, seeds, prefixes, counts and lengths as
+        // `ExplorerTests.randomWalks(_:)`.
         outer: for variant in 0..<3 {
             let lateStart = variant != 1
             var cfg = Config()
@@ -273,8 +261,8 @@ import Testing
             }
         }
 
-        // 2. Modified-sender (L7/L8) random walks, matching `ExplorerTests.modifiedClient(_:)`,
-        //    proving the product never ends or rewrites a pushed card for a time mismatch.
+        // 2. Walks with a modified sender, matching `ExplorerTests.modifiedClient(_:)`: the product
+        // never ends or rewrites a pushed card for a time mismatch.
         if firstMismatch == nil {
             modifiedOuter: for (name, baseCfg) in ExplorerTests.modifiedScenarios() {
                 var walkCfg = baseCfg
@@ -296,10 +284,8 @@ import Testing
             }
         }
 
-        // 3. Tier A (`tierB = false`) local-card random walks (matching `ExplorerTests.scenarios()`
-        //    `cards` alphabet without push-to-start) so local cards survive extensions and zero and
-        //    execute through `applyACall(.redraw)` (`Reducer.swift:1031`), hitting `13.4#5` in
-        //    `stats.modelCov.hits` on the same states where the product core produces `13.4#5`.
+        // 3. Walks with local cards only (no push-to-start), so local cards survive extensions and
+        // zero and `13.4#5` is reached.
         if firstMismatch == nil {
             var tierACfg = Config()
             tierACfg.tierB = false
@@ -327,9 +313,8 @@ import Testing
                 }
             }
 
-            // 4. Short deterministic differential prefixes driven by `Explorer.drive` so rarer
-            //    `coreTableRules` (`13.4#5`, `13.3#7`, `13.4#8left`, `13.4#3`) stay reached at
-            //    `quick` without weakening any check.
+            // 4. Short fixed prefixes, so the rarer rules (`13.4#5`, `13.3#7`, `13.4#8left`,
+            // `13.4#3`) are reached at `quick` too.
             if firstMismatch == nil {
                 let (_, p0In, p0Prefix) = Explorer.seeds(tierACfg)[2]
                 firstMismatch = runDifferentialPrefix(
@@ -349,12 +334,9 @@ import Testing
                     goals: [.event(.member(.leave, 0))], settle: true,
                     checkTolerance: true, stats: &stats
                 )
-                // Round 7 moved `leavesCut += 1` synchronously into `World.store` (`Reducer.swift:881`,
-                // `G11.leaveCutAtStore`), so `f.leaves > ph.leavesCut` is never produced by `World.enabled`
-                // alone. Build the stored-leave state via `Explorer.drive`, then rewind `leavesCut` to 0
-                // (modeling crash recovery between storing `leaves_seen` and journaling `.cut`,
-                // `build/l3b-design-plan.md §4.3`) so `.leaveCut` (`Reducer.swift:156, 1458-1464`) and
-                // `CountdownOrder.leaveCutDecision` execute differentially end-to-end.
+                // `World.store` counts a leave as cut at once, so `World.enabled` alone never
+                // produces `f.leaves > ph.leavesCut`. Rewind `leavesCut` to 0, as after a crash
+                // between storing the leave and journaling its cut, so `.leaveCut` runs.
                 if firstMismatch == nil {
                     var wLeave = p0In
                     var leaveCov = Coverage()
@@ -400,8 +382,7 @@ import Testing
                 )
             }
             if firstMismatch == nil {
-                // Deterministic unread-tap drain + promote prefixes (both valid and void/invalid
-                // with stop-clear) so `.promote` and `.drain` execute even at `quick`.
+                // Fixed prefixes that reach `.promote` and `.drain` even at `quick`.
                 for isVoid in [false, true] {
                     guard firstMismatch == nil else { break }
                     var unreadCfg = Config()
@@ -452,9 +433,8 @@ import Testing
         #expect(stats.promoteEventChecks > 0)
         #expect(stats.leaveCutEventChecks > 0)
 
-        // Coverage: every rule name in `Rules.swift` reached by the walk that belongs to the pure
-        // core (or `recordResult` arming `#1`/`#7`) must have been produced by the product core on
-        // the exact same state.
+        // Every rule of the pure core that the walk reached in the model must have come from the
+        // product on the same state.
         let coreTableRules = Set(Rules.branches).subtracting(Self.nonCoreTableRules)
         let reachedCoreRules = coreTableRules.intersection(stats.modelCov.hits)
         let missing = reachedCoreRules.subtracting(stats.productRulesHit).sorted()
@@ -465,10 +445,8 @@ import Testing
         )
     }
 
-    /// Targeted boundary pin verifying that `CountdownChoices.dueWindowMs` (2 s) never changes a
-    /// decision on whole-tick inputs at `toleranceTickMs` (10 s/tick > 2 s) across all 5 places
-    /// that read `dueWindowMs` (`isDue`, fire-time diff, `recordMatches` offset, `staleWall` drift,
-    /// and late-grace replace).
+    /// `CountdownChoices.dueWindowMs` (2 s) never changes a decision on whole-tick inputs (10 s a
+    /// tick), in any of the places that read it.
     @Test("2 s tolerance never alters any decision on coarse whole-tick boundary inputs")
     func twoSecondToleranceInvariantOnWholeTicks() {
         var cfg = Config()
@@ -478,7 +456,6 @@ import Testing
         var w = seed
         var cov = Coverage()
 
-        // Walk through 1-tick skew, +2-tick extension, +2-tick wall jump, due window, and late grace.
         var samples: [World] = [w]
         for ev in [Ev.tick, .sample(0, -1), .wallJump(0, 2), .hide(0), .unhide(0), .extend, .tick, .tick, .tick, .tick] {
             if w.enabled(cfg).contains(ev) {
@@ -499,17 +476,13 @@ import Testing
         #expect(stats.toleranceChecks == samples.count * 2)
     }
 
-    /// L2 r1 F2: `mapPhoneAsOtherAccount` keeps R's foreign App Group record, open sign-out,
-    /// pending request, delivered row, and live cards alongside `"other"`'s own real held fold and
-    /// local state on the SAME key `mainKey`, so any leak or same-key collision fails immediately.
+    /// R's record, open sign-out, pending request, delivered row and live cards stay beside a
+    /// second account's own held countdown and local state on the same key, so any leak between
+    /// accounts or key collision fails.
     ///
-    /// Reachability rule (`Model/Reducer.swift:418-419, 697-712, 1421-1428`; `Model/Effects.swift:247`):
-    /// in the executable model, `.signOut` is only enabled while `account == .r && !signOutOpen` and
-    /// `.signOutFinish` atomically clears `record = nil`, `account = .none`, and `signOutOpen = false`
-    /// before `.signIn(_, .other)` is enabled, so `account == .other && signOutOpen == true` is
-    /// unreachable. Build the full five-artifact state via a reachable `Explorer.drive` prefix instead
-    /// of hand-mutating unreachable fields, then run both the full differential check on the reachable
-    /// model state and `checkOtherAccountIsolation` under `"other"` on the same key.
+    /// The model never reaches `account == .other` with `signOutOpen`: `.signOutFinish` clears both
+    /// before `.signIn(_, .other)`. So the state is built by a reachable prefix, then mapped to
+    /// `"other"`.
     @Test("L2 r1 F2: other-account isolation preserves foreign record, open sign-out, and second-account state")
     func otherAccountMappingKeepsForeignArtifactsAndRealSecondAccountState() throws {
         var cfg = Config()
@@ -517,13 +490,12 @@ import Testing
         cfg.budget = ExplorerTests.walkBudget
         let (_, seed, seedPrefix) = Explorer.seeds(cfg)[2] // "p0 in": armed reminder + live local card + App Group record
 
-        // Reachable walk prefix producing all five foreign R artifacts on p0 simultaneously:
-        // 1. Sample skew -1 at t=1 and tick to t=2 so p0 starts a replace (`.remRemove` -> `.remAdd`).
-        // 2. Open `.signOut(0)` right before the chained `.remAdd` submits its `.add`, then `.crash(0)`
-        //    so the orphaned `[.remove, .add]` remain queued in `nCalls` (`removalsOut == 1`).
-        // 3. Tick to t=3 and `.fire(0)` the old request under R1(1) (`deliveredRow == .full`), then
-        //    apply both orphaned `nCalls` (`.remove` then `.add`) so p0 holds a pending request, a
-        //    delivered row, an open sign-out, R's App Group record, and R's live local card at once.
+        // Reaches all five of R's artifacts on p0 at once:
+        // 1. Sample skew -1 at t=1 and tick to t=2, so p0 starts a replace (`.remRemove`, then
+        // `.remAdd`).
+        // 2. Open the sign-out just before the chained `.remAdd` submits its `.add`, then crash, so
+        // `[.remove, .add]` stay queued in `nCalls`.
+        // 3. Tick to t=3, fire the old request, then apply both queued calls.
         let goals: [Explorer.Goal] = [
             .event(.tick),
             .event(.sample(0, -1)),
@@ -564,7 +536,6 @@ import Testing
         Explorer.check(w, cfg, trace, eventual: true, into: &report)
         #expect(report.failures.isEmpty, "\(report)")
 
-        // Confirm the reachable state holds all five R artifacts simultaneously.
         let ph = w.phones[0]
         #expect(ph.account == .r)
         #expect(ph.signOutOpen == true)
@@ -584,8 +555,8 @@ import Testing
         #expect(otherBundle.main.fold?.label == "OtherL")
         #expect(otherBundle.main.fold?.held == true)
 
-        // With `"other"` signed in while R's sign-out is open, `effectWork(.pass, .pending)` must
-        // skip R's open-sign-out branch and remove the foreign delivered row first via `reminderStep`.
+        // `effectWork(.pass, .pending)` must skip R's open sign-out and remove the foreign
+        // delivered row first.
         let cardOrder = ph.cards.map(\.id)
         let clockShift = w.now(0).map { $0 - w.server.now } ?? 0
         let otherPassWork = ProductMapping.productEffectWork(
@@ -593,8 +564,6 @@ import Testing
         )
         #expect(otherPassWork == .rowRemove(rule: CountdownEffectsRule.signOutRowRemoved))
 
-        // Full model-vs-product comparison on the reachable state, plus explicit multi-account
-        // isolation checks under `"other"` on the same key (both with and without foreign signOutOpen).
         let stateMismatch = compareState(
             w, phone: 0, cfg: cfg, label: "F2-other-account", rngSeed: 0,
             walkIndex: 0, stepIndex: step, trace: trace, checkTolerance: true, stats: &stats
@@ -619,9 +588,8 @@ import Testing
         }
         checkIsolation(w, label: "F2-other-account", stepIndex: step, trace: trace)
 
-        // Also drive reachable no-card variants (background -> `deleteRecord`, foreground -> `writeRecord`
-        // overwriting R's foreign record on the same key) so `checkOtherAccountIsolation`'s
-        // `otherMainD.ends.isEmpty` foreign-record `cardStep` branch is exercised too.
+        // Variants with no card, so the foreign-record branch of `cardStep` with no ends is reached
+        // too.
         let cardID = try #require(ph.cards.first?.id)
         var wNoCards = w
         var noCardsTrace = trace
@@ -658,9 +626,6 @@ import Testing
         checkIsolation(wNoCardsFg, label: "F2-other-account-no-cards-fg", stepIndex: fgStep, trace: fgTrace)
     }
 
-    /// L2 r1 F3: product `recordResult` checks derive `pending`, `fired`, and `rang` strictly from
-    /// product state (`CountdownEffects.isPending`, `firedEvidence`, `hasOwnDeliveredRow`), never
-    /// from the model's computed `World.CallResult`.
     @Test("L2 r1 F3: product call results derive pending, fired, and rang independently from product state")
     func productCallResultsDeriveIndependentlyFromProductState() {
         var cfg = Config()
@@ -671,8 +636,6 @@ import Testing
         let clockShift = w.now(0).map { $0 - w.server.now } ?? 0
         var bundle = ProductMapping.mapPhone(w, phone: 0, cfg)
 
-        // With R's own pending request & delivered row, product independently derives pending=true,
-        // fired=true, rang=true -> `.added` arms and `.removed(.rang)` consumes.
         #expect(CountdownEffects.isPending(bundle.main) == true)
         #expect(CountdownEffects.firedEvidence(bundle.main, bundle.ctx) == true)
         #expect(CountdownEffects.hasOwnDeliveredRow(bundle.main, bundle.ctx) == true)
@@ -688,8 +651,8 @@ import Testing
         )
         #expect(ownAdded == .armed)
 
-        // Mutating product state alone (foreign delivered row + removal in flight + future fire)
-        // changes the independently derived product call result to pending=false, fired=false, rang=false.
+        // Product state alone changes the derived result: a foreign delivered row, a removal in
+        // flight and a future fire.
         bundle.main.inFlightNotifications.hasRemovalInFlight = true
         bundle.main.deliveredRow?.accountTag = ProductMapping.accountTagOther
         bundle.main.local.remFireServerMs = (bundle.ctx.serverNowMs ?? ProductMapping.epochMs) + 60_000
@@ -709,18 +672,13 @@ import Testing
         )
         #expect(foreignRemoved == .none)
 
-        // L2 r2 H1: deterministic reachable trace exercising `.remAdd` fire-while-in-flight where
-        // Hide clears the delivered row before phase 2 (`w.firedEvidence == false`, `op.sawFire == true`),
-        // proving `ProductWalkTracker` derives `fired` strictly from product state and matches `.consumed`.
-        //
-        // Step & queue count: storing `.extend` inside `.queueRead(0)` immediately runs the
-        // post-event lock-free `.atOnce` pass (`Reducer.swift:747-749`), which queues `.remove(at: 2)`
-        // for the obsolete `.early` request and sets `rem = .none` without consuming an `.appStep(0)`.
-        // Therefore only 3 `.appStep(0)` steps precede `.tick` (a 4th while `op.phase == 1` would
-        // force `Explorer.drive` to drain `nCalls` and finish `remAdd` early as helper steps).
-        // `.hide(0)` then clears `deliveredRow` and appends `.remove(at: 3)` behind the unredacted
-        // `.add`, giving exactly 3 queued `nCalls` (`[.remove(at: 2), .add, .remove(at: 3)]`) for
-        // the 3 `.nApply(0)` goals before the final `remAdd` phase-2 `.appStep(0)`.
+        // Hide clears the delivered row while an add is in flight, before its phase 2:
+        // `w.firedEvidence` is false while `op.sawFire` is true, and the product still derives
+        // `.consumed`.
+        // Storing `.extend` inside `.queueRead(0)` runs the lock-free `.atOnce` pass, which queues
+        // `.remove(at: 2)` without an `.appStep(0)`. So only 3 `.appStep(0)` steps precede `.tick`:
+        // a 4th would drain `nCalls` and finish `remAdd` early. `.hide(0)` appends `.remove(at:
+        // 3)`, which makes the 3 queued calls for the 3 `.nApply(0)` goals.
         let (_, p0In, p0Prefix) = Explorer.seeds(cfg)[2]
         var wAdd = p0In
         var traceAdd = p0Prefix
@@ -771,8 +729,7 @@ import Testing
         #expect(wAdd.phones[0].rem == .consumed)
         #expect(statsAdd.resultChecks > 0)
 
-        // L2 r2 H1: deterministic reachable trace exercising `.takeTap(0)` for a Can't queued behind
-        // an in-flight local card start, proving product waiting-tap derivation matches the model.
+        // `.takeTap(0)` for a Can't queued behind a local card start in flight.
         var localCfg = Config()
         localCfg.tierB = false
         localCfg.budget = ExplorerTests.walkBudget
@@ -820,7 +777,6 @@ import Testing
             var trace = prefix
             var tracker = ProductWalkTracker(phoneCount: w.phones.count)
 
-            // Step 0: compare the seed state itself.
             stats.statesCompared += 1
             for p in w.phones.indices {
                 if let m = compareState(
@@ -837,8 +793,7 @@ import Testing
                 guard !evs.isEmpty else { break }
                 let ev = evs[rng.below(evs.count)]
 
-                // Compare `recordIntent`, `recordResult`, and `reconciled` at the exact events
-                // where the model calls them, before mutating `w`.
+                // Compared before `w` changes, at the events where the model calls them.
                 if let m = compareEventWrites(
                     w, event: ev, cfg: cfg, label: label, rngSeed: rngSeed,
                     walkIndex: walkIdx, stepIndex: step, trace: trace,
@@ -878,7 +833,6 @@ import Testing
         var tracker = ProductWalkTracker(phoneCount: w.phones.count)
         var mismatch: Mismatch?
 
-        // Step 0: compare the seed state itself.
         stats.statesCompared += 1
         for p in w.phones.indices {
             if let m = compareState(
@@ -981,8 +935,7 @@ import Testing
             )
         }
 
-        // 0. `CountdownOrder` derivations (`outcome`, `latestAction`, `effective`, `lifted`,
-        //    `selection`, `stopActive`) and `.drain`/`.promote`/`.leaveCut` decisions on every state.
+        // 0. `CountdownOrder` on every state.
         let mOrder = ProductMapping.modelOrderSnapshot(w, phone: p, cfg)
         let pOrder = ProductMapping.productOrderSnapshot(bundle)
         stats.orderChecks += 1
@@ -1051,7 +1004,6 @@ import Testing
         if let r = pDes.rowGoes { stats.productRulesHit.insert(r) }
         if case .none(let why, _) = pDes.request { stats.productRulesHit.insert(why.rule) }
 
-        // 2. `owedAtOnce` across all 3 reaches (and `recordResult` when an at-once removal applies)
         for reach in Self.allReaches {
             let mAtOnce = w.owedAtOnce(p, cfg, reach: reach)
             let pAtOnce = ProductMapping.productOwedAtOnce(bundle, reach: reach)
@@ -1069,7 +1021,6 @@ import Testing
                    bundle.main, bundle.ctx, bundle.cfg, reach: ProductMapping.mapReach(reach)
                ) {
                 stats.productRulesHit.insert(pRawAtOnce.why.rule)
-                // L2 r1 F3 / r2 H1: derive fired/rang independently on each side from its own state.
                 let mFired = w.firedEvidence(p)
                 let mRang = ph.deliveredRow != nil
                 let mRes: World.CallResult = .removed(mAtOnce.why.readback, fired: mFired, rang: mRang)
@@ -1088,7 +1039,6 @@ import Testing
             }
         }
 
-        // 3. `stopStep` across all 3 reaches
         for reach in Self.allReaches {
             let mStop = ProductMapping.modelStopStep(w, phone: p, cfg, reach: reach)
             let pStop = ProductMapping.productStopStep(bundle, reach: reach, clockShift: clockShift)
@@ -1104,7 +1054,6 @@ import Testing
             if let rule = pStop?.ruleName { stats.productRulesHit.insert(rule) }
         }
 
-        // 4. `effectWork` across all 5 scopes × all 3 reaches
         for scope in Self.allScopes {
             for reach in Self.allReaches {
                 let mWork = ProductMapping.modelEffectWork(w, phone: p, cfg, scope: scope, reach: reach)
@@ -1130,7 +1079,6 @@ import Testing
             }
         }
 
-        // 5. `reconciled`
         let mRec = ProductMapping.modelReconciled(w, phone: p, cfg)
         let pRec = ProductMapping.productReconciled(bundle, clockShift: clockShift, sampled: w.now(p) != nil)
         stats.reconcileChecks += 1
@@ -1145,9 +1093,8 @@ import Testing
         }
         for rule in pRec.rulesHit { stats.productRulesHit.insert(rule) }
 
-        // 6. Multi-account isolation check whenever `ph.account == .other` (L2 r1 F2):
-        //    keep ALL foreign artifacts (R's record, open sign-out, notifications, cards) alongside
-        //    `"other"`'s own real fold and local state on the SAME key `mainKey`.
+        // 6. Isolation between accounts: all of R's artifacts beside `"other"`'s own fold and local
+        // state on the same key.
         if ph.account == .other {
             for foreignSignOutOpen in [ph.signOutOpen, true] {
                 if let m = checkOtherAccountIsolation(
@@ -1178,8 +1125,8 @@ import Testing
             otherBundle.main, otherBundle.ctx, totalLiveCards: otherBundle.totalLiveCards, otherBundle.cfg
         )
 
-        // Foreign pending request must be removed via `.notSignedIn` (not treated as `"other"`'s);
-        // absent a foreign pending request, `"other"`'s own held running fold decides normally.
+        // A foreign pending request is removed as `.notSignedIn`; without one, `"other"`'s own
+        // countdown decides.
         if ph.request != nil {
             if otherDes.request != .none(.notSignedIn, atOnce: false) || otherDes.add {
                 return fail("\(tag).desired.request", "none(.notSignedIn), add=false", "\(otherDes.request), add=\(otherDes.add)")
@@ -1194,7 +1141,6 @@ import Testing
             }
         }
 
-        // Foreign delivered row goes via `signOut.rowRemoved`; absent one, nothing goes.
         if ph.deliveredRow != nil {
             if otherDes.rowGoes != CountdownEffectsRule.signOutRowRemoved {
                 return fail("\(tag).desired.rowGoes", CountdownEffectsRule.signOutRowRemoved, String(describing: otherDes.rowGoes))
@@ -1203,13 +1149,12 @@ import Testing
             return fail("\(tag).desired.rowGoes", "nil", String(describing: otherDes.rowGoes))
         }
 
-        // Every foreign live card of R ends via `13.4#8a`.
         for c in ph.cards where !otherDes.ends.contains(where: { $0.id == c.id && $0.rule == CountdownEffectsRule.cardWrongAccountOrStop }) {
             return fail("\(tag).desired.ends", "card \(c.id) ends via 13.4#8a", "\(otherDes.ends)")
         }
 
-        // R's foreign App Group record on the same key must never match `"other"`, never render
-        // into `"other"`'s card, and must be overwritten (when needed) or deleted by `cardStep`.
+        // R's record on the same key never matches `"other"` and never renders into its card;
+        // `cardStep` overwrites or deletes it.
         if ph.record != nil {
             if CountdownEffects.recordMatches(otherBundle.main, otherBundle.ctx) {
                 return fail("\(tag).recordMatches", "false (foreign record on same key)", "true")
@@ -1241,7 +1186,6 @@ import Testing
             }
         }
 
-        // Foreign open sign-out for R must not trigger sign-out `.first` work against `"other"`.
         let firstWork = CountdownEffects.effectWork(
             otherBundle.main, otherBundle.ctx, totalLiveCards: otherBundle.totalLiveCards,
             otherBundle.cfg, scope: .first, reach: .pending
@@ -1250,8 +1194,8 @@ import Testing
             return fail("\(tag).effectWork.first", "nil (foreign signOutOpen isolated)", String(describing: firstWork))
         }
 
-        // Reconcile isolation (G12): foreign request, delivered row, and live cards on the same key
-        // must never mutate `"other"`'s `rem`, `seenCardIDs`, `seenLcByCardID`, or `goneBoot`.
+        // Foreign artifacts on the same key never change `"other"`'s `rem`, `seenCardIDs`,
+        // `seenLcByCardID` or `goneBoot`.
         let otherRec = CountdownEffects.reconciled(otherBundle.main, otherBundle.ctx)
         if otherRec.local.rem != .none {
             return fail("\(tag).reconciled.rem", ".none (G12 isolated)", "\(otherRec.local.rem)")
@@ -1263,8 +1207,7 @@ import Testing
                 "seen=\(otherRec.local.seenCardIDs), seenLc=\(otherRec.local.seenLcByCardID), goneBoot=\(String(describing: otherRec.local.goneBoot))"
             )
         }
-        // Conversely, if `"other"` had `.armed` locally while only R's foreign request sits on the
-        // same key, `"other"` must NOT mistake R's request for its own pending request.
+        // `"other"` must not take R's request for its own armed one.
         if ph.request != nil {
             var armedOther = otherBundle.main
             armedOther.local.rem = .armed
@@ -1291,10 +1234,9 @@ import Testing
                 return fail("desired.needRecord", "\(m)", "\(p)")
             }
         } else {
-            // While signed out (`account != .r`), the model never deletes `ph.stored` and `cardsOfR`
-            // does not filter on `ph.account`, so a late R card produces dead `needRecord = true`
-            // (preempted by `13.4#8a` in `cardStep`; `signedOutClean` forbids writing a record).
-            // Product rightly keeps `needRecord == false` whenever signed out.
+            // Signed out, the model still sets a dead `needRecord` for a late card of R (`13.4#8a`
+            // comes first in `cardStep`, and `signedOutClean` forbids the write). The product keeps
+            // it false.
             if p.needRecord {
                 return fail("desired.needRecord(signedOut)", "false", "true")
             }
@@ -1340,7 +1282,6 @@ import Testing
                 if mRec != pRec { return fail(p, "event.reconciled", model: "\(mRec)", product: "\(pRec)") }
                 for r in pRec.rulesHit { stats.productRulesHit.insert(r) }
             case .signOutFinish:
-                // L2 r1 F3 / r2 H1: derive fired independently on each side from its own state.
                 let mFired = w.firedEvidence(p)
                 let pFired = CountdownEffects.firedEvidence(bundle.main, bundle.ctx)
                 let mRes: World.CallResult = .removed(.fired, fired: mFired, rang: false)
@@ -1476,7 +1417,7 @@ import Testing
             let clockShift = w.now(p).map { $0 - w.server.now } ?? 0
             let bundle = ProductMapping.mapPhone(w, phone: p, cfg)
 
-            // L2 r1 F3 / r2 H1: derive first-removal, fired, and rang independently on each side.
+            // Each side derives first removal, fired and rang from its own state.
             var stoppedModel = w
             stoppedModel.phones[p].stopMark = true
             let mHasFirstRemoval: Bool = if case .now? = stoppedModel.effectWork(p, cfg, .atOnce, reach: .owned) { true } else { false }
@@ -1507,8 +1448,8 @@ import Testing
             let clockShift = w.now(p).map { $0 - w.server.now } ?? 0
             let bundle = ProductMapping.mapPhone(w, phone: p, cfg)
 
-            // L2 r1 F3 / r2 H1: derive first-removal, fired, and rang strictly from each side's
-            // own state (product reads its own arrival-time observation, never model `waiting`).
+            // Each side uses its own state: the product its own arrival-time observation, never the
+            // model's `waiting`.
             var stoppedModel = w
             stoppedModel.phones[p].stopMark = true
             let mHasFirstRemoval: Bool = if case .now? = stoppedModel.effectWork(p, cfg, .atOnce, reach: .owned) { true } else { false }
@@ -1551,8 +1492,7 @@ import Testing
         let ph = w.phones[p]
         switch op.kind {
         case .remAdd:
-            // L2 r1 F3 / r2 H1: derive pending and fired strictly from each side's own state
-            // (product uses its own tracked fire observation and `firedEvidence`, never `op.sawFire`).
+            // Each side uses its own state: the product never reads `op.sawFire`.
             let mLanded = w.pending(p)
             let mFired = op.sawFire || w.firedEvidence(p)
             let mRes: World.CallResult = .added(pending: mLanded, failed: op.failed, fired: mFired)
@@ -1575,8 +1515,7 @@ import Testing
                 if ph.everArmed { stats.productRulesHit.insert(CountdownEffectsRule.rearmed) }
             }
         case .remRemove(let rb, _, _, let andThen):
-            // L2 r1 F3 / r2 H1: derive fired and rang strictly from each side's own state
-            // (product uses phase-0 `CountdownEffects.firedEvidence`, never `op.sawFire`).
+            // As above: the product uses its phase 0 `firedEvidence`.
             let mFired = op.sawFire
             let mRang = ph.deliveredRow != nil
             let mRes: World.CallResult = .removed(rb, fired: mFired, rang: mRang)

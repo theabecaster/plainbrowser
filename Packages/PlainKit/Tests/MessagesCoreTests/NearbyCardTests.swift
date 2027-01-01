@@ -3,7 +3,7 @@ import Foundation
 @testable import MessagesCore
 import Testing
 
-/// People Nearby's token and card (docs/research/nearby.md, wire §8A).
+/// People Nearby's token and card (docs/messages-api.md §8A).
 @Suite struct NearbyCardTests {
     let card = NearbyCard.Contents(name: "Ana Ruiz", handle: "ana", k: "AAAAAAAAAAAAAAAAAAAAAA")
 
@@ -13,7 +13,6 @@ import Testing
         let name = NearbyCard.broadcast(token)
         #expect(name.utf8.count == NearbyCard.tokenCharacters)
         #expect(NearbyCard.token(fromBroadcast: name) == token)
-        // Two tokens are never the same, and neither names the account.
         #expect(NearbyCard.makeToken() != token)
     }
 
@@ -50,7 +49,6 @@ import Testing
         let long = NearbyCard.Contents(name: String(repeating: "é", count: 200), handle: "ana", k: nil)
         let opened = try #require(NearbyCard.open(try NearbyCard.seal(long, token: token), token: token))
         #expect(opened.name.unicodeScalars.count == NearbyCard.maxNameScalars)
-        // A card another phone wrote with direction marks and controls shows without them.
         let tricky = NearbyCard.Contents(name: "\u{202E}Ana\u{0007} ", handle: "ANA", k: nil)
         let plain = try JSONEncoder().encode(tricky)
         let raw = try ChaChaPolyFixture.seal(plain, token: token)

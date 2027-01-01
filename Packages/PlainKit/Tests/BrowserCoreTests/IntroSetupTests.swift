@@ -2,14 +2,11 @@
 import Foundation
 import Testing
 
-/// The intro's Browse for Me step: which availability shows it, with which action, and the Debug
-/// override its UI tests use.
 @Suite struct IntroSetupTests {
     @Test func stepFollowsAvailability() {
         #expect(IntroSetup.browseForMe(.available) == .ready)
         #expect(IntroSetup.browseForMe(.appleIntelligenceOff) == .turnOn)
         #expect(IntroSetup.browseForMe(.modelNotReady) == .gettingReady)
-        // Nothing the user could turn on: the step is left out.
         #expect(IntroSetup.browseForMe(.deviceNotEligible) == nil)
         #expect(IntroSetup.browseForMe(.unsupportedLanguage) == nil)
     }

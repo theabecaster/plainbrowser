@@ -12,11 +12,10 @@ import (
 	"plainbrowser.com/server/internal/protocol"
 )
 
-// Plain Team for every account (owner, 2026-12-16: "once it's live all users
-// should have plain team as a thread on messages"): the first identity of an
-// account from before Plain Team, the daily re-arm of a greeting that could
-// not be done, and the hourly backfill. A block, a ban and a chat the person
-// deleted stay final, and nobody is greeted twice.
+// Plain Team for every account: the first identity of an account from before
+// Plain Team, the daily re-arm of a greeting that could not be done, and the
+// hourly backfill. A block, a ban and a chat the person deleted stay final, and
+// nobody is greeted twice.
 
 // An account from before Plain Team that blocked it (a block row written
 // before its first identity, as a block made on another server state would

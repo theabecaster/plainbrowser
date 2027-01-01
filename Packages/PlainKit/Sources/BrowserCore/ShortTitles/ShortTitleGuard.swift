@@ -1,15 +1,13 @@
 import Foundation
 
-/// Checks a short title Apple's model wrote before any row shows it. The model is good at cutting
-/// a title down and bad at facts (WWDC25 248), so its answer must only ever be a piece of the
-/// title: shorter than the rules' result, one line, and one or two runs of the title's own words in
-/// their order, cut cleanly. That turns away an invented word (a brand, "review", a leaked
-/// instruction), a reordered phrase ("Fruit fly brain map") and telegraph style that drops the
-/// small words ("Are you robot?", "Ban cars downtown"), all measured on the corpus
-/// (docs/research/notes.md, "Short tab titles"). Anything else falls back to `TitleShortener`.
+/// Checks a short title Apple's model wrote before any row shows it. The model is good at cutting a
+/// title down and bad at facts, so its answer must only ever be a piece of the title: shorter than
+/// the rules' result, and one or two runs of the title's own words in their order, cut cleanly.
+/// That turns away an invented word, a reordered phrase and telegraph style ("Are you robot?").
+/// Anything else falls back to `TitleShortener`.
 public enum ShortTitleGuard {
-    /// The model's answer, cleaned (quotes, a trailing period, a "Title:" label), when it passes
-    /// every check; nil when the rules' result should stand.
+    /// The model's answer, cleaned (quotes, a trailing period, a "Title:" label), or nil when the
+    /// rules' result should stand.
     public static func accept(_ answer: String, original: String, rules: ShortTitle) -> String? {
         var text = answer.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !text.contains(where: \.isNewline) else { return nil }
@@ -20,7 +18,6 @@ public enum ShortTitleGuard {
         if text.hasSuffix("."), !original.hasSuffix(".") { text.removeLast() }
         text = text.trimmingCharacters(in: .whitespaces)
         guard !text.isEmpty, text.count <= FixedChoices.shortTitleModelMaximumLength else { return nil }
-        // Shorter than what the rules already give, or there is nothing to gain.
         guard text.count < rules.core.count else { return nil }
         // The title's own words in order, in at most two runs, with no run broken only by small
         // words and no small word at the end.
@@ -41,9 +38,8 @@ public enum ShortTitleGuard {
         return text
     }
 
-    /// The fewest runs of `source` that spell `answer` in order, as the words skipped between
-    /// them (one array per gap); nil when `answer` is not in `source` in order. A small dynamic
-    /// program: titles have a few dozen words at most.
+    /// The fewest runs of `source` that spell `answer` in order, as the words skipped between them
+    /// (one array per gap); nil when `answer` is not in `source` in order.
     static func runs(of answer: [String], in source: [String]) -> [[String]]? {
         guard !answer.isEmpty else { return nil }
         // best[i][j]: (runs, gaps) spelling answer[..<i] with answer[i-1] at source[j].
@@ -66,8 +62,8 @@ public enum ShortTitleGuard {
         return best[answer.count].compactMap { $0 }.min { $0.runs < $1.runs }?.gaps
     }
 
-    /// Lowercased words, accents folded, punctuation around them dropped; "2nd", "USB-C", "C++"
-    /// and "C#" stay whole (so "C++" never passes for "C"). Possessives fold to the word ("Apple's" is "apple").
+    /// Lowercased words, accents folded, punctuation around them dropped; "2nd", "USB-C", "C++" and
+    /// "C#" stay whole. Possessives fold to the word.
     static func words(of text: String) -> [String] {
         text.lowercased().folding(options: .diacriticInsensitive, locale: nil)
             .split(whereSeparator: { $0.isWhitespace || "/|–—·•:,;()[]{}\"“”!?".contains($0) })

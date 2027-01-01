@@ -4,15 +4,14 @@ import Foundation
 import MessagesCore
 import PerfSignposts
 
-// Use Another Device (docs/research/key-recovery-design.md §4; wire §4D; protocol §6A).
-//
+// Use Another Device (wire §4D; protocol §6A).
 // The new device shows a code; a signed-in device of the account scans it and, after its person
 // allows, seals the account key's seed to the code's one-time key with the code's secret as the
 // HPKE PSK. The server relays bytes it cannot open. The new device opens them, checks the seed
 // against the server's head list and the sealed checkpoint, keeps the key on this device only
 // (`joined`: never in this Apple Account's iCloud Keychain), and enrolls as an ordinary new device.
 
-/// One code this device shows (or showed a moment ago: a scan made just before a new code still
+/// A code this device shows, or showed a moment ago (a scan made just before a new code still
 /// lands), with what opens its answer.
 struct ActiveJoin: Sendable {
     let code: DeviceJoin.Code
@@ -22,7 +21,6 @@ struct ActiveJoin: Sendable {
     let expiresAtMs: UInt64
 }
 
-/// The engine's part of Use Another Device.
 struct JoinEngineState: Sendable {
     var availability: JoinAvailability = .none
     var code: JoinCodeState = .idle
@@ -36,15 +34,14 @@ struct JoinEngineState: Sendable {
     var availabilityAsk = 0
     /// Codes this device sent an answer to (Allow), for a second Allow after a lost answer.
     var sentAnswers: Set<String> = []
-    /// How a code this device sent an answer to ended on the new phone ("failed", "cancelled"),
-    /// heard between two Allows: the next one answers with it (review final25).
+    /// How a code this device answered ended on the new phone ("failed", "cancelled"), heard
+    /// between two Allows: the next one answers with it.
     var endedAfterSend: [String: String] = [:]
     /// The old device's side: codes other devices of the account show now.
     var pending: [String: PendingJoin] = [:]
     /// Counts `join` and `join_ended` events: a list of live codes read meanwhile is older than
     /// them (`refreshLiveJoins`).
     var pendingChanges = 0
-    /// Counts reads of the list of live codes: only the newest one's answer is applied.
     var liveReads = 0
     /// Takes a row away when its code expires (the server's sweep sends no event).
     var pendingExpiry: Task<Void, Never>?
@@ -58,7 +55,7 @@ struct JoinEngineState: Sendable {
 extension MessagesEngine {
     // MARK: The new device
 
-    /// Asks the server whether a scan can work for this phone (the card's Use Another Device).
+    /// Whether a scan can work for this phone, as the server says.
     func refreshJoinAvailability() async {
         await withSession(orElse: ()) {
             guard let s = scope, let token = s.token, let stored = s.stored, !stored.enrolled, stored.handle != nil else {
@@ -103,7 +100,6 @@ extension MessagesEngine {
         emit(.joinCode(value))
     }
 
-    /// The code screen opened: register a code, keep it live, and read the answer.
     func startJoinCode(isPad: Bool) {
         guard let s = scope else { return }
         let key = s.key
@@ -129,8 +125,8 @@ extension MessagesEngine {
         return s.joins.run == run && !Task.isCancelled
     }
 
-    /// The code screen closed (Cancel, Plain left the front): its joins end on the server too, so
-    /// the other devices' rows go. A key already being set up is left to finish.
+    /// Its joins end on the server too, so the other devices' rows go. A key already being set up
+    /// is left to finish.
     func stopJoinCode() async {
         await withSession(orElse: ()) {
             if case .bringing = joins.code { return }
@@ -179,9 +175,8 @@ extension MessagesEngine {
                     }
                 } catch {
                     guard joinCurrent(run) else { return }
-                    // A new code that did not come: the code on screen, while still valid, stays
-                    // and is looked for (an answer to it may be waiting); a new one is asked
-                    // for again after a pause.
+                    // The code on screen, while still valid, stays and is looked for (an answer to
+                    // it may be waiting); a new one is asked for again after a pause.
                     if !joins.active.isEmpty, error.isUnknownOutcome {
                         registerAfterMs = nowMs + UInt64(FixedChoices.messagesJoinPoll * 5 * 1000)
                         continue
@@ -195,8 +190,8 @@ extension MessagesEngine {
                         registerAfterMs = nowMs + UInt64(wait * 1000)
                         continue
                     case .http(401, _, _, _), .http(_, "session_invalid", _, _), .http(_, "account_banned", _, _), .http(_, "upgrade_required", _, _):
-                        // The sign-in ended (Start Fresh elsewhere, an expiry, a ban): the account
-                        // updates its state, and the code with its secret goes.
+                        // The sign-in ended: the account updates its state, and the code with its
+                        // secret goes.
                         handleBestEffortSessionError(error, session: key, token: token)
                         joins.active = []
                         setJoinCode(.idle)
@@ -217,8 +212,8 @@ extension MessagesEngine {
                     switch await finishJoin(join, answer: answer, account: account, token: token, run: run) {
                     case true?: return
                     case nil:
-                        // The list could not be read just now: the answer waits on the server,
-                        // and the next look opens it again.
+                        // The list could not be read just now: the answer waits on the server, and
+                        // the next look opens it again.
                         guard joinCurrent(run) else { return }
                         await config.sleep(FixedChoices.messagesJoinPoll)
                         continue
@@ -256,13 +251,12 @@ extension MessagesEngine {
         }
     }
 
-    /// Registers a new code: the device key the code names is the one this phone enrolls with.
+    /// The device key the code names is the one this phone enrolls with.
     private func registerJoinCode(account: ID16, token: String, run: Int) async throws(APIError) {
         let key = scope?.key
         // An enrollment under way picks the device key; the code names the one it kept.
         while let running = enrollTask { _ = try? await running.value; if enrollTask == running { break } }
-        // That enrollment may have set the phone up (a key from iCloud Keychain): its device key
-        // is the enrolled one, and no code is needed any more.
+        // That enrollment may have set the phone up: no code is needed any more.
         guard joinCurrent(run), session?.enrolled != true else { return }
         let deviceKey: DeviceKey
         do { deviceKey = try joinDeviceKey() } catch { throw .http(status: 0, code: "keychain", body: Data(), retryAfter: nil) }
@@ -273,8 +267,8 @@ extension MessagesEngine {
             recipient: Bytes32(privateKey.publicKey.rawRepresentation)!, deviceKey: deviceKey.publicKey,
             kind: joins.isPad ? .pad : .phone
         )
-        // The code's life counts from when it went out: the server started it at some moment
-        // after that, so a slow answer never keeps a code on screen past its end.
+        // The code's life counts from when it went out: a slow answer never keeps a code on screen
+        // past its end.
         let sent = nowMs
         let started: Wire.JoinStarted = try await api.call(
             "POST", "/v1/account/joins", token: token,
@@ -300,32 +294,25 @@ extension MessagesEngine {
         if joins.active.count > 2 { joins.active.removeFirst(joins.active.count - 2) }
     }
 
-    /// The device key enrollment will use: kept from an earlier attempt, else made now and kept
-    /// with the session, so `enroll` reuses it (protocol §5, "Returning").
+    /// Kept from an earlier attempt, else made now and kept with the session, so `enroll` reuses it
+    /// (protocol §5, "Returning").
     private func joinDeviceKey() throws -> DeviceKey {
-        guard let s = scope, var stored = s.stored else { throw MessagesError.notSignedIn }
+        guard let stored = scope?.stored else { throw MessagesError.notSignedIn }
         // An enrolled phone's device key is in the list: never one made over it.
         guard !stored.enrolled else { throw MessagesError.server(code: "already_enrolled") }
         if stored.deviceID != nil, stored.enrollmentKey != nil, let key = try config.secrets.deviceKey() { return key }
-        let key = DeviceKey()
-        try config.secrets.store(key)
-        stored.deviceID = ID16.random().uuidString
-        stored.enrollmentKey = Identifiers.makeClientID(nowMs: nowMs).uuidString
-        stored.enrollmentPrekeys = nil
-        s.stored = stored
-        saveSession()
-        return key
+        return try makeEnrollingDevice().key
     }
 
-    /// Opens the answer, checks it, keeps the key and enrolls. False: it did not open or check
-    /// (the join is ended as failed, and the screen shows a new code). Nil: the list it checks
-    /// against could not be read (no answer, a limit, the server down); nothing is dropped.
+    /// Opens the answer, checks it, keeps the key and enrolls. False: it did not open or check (the
+    /// join is ended as failed, and the screen shows a new code). Nil: the list it checks against
+    /// could not be read; nothing is dropped.
     private func finishJoin(_ join: ActiveJoin, answer: Wire.JoinBlob, account: ID16, token: String, run: Int) async -> Bool? {
         guard let s = scope else { return true }
         let key = s.key
         let joinPath = "/v1/account/joins/\(Base64URL.encode(join.code.join.bytes))"
         do {
-            // Outstanding forget notes for this account must clear before a scan is accepted (design §14 [r11, r23]).
+            // Outstanding forget notes for this account must clear before a scan is accepted.
             guard forgetNotedJoinedKeys()?.contains(account) == false else { throw JoinRefusal.failed }
             let sealed = DeviceJoin.Sealed(enc: try answer.enc.bytes32(), blob: answer.blob.data)
             let payload = try DeviceJoin.open(sealed, code: join.code, privateKey: join.privateKey)
@@ -333,8 +320,8 @@ extension MessagesEngine {
             try await verifyJoinCheckpoint(account: account, key: key.publicKey, checkpoint: payload.checkpoint, token: token)
             // Signed out, signed in again or cancelled meanwhile: nothing is kept.
             guard joinCurrent(run), s.live, s.token == token else { return true }
-            // Set up meanwhile another way (iCloud Keychain, Start Fresh): the answer is not needed,
-            // and its key never writes over the one this device enrolled with.
+            // Set up meanwhile another way: the answer's key never writes over the one this device
+            // enrolled with.
             if s.stored?.enrolled == true {
                 s.joins.active = []
                 setJoinCode(.idle)
@@ -342,20 +329,20 @@ extension MessagesEngine {
             }
             // The device that enrolls must be the one the code named.
             guard let deviceKey = try config.secrets.deviceKey(), deviceKey.publicKey == join.code.deviceKey else { throw JoinRefusal.failed }
-            // Re-verify no forget note for this account appeared while checking the checkpoint.
+            // Again: a forget note may have appeared while the checkpoint was checked.
             guard forgetNotedJoinedKeys()?.contains(account) == false else { throw JoinRefusal.failed }
             // The checkpoint first: a quit between the two never leaves a joined key without the
-            // list it must chain from (enrollment would drop it as an orphan). Saving the newly
-            // verified checkpoint clears any `joinRevoked` mark for that key in the same write.
+            // list it must chain from (enrollment would drop it as an orphan). The same write
+            // clears any `joinRevoked` mark for that key.
             let previousStored = s.stored
             let newKeyHex = key.publicKey.hex
             s.stored?.joinCheckpointVersion = payload.checkpoint.version
             s.stored?.joinCheckpointHash = payload.checkpoint.listHash.hex
             s.stored?.joinCheckpointKey = newKeyHex
             if s.stored?.joinRevoked == newKeyHex { s.stored?.joinRevoked = nil }
-            // On disk before the key lands, or not at all: a key kept while its checkpoint is only
-            // in memory goes as an orphan after a restart, with this device already enrolled
-            // (review adv26). The answer stays on the server and is tried again.
+            // On disk before the key lands, or not at all: a key whose checkpoint is only in memory
+            // goes as an orphan after a restart, with this device already enrolled. The answer
+            // stays on the server and is tried again.
             guard saveSession() else {
                 s.stored = previousStored
                 return nil
@@ -383,19 +370,19 @@ extension MessagesEngine {
             return false
         }
         setJoinCode(.bringing)
-        // Enrolling deletes this session's joins on the server; the old device hears "used".
-        // A failure the network caused retries: the key is already here.
+        // Enrolling deletes this session's joins on the server; the old device hears "used". A
+        // failure the network caused retries: the key is already here.
         for attempt in 0..<FixedChoices.messagesJoinEnrollTries {
-            // Closed meanwhile, or set up another way: the device id this session enrolled with
-            // is never replaced below.
+            // Closed meanwhile, or set up another way: the device id this session enrolled with is
+            // never replaced below.
             guard joinCurrent(run), s.stored?.enrolled != true else { break }
-            // A refused attempt dropped its device id (sendEnrollment): the next uses a new id
-            // with the same device key, the one the code named and the other device waits for.
+            // A refused attempt dropped its device id: the next uses a new id with the same device
+            // key, the one the code named and the other device waits for.
             if s.stored?.enrollmentKey == nil || s.stored?.deviceID == nil {
                 guard (try? config.secrets.deviceKey())??.publicKey == join.code.deviceKey else { break }
+                s.stored?.retireDevice()
                 s.stored?.deviceID = ID16.random().uuidString
                 s.stored?.enrollmentKey = Identifiers.makeClientID(nowMs: nowMs).uuidString
-                s.stored?.enrollmentPrekeys = nil
                 saveSession()
             }
             do {
@@ -404,8 +391,8 @@ extension MessagesEngine {
                 s.joins.active = []
                 setJoinCode(.idle)
                 Signposts.signposter.emitEvent(Signposts.joinDone)
-                // Ready: the loops, the account's history and settings, and the joined key's
-                // state start now, as at any activation (nothing waits for the next one).
+                // The loops, the account's history and settings, and the joined key's state start
+                // now, as at any activation.
                 await resume()
                 return true
             } catch {
@@ -420,9 +407,8 @@ extension MessagesEngine {
                 if attempt + 1 < FixedChoices.messagesJoinEnrollTries { await config.sleep(FixedChoices.messagesJoinPoll * 2) }
             }
         }
-        // Still not in: setup's own path takes over with the key that is here. It tries again,
-        // says why on the card (offline, unreachable) and schedules its retry, so the phone
-        // finishes by itself once the network is back.
+        // Still not in: setup's own path takes over with the key that is here, says why on the card
+        // and schedules its retry, so the phone finishes by itself once the network is back.
         if joinCurrent(run) {
             s.joins.active = []
             setJoinCode(.idle)
@@ -435,8 +421,8 @@ extension MessagesEngine {
 
     /// The seed must sign the server's head list, and that head must be the checkpoint the old
     /// device sealed or a list chained after it (a server replaying an older list is refused).
-    /// `given`: the head the caller will sign after (enrollment's own), checked rather than
-    /// another fetch, so the list it builds on is the one that was checked.
+    /// `given`: the head the caller will sign after, checked rather than another fetch, so the list
+    /// it builds on is the one that was checked.
     func verifyJoinCheckpoint(
         account: ID16, key: Bytes32, checkpoint: DeviceJoin.Checkpoint, token: String, head given: SignedDeviceList? = nil
     ) async throws {
@@ -475,7 +461,7 @@ extension MessagesEngine {
 
     // MARK: The old device
 
-    /// A device that can scan says so once per launch (wire §4D), so `can_join` becomes ready.
+    /// Once per launch (wire §4D), so `can_join` becomes ready.
     func reportJoinCapable() async {
         guard let s = scope, !s.joins.reportedCapable, let token = s.token, s.stored?.enrolled == true else { return }
         if await bestEffortAuthed(token: token, { token in
@@ -485,8 +471,8 @@ extension MessagesEngine {
         }
     }
 
-    /// The account's codes on screen elsewhere, for a device that opens Plain after the event or
-    /// whose stream was down when it came (`join` events are never stored, api §6).
+    /// The account's codes on screen elsewhere, for a device that missed the event (`join` events
+    /// are never stored, wire §6).
     func refreshLiveJoins() async {
         await withSession(orElse: ()) {
             await performRefreshLiveJoins()
@@ -496,21 +482,20 @@ extension MessagesEngine {
     private func performRefreshLiveJoins() async {
         guard let s = scope, let token = s.token, s.stored?.enrolled == true else { return }
         // A `join` or `join_ended` event that arrives while the list is on its way is newer than
-        // the list: that list would take a new code's row away, or bring an ended one back. The
-        // list is read again (at most three times); one still overtaken changes nothing, and the
-        // events keep the rows.
+        // the list: the list is read again (at most three times); one still overtaken changes
+        // nothing, and the events keep the rows.
         for _ in 0..<3 {
             let changes = s.joins.pendingChanges
             s.joins.liveReads += 1
             let read = s.joins.liveReads
-            // Lifetimes count from when the read went out: the server counted them at some
-            // moment after that, so a slow answer never makes a code look longer-lived.
+            // Lifetimes count from when the read went out, so a slow answer never makes a code look
+            // longer-lived.
             let sent = nowMs
             guard let live: Wire.JoinLive = await bestEffortAuthed(token: token, { token in
                 try await self.api.call("GET", "/v1/account/joins/live", token: token)
             }), s.live, s.token == token
             else { return }
-            // A newer read is on its way (a reconnect, the screen opening): its answer decides.
+            // A newer read is on its way: its answer decides.
             guard s.joins.liveReads == read else { return }
             guard s.joins.pendingChanges == changes else { continue }
             let now = Date(timeIntervalSince1970: TimeInterval(sent) / 1000)
@@ -523,15 +508,14 @@ extension MessagesEngine {
         }
     }
 
-    /// The life the server gave a code this device registered, held to the protocol's range
-    /// (`messagesJoinLifeRange`): a server never stretches a code past 10 minutes, nor overflows
-    /// the arithmetic built on it.
+    /// Held to the protocol's range (`messagesJoinLifeRange`): a server never stretches a code past
+    /// 10 minutes, nor overflows the arithmetic built on it.
     static func joinLifeSeconds(_ stated: Int) -> Int {
         min(max(stated, FixedChoices.messagesJoinLifeRange.lowerBound), FixedChoices.messagesJoinLifeRange.upperBound)
     }
 
-    /// What is left of another device's code, as the server states it: at most 10 minutes, and
-    /// none when it says it is past.
+    /// What is left of another device's code: at most 10 minutes, and none when the server says it
+    /// is past.
     static func joinRowSeconds(_ stated: Int) -> TimeInterval {
         TimeInterval(min(max(stated, 0), FixedChoices.messagesJoinLifeRange.upperBound))
     }
@@ -570,7 +554,6 @@ extension MessagesEngine {
         }
     }
 
-    /// A scanned code: what the person is asked to allow, or why not.
     func inspectJoin(text: String) async throws(JoinRefusal) -> JoinRequest {
         try await withSession(orThrow: JoinRefusal.signedOut) { () async throws(JoinRefusal) -> JoinRequest in
             try await performInspectJoin(text: text)
@@ -615,8 +598,8 @@ extension MessagesEngine {
         let sealed: DeviceJoin.Sealed
         let accountPublic: Bytes32
         do {
-            // The checkpoint is the list this device accepted (its pin), never one the server
-            // just handed it.
+            // The checkpoint is the list this device accepted (its pin), never one the server just
+            // handed it.
             guard let head = s.trust[account]?.head else { throw JoinRefusal.notSetUp }
             guard let key = try accountKeyMatching(head.list.accountKey, account: account) else { throw JoinRefusal.notSetUp }
             accountPublic = key.publicKey
@@ -647,8 +630,7 @@ extension MessagesEngine {
         } catch {
             handleBestEffortSessionError(error, session: sessionKey, token: token)
             // Refused for sure, this send went nowhere: only an earlier send with no answer still
-            // counts as one that may have (review final23: a 429, then the code expired, waited
-            // two minutes for "may still be setting up" instead of saying it expired).
+            // counts as one that may have.
             if !sentBefore, !error.isUnknownOutcome { s.joins.sentAnswers.remove(request.joinID) }
             switch error {
             case .transport: throw .offline
@@ -659,8 +641,7 @@ extension MessagesEngine {
             }
         }
         Signposts.signposter.emitEvent(Signposts.joinAllowed)
-        // Wait until the new device's key is in the account's list (it enrolled), or it says it
-        // failed or gave up.
+        // Until the new device's key is in the account's list, or it says it failed or gave up.
         let deadline = nowMs + UInt64(FixedChoices.messagesJoinAllowWait * 1000)
         let devicesPath = "/v1/accounts/\(account.uuidString)/devices"
         while nowMs < deadline {
@@ -684,9 +665,9 @@ extension MessagesEngine {
         return .unconfirmed
     }
 
-    // MARK: The Share sheet's line (key-recovery-design §3, J19)
+    // MARK: The Share sheet's line
 
-    /// The extensions learn that this phone is setting up: a file whose presence says it.
+    /// A file whose presence says this phone is setting up.
     func noteSettingUpForExtensions(_ state: MessagesAccountState) {
         guard scope != nil, let files = config.shared else { return }
         let settingUp: Bool
@@ -700,7 +681,7 @@ extension MessagesEngine {
         }
     }
 
-    // MARK: This device's own copy of the key (key-recovery-design §7.3)
+    // MARK: This device's own copy of the key
 
     private var forgetLocalKeyURL: URL? { config.directory?.appending(path: "forget-local-key") }
 
@@ -708,10 +689,9 @@ extension MessagesEngine {
 
     /// The accounts whose joined key (a key a scan brought) must leave this phone: written before
     /// the session's token goes, and kept until the key is gone. A locked phone cannot read the
-    /// key's item, so a sign-out may not get to delete it then; the token, which a restart would
-    /// recognize the sign-out by, is already gone by then (review adv16).
-    /// Throws when the notes are there but cannot be read or contain any malformed non-empty line:
-    /// nothing may then be taken as clear (review final29; Q5).
+    /// key's item, so a sign-out may not get to delete it then, and the token a restart would
+    /// recognize the sign-out by is already gone. Throws when the notes cannot be read or hold a
+    /// malformed line: nothing may then be taken as clear.
     func joinedKeysToForget() throws -> Set<String> {
         guard let url = forgetJoinedKeyURL else {
             for entry in joinedToForgetInMemory {
@@ -727,8 +707,8 @@ extension MessagesEngine {
         case .absent:
             break
         }
-        // Read, never asked whether it exists: a folder that cannot be searched says "no file",
-        // and only a file that surely is not there means no notes (review final32).
+        // Read, never asked whether it exists: a folder that cannot be searched says "no file", and
+        // only a file that surely is not there means no notes.
         switch FileRead.bytes(at: url) {
         case .absent:
             resetLedgerDamageCount(.forgetJoinedKey)
@@ -789,8 +769,8 @@ extension MessagesEngine {
         }
     }
 
-    /// Resolves the public key (hex) of the live bound session's join checkpoint, falling back
-    /// to the held `.joined` local key for checkpoints written before `joinCheckpointKey` existed.
+    /// The public key (hex) of the live bound session's join checkpoint, else of the held `.joined`
+    /// key for checkpoints without `joinCheckpointKey`.
     func currentJoinCheckpointKey() -> String? {
         guard let stored = scope?.stored else { return nil }
         if let hex = stored.joinCheckpointKey { return hex }
@@ -801,11 +781,10 @@ extension MessagesEngine {
         return local.key.publicKey.hex
     }
 
-    /// Hole 1, one durable step (design §6, §13 [r22]): called synchronously before any status ask
-    /// or other await whenever the bound live session meets a `session_invalid` (bare or with any
-    /// reason) or a revoked stream event. Prohibits any further use of the joined key in one
-    /// `saveSession()` write (`joinRevoked` + drop checkpoint), falls back to immediate deletion or
-    /// a forget note if that write fails, and then tries physical deletion via `forgetJoinedKey`.
+    /// Called before any status ask or other await whenever the bound live session meets a
+    /// `session_invalid` or a revoked stream event. One `saveSession()` write prohibits any further
+    /// use of the joined key (`joinRevoked`, checkpoint dropped); if that write fails, it falls
+    /// back to immediate deletion or a forget note. Then the key is deleted (`forgetJoinedKey`).
     func revokeJoinedKey(reason: MessagesSessionEnd? = nil) {
         invalidateAccountKeyCache()
         guard let s = scope, let stored = s.stored else { return }
@@ -877,9 +856,9 @@ extension MessagesEngine {
         }
     }
 
-    /// The session of `account` is ending here: its joined key, if it has one, goes. Noted first
-    /// with its public key (design §13 [r23]), then tried at once. Throws when the note could not
-    /// be written: the caller keeps the token.
+    /// The session of `account` is ending here: its joined key goes. Noted first with its public
+    /// key, then tried at once. Throws when the note could not be written: the caller keeps the
+    /// token.
     func forgetJoinedKey(of account: ID16, key publicKeyHex: String? = nil) throws {
         var resolvedKey = publicKeyHex.flatMap(Hex.decode).flatMap(Bytes32.init)
         if resolvedKey == nil, let stored = scope?.stored, stored.accountID == account.uuidString {
@@ -896,7 +875,7 @@ extension MessagesEngine {
                 }
                 note = .keyed(account: account, key: local.key.publicKey)
             } catch {
-                // Locked Keychain and no checkpoint key in hand: write an account-only note that
+                // Locked Keychain and no checkpoint key in hand: an account-only note, which
                 // `forgetNotedJoinedKeys` resolves once on unlock.
                 note = .legacy(account: account)
             }
@@ -911,11 +890,9 @@ extension MessagesEngine {
     }
 
     /// Deletes the noted joined keys it can, matching each note's public key so a newer scan's key
-    /// is never touched (design §13 [r23]). Older account-only notes are resolved once against the
-    /// key held now (rewritten with its public key if `.joined`, else dropped). A session of the
-    /// same account never drops one: none can start while its account's note stands (`adopt`,
-    /// review final26). Returns the accounts still noted; nil when the notes cannot be read, which
-    /// holds every account.
+    /// is never touched. Account-only notes are resolved once against the key held now. No session
+    /// of the account can start while its note stands (`adopt`). Returns the accounts still noted;
+    /// nil when the notes cannot be read, which holds every account.
     @discardableResult
     func forgetNotedJoinedKeys() -> Set<ID16>? {
         guard let noted = try? joinedKeysToForget() else { return nil }
@@ -933,7 +910,7 @@ extension MessagesEngine {
                 }
                 left.remove(entry)
             case .legacy(let account):
-                // Older build's account-only note: resolve once against the key held now.
+                // An account-only note: resolved once against the key held now.
                 if let local, local.provenance == .joined {
                     let resolved = JoinedForgetNote.keyed(account: account, key: local.key.publicKey).encoded
                     left.remove(entry)
@@ -942,26 +919,25 @@ extension MessagesEngine {
                         try config.secrets.deleteLocalAccountKey(account)
                         left.remove(resolved)
                     } catch {
-                        // Keep the rewritten keyed note so the legacy note is resolved once.
+                        // The rewritten, keyed note stays, so it is resolved once.
                     }
                 } else {
                     left.remove(entry)
                 }
             }
         }
-        // A note that could not be cleared still stands: its account stays held (review final27),
-        // or a later key of it could be taken for the one noted.
+        // A note that could not be cleared still holds its account, or a later key of it could be
+        // taken for the one noted.
         if left != noted {
             do { try writeJoinedKeysToForget(left) } catch { left = noted }
         }
         return Set(left.compactMap { JoinedForgetNote.parse($0)?.account })
     }
 
-    /// Before this device's own copy (`localAccountKey`) takes another key: a key made here that
-    /// iCloud Keychain lacks is kept apart by its public key first. Whether it was ever sent is not
-    /// asked: a note of the send lived in the app's folder, which a reinstall empties while the
-    /// Keychain keeps the key (both review lenses, final20/adv12), and an older build kept none.
-    /// The server may hold any such key, and its lists never decide it spent.
+    /// Before this device's own copy takes another key: a key made here that iCloud Keychain lacks
+    /// is kept apart by its public key first, whether or not it was ever sent (a reinstall loses
+    /// any note of that, while the Keychain keeps the key). The server may hold any such key, and
+    /// its lists never decide it spent.
     func keepAsideBeforeReplacing(_ account: ID16, with newKey: AccountKey) throws {
         guard let held = try config.secrets.localAccountKey(account), held.key != newKey, case .made = held.provenance,
               try config.secrets.accountKey(account, signing: held.key.publicKey) == nil
@@ -969,20 +945,19 @@ extension MessagesEngine {
         try config.secrets.keepAside(held.key, account: account)
     }
 
-    /// A key leaving its slot (pending, or this device's own copy made here): one iCloud Keychain
-    /// lacks is kept apart first, sent or not (`keepAsideBeforeReplacing`). True when the slot may
-    /// be emptied (false: it could not be kept, so it stays where it is).
+    /// For a key leaving its slot (pending, or this device's own copy made here): kept apart first
+    /// when iCloud Keychain lacks it, sent or not. True when the slot may be emptied; false: it
+    /// could not be kept, so it stays where it is.
     func setAsideIfUnsynced(_ key: AccountKey, account: ID16) -> Bool {
         guard (try? config.secrets.accountKey(account, signing: key.publicKey)) == nil else { return true }
         return (try? config.secrets.keepAside(key, account: account)) != nil
     }
 
-    /// Sign Out with a sign-out still to reach the server: the device's own copy of the key goes
-    /// once it has (it seals the leftovers and signs the removal). Kept in a file, so a quit in
-    /// between still forgets it.
+    /// The device's own copy goes once the pending sign-out reached the server (it seals the
+    /// leftovers and signs the removal). Kept in a file, so a quit in between still forgets it.
     func keepLocalKeyUntilSignedOut(_ account: ID16) {
         guard let url = forgetLocalKeyURL else {
-            // No folder to keep the list in (tests): nothing waits.
+            // No folder to keep the list in (tests).
             dropSettledCopies(account)
             return
         }
@@ -1000,8 +975,7 @@ extension MessagesEngine {
     }
 
     /// Every pending sign-out reached the server: the copy kept for it goes, if settled (a key
-    /// iCloud Keychain holds). Signed in again to the same account meanwhile, it stays (the
-    /// session uses it again).
+    /// iCloud Keychain holds). Signed in again to the same account meanwhile, it stays.
     func forgetLocalKeyAfterSignOut() {
         guard let pending = try? readPendingSignOutIDs(), pending.isEmpty,
               let url = forgetLocalKeyURL
@@ -1016,7 +990,8 @@ extension MessagesEngine {
             Self.logFailure("messages.forgetLocalKey", error)
             return
         }
-        // An account whose copy could not be dropped (a locked phone) stays listed for the next try.
+        // An account whose copy could not be dropped (a locked phone) stays listed for the next
+        // try.
         let left = waiting.filter { account in
             session?.accountID != account.uuidString && (try? config.secrets.dropSettledLocalCopy(account)) == nil
         }
@@ -1027,12 +1002,12 @@ extension MessagesEngine {
         }
     }
 
-    /// Drops this device's copy of the account's key where nothing needs it (`SecretStore.dropSettledLocalCopy`).
+    /// Only where nothing needs it (`SecretStore.dropSettledLocalCopy`).
     func dropSettledCopies(_ account: ID16) { try? config.secrets.dropSettledLocalCopy(account) }
 
-    /// Reads the accounts whose keys wait here for a sign-out to reach the server, throwing on
-    /// I/O read failures or `LedgerParseError.damaged` on any malformed non-empty line so an
-    /// unreadable or damaged `forget-local-key` is never treated as empty or rewritten.
+    /// The accounts whose keys wait here for a sign-out to reach the server. Throws on a read
+    /// failure or a malformed line (`LedgerParseError.damaged`), so an unreadable or damaged file
+    /// is never treated as empty or rewritten.
     func readAccountsWaitingForSignOut() throws -> [ID16] {
         if forgetLocalKeyReadFailuresRemaining > 0 {
             forgetLocalKeyReadFailuresRemaining -= 1
@@ -1051,22 +1026,19 @@ extension MessagesEngine {
 
     /// A Start Fresh whose answer never came, or came after Sign Out, left a key only this phone
     /// holds, and the server's list may be signed by it. Before a sign-out ends the session that
-    /// can ask, the list is read: a key that signs it goes to iCloud Keychain (no one else holds
-    /// it, and a key made here stays there). False when the list could not be read, or the key
-    /// not written: the sign-out waits for its next try. Anything else proves nothing (a key the
-    /// list is not signed by may still be on its way to the server; no list, or an account the
-    /// server says is gone, which it could say falsely; a session that can no longer ask): the
-    /// keys stay on this phone, off the sign-out's list, for the account's next sign-in here. Its
-    /// enrollment uses a key that signs the list, and drops the others only once it has published
-    /// a list of its own: the server takes each list only on the one before, so an older Start
-    /// Fresh can no longer land.
+    /// can ask, the list is read: a key that signs it goes to iCloud Keychain. False when the list
+    /// could not be read, or the key not written: the sign-out waits for its next try. Anything
+    /// else proves nothing (the key may still be on its way to the server; "no list" or "account
+    /// gone" could be said falsely): the keys stay on this phone, off the sign-out's list, for the
+    /// account's next sign-in here. Its enrollment drops the others only once it has published a
+    /// list of its own: the server takes each list only on the one before, so an older Start Fresh
+    /// can no longer land.
     func settleUnresolvedKeys(token: String) async -> Bool {
         let waiting: [ID16]
         do {
             waiting = try readAccountsWaitingForSignOut()
         } catch LedgerParseError.damaged {
-            // A deterministically damaged `forget-local-key` waiting list skips waiting-list key
-            // cleanup without blocking `performSignOutOnServer` / `finishSignOut`; the damaged
+            // A damaged `forget-local-key` skips only its own key clean-up, never the sign-out; the
             // file stays byte-identical.
             Self.logLedgerRecovery(file: "forget-local-key", step: "skip_waiting_list", outcome: "damaged")
             return true
@@ -1099,8 +1071,7 @@ extension MessagesEngine {
                 keepUntilSignedInAgain(account)
                 continue
             }
-            // No list (a 404 says the account is gone; a server may say so falsely, or hide the
-            // list), or one that does not check: nothing proves these keys serve nothing, and one
+            // No list, or one that does not check: nothing proves these keys serve nothing, and one
             // may be the account's only copy. They stay on this phone, off the sign-out's list.
             guard let head, head.isSignedByOwnKey else {
                 keepUntilSignedInAgain(account)
@@ -1111,11 +1082,9 @@ extension MessagesEngine {
                 let replaced: Bytes32? = if let local, local.key == serving, case .made(let r) = local.provenance { r } else if serving == pending { pendingItem?.replaces } else { nil }
                 do { try promoteAccountKey(serving, account: account, retiring: replaced) } catch { return false }
             }
-            // Any other key proves nothing by not signing it: a Start Fresh still on its way
-            // can make it the key after this read, as late as the sign-out itself (a sign-out
-            // publishes no list, so nothing here outdates it). It stays until this account
-            // signs in here again; that enrollment publishes a list, after which an older
-            // Start Fresh can never land (the server takes each list only on the one before).
+            // Any other key proves nothing by not signing it: a Start Fresh still on its way can
+            // make it the key after this read. It stays until this account signs in here again and
+            // publishes a list, after which an older Start Fresh can never land.
             if candidates.contains(where: { $0.publicKey != head.list.accountKey }) {
                 keepUntilSignedInAgain(account)
                 continue
@@ -1125,7 +1094,6 @@ extension MessagesEngine {
         return true
     }
 
-    /// Takes an account off the sign-out's list: its keys stay here until it signs in again.
     private func keepUntilSignedInAgain(_ account: ID16) {
         guard let url = forgetLocalKeyURL else { return }
         let waiting: [ID16]
@@ -1146,16 +1114,15 @@ extension MessagesEngine {
         }
     }
 
-    /// Whether a `.joined` local key for `account` is usable in the live bound session: it must
-    /// match a join checkpoint on the live stored session and not be named in `joinRevoked`.
+    /// It must match a join checkpoint on the live stored session and not be named in
+    /// `joinRevoked`.
     func isUsableJoinedKey(_ key: Bytes32, for account: ID16) -> Bool {
         guard let s = scope, let stored = s.stored, stored.accountID == account.uuidString else { return false }
         guard stored.joinRevoked != key.hex else { return false }
         return (try? readJoinCheckpoint(for: key, knownJoinedKey: key)) != nil
     }
 
-    /// This device's own copy of `account`'s key, treating any `.joined` copy without a matching
-    /// join checkpoint in the live stored session (or named in `joinRevoked`) as absent.
+    /// A `.joined` copy that is not usable (`isUsableJoinedKey`) counts as absent.
     func usableLocalAccountKey(_ account: ID16) throws -> LocalAccountKey? {
         guard let local = try config.secrets.localAccountKey(account) else { return nil }
         if local.provenance == .joined, !isUsableJoinedKey(local.key.publicKey, for: account) {
@@ -1164,16 +1131,16 @@ extension MessagesEngine {
         return local
     }
 
-    /// True when this device holds the key a scan brought (Sign Out asks first: it forgets it).
+    /// Sign Out asks first: it forgets the key a scan brought.
     func holdsJoinedKey() -> Bool {
         guard let session, let account = ID16(uuidString: session.accountID),
               let local = try? usableLocalAccountKey(account) else { return false }
         return local.provenance == .joined
     }
 
-    /// A key this device made by Start Fresh signs the server's list, and iCloud Keychain has no
-    /// item for it (its write failed, or a sign-out kept it here unsettled), or the older builds'
-    /// item holds the key it replaced again (a late iCloud write): this device writes it there.
+    /// When a key this device made by Start Fresh signs the server's list, and iCloud Keychain has
+    /// no item for it, or the older builds' item holds the key it replaced again (a late iCloud
+    /// write): this device writes it there.
     func repairSyncedAccountKey() async {
         guard let s = scope, let token = s.token, let stored = s.stored, stored.enrolled, let account = ID16(uuidString: stored.accountID),
               let local = try? config.secrets.localAccountKey(account), case .made(let replaced) = local.provenance
@@ -1194,17 +1161,16 @@ extension MessagesEngine {
         try? promoteAccountKey(local.key, account: account, retiring: replaced)
     }
 
-    /// This device's account key, propagating Keychain read errors so callers making destructive
-    /// decisions (such as Sign Out leftovers capture or flushing legacy leftovers) never treat an
-    /// unreadable Keychain as an absent key.
+    /// Throws on Keychain read errors, so a destructive decision never treats an unreadable
+    /// Keychain as an absent key.
     func readOwnAccountKey(_ account: ID16) throws -> AccountKey? {
         let local = try usableLocalAccountKey(account)?.key
         if let pinned = trust[account]?.head.list.accountKey {
             if let synced = try config.secrets.accountKey(account, signing: pinned) { return synced }
             if local?.publicKey == pinned { return local }
         }
-        // No pin: this device's own, else the only key iCloud Keychain holds, else (it holds
-        // none) the older builds' single item. Several and no pin: no guess, since one may be
+        // No pin, or no key that signs it: this device's own, else the only key iCloud Keychain
+        // holds, else the older builds' single item. Several and no pin: no guess, since one may be
         // retired.
         let synced = try config.secrets.accountKeys(account)
         if let local { return local }
@@ -1213,8 +1179,8 @@ extension MessagesEngine {
         return try config.secrets.readThreeWay(.accountKey(account), decode: { try AccountKey(seed: $0) }).valueOrAbsent()
     }
 
-    /// This device's account key: the one that signs the list it pinned, from iCloud Keychain or
-    /// its own copy (joined or made); without a pin, iCloud Keychain's, else its own.
+    /// The one that signs the list it pinned, from iCloud Keychain or its own copy; without a pin,
+    /// its own, else iCloud Keychain's only one.
     func ownAccountKey(_ account: ID16) -> AccountKey? {
         if let s = scope, let cached = s.cachedAccountKey, cached.account == account {
             let pinned = s.trust[account]?.head.list.accountKey
@@ -1230,8 +1196,7 @@ extension MessagesEngine {
         return key
     }
 
-    /// This device's account key that signs `wanted`: the iCloud Keychain copy or this device's
-    /// own (a joined or made key).
+    /// The one that signs `wanted`: the iCloud Keychain copy or this device's own.
     func accountKeyMatching(_ wanted: Bytes32, account: ID16) throws -> AccountKey? {
         if let key = try config.secrets.accountKey(account, signing: wanted) { return key }
         if let local = try usableLocalAccountKey(account), local.key.publicKey == wanted { return local.key }

@@ -3,12 +3,10 @@ import PlainShared
 import SwiftUI
 import XCTest
 
-/// Design proof for the countdown card in each app icon's colors (countdown-card-colors): the
-/// Lock Screen card's own view, drawn in the host app at the card's size, in the states a
-/// simulator's Lock Screen never shows: the day (paper) ground, always-on dim, and stale. The
-/// system's card shape is stood in for by a 24 pt rounded rectangle (`containerShape`) and its
-/// background by the card's own paper or night: the system draws both on a phone. Pictures only,
-/// on request (`PLAIN_CAPTURE=1`); the lead reads them.
+/// The Lock Screen card's own view in each app icon's colors, in the states a simulator's Lock
+/// Screen never shows: day, always-on dim and stale. A 24 pt rounded rectangle and the card's own
+/// paper or night stand in for the shape and background the system draws on a phone. Pictures only,
+/// on request (`PLAIN_CAPTURE=1`).
 @MainActor
 final class CountdownCardRenderTests: XCTestCase {
     func testEveryIconOnEveryGround() throws {
@@ -30,13 +28,12 @@ final class CountdownCardRenderTests: XCTestCase {
             Look(name: "open", record: record(answer: nil), state: running),
             Look(name: "now", record: record(answer: "late", label: "I'm on"), state: zero),
             Look(name: "stale", record: record(answer: "in"), state: running, stale: true),
-            // Stale at zero with no word yet: "Now" from the wall clock, its ring muted, its word not.
+            // Stale at zero with no word yet: "Now" from the wall clock.
             Look(name: "stale-zero", record: record(answer: "in"), state: CountdownActivityAttributes.ContentState(e: now.timeIntervalSince1970 - 5, z: 0), stale: true),
             Look(name: "dimmed", record: record(answer: "in"), state: running, dimmed: true),
             Look(name: "dimmed-zero", record: record(answer: "late", label: "I'm on"), state: zero, dimmed: true),
             Look(name: "hidden", record: record(answer: nil, words: false), state: running),
-            // An answer being taken (countdown-answer-pending): Late waits over In, its bar 2 s in;
-            // then refused: the failed mark on Late, In as it was.
+            // An answer being taken: Late waits over In, its bar 2 s in; then refused.
             Look(name: "waiting", record: record(answer: "in"), state: CountdownCardPending.pending(running, answer: "late", since: now.timeIntervalSince1970 - 2)),
             Look(name: "refused", record: record(answer: "in"), state: CountdownCardPending.failed(running, answer: "late")),
         ]

@@ -1,10 +1,9 @@
 #if DEBUG
 import XCTest
 
-/// Captures of the Messages surfaces around the conversation (docs/research/messages-ux-pass-rest.md):
-/// report and block on the preview engine (`-PlainDesign safety:<screen>`), the update intro's
-/// Messages slide and onboarding's Messages step. It skips itself unless `PLAIN_CAPTURE=1`
-/// reaches the runner. Run it through
+/// Report and block on the preview engine (`-PlainDesign safety:<screen>`), the update intro's
+/// Messages slide and onboarding's Messages step. It skips itself unless `PLAIN_CAPTURE=1` reaches
+/// the runner. Run it through
 /// `scripts/matrix.sh -only-testing:PlainUITests/MessagesUXCaptureTests`.
 @MainActor
 final class MessagesUXCaptureTests: XCTestCase {
@@ -14,7 +13,6 @@ final class MessagesUXCaptureTests: XCTestCase {
         executionTimeAllowance = 900
     }
 
-    /// Every safety screen the preview engine can show.
     func testCaptureSafety() throws {
         for screen in ["report", "reportEmpty", "block", "blocked", "blockedEmpty", "privacy", "banned"] {
             let app = XCUIApplication.introSeen()
@@ -28,7 +26,6 @@ final class MessagesUXCaptureTests: XCTestCase {
         }
     }
 
-    /// The update intro's one slide, as it comes in after the splash.
     func testCaptureUpdateIntro() throws {
         let app = XCUIApplication.isolated()
         app.launchArguments += ["-PlainIntroSeen", "YES", "-PlainShowUpdateIntro", "-PlainSplash"]
@@ -39,7 +36,6 @@ final class MessagesUXCaptureTests: XCTestCase {
         app.terminate()
     }
 
-    /// Onboarding's Messages step.
     func testCaptureOnboardingStep() throws {
         let app = XCUIApplication.isolated()
         app.launchArguments += ["-PlainShowIntro", "-PlainIntroMessages", "-PlainIntroStart", "messages"]

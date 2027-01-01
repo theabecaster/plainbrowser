@@ -3,8 +3,7 @@ import Foundation
 @testable import Listen
 import Testing
 
-/// The player with a scripted voice, session and lock screen: what it asks of each, in order, for
-/// the user's taps, the lock screen's commands and the system's interruptions.
+/// A scripted voice, session and lock screen.
 @MainActor @Suite(.serialized) struct ListenPlayerTests {
     final class FakeSpeech: ListenSpeaking {
         var onEvent: ((ListenSpeechEvent) -> Void)?
@@ -54,8 +53,8 @@ import Testing
 
     final class Counter { var value = 0 }
 
-    /// The players' own center for a page's sound: a post here never pauses another test's player
-    /// or reaches a soundtrack.
+    /// The players' own center: a post here never pauses another test's player or reaches a
+    /// soundtrack.
     let notices = NotificationCenter()
 
     init() {
@@ -72,7 +71,6 @@ import Testing
     static let article = ListenPlayer.Text(title: "Night Trains", text: "They are back.\n\nTickets sell out. Fast.", language: "en-GB")
     let page = ListenPlayer.Page(tabID: UUID(), url: URL(string: "https://example.com/trains"), title: "Night Trains", site: "Example", isPrivate: false)
 
-    /// Lets the player's tasks (the text, the session) run.
     func settle(_ player: ListenPlayer) async {
         // The text, the script and the voice: however long the machine takes.
         await player.prepareForTests?.value
@@ -143,14 +141,12 @@ import Testing
         player.start(page, pageLanguage: nil) { Self.article }
         await settle(player)
         #expect(speech.calls.last == "speak 2")
-        // The page changed: its sentence is found where it is now.
         player.stop()
         player.start(page, pageLanguage: nil) {
             ListenPlayer.Text(title: "Night Trains", text: "New intro.\n\nThey are back.\n\nTickets sell out. Fast.", language: nil)
         }
         await settle(player)
         #expect(speech.calls.last == "speak 3")
-        // Read to the end: next time from the top.
         speech.onEvent?(.reachedEnd)
         #expect(player.face == .off)
         player.start(page, pageLanguage: nil) { Self.article }

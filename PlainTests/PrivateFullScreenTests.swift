@@ -7,9 +7,8 @@ import UIKit
 import WebEngine
 import XCTest
 
-/// A full screen right over the page takes the browser's view out of its window for a while (one over
-/// a sheet does not). The private cover comes up all the same, stays, and gives the window back.
-/// Hosted: UIKit finishes a presentation only in a running app's scene.
+/// A full screen right over the page takes the browser's view out of its window for a while (one
+/// over a sheet does not). Hosted: UIKit finishes a presentation only in a running app's scene.
 @MainActor
 final class PrivateFullScreenTests: XCTestCase {
     func testAFullScreenOverThePageIsCovered() async throws {
@@ -41,7 +40,7 @@ final class PrivateFullScreenTests: XCTestCase {
         browser.tabsUI.isLaunchDone = true
         browser.show(session.tabs.newTab(url: try XCTUnwrap(URL(string: "https://example.invalid/")), isPrivate: true))
         XCTAssertTrue(browser.showsPrivateContent)
-        // Not locked, whatever the device has: the cover is what is checked.
+        // Never locked: the cover is what is checked.
         stores.privateLock.hasPrivatePages = { false }
 
         var presenter: UIViewController = browser
@@ -54,14 +53,12 @@ final class PrivateFullScreenTests: XCTestCase {
         full.modalPresentationStyle = .fullScreen
         await present(full, from: presenter)
         XCTAssertTrue(full.view.window === window, "the full screen is up")
-        // Over a sheet UIKit leaves the browser's view where it is.
         XCTAssertEqual(browser.view.window == nil, !overASheet, "the browser's view and its window")
 
         browser.privateSceneWillResignActive()
         XCTAssertEqual(browser.privateLockUI.shield?.look, .cover)
         XCTAssertEqual(window.alpha, 0)
         XCTAssertTrue(window.accessibilityElementsHidden)
-        // Asked again while the full screen is still up.
         browser.updatePrivateShield(animated: false)
         XCTAssertEqual(window.alpha, 0)
 

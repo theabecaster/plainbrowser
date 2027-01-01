@@ -6,7 +6,6 @@ import PlainSQLite
 import Testing
 
 @Suite struct MessagesStoreTests {
-    /// The schema in code is the spec's block, byte for byte.
     @Test func schemaIsTheSpecs() throws {
         let docs = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appending(path: "../../../../docs/messages-storage.md").standardizedFileURL
         let text = try String(contentsOf: docs, encoding: .utf8)
@@ -19,8 +18,7 @@ import Testing
     @Test func migrationsApplyInOrderAndOnce() async throws {
         let store = try MessagesStore.inMemory()
         let applied = try await store.read { db in try MessagesStore.migrator.appliedMigrations(db) }
-        #expect(applied == ["m1.initial", "m2.engine", "m3.groups", "m4.pending_prekeys", "m4.trust", "m4.account-data", "m5.key-notice", "m6.history-wait", "m5.key-notice-quiet", "m7.name-versions", "m8.profile-photos", "m9.media-send", "m10.deleted-for-me", "m11.accept-proof", "m12.hidden", "m13.group-photo", "m14.mentions", "m15.list-time", "m16.comment-mentions", "m17.comment-mention-client-at-enqueue", "perf_message_indexes", "m18.countdowns", "m19.countdown-effects", "countdown-journal", "m20.gallery", "m21.gallery-pin-time", "m22.countdown-unsent-seq", "m23.countdown-short-label", "m24.plain-team", "m25.empty-chat-list-time", "m26.friends-and-deletes", "m27.package-mentions", "m28.reaction-evidence"])
-        // Every table of the spec exists, and the engine's own.
+        #expect(applied == ["m1.initial", "m2.engine", "m3.groups", "m4.pending_prekeys", "m4.trust", "m4.account-data", "m5.key-notice", "m6.history-wait", "m5.key-notice-quiet", "m7.name-versions", "m8.profile-photos", "m9.media-send", "m10.deleted-for-me", "m11.accept-proof", "m12.hidden", "m13.group-photo", "m14.mentions", "m15.list-time", "m16.comment-mentions", "m17.comment-mention-client-at-enqueue", "perf_message_indexes", "m18.countdowns", "m19.countdown-effects", "countdown-journal", "m20.gallery", "m21.gallery-pin-time", "m22.countdown-unsent-seq", "m23.countdown-short-label", "m24.plain-team", "m25.empty-chat-list-time", "m26.friends-and-deletes", "m27.package-mentions", "m28.reaction-evidence", "m29.queue-count"])
         let tables = try await store.read { db in try String.fetchSet(db, sql: "SELECT name FROM sqlite_master WHERE type = 'table'") }
         for name in ["account", "contact", "contact_list", "contact_device", "own_prekey", "conversation", "member", "membership_change",
                      "message", "message_evidence", "message_edit", "reaction", "pending_effect", "draft", "attachment", "outbox", "replay",
@@ -36,13 +34,11 @@ import Testing
                      "message_on_conversation_client", "reaction_on_client_id", "message_on_card_url"] {
             #expect(indexes.contains(name), "missing index \(name)")
         }
-        // Running the migrator again changes nothing.
         try MessagesStore.migrator.migrate(store.writer)
         #expect(try await store.read { db in try MessagesStore.migrator.appliedMigrations(db) } == applied)
     }
 
-    /// Review C1 item 10: a dev database from m16 keeps every reservation; only rows that never
-    /// had a card lose the id minted at Post (each gets a fresh one at enqueue).
+    /// Only a row that never had a card loses its id: it gets a fresh one when it is queued.
     @Test func test10d_c1_10_m17KeepsTheRowsAndClearsIdsOfCardsNeverQueued() throws {
         let db = try InMemoryDatabase()
         try MessagesStore.migrator.migrate(db, upTo: "m16.comment-mentions")
@@ -66,18 +62,14 @@ import Testing
         #expect(rows.map(\.account) == ["a", "b", "c", "d", "e"])
         #expect(rows.map(\.client) == [nil, nil, minted, nil, minted])
         #expect(rows.map(\.state) == [0, 1, 2, 3, 4] && rows.allSatisfy { $0.unknown == 1 })
-        // A new reservation has no id; the index is back.
         try db.bootstrapWrite { db in
             try db.execute(sql: "INSERT INTO comment_mention (comment_id, host, created_at, last_attempt_at, recipient_account, state) VALUES ('y', 'h', 1, 1, 'a', 0)")
         }
         #expect(try db.bootstrapRead { db in try Int.fetchOne(db, sql: "SELECT count(*) FROM sqlite_master WHERE name = 'comment_mention_on_recipient'") } == 1)
     }
 
-    /// Upgrading from dev's last migration (`countdown-journal`) applies `m20.gallery` and
-    /// `m21.gallery-pin-time` once, creates `gallery_pin` with `pinned_at`, and preserves
-    /// pre-existing rows.
-    /// A development build of the Plain Team branch added `message.team` and `team_send` under an
-    /// older migration name: m24.plain-team finds them and adds nothing twice.
+    /// A development build added `message.team` and `team_send` under an older migration name:
+    /// m24.plain-team finds them and adds nothing twice.
     @Test func plainTeamsMigrationIsIdempotent() throws {
         let db = try InMemoryDatabase(label: "Plain.Messages") { db in
             try db.execute(sql: "PRAGMA foreign_keys = ON")
@@ -109,8 +101,7 @@ import Testing
         }
         try MessagesStore.migrator.migrate(db)
         let after = try db.bootstrapRead { db in try MessagesStore.migrator.appliedMigrations(db) }
-        #expect(after == before + ["m20.gallery", "m21.gallery-pin-time", "m22.countdown-unsent-seq", "m23.countdown-short-label", "m24.plain-team", "m25.empty-chat-list-time", "m26.friends-and-deletes", "m27.package-mentions", "m28.reaction-evidence"])
-        // Running the full migrator again changes nothing: the gallery migrations apply once.
+        #expect(after == before + ["m20.gallery", "m21.gallery-pin-time", "m22.countdown-unsent-seq", "m23.countdown-short-label", "m24.plain-team", "m25.empty-chat-list-time", "m26.friends-and-deletes", "m27.package-mentions", "m28.reaction-evidence", "m29.queue-count"])
         try MessagesStore.migrator.migrate(db)
         #expect(try db.bootstrapRead { db in try MessagesStore.migrator.appliedMigrations(db) } == after)
         let hasGalleryPin = try db.bootstrapRead { db in
@@ -141,18 +132,15 @@ import Testing
             }
         }
         #expect(kept?.serverID == conversation)
-        // An empty chat is dated by when it was made (m25.empty-chat-list-time).
         #expect(kept?.kind == 0 && kept?.state == 0 && kept?.lastActivityAt == 456 && kept?.createdAt == 456)
     }
 
     @Test func migrationsEndWithTheGalleryOnes() async throws {
         let store = try MessagesStore.inMemory()
         let applied = try await store.read { db in try MessagesStore.migrator.appliedMigrations(db) }
-        #expect(Array(applied.suffix(9)) == ["m20.gallery", "m21.gallery-pin-time", "m22.countdown-unsent-seq", "m23.countdown-short-label", "m24.plain-team", "m25.empty-chat-list-time", "m26.friends-and-deletes", "m27.package-mentions", "m28.reaction-evidence"])
+        #expect(Array(applied.suffix(10)) == ["m20.gallery", "m21.gallery-pin-time", "m22.countdown-unsent-seq", "m23.countdown-short-label", "m24.plain-team", "m25.empty-chat-list-time", "m26.friends-and-deletes", "m27.package-mentions", "m28.reaction-evidence", "m29.queue-count"])
     }
 
-    /// Lead ruling 2026-12-11 (3): a store at the last messages migration without countdowns takes
-    /// `m18.countdowns` and ends in a fresh store's schema.
     @Test func aStoreAtM17TakesCountdownsAndMatchesAFreshStore() throws {
         let db = try InMemoryDatabase(label: "Plain.Messages") { db in
             try db.execute(sql: "PRAGMA foreign_keys = ON")
@@ -248,13 +236,12 @@ import Testing
         #expect(try schema(of: db) == schema(of: fresh))
     }
 
-    /// Storage S4.3: the file is opened with `synchronous = FULL` and `secure_delete = ON`, and
-    /// a second open finds the first one's data.
+    /// `synchronous = FULL` and `secure_delete = ON`.
     @Test func fileStoreKeepsItsPragmasAndData() async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: "plain-messages-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }
         var store = try MessagesStore.open(directory: directory)
-        // The writer's values, read on the writer.
+        // These are the writer's own values, so they are read on the writer.
         let pragmas = try await store.write { db in
             (try Int.fetchOne(db, sql: "PRAGMA synchronous"), try Int.fetchOne(db, sql: "PRAGMA secure_delete"), try String.fetchOne(db, sql: "PRAGMA journal_mode"))
         }
@@ -268,7 +255,6 @@ import Testing
         store.close()
     }
 
-    /// The search index follows the message's text and forgets it when it is erased (S10.4).
     @Test func searchIndexFollowsText() async throws {
         let store = try MessagesStore.inMemory()
         try await store.write { db in
@@ -287,7 +273,6 @@ import Testing
 }
 
 @Suite struct BodyEncoderTests {
-    /// Every body this device writes is one MessagesCore reads back as the same thing.
     @Test func bodiesRoundTrip() throws {
         let a = ID16.random(), b = ID16.random()
         #expect(try Body.parse(BodyEncoder.text("hi @ben", mentions: [b])) == .text(text: "hi @ben", mentions: [b]))
@@ -318,18 +303,17 @@ import Testing
         }
         #expect(card.url == "https://www.youtube.com/watch?v=x" && card.title == "T" && card.caption == "C" && card.author == "A")
         #expect(card.handle == "h" && card.video == true && card.durationMs == 4000 && text == "look")
-        // `met` is a kind MessagesCore does not know; its `n` reads back.
+        // `met` is a kind MessagesCore does not know.
         let n = Base64URL.encode(Crypto.random32().prefix(16))
         #expect(try Body.parse(BodyEncoder.met(n: n)) == .unknown(kind: "met"))
         #expect(BodyEncoder.metNonce(BodyEncoder.met(n: n)) == n)
-        // Controls the protocol strips never reach a body.
         #expect(try Body.parse(BodyEncoder.text("a\u{202E}b\u{0007}c")) == .text(text: "abc", mentions: []))
     }
 }
 
 @Suite struct MessagesRulesOfTheLoopsTests {
     @Test func reconnectLadderWithJitter() {
-        // api §6 rule 6: 0.5, 1, 2, 5, 15, 30 s (then 30 s), each ±20 %.
+        // api §6 rule 6, each ±20 %.
         let ladder = [0.5, 1, 2, 5, 15, 30, 30, 30]
         for (i, base) in ladder.enumerated() {
             #expect(MessagesEngine.reconnectDelay(failures: i + 1, random: 0.5) == base)
@@ -354,8 +338,7 @@ import Testing
 }
 
 @Suite(.serialized) struct MessagesEngineTests {
-    /// A message is sealed on one device and opened on the other, through both stores; the
-    /// server only ever holds ciphertext; a relaunch finds everything again and still receives.
+    /// The server only ever holds ciphertext, and a relaunch finds everything again.
     @Test func cryptoRoundTripThroughTheStore() async throws {
         let server = FakeServer()
         let directory = FileManager.default.temporaryDirectory.appending(path: "plain-messages-\(UUID().uuidString)")
@@ -372,17 +355,15 @@ import Testing
         _ = await ana.send(secret, in: conversation)
         try await eventually("Ben has it") { await ben.texts(in: conversation) == [secret] }
         try await eventually("Ana's is sent") { await ana.item(secret, in: conversation)?.delivery ?? .sending >= .sent }
-        // Nothing the server saw holds the text.
         for ct in await server.ciphertexts { #expect(ct.range(of: Data(secret.utf8)) == nil) }
         #expect(await server.ciphertexts.count >= 2)  // Ben's envelope and Ana's own copy
 
-        // Relaunch Ben: the same folder and Keychain, a new engine.
         await ben.engine.setActive(false)
         await ben.probe.stop()
         let back = await TestDevice.make(transport: server, baseURL: Pair.base, secret: "x", secrets: benSecrets, directory: directory)
         try await eventually("Ben is back") { await back.probe.account.isReady }
         #expect(await back.texts(in: conversation) == [secret])
-        // The list is published after the account state (`addContinuation`), so it is waited for.
+        // The list is published after the account state, so it is waited for.
         try await eventually("Ben's list shows Ana") { await back.probe.conversations.first?.title == "ana" }
         await back.engine.setActive(true)
         _ = await ana.send("second", in: conversation)
@@ -393,8 +374,7 @@ import Testing
         await back.engine.setActive(false)
     }
 
-    /// No answer from the server: the outbox waits 0.5, 1, 2 s and sends the same bundle again
-    /// until it is taken. One message arrives.
+    /// 0.5, 1, 2 s, with the same bundle each time.
     @Test func outboxRetriesWithBackoff() async throws {
         #expect((1...3).map { MessagesEngine.outboxDelay(attempts: $0) } == [0.5, 1, 2])
         let pair = try await Pair.make()
@@ -403,39 +383,35 @@ import Testing
         #expect(await pair.ana.item("eventually", in: pair.conversation)?.delivery == .sending)
         try await eventually("delivered after the retries") { await pair.ben.texts(in: pair.conversation) == ["eventually"] }
         try await eventually("sent") { await pair.ana.item("eventually", in: pair.conversation)?.delivery ?? .sending >= .sent }
-        // The outbox's own waits, in order. Real time passing between scheduling and waiting (and the
-        // other device advancing the shared clock) only shortens recorded waits, so each step uses a
-        // downward-tolerant window.
+        // Real time passing, and the other device moving the shared clock, only shorten the
+        // recorded waits: the windows tolerate less, not more.
         let sleeps = pair.sleeps.all
         let first = try #require(sleeps.firstIndex { $0 > 0.05 && $0 <= 0.55 }, "expected a 0.5s backoff wait in \(sleeps)")
         let second = try #require(sleeps.firstIndex { $0 > 0.55 && $0 <= 1.05 }, "expected a 1s backoff wait in \(sleeps)")
         let third = try #require(sleeps.firstIndex { $0 > 1.55 && $0 <= 2.05 }, "expected a 2s backoff wait in \(sleeps)")
         #expect(first < second && second < third, "expected 0.5s, 1s, 2s backoff waits in order in \(sleeps)")
         #expect(await pair.server.count("POST /v1/bundles") >= 4)
-        // The count comes as an event at the end of the outbox's pass, after the message reads
-        // sent, and the probe applies events on a task of its own: waited for, not read once. The
-        // peak makes it the count going back to zero, not the probe's starting zero.
+        // The event comes after the message reads sent, so it is waited for. The peak tells it from
+        // the probe's starting zero.
         try await eventually("nothing unsent, after one was") { await pair.ana.probe.unsentCleared }
         await pair.stop()
     }
 
-    /// The server took the bundle and the answer was lost: the identical bundle goes again, the
-    /// server answers `duplicate`, and the other side has the message once.
+    /// The identical bundle goes again and the server answers `duplicate`.
     @Test func lostAnswerSendsOnce() async throws {
         let pair = try await Pair.make()
         await pair.server.loseAnswer("/v1/bundles", times: 1)
         _ = await pair.ana.send("once", in: pair.conversation)
         try await eventually("sent") { await pair.ana.item("once", in: pair.conversation)?.delivery ?? .sending >= .sent }
         try await eventually("Ben has it") { await pair.ben.texts(in: pair.conversation) == ["once"] }
-        // Either the resent bundle answered `duplicate`, or Ana's own copy came back through her
-        // queue first (api §6 rule 8): both ways the message exists once on each side.
+        // The resent bundle answered `duplicate`, or Ana's own copy came back through her queue
+        // first (api §6 rule 8).
         _ = await pair.ana.send("next", in: pair.conversation)
         try await eventually("the next one") { await pair.ben.texts(in: pair.conversation) == ["once", "next"] }
         #expect(await pair.ana.texts(in: pair.conversation) == ["once", "next"])
         await pair.stop()
     }
 
-    /// A refusal that is final marks the message "Not Delivered"; Retry sends it.
     @Test func finalRefusalFailsAndRetryDelivers() async throws {
         let pair = try await Pair.make()
         await pair.server.refuse("/v1/bundles", times: 1, status: 400, code: "malformed")
@@ -447,7 +423,7 @@ import Testing
         await pair.stop()
     }
 
-    /// The other side has not accepted: the item is held, then released by `request_accepted`.
+    /// The other side has not accepted; `request_accepted` releases it.
     @Test func requestPendingHolds() async throws {
         let pair = try await Pair.make()
         await pair.server.refuse("/v1/bundles", times: 1, status: 403, code: "request_pending")
@@ -458,8 +434,7 @@ import Testing
         await pair.stop()
     }
 
-    /// A dropped stream comes back by itself and nothing sent meanwhile is lost; a `rollover`
-    /// reconnects at once, with no backoff.
+    /// A `rollover` reconnects at once, with no backoff.
     @Test func streamReconnects() async throws {
         let pair = try await Pair.make()
         let before = await pair.server.streamConnects
@@ -471,22 +446,19 @@ import Testing
             return a == .connected && b == .connected
         }
         #expect(await pair.server.streamConnects >= before + 2)
-        // The first reconnect wait is the ladder's first step, with its jitter.
         #expect(pair.sleeps.all.contains { $0 >= 0.4 && $0 <= 0.6 })
 
         let sleepsBefore = pair.sleeps.all.count
         let connects = await pair.server.streamConnects
         await pair.server.endStreams(with: "rollover")
         try await eventually("reconnected after rollover") { await pair.server.streamConnects >= connects + 2 }
-        // No reconnect wait was asked for (rule 2).
         #expect(!pair.sleeps.all.dropFirst(sleepsBefore).contains { $0 >= 0.4 && $0 <= 36 && $0 != 10 })
         _ = await pair.ben.send("still here", in: pair.conversation)
         try await eventually("Ana receives after rollover") { await pair.ana.texts(in: pair.conversation).last == "still here" }
         await pair.stop()
     }
 
-    /// `revoked` for a session that ended: no reconnect, and the account asks to sign in again
-    /// (the status call confirms the session is gone).
+    /// The status call confirms that the session is gone.
     @Test func revokedStreamSignsOut() async throws {
         let pair = try await Pair.make()
         let connects = await pair.server.streamConnects
@@ -498,8 +470,8 @@ import Testing
         await pair.stop()
     }
 
-    /// The same envelope delivered twice (a new queue number, the same sender, device and client
-    /// id) is stored once: the replay record is the one idempotency key.
+    /// A new queue number, but the same sender, device and client id: the replay record is the one
+    /// idempotency key.
     @Test func duplicateDeliveryIsStoredOnce() async throws {
         let pair = try await Pair.make()
         _ = await pair.ana.send("only once", in: pair.conversation)
@@ -508,29 +480,25 @@ import Testing
         _ = await pair.ana.send("after", in: pair.conversation)
         try await eventually("the next message") { await pair.ben.texts(in: pair.conversation).last == "after" }
         #expect(await pair.ben.texts(in: pair.conversation) == ["only once", "after"])
-        // The list's event follows the store by a moment.
         try await eventually("two unread") { await pair.ben.probe.conversations.first?.unreadCount == 2 }
         await pair.stop()
     }
 
-    /// Edit: own text only, 15 minutes, 5 edits, history kept; the other side shows the same.
+    /// Own text only, 15 minutes, 5 edits, history kept.
     @Test func editRules() async throws {
         let pair = try await Pair.make()
         let mine = await pair.ana.send("v0", in: pair.conversation)
-        // Ben knows the conversation once its first message reaches him.
         try await eventually("Ben has it") { await pair.ben.texts(in: pair.conversation) == ["v0"] }
         let theirs = await pair.ben.send("ben's", in: pair.conversation)
         try await eventually("both delivered") {
             let a = await pair.ana.texts(in: pair.conversation), b = await pair.ben.texts(in: pair.conversation)
             return a.count == 2 && b.count == 2
         }
-        // Someone else's message cannot be edited.
         await #expect(throws: MessagesError.notAllowed) { try await pair.ana.engine.edit(messageID: theirs, conversationID: pair.conversation, text: "x") }
         await #expect(throws: MessagesError.tooLong) {
             try await pair.ana.engine.edit(messageID: mine, conversationID: pair.conversation, text: String(repeating: "a", count: 4001))
         }
         for i in 1...5 { try await pair.ana.engine.edit(messageID: mine, conversationID: pair.conversation, text: "v\(i)") }
-        // The sixth is refused.
         await #expect(throws: MessagesError.tooLate) { try await pair.ana.engine.edit(messageID: mine, conversationID: pair.conversation, text: "v6") }
         let own = try #require(await pair.ana.item("v5", in: pair.conversation))
         #expect(own.editCount == 5 && own.editHistory == ["v0", "v1", "v2", "v3", "v4"] && !own.canEdit)
@@ -538,7 +506,6 @@ import Testing
             let item = await pair.ben.item("v5", in: pair.conversation)
             return item?.editCount == 5 && item?.editHistory == ["v0", "v1", "v2", "v3", "v4"]
         }
-        // After 15 minutes the window is closed.
         let late = await pair.ana.send("late", in: pair.conversation)
         try await eventually("sent") { await pair.ana.item("late", in: pair.conversation)?.delivery ?? .sending >= .sent }
         pair.clock.advance(15 * 60 + 1)
@@ -547,10 +514,7 @@ import Testing
         await pair.stop()
     }
 
-    /// An edit the server answers after a newer edit of the same message, made in the same
-    /// millisecond, never sets the older words back: the newer edit is still on its way, and the
-    /// next edit keeps the right words in the history (flakes-7: `editRules` saw a wrong history
-    /// under load).
+    /// The newer edit is still on its way when the older one's answer comes.
     @Test func anEditAnsweredAfterANewerOneInTheSameMillisecondKeepsTheNewerWords() async throws {
         let pair = try await Pair.make()
         let mine = await pair.ana.send("v0", in: pair.conversation)
@@ -563,9 +527,7 @@ import Testing
         try await pair.ana.engine.edit(messageID: mine, conversationID: pair.conversation, text: "v1")
         try await eventually("v1 on its way") { await pair.server.waitingCount(bundles) == 1 }
         try await pair.ana.engine.edit(messageID: mine, conversationID: pair.conversation, text: "v2")
-        // Both edits were made in the same millisecond (no wait moved the clock).
         #expect(pair.clock.now == at)
-        // v1's answer comes; v2 goes next and waits.
         await pair.server.releaseNext(bundles)
         try await eventually("v2 on its way") { await pair.server.waitingCount(bundles) == 1 }
         #expect(await pair.ana.texts(in: pair.conversation) == ["v2"])
@@ -580,12 +542,10 @@ import Testing
         await pair.stop()
     }
 
-    /// Unsend: own messages, 2 minutes (as in iMessage, owner 2026-12-07); the text leaves both
-    /// stores; effects on it are gone.
+    /// Own messages, 2 minutes; the text leaves both stores.
     @Test func unsendRules() async throws {
         let pair = try await Pair.make()
         let mine = await pair.ana.send("regret", in: pair.conversation)
-        // Ben knows the conversation once its first message reaches him.
         try await eventually("Ben has it") { await pair.ben.texts(in: pair.conversation) == ["regret"] }
         let theirs = await pair.ben.send("fine", in: pair.conversation)
         try await eventually("both delivered") {
@@ -602,7 +562,6 @@ import Testing
             let items = await device.engine.messages(conversationID: pair.conversation, limit: 50).items
             let unsent = try #require(items.first { $0.id == mine })
             #expect(unsent.content == .unsent && unsent.reactions.isEmpty && !unsent.canUnsend && !unsent.canEdit)
-            // The words are gone from the file, the search index included.
             let store = try #require(await device.engine.store)
             let left = try await store.read { db in
                 (try Int.fetchOne(db, sql: "SELECT count(*) FROM message WHERE body LIKE '%regret%'") ?? 0)
@@ -610,11 +569,9 @@ import Testing
             }
             #expect(left == 0)
         }
-        // A reaction or an edit on an unsent message is refused.
         await #expect(throws: MessagesError.notAllowed) { try await pair.ben.engine.react(emoji: "👍", messageID: mine, conversationID: pair.conversation) }
         await #expect(throws: MessagesError.notAllowed) { try await pair.ana.engine.edit(messageID: mine, conversationID: pair.conversation, text: "x") }
 
-        // After 2 minutes the window is closed; Undo Send is gone from the message too.
         let old = await pair.ana.send("old", in: pair.conversation)
         try await eventually("sent") { await pair.ana.item("old", in: pair.conversation)?.delivery ?? .sending >= .sent }
         pair.clock.advance(100)
@@ -625,13 +582,12 @@ import Testing
         await pair.stop()
     }
 
-    /// A message that never left the device is simply removed, and nothing is sent for it.
     @Test func unsendBeforeItLeft() async throws {
         let pair = try await Pair.make()
         await pair.server.fail("/v1/bundles", times: 1000)
         let id = await pair.ana.send("never mind", in: pair.conversation)
         try await pair.ana.engine.unsend(messageID: id, conversationID: pair.conversation)
-        // Gone at once; where an attempt had begun, it shows as unsent until the server settles it.
+        // Where an attempt had begun, it shows as unsent until the server settles it.
         #expect(await pair.ana.texts(in: pair.conversation).allSatisfy { $0 == "<unsent>" })
         await pair.server.fail("/v1/bundles", times: 0)
         _ = await pair.ana.send("this one", in: pair.conversation)
@@ -644,9 +600,8 @@ import Testing
         await pair.stop()
     }
 
-    /// Unsent while it was being sealed, then another message: the first is never sent, and the
-    /// second, whose outbox row and message row take the numbers the first left free, goes as
-    /// itself. (The seal used to write the first one's bundle into the second one's row.)
+    /// The second message's rows take the numbers the first one's left free: the first one's sealed
+    /// bundle must not land in them.
     @Test func unsendWhileSealingSendsNeither() async throws {
         let pair = try await Pair.make()
         let ben = try #require(ID16(uuidString: await pair.ben.accountID))
@@ -666,9 +621,7 @@ import Testing
         await pair.stop()
     }
 
-    /// A Delete pressed in the same moment as Send, before the send reaches the engine: the
-    /// message never goes out, and the bubble goes (feedback: "Delete or Undo pressed before a
-    /// new send reaches the engine is lost").
+    /// Pressed in the same moment as Send.
     @Test func deleteBeforeTheSendReachesTheEngineStopsIt() async throws {
         let pair = try await Pair.make()
         let service = await MainActor.run { MessagesService(backend: pair.ana.engine) }
@@ -688,7 +641,7 @@ import Testing
         await pair.stop()
     }
 
-    /// Undo Send pressed in the same moment as Send: the message never reaches the other side.
+    /// Pressed in the same moment as Send.
     @Test func undoBeforeTheSendReachesTheEngineStopsIt() async throws {
         let pair = try await Pair.make()
         let service = await MainActor.run { MessagesService(backend: pair.ana.engine) }
@@ -706,12 +659,10 @@ import Testing
         await pair.stop()
     }
 
-    /// An incoming unsend bumps `MessagesService.galleryRevisions` on `.messagesCommitted`, before
-    /// the queue acknowledgement returns and `.messagesChanged` fires, so an open gallery's gate
-    /// cannot act on the stale applied list while acknowledgement is delayed.
+    /// An open gallery must not act on its old list while the lists are still being read.
     @Test func unsendCommittedBumpsGalleryRevisionBeforeMessagesChanged() async throws {
         let pair = try await Pair.make()
-        let ack = "POST /v1/queue"
+        let lists = ListsHeld()
         do {
             let service = await MainActor.run { MessagesService(backend: pair.ben.engine) }
             try await eventually("Ben's service is ready") { await service.account.isReady }
@@ -732,14 +683,16 @@ import Testing
                 (service.galleryRevisions[chatKey] ?? 0, service.messageChangeCount(for: pair.conversation))
             }
 
-            // Delay Ben's queue acknowledgement so `.messagesCommitted` lands before `.messagesChanged`.
-            await pair.server.hold(ack, of: "ben")
+            await pair.ben.engine.setPublishHook { stage in
+                if stage == .beforeRead { await lists.wait() }
+                return true
+            }
             try await pair.ana.engine.unsend(messageID: mine, conversationID: pair.conversation)
-            try await eventually("Ben committed the unsend while ack is held") {
-                let waitingAck = await pair.server.waitingCount(ack) > 0
+            try await eventually("Ben committed the unsend while his lists are held") {
+                let waiting = await lists.isWaiting
                 let committed = await pair.ben.texts(in: pair.conversation) == ["<unsent>"]
                 let changes = await service.messageChangeCount(for: pair.conversation)
-                return waitingAck && committed && changes > changesBefore
+                return waiting && committed && changes > changesBefore
             }
 
             let (revisionAtCommit, threadStillHasOriginal) = await MainActor.run {
@@ -751,7 +704,7 @@ import Testing
             #expect(threadStillHasOriginal, "thread reload still waits for .messagesChanged")
             #expect(revisionAtCommit > revisionBefore, "galleryRevisions bumps on .messagesCommitted before .messagesChanged")
 
-            await pair.server.release(ack)
+            await lists.release()
             try await eventually("Ben's thread reloads and galleryRevisions advances on .messagesChanged") {
                 let (revisionAfter, isUnsent) = await MainActor.run {
                     (
@@ -763,18 +716,16 @@ import Testing
             }
             await pair.stop()
         } catch {
-            await pair.server.release(ack)
+            await lists.release()
             await pair.stop()
             throw error
         }
     }
 
-    /// Committed removals (incoming unsend with ack held, incoming edit removing a link, and local
-    /// delete) record their message ids in `MessagesService.galleryRemoved(in:since:)` on
-    /// `.messagesCommitted`, before `.messagesChanged`, so an open gallery blocks them right away.
+    /// So an open gallery blocks them right away.
     @Test func unsendCommittedRecordsGalleryRemovalBeforeMessagesChanged() async throws {
         let pair = try await Pair.make()
-        let ack = "POST /v1/queue"
+        let lists = ListsHeld()
         do {
             let service = await MainActor.run { MessagesService(backend: pair.ben.engine) }
             try await eventually("Ben's service is ready") { await service.account.isReady }
@@ -801,14 +752,16 @@ import Testing
             }
             #expect(cursorBefore.messages.isEmpty, "nil cursor returns only the current cursor")
 
-            // Delay Ben's queue acknowledgement so `.messagesCommitted` lands before `.messagesChanged`.
-            await pair.server.hold(ack, of: "ben")
+            await pair.ben.engine.setPublishHook { stage in
+                if stage == .beforeRead { await lists.wait() }
+                return true
+            }
             try await pair.ana.engine.unsend(messageID: mine, conversationID: pair.conversation)
-            try await eventually("Ben committed the unsend while ack is held") {
-                let waitingAck = await pair.server.waitingCount(ack) > 0
+            try await eventually("Ben committed the unsend while his lists are held") {
+                let waiting = await lists.isWaiting
                 let committed = await pair.ben.texts(in: pair.conversation) == ["<unsent>"]
                 let changes = await service.messageChangeCount(for: pair.conversation)
-                return waitingAck && committed && changes > changesBefore
+                return waiting && committed && changes > changesBefore
             }
 
             let (removedAtCommit, nilAtCommit, afterCursor, revisionAtCommit, threadStillHasOriginal) = await MainActor.run {
@@ -828,12 +781,11 @@ import Testing
             #expect(nilAtCommit == GalleryRemoved(cursor: removedAtCommit.cursor))
             #expect(afterCursor == GalleryRemoved(cursor: removedAtCommit.cursor))
 
-            await pair.server.release(ack)
+            await lists.release()
             try await eventually("Ben's thread reloads as unsent") {
                 await MainActor.run { thread.messages.first { $0.id == mine }?.content == .unsent }
             }
 
-            // Incoming edit that drops a link also records its message id on commit.
             let linked = await pair.ana.send("see https://example.com/drop", in: pair.conversation)
             let linkedUUID = try #require(UUID(uuidString: linked))
             try await eventually("Ben received the linked message") {
@@ -849,7 +801,6 @@ import Testing
                 }
             }
 
-            // Local delete records its message id immediately on commit.
             let cursorBeforeDelete = await MainActor.run { service.galleryRemoved(in: pair.conversation, since: nil).cursor }
             await pair.ben.engine.deleteLocally(messageID: linked, conversationID: pair.conversation)
             try await eventually("Ben recorded the local delete") {
@@ -860,14 +811,13 @@ import Testing
 
             await pair.stop()
         } catch {
-            await pair.server.release(ack)
+            await lists.release()
             await pair.stop()
             throw error
         }
     }
 
-    /// `MessagesService`'s per-conversation removal log stays bounded at `galleryRemovalLogLimit`,
-    /// ignores non-removal commits, isolates conversations, and returns only deltas since `cursor`.
+    /// Bounded at `galleryRemovalLogLimit`, one log per conversation.
     @Test func galleryRemovalLogStaysBoundedAndReturnsOnlyDelta() async throws {
         let server = FakeServer()
         let device = await TestDevice.make(transport: server, baseURL: Pair.base, secret: "x")
@@ -896,7 +846,6 @@ import Testing
             #expect(service.galleryRemoved(in: chat, since: total - 3) == GalleryRemoved(cursor: total, messages: Set(ids.suffix(3))))
             #expect(service.galleryRemoved(in: otherChat, since: 0) == GalleryRemoved(cursor: 0))
 
-            // A commit without removals bumps revisions without advancing or evicting the removal log.
             let revBefore = service.galleryRevisions[chat.lowercased()] ?? 0
             service.apply(.messagesCommitted(conversationIDs: [chat]))
             #expect((service.galleryRevisions[chat.lowercased()] ?? 0) == revBefore + 1)
@@ -931,15 +880,14 @@ import Testing
         return device
     }
 
-    /// 300 unsends in one conversation overflow the 256-entry removal log so
-    /// `galleryRemoved(in:since:)` reports `overflowed == true` for a cursor before the first.
+    /// The log holds 256 entries.
     @Test func threeHundredUnsendsReportRemovalLogOverflow() async throws {
         let pair = try await Pair.make()
         let bundles = "POST /v1/bundles"
         do {
             let service = await MainActor.run { MessagesService(backend: pair.ana.engine) }
             try await eventually("Ana's service is ready") { await service.account.isReady }
-            // Hold bundle posts so 300 real engine unsends commit locally without 600 sealed bundles.
+            // 300 real unsends then commit locally without 600 sealed bundles.
             await pair.server.hold(bundles, of: "ana")
 
             let cursorBefore = await MainActor.run { service.galleryRemoved(in: pair.conversation, since: nil).cursor }
@@ -979,7 +927,6 @@ import Testing
         }
     }
 
-    /// Own unsend records the unsent message id in the sender's removal log on commit.
     @Test func ownUnsendRecordsGalleryRemoval() async throws {
         let pair = try await Pair.make()
         do {
@@ -1008,8 +955,7 @@ import Testing
         }
     }
 
-    /// Delete for me synced from another phone via the history log records the deleted message id
-    /// in the receiving phone's removal log on commit.
+    /// Synced through the history log.
     @Test func deleteForMeFromAnotherDeviceRecordsGalleryRemoval() async throws {
         let pair = try await Pair.make()
         var ana2: TestDevice?
@@ -1049,8 +995,8 @@ import Testing
         }
     }
 
-    /// Own edit dropping a link (both locally in `edit` and when an outbox `.sent` edit supersedes
-    /// a lower-seq edit from another phone that added a link) records the message id in the log.
+    /// Both at the edit itself, and when its answer replaces another phone's earlier edit that had
+    /// added a link.
     @Test func ownEditDroppingLinkRecordsGalleryRemoval() async throws {
         let pair = try await Pair.make()
         var ana2: TestDevice?
@@ -1066,7 +1012,6 @@ import Testing
                 (await pair.ana.item(initial, in: pair.conversation)?.delivery ?? .sending) >= .delivered
             }
 
-            // Editing while keeping the link does not record a removal.
             let cursorKeep = await MainActor.run { service.galleryRemoved(in: pair.conversation, since: nil).cursor }
             try await pair.ana.engine.edit(messageID: id, conversationID: pair.conversation, text: "updated https://example.com/own-drop")
             try await eventually("keep-link edit landed on Ben") {
@@ -1075,7 +1020,6 @@ import Testing
             let afterKeep = await MainActor.run { service.galleryRemoved(in: pair.conversation, since: cursorKeep) }
             #expect(afterKeep.messages.isEmpty && !afterKeep.overflowed)
 
-            // Local own edit dropping the link logs the message id immediately.
             let cursorDrop = await MainActor.run { service.galleryRemoved(in: pair.conversation, since: nil).cursor }
             try await pair.ana.engine.edit(messageID: id, conversationID: pair.conversation, text: "plain words")
             try await eventually("Ana recorded her local link-dropping edit") {
@@ -1088,7 +1032,6 @@ import Testing
                 await pair.ben.texts(in: pair.conversation) == ["plain words"]
             }
 
-            // Outbox-settled edit overwriting a lower-seq remote edit that held a link also logs.
             let directory = FileManager.default.temporaryDirectory.appending(path: "plain-messages-edit-race-\(UUID().uuidString)")
             defer { try? FileManager.default.removeItem(at: directory) }
             let otherSecrets = InMemorySecretStore()
@@ -1104,8 +1047,7 @@ import Testing
                 return onBen && onAna2
             }
 
-            // Relaunch phone 2 without activating it yet (its outbox loop has not started), so its
-            // plain edit queues locally while phone 1 posts a lower-seq edit containing a link.
+            // Phone 2's edit queues locally while phone 1 posts an earlier edit with a link.
             await other.engine.setActive(false)
             await other.probe.stop()
             ana2 = nil
@@ -1124,8 +1066,7 @@ import Testing
                 await pair.ben.texts(in: pair.conversation).last == "see https://example.com/race"
             }
 
-            // Hold bundles while phone 2 activates so it drains phone 1's linked edit before its
-            // own higher-seq plain edit posts and settles via `settle(.sent)`.
+            // Phone 2 must take phone 1's edit in before its own is sent.
             await pair.server.hold(bundles, of: "ana")
             await relaunched.engine.setActive(true)
             try await eventually("phone 2 applied phone 1's linked edit while its own edit waits") {
@@ -1157,7 +1098,6 @@ import Testing
         }
     }
 
-    /// Leaving a group clears its messages and records their ids in the removal log on commit.
     @Test func leavingGroupRecordsGalleryRemoval() async throws {
         let pair = try await Pair.make()
         do {
@@ -1187,8 +1127,7 @@ import Testing
         }
     }
 
-    /// Clearing a chat (locally via `deleteConversation`, remotely via settings `cleared`, and
-    /// remotely via `.sync(.deleteConversation)`) records cleared message ids in the removal log.
+    /// Cleared here, through the settings record, or through `.sync(.deleteConversation)`.
     @Test func clearingChatRecordsGalleryRemoval() async throws {
         let pair = try await Pair.make()
         var ana2: TestDevice?
@@ -1205,8 +1144,7 @@ import Testing
                 return a && b
             }
 
-            // (1) Local deleteConversation on phone 1 + settings-record `cleared` on phone 2
-            // (bundles held so `.sync(.deleteConversation)` cannot reach phone 2 ahead of settings).
+            // 1. The bundles are held, so the sync row cannot reach phone 2 before the settings.
             let text1 = "https://example.com/clear-via-settings"
             let msg1 = await pair.ana.send(text1, in: pair.conversation)
             let msg1UUID = try #require(UUID(uuidString: msg1))
@@ -1234,8 +1172,7 @@ import Testing
             }
             await pair.server.release(bundles)
 
-            // (2) Remote `.sync(.deleteConversation)` on phone 2 (settings PUT held so only `.sync`
-            // clears phone 2).
+            // 2. The settings are held, so only the sync row clears phone 2.
             let text2 = "https://example.com/clear-via-sync"
             let msg2 = await pair.ben.send(text2, in: pair.conversation)
             let msg2UUID = try #require(UUID(uuidString: msg2))
@@ -1271,7 +1208,6 @@ import Testing
         }
     }
 
-    /// Reactions: one per person, replaced and removed; drafts stay on the device.
     @Test func reactionsAndDrafts() async throws {
         let pair = try await Pair.make()
         let id = await pair.ana.send("react to me", in: pair.conversation)
@@ -1286,20 +1222,17 @@ import Testing
         try await eventually("two people") { await pair.ben.item("react to me", in: pair.conversation)?.reactions.first?.count == 2 }
         try await pair.ben.engine.react(emoji: nil, messageID: id, conversationID: pair.conversation)
         try await eventually("removed") { await pair.ana.item("react to me", in: pair.conversation)?.reactions.first?.count == 1 }
-        // His removal pushes nothing.
         #expect(await pair.server.messageNotifies.last.map { !$0.isEmpty && $0.allSatisfy { $0 == "none" } } == true)
 
         await pair.ana.engine.setDraft("half a thought", conversationID: pair.conversation)
         #expect(await pair.ana.engine.draft(conversationID: pair.conversation) == "half a thought")
         try await eventually("draft in the list") { await pair.ana.probe.conversations.first?.draft == "half a thought" }
         #expect(await pair.ben.engine.draft(conversationID: pair.conversation) == "")
-        // Sending clears it.
         _ = await pair.ana.send("the whole thought", in: pair.conversation)
         #expect(await pair.ana.engine.draft(conversationID: pair.conversation) == "")
         await pair.stop()
     }
 
-    /// Delivered and read states only move forward; reading clears the unread count.
     @Test func deliveryAndReadStates() async throws {
         let pair = try await Pair.make()
         _ = await pair.ana.send("one", in: pair.conversation)
@@ -1313,7 +1246,6 @@ import Testing
         }
         try await eventually("unread cleared") { await pair.ben.probe.conversations.first?.unreadCount == 0 }
         #expect(await pair.server.count("/read") >= 1)
-        // With read receipts off, reading tells the sender nothing.
         try await pair.ben.engine.setReadReceipts(false)
         _ = await pair.ana.send("three", in: pair.conversation)
         try await eventually("delivered") { await pair.ana.item("three", in: pair.conversation)?.delivery == .delivered }
@@ -1323,7 +1255,7 @@ import Testing
         await pair.stop()
     }
 
-    /// Sign-out removes the store's data, the session and the device's keys; the account key stays.
+    /// The account key stays.
     @Test func signOutErasesTheDevice() async throws {
         let pair = try await Pair.make()
         _ = try PushSecret.ensure(in: pair.ana.secrets)
@@ -1344,8 +1276,7 @@ import Testing
         await pair.stop()
     }
 
-    /// What the extensions read: the session file, the trust snapshot; and the Share extension's
-    /// record imported once under its own id.
+    /// The session file and the trust snapshot; and the Share extension's record, imported once.
     @Test func sharedFilesAndHandoff() async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: "msgcore-shared-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -1362,7 +1293,6 @@ import Testing
             return snapshot.conversation(conversation)?.members.count == 2 && snapshot.contact(ben)?.handle == "ben"
         }
 
-        // The record's id is the message's id; a second import of it adds nothing.
         let id = Identifiers.makeClientID(nowMs: pair.clock.now).uuidString
         let shared = OutgoingMessage(text: "from the share sheet", card: MessageCard(url: URL(string: "https://example.com/a")!, title: "A"))
         #expect(await pair.ana.engine.enqueueHandoff(clientID: id, message: shared, conversationID: pair.conversation, createdAt: Date(), generation: session.generation, accountID: session.accountID?.uuidString, deviceID: session.deviceID?.uuidString))
@@ -1371,7 +1301,6 @@ import Testing
         #expect(await pair.ana.engine.enqueueHandoff(clientID: id, message: shared, conversationID: pair.conversation, createdAt: Date(), generation: session.generation, accountID: session.accountID?.uuidString, deviceID: session.deviceID?.uuidString))
         #expect(await pair.ana.texts(in: pair.conversation).count == 1)
         #expect(await pair.ana.engine.messages(conversationID: pair.conversation, limit: 10).items.first?.id == id)
-        // A conversation this device does not know keeps the record.
         #expect(await pair.ana.engine.enqueueHandoff(clientID: Identifiers.makeClientID(nowMs: pair.clock.now).uuidString, message: shared, conversationID: ID16.random().uuidString, createdAt: Date(), generation: session.generation, accountID: session.accountID?.uuidString, deviceID: session.deviceID?.uuidString) == false)
 
         try await pair.ana.engine.signOut()
@@ -1379,5 +1308,23 @@ import Testing
         #expect(!after.signedIn && after.generation > session.generation && after.accountID == nil)
         #expect(!FileManager.default.fileExists(atPath: files.trustSnapshot.path))
         await pair.stop()
+    }
+}
+
+/// Holds `publishAll` before it reads, until released: the time between a commit and its reload.
+private actor ListsHeld {
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+    private var isOpen = false
+    var isWaiting: Bool { !waiting.isEmpty }
+
+    func wait() async {
+        guard !isOpen else { return }
+        await withCheckedContinuation { waiting.append($0) }
+    }
+
+    func release() {
+        isOpen = true
+        for held in waiting { held.resume() }
+        waiting = []
     }
 }

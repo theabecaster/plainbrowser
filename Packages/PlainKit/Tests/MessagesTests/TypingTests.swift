@@ -5,13 +5,12 @@ import MessagesCore
 import PlainSQLite
 import Testing
 
-/// Typing indicators (docs/decisions.md, "Messages: typing indicators"): when a signal goes, who
-/// gets one, whose shows, and that nothing about it is ever stored, counted or retried.
-/// Every test has a time limit: a wait that never ends fails here in a minute, not in a slot.
+/// Typing indicators (docs/decisions.md, "Messages: typing indicators"). A time limit each: a wait
+/// that never ends fails in a minute.
 @Suite(.serialized, .timeLimit(.minutes(1))) struct TypingTests {
     private static let path = "/typing"
 
-    /// Both sides know the account's Read Receipts choice (typing follows it).
+    /// Typing follows the Read Receipts choice.
     private func ready(_ devices: TestDevice...) async throws {
         for d in devices { try await eventually("the settings record is read") { await d.engine.readReceipts() } }
     }
@@ -20,8 +19,8 @@ import Testing
         let pair = try await Pair.make(requests: requests)
         await pair.server.useClock(pair.clock)
         try await ready(pair.ana, pair.ben)
-        // Ben can type only once the conversation has reached him; a signal before that is
-        // refused, and the next one waits for the gap.
+        // Ben can type only once the conversation has reached him; a signal before that is refused,
+        // and the next one waits for the gap.
         if !requests {
             let c = pair.conversation
             try await eventually("the conversation reached Ben") { await pair.ben.probe.conversations.contains { $0.id == c } }
@@ -44,7 +43,7 @@ import Testing
         }) ?? [:]
     }
 
-    /// The counts once nothing moves any more (profiles and receipts of the setup have landed).
+    /// Once the profiles and receipts of the setup have landed.
     private func settled(_ d: TestDevice) async throws -> [String: Int64] {
         var last = await counts(d)
         for _ in 0..<50 {
@@ -61,49 +60,137 @@ import Testing
     @Test func rulesStartRefreshAndStop() {
         let refresh = FixedChoices.messagesTypingRefresh, gap = FixedChoices.messagesTypingMinGap
         let timeout = FixedChoices.messagesTypingTimeout
-        // The first keystroke sends; the ones after it send nothing until the refresh is due.
         #expect(TypingRules.next(wantsOn: true, sentOn: false, sinceSent: nil) == .send(true))
         #expect(TypingRules.next(wantsOn: true, sentOn: true, sinceSent: 0.1) == .nothing)
         #expect(TypingRules.next(wantsOn: true, sentOn: true, sinceSent: refresh - 0.1) == .nothing)
         #expect(TypingRules.next(wantsOn: true, sentOn: true, sinceSent: refresh) == .send(true))
-        // "Stopped" goes at once outside the gap, waits for its end inside it, and is not sent
-        // at all once the other side has dropped the bubble by itself.
+        // "Stopped" goes at once outside the gap, waits for its end inside it, and is not sent once
+        // the other side has dropped the bubble by itself.
         #expect(TypingRules.next(wantsOn: false, sentOn: true, sinceSent: gap) == .send(false))
         #expect(TypingRules.next(wantsOn: false, sentOn: true, sinceSent: 1) == .wait(gap - 1))
         #expect(TypingRules.next(wantsOn: false, sentOn: true, sinceSent: timeout) == .forget)
         #expect(TypingRules.next(wantsOn: false, sentOn: false, sinceSent: 1) == .nothing)
         #expect(TypingRules.next(wantsOn: false, sentOn: false, sinceSent: nil) == .nothing)
-        // Typing again right after a "stopped" waits for the gap too.
         #expect(TypingRules.next(wantsOn: true, sentOn: false, sinceSent: 1) == .wait(gap - 1))
-        // The numbers hold together: the server's 3 s limit, one lost refresh, never per keystroke.
+        // The server's 3 s limit, one lost refresh, never per keystroke.
         #expect(gap > 3)
         #expect(refresh >= gap)
         #expect(timeout >= 2 * refresh)
         #expect(timeout * 1000 < Double(MessagesRules.typingMaxAgeMs))
     }
 
+    @Test func aSlowRequestSpacesTheNextTyping() {
+        let refresh = FixedChoices.messagesTypingRefresh, gap = FixedChoices.messagesTypingMinGap
+        // As quick as a good link, up to 1.25 s: as without it, at every moment.
+        for took in [0, 0.05, 0.3, 1.25] {
+            for since in stride(from: 0, through: 12, by: 0.25) {
+                for (wantsOn, sentOn) in [(true, true), (true, false), (false, true), (false, false)] {
+                    #expect(
+                        TypingRules.next(wantsOn: wantsOn, sentOn: sentOn, sinceSent: since, took: took)
+                            == TypingRules.next(wantsOn: wantsOn, sentOn: sentOn, sinceSent: since)
+                    )
+                }
+            }
+        }
+        // 3 s: the next one 12 s after it, whether a bubble shows or not.
+        for sentOn in [true, false] {
+            #expect(TypingRules.next(wantsOn: true, sentOn: sentOn, sinceSent: refresh, took: 3) == .nothing)
+            #expect(TypingRules.next(wantsOn: true, sentOn: sentOn, sinceSent: 11.9, took: 3) == .nothing)
+            #expect(TypingRules.next(wantsOn: true, sentOn: sentOn, sinceSent: 12, took: 3) == .send(true))
+        }
+        // Never longer than 30 s.
+        #expect(TypingRules.next(wantsOn: true, sentOn: false, sinceSent: 29.9, took: 20) == .nothing)
+        #expect(TypingRules.next(wantsOn: true, sentOn: false, sinceSent: 30, took: 20) == .send(true))
+        // The end is as ever.
+        #expect(TypingRules.next(wantsOn: false, sentOn: true, sinceSent: gap, took: 3) == .send(false))
+        #expect(TypingRules.next(wantsOn: false, sentOn: true, sinceSent: 1, took: 3) == .wait(gap - 1))
+    }
+
+    @Test func aSignalWithoutAnAnswerCountsAsLong() async throws {
+        let pair = try await makePair()
+        let c = pair.conversation, id = try #require(ID16(uuidString: c))
+        await pair.server.timeOut(Self.path, times: 1)
+        await pair.ana.engine.setTyping(true, conversationID: c)
+        #expect(await posts(pair) == 1)
+        pair.clock.advance(FixedChoices.messagesTypingRefresh + 0.2)
+        await pair.ana.engine.setTyping(true, conversationID: c)
+        #expect(await posts(pair) == 1)
+        pair.clock.advance(FixedChoices.messagesTypingLongestRest - FixedChoices.messagesTypingRefresh)
+        await pair.ana.engine.setTyping(true, conversationID: c)
+        #expect(await posts(pair) == 2)
+        try await eventually("Ben sees Ana typing") { await pair.ben.probe.typing[c] == ["ana"] }
+        let took = try #require(await pair.ana.engine.typingOut[id]?.took)
+        #expect(took > 0 && took < FixedChoices.messagesRequestTimeout, "the answered one is measured")
+        await pair.stop()
+    }
+
+    @Test func aNewStreamForgetsTheSlowSignal() async throws {
+        let pair = try await makePair()
+        let c = pair.conversation
+        await pair.server.timeOut(Self.path, times: 1)
+        await pair.ana.engine.setTyping(true, conversationID: c)
+        #expect(await posts(pair) == 1)
+        await pair.ana.engine.setActive(false)
+        try await eventually("the stream ended") { await pair.ana.engine.connection != .connected }
+        await pair.ana.engine.setActive(true)
+        try await eventually("Ana is back") { await pair.ana.engine.connection == .connected }
+        pair.clock.advance(FixedChoices.messagesTypingMinGap)
+        await pair.ana.engine.setTyping(true, conversationID: c)
+        try await eventually("Ben sees Ana typing") { await pair.ben.probe.typing[c] == ["ana"] }
+        #expect(await posts(pair) == 2)
+        await pair.stop()
+    }
+
+    /// It began on the old connection and ends without an answer on the new one.
+    @Test func aSignalOlderThanTheStreamDoesNotSlowTyping() async throws {
+        let pair = try await makePair()
+        let c = pair.conversation, key = "\(c)/typing"
+        await pair.server.timeOut(Self.path, times: 1)
+        await pair.server.hold(key)
+        let old = Task { await pair.ana.engine.setTyping(true, conversationID: c) }
+        try await eventually("on its way") { await pair.server.waitingCount(key) == 1 }
+        let before = await pair.ana.engine.typingStreamsForTest
+        await pair.server.dropStreams()
+        try await eventually("a new stream") { await pair.ana.engine.typingStreamsForTest != before }
+        await pair.server.release(key)
+        await old.value
+        pair.clock.advance(FixedChoices.messagesTypingMinGap)
+        await pair.ana.engine.setTyping(true, conversationID: c)
+        #expect(await posts(pair) == 2)
+        await pair.stop()
+    }
+
+    /// The server's own refusal says nothing of the link: the gap alone, as ever.
+    @Test func aRefusedSignalIsNotSlow() async throws {
+        let pair = try await makePair()
+        let c = pair.conversation
+        await pair.server.refuse(Self.path, times: 1, status: 429, code: "rate_limited")
+        await pair.ana.engine.setTyping(true, conversationID: c)
+        #expect(await posts(pair) == 1)
+        pair.clock.advance(FixedChoices.messagesTypingMinGap)
+        await pair.ana.engine.setTyping(true, conversationID: c)
+        #expect(await posts(pair) == 2)
+        try await eventually("Ben sees Ana typing") { await pair.ben.probe.typing[c] == ["ana"] }
+        await pair.stop()
+    }
+
     @Test func startRefreshAndStopReachTheOtherSide() async throws {
         let pair = try await makePair()
         let c = pair.conversation
-        // Twenty keystrokes: one signal.
         for _ in 0..<20 { await pair.ana.engine.setTyping(true, conversationID: c) }
         try await eventually("Ben sees Ana typing") { await pair.ben.probe.typing[c] == ["ana"] }
         #expect(await posts(pair) == 1)
-        // Still typing after the refresh time: one more, and Ben is told nothing new.
         pair.clock.advance(FixedChoices.messagesTypingRefresh + 0.2)
         for _ in 0..<5 { await pair.ana.engine.setTyping(true, conversationID: c) }
         try await eventually("the refresh") { await posts(pair) == 2 }
         #expect(await pair.ben.probe.typingEvents == ["ana"])
-        // The refresh keeps the bubble past the first signal's end.
         pair.clock.advance(FixedChoices.messagesTypingTimeout - FixedChoices.messagesTypingRefresh)
         try await Task.sleep(for: .milliseconds(150))
         #expect(await pair.ben.probe.typing[c] == ["ana"])
-        // The field cleared: "stopped", and the bubble leaves.
         await pair.ana.engine.setTyping(false, conversationID: c)
         try await eventually("Ben's bubble leaves") { await pair.ben.probe.typing[c] == nil }
         #expect(await posts(pair) == 3)
         #expect(await pair.server.typingRefused == 0)
-        // Ana's own devices are never told: every envelope went to Ben.
         #expect(Set(await pair.server.typingTargets) == ["ben"])
         await pair.stop()
     }
@@ -127,7 +214,7 @@ import Testing
         let c = pair.conversation
         await pair.ana.engine.setTyping(true, conversationID: c)
         try await eventually("Ben sees Ana typing") { await pair.ben.probe.typing[c] == ["ana"] }
-        // The field is cleared at once: the "stopped" waits for the server's limit.
+        // The "stopped" waits for the server's limit.
         let stop = Task { await pair.ana.engine.setTyping(false, conversationID: c) }
         try await Task.sleep(for: .milliseconds(150))
         #expect(await posts(pair) == 1)
@@ -151,7 +238,6 @@ import Testing
         pair.clock.advance(FixedChoices.messagesTypingMinGap)
         try await Task.sleep(for: .milliseconds(150))
         #expect(await posts(pair) == 1)
-        // The next keystroke starts over.
         await pair.ana.engine.setTyping(true, conversationID: c)
         try await eventually("typing again") { await pair.ben.probe.typing[c] == ["ana"] }
         await pair.stop()
@@ -166,7 +252,7 @@ import Testing
         await pair.ana.engine.setActive(false)
         try await eventually("backgrounding sends stopped") { await pair.ben.probe.typing[c] == nil }
         #expect(await posts(pair) == 2)
-        // And a stream that goes takes every bubble with it: a "stopped" would be missed.
+        // A "stopped" would be missed while the stream is gone.
         await pair.ana.engine.setActive(true)
         try await eventually("Ana is back") { await pair.ana.engine.connection == .connected }
         pair.clock.advance(FixedChoices.messagesTypingMinGap)
@@ -204,10 +290,8 @@ import Testing
         clock.advance(1)
         await cy.engine.setTyping(true, conversationID: group)
         try await eventually("Ana sees both, Ben first") { await ana.probe.typing[group] == ["ben", "cy"] }
-        // Each sees the others, never themselves.
         #expect(await ben.probe.typing[group] == ["cy"])
         #expect(await cy.probe.typing[group] == ["ben"])
-        // Ben's message: his bubble goes, Cy's stays.
         _ = await ben.send("here", in: group)
         try await eventually("Ben's message") { await ana.said(in: group) == ["here"] }
         try await eventually("only Cy types") { await ana.probe.typing[group] == ["cy"] }
@@ -227,8 +311,8 @@ import Testing
         let c = pair.conversation
         _ = await pair.ana.send("hi", in: c)
         try await eventually("Ben's request") { await pair.ben.probe.requests.contains { $0.id == c && $0.direction == .incoming } }
-        // Neither side sends: Ana's request waits, Ben has not accepted.
-        // Each call returns at once: nothing is waited for or tried again in a request.
+        // Ana's request waits, and Ben has not accepted. Each call returns at once: nothing is
+        // tried again in a request.
         let asked = ContinuousClock.now
         for _ in 0..<5 {
             await pair.ana.engine.setTyping(true, conversationID: c)
@@ -237,7 +321,7 @@ import Testing
         #expect(ContinuousClock.now - asked < .seconds(1))
         try await Task.sleep(for: .milliseconds(200))
         #expect(await posts(pair) == 0)
-        // A client that sends anyway (not this build): Ben, who has not accepted, shows nothing.
+        // A client that sends anyway (not this build).
         let store = await pair.ana.engine.store
         _ = try await store?.write { db in try db.execute(sql: "UPDATE conversation SET outgoing_request = 0") }
         pair.clock.advance(FixedChoices.messagesTypingMinGap)
@@ -245,7 +329,6 @@ import Testing
         try await eventually("the forced signal went") { await posts(pair) == 1 }
         try await Task.sleep(for: .milliseconds(200))
         #expect(await pair.ben.probe.typingEvents.isEmpty)
-        // After the accept it works both ways.
         try await pair.ben.acceptRequest(c)
         try await eventually("accepted on both sides") {
             let a = await pair.ana.probe.conversations.first { $0.id == c }?.isWaitingForAccept == false
@@ -266,10 +349,8 @@ import Testing
         let benID = await pair.ben.accountID
         await pair.ben.engine.setTyping(true, conversationID: c)
         try await eventually("Ana sees Ben typing") { await pair.ana.probe.typing[c] == ["ben"] }
-        // Blocking takes the bubble away at once.
         try await pair.ana.engine.setBlocked(true, accountID: benID)
         try await eventually("the bubble leaves with the block") { await pair.ana.probe.typing[c] == nil }
-        // Ana sends nothing to Ben.
         await pair.ana.engine.setTyping(true, conversationID: c)
         try await Task.sleep(for: .milliseconds(200))
         #expect(await pair.server.typingTargets == ["ana"])
@@ -295,7 +376,6 @@ import Testing
         try await Task.sleep(for: .milliseconds(200))
         #expect(await pair.ben.probe.typingEvents.isEmpty)
         #expect(await posts(pair) == 1)
-        // Back on: both ways again.
         try await pair.ben.engine.setReadReceipts(true)
         pair.clock.advance(FixedChoices.messagesTypingRefresh + 0.1)
         await pair.ana.engine.setTyping(true, conversationID: c)
@@ -305,11 +385,8 @@ import Testing
 
     // MARK: Nothing kept
 
-    /// A typing signal changes the bubble and nothing else: no message, no replay record, no
-    /// unread count, no queue movement, nothing in the outbox. One the device cannot open, or one
-    /// a server sends again, changes nothing at all, and the stream stays up. (A build from
-    /// before typing drops the stream's `typing` event before opening it: `readStream`,
-    /// `case .heartbeat, .typing, .unknown, .malformed: break`.)
+    /// No message, no replay record, no unread count, no queue movement, nothing in the outbox. The
+    /// stream stays up, whatever comes.
     @Test func aSignalStoresNothingAndBadOnesAreIgnored() async throws {
         let pair = try await makePair()
         let c = pair.conversation
@@ -320,7 +397,7 @@ import Testing
         pair.clock.advance(FixedChoices.messagesTypingMinGap)
         await pair.ana.engine.setTyping(false, conversationID: c)
         try await eventually("Ben's bubble leaves") { await pair.ben.probe.typing[c] == nil }
-        // The "typing" again, as a server that replays it would send: no bubble comes back.
+        // As a server that replays it would send.
         await pair.server.replayTyping(0)
         await pair.server.sendGarbageTyping(to: "ben", in: c, from: "ana")
         try await Task.sleep(for: .milliseconds(250))
@@ -329,9 +406,12 @@ import Testing
         #expect(await counts(pair.ana) == mine)
         #expect(await pair.ben.probe.conversations == list)
         #expect(await pair.ben.probe.connection == .connected)
-        // The stream still carries messages.
         _ = await pair.ana.send("still here", in: c)
         try await eventually("a message after the signals") { await pair.ben.texts(in: c) == ["still here"] }
         await pair.stop()
     }
+}
+
+private extension MessagesEngine {
+    var typingStreamsForTest: Int? { scope?.typingStreams }
 }

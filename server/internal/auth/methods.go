@@ -9,14 +9,12 @@ import (
 	"plainbrowser.com/server/internal/ids"
 )
 
-// An account is an id. Sign-in methods are rows linked to it, each kind in
-// its own table: Apple identities, passkeys, email addresses, and whatever
-// is added later. Nothing outside this file assumes which kinds
-// exist: the "last method" rule, the deletion guard and the tombstone tags
-// all go through methodCount and methodTags.
+// Each kind of sign-in method has its own table. Nothing outside this file
+// assumes which kinds exist: the "last method" rule, the deletion guard and the
+// tombstone tags all go through methodCount and methodTags.
 
-// methodCount returns how many sign-in methods the account has, of every
-// kind. The caller holds the account lock.
+// methodCount counts the account's sign-in methods of every kind. The caller
+// holds the account lock.
 func methodCount(ctx context.Context, tx pgx.Tx, account ids.ID) (int, error) {
 	var n int
 	err := tx.QueryRow(ctx, `SELECT

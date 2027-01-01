@@ -37,8 +37,8 @@ extension Wire {
         /// The push kind `k`.
         public enum Kind: String, Wire.Model {
             case messages = "m", mentions = "p", clear = "c", unsend = "x"
-            /// A friend request (docs/decisions.md, "Friend-request notifications"): one quiet row
-            /// per request, naming who asks and never the request's message.
+            /// A friend request (docs/decisions.md, "Friend-request notifications"): names who
+            /// asks, never the request's message.
             case request = "r"
         }
 
@@ -64,8 +64,8 @@ extension Wire {
 
             enum CodingKeys: String, CodingKey { case k, r, s, rs, n, w, e, f, h }
 
-            /// The members each kind carries (wire §13): `m` and `p` have `n`, `w` and one of `e`
-            /// or `f`; `x` has one of `e` or `f`; `c` has neither; `r` has `h` and nothing else.
+            /// Wire §13: `m` and `p` have `n`, `w` and one of `e` or `f`; `x` has one of `e` or
+            /// `f`; `c` has neither; `r` has `h` and nothing else.
             public init(from decoder: Decoder) throws {
                 let c = try decoder.container(keyedBy: CodingKeys.self)
                 k = try c.decode(Kind.self, forKey: .k)
@@ -89,7 +89,7 @@ extension Wire {
                 }
             }
 
-            /// Splits `e` into its prekey id (16 bytes), `enc` (32) and `ct` (the rest); nil without `e`.
+            /// Prekey id (16 bytes), `enc` (32), `ct` (the rest); nil without `e`.
             public func envelope() throws -> (prekeyID: ID16, sealed: SealedEnvelope)? {
                 guard let d = e?.data else { return nil }
                 guard d.count > 48, let id = ID16(d.prefix(16)), let enc = Bytes32(d.dropFirst(16).prefix(32)) else {

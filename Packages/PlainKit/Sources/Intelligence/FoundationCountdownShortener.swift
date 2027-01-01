@@ -5,13 +5,10 @@ import FoundationModels
 import os
 import PerfSignposts
 
-/// Short text for a countdown's Live Activity from Apple's on-device model (owner, 2026-12-14:
-/// "if it's too long use the on-device model to shorten it"), never Private Cloud Compute: the
-/// message never leaves the phone. As `FoundationTitleWriter`: a fresh session per message,
-/// greedy, a token cap, `respond` (not a stream, it may run in the background), and nil on any
-/// failure so the card cuts the text at a word instead. The caller checks the answer's length:
-/// the model stops at its cap without saying so (docs/research/notes.md, "On-device model:
-/// shortening countdown labels").
+/// Apple's on-device model, never Private Cloud Compute: the message never leaves the phone. Uses
+/// `respond`, since it may run in the background, and gives nil on any failure so the card cuts the
+/// text at a word instead. The caller checks the answer's length: the model stops at its cap
+/// without saying so.
 @available(iOS 27, macOS 27, *)
 public nonisolated final class FoundationCountdownShortener: Sendable {
     private let logger = Logger(subsystem: "dev.abrahamgonzalez.plainbrowser", category: "countdownShortLabel")

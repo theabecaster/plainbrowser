@@ -5,13 +5,8 @@ import Foundation
 import UIKit
 import WebEngine
 
-/// The shell's answers to the engine (`EngineHost`): child tabs, JavaScript dialogs, sign-in,
-/// certificate warnings, form resubmission, other apps, permissions and crashes. Downloads and
-/// the link menu are in `+PageFeatures` and `+Tabs`.
-///
-/// Every question is a system alert with one sentence (docs/ui-reference.md, "Wording"), shown
-/// one at a time over whatever is on screen. Answers to permission prompts are remembered per
-/// site by the engine (`SitePermissionStore`), so each site asks once.
+/// The shell's answers to the engine. Every question is a system alert with one sentence
+/// (docs/ui-reference.md, "Wording"), one at a time over whatever is on screen.
 extension BrowserViewController: EngineHost {
     // MARK: TabPresenter
 
@@ -21,11 +16,9 @@ extension BrowserViewController: EngineHost {
 
     public func pool(_ pool: WebViewPool, didOpen child: Tab, from opener: Tab, ticket: IntentGate.Ticket?) {
         let cause: PaneCause = .late(ticket ?? sidePaneUI.ticket(), door: "popup.child")
-        // A page in the post viewer opened a window: the viewer's page becomes a tab first, so
-        // the new one has an opener in the list to sit beside and go back to.
-        // While the viewer is still opening or explicitly closing it cannot: the window is refused.
-        // An automatic close triggered when Messages left the side pane finishes synchronously only
-        // for a pop-up replay requested before that close; fresh requests after the close are refused.
+        // A page in the post viewer opened a window: the viewer's page becomes a tab first, so the new one has
+        // an opener to go back to. While the viewer is opening or being closed by hand it cannot: the window is
+        // refused.
         if isPostViewerTab(opener),
            !(opener === messagesUI.viewer.tab && promotePostViewer(cause: cause)),
            !adoptAutomaticallyClosedPostViewerTab(opener, ticket: ticket, cause: cause) {
@@ -33,17 +26,13 @@ extension BrowserViewController: EngineHost {
             return
         }
         session.tabs.add(child, after: opener)
-        // A popup of a page of another profile (one the window left) waits in that profile's list:
-        // only an explicit pick moves the window to another profile (F14 of the tab model).
+        // Only an explicit pick moves the window to another profile.
         guard !session.tabs.isOfOtherProfile(child) else { return }
-        // A page out of sight (a site allowed to open pop-ups by itself, in a background tab)
-        // never takes the screen: its pop-up waits beside it in the list.
+        // A page out of sight never takes the screen: its pop-up waits beside it in the list.
         guard opener === currentTab || session.pool.isOnScreen(opener) else { return }
-        // The popup takes the screen; Back (or the page's window.close()) returns to the opener.
         if isShowingGallery { dismissGalleryFading() }
         show(child)
-        // A link the person tapped opened it (`target=_blank`): their act, the taught swipe up's
-        // moment. A page's own `window.open` is not.
+        // A tapped link opened it (`target=_blank`). A page's own `window.open` does not count.
         if pool.openedByLinkTap(child) { switcherHint.personOpenedTab(.inFront) }
     }
 
@@ -150,13 +139,11 @@ extension BrowserViewController: EngineHost {
 
     // MARK: ExternalAppPresenter
 
-    /// A custom-scheme link (docs/research/app-links.md, 4.3). The question names no app: any
-    /// app may register a scheme, and Plain cannot learn which one would open.
+    /// The question names no app: any app may register a scheme, and Plain cannot learn which one would open.
     public func tab(_ tab: Tab, openExternally url: URL, asking: Bool) async -> ExternalOpenResult {
         await openExternally(url, asking: asking, about: tab)
     }
 
-    /// A link in Plain's own screens is not about the page: it needs no address.
     func openExternally(_ url: URL, asking: Bool, about tab: Tab? = nil) async -> ExternalOpenResult {
         if asking {
             let open = await ask(
@@ -181,9 +168,8 @@ extension BrowserViewController: EngineHost {
     }
 
     #if DEBUG
-    /// `-PlainPreviewPermissionPrompt`: shows the camera and microphone prompt once, for
-    /// screenshots. The simulator has no camera, and WebKit asks for location or motion only on a
-    /// secure page, which the local test server is not. Debug builds only.
+    /// `-PlainPreviewPermissionPrompt` (Debug builds): shows the camera and microphone prompt once. The simulator
+    /// has no camera.
     func previewPermissionPromptIfAsked(for tab: Tab) {
         guard ProcessInfo.processInfo.arguments.contains("-PlainPreviewPermissionPrompt"),
               !engineUI.didPreviewPermissionPrompt
@@ -212,7 +198,6 @@ extension BrowserViewController: EngineHost {
 
     private static func needs(of site: String) -> PromptNeeds { FramelessRules.namesItsSite(site) ? .nothing : .address }
 
-    /// A yes-or-no question: `confirm` answers true, `cancel` false.
     private func ask(_ title: String, message: String?, cancel: String, confirm: String, about tab: Tab?, needing needs: PromptNeeds) async -> Bool {
         await presentPrompt(about: tab, needing: needs) { finish in
             let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
@@ -224,13 +209,11 @@ extension BrowserViewController: EngineHost {
         }
     }
 
-    /// Shows the alert `make` builds once the questions before it are answered, and returns the
-    /// answer its actions pass to `finish`. When it can't be shown (the screen is busy leaving) or
-    /// goes away unanswered (the scene closed), the fallback `make` returned is the answer, so the
-    /// engine never waits forever and the next question is not stuck behind it.
+    /// Shows the alert `make` builds once the questions before it are answered, and returns the answer its actions
+    /// pass to `finish`. When it can't be shown or goes away unanswered, the answer is the fallback `make`
+    /// returned, so the engine never waits forever and the next question is not stuck behind it.
     ///
-    /// `tab`: the one that asks, nil for Plain's own. The window is made ready for the question first
-    /// (`showAddressForQuestion`); one that may not be asked there gets the fallback too.
+    /// `tab`: the one that asks, nil for Plain's own.
     private func presentPrompt<Answer: Sendable>(
         about tab: Tab?, needing needs: PromptNeeds,
         _ make: (_ finish: @escaping (Answer) -> Void) -> (UIAlertController, fallback: Answer)
@@ -240,7 +223,6 @@ extension BrowserViewController: EngineHost {
         defer {
             engineUI.prompts.release()
             framelessUI.hasOpenQuestion = false
-            // What waited under it: a toast, the hint's time, frameless itself.
             showPendingToast()
             checkFrameless()
         }
@@ -253,39 +235,35 @@ extension BrowserViewController: EngineHost {
                 return answer.resume(fallback)
             }
             alert.view.tintColor = Palette.accent
-            // The page asked something: the bar is back under the answer.
             revealChrome(.alert)
             topPresenter.present(alert, animated: true)
             if alert.presentingViewController == nil { answer.resume(fallback) }
         }
     }
 
-    /// The controller at the top of the presentation chain, so a question shows over a sheet.
+    /// So a question shows over a sheet.
     var topPresenter: UIViewController {
         var top: UIViewController = navigationController ?? self
         while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
         return top
     }
 
-    /// `https://example.com` as people read it: `example.com`.
+    /// Without the scheme.
     static func displaySite(_ site: String) -> String {
         guard let url = URL(string: site), let host = url.host(), !host.isEmpty else { return site }
         let name = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
         return url.port.map { "\(name):\($0)" } ?? name
     }
 
-    /// "Allow example.com to use your camera?": one whole sentence for each thing WebKit asks for
-    /// (the camera, the microphone, or both at once; location; motion), so a language words each
-    /// its own way.
+    /// One whole sentence for each thing WebKit asks for, so a language words each its own way.
     static func permissionQuestion(_ permissions: [SitePermission], site: String) -> String {
         if permissions.contains(.camera) && permissions.contains(.microphone) {
-            // In the order WebKit asked, as the English always read.
             return permissions.first == .microphone
                 ? String(localized: "Allow \(site) to use your microphone and camera?")
                 : String(localized: "Allow \(site) to use your camera and microphone?")
         }
         if permissions.count > 1 {
-            // Any other mix (none today): one list, as the English always read.
+            // Any other mix: one list.
             return String(localized: "Allow \(site) to use your \(Self.describe(permissions))?", comment: "A list of what the site asks for, like camera and location")
         }
         switch permissions.first {
@@ -296,7 +274,6 @@ extension BrowserViewController: EngineHost {
         }
     }
 
-    /// "camera and location": the list for a mix of permissions.
     static func describe(_ permissions: [SitePermission]) -> String {
         let names = permissions.map { permission in
             switch permission {
@@ -310,8 +287,8 @@ extension BrowserViewController: EngineHost {
     }
 }
 
-/// Resumes a prompt's continuation once: with the user's answer, or with the fallback when the
-/// alert is released without one.
+/// Resumes a prompt's continuation once: with the user's answer, or with the fallback when the alert is
+/// released without one.
 private final class PromptAnswer<Answer: Sendable> {
     private var continuation: CheckedContinuation<Answer, Never>?
     var fallback: Answer?

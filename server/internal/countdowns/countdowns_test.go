@@ -67,9 +67,8 @@ func TestMemberShapes(t *testing.T) {
 	}
 }
 
-// The payloads, member by member ([PUSH]; plan §5.3, §13.4, §13.5).
-// Golden JSON pins exact key sets, z always present (0 or 1), w == aps.timestamp,
-// and attributes {"c","a","o"} with o = "p".
+// Golden JSON pins exact key sets, z always present (0 or 1), w ==
+// aps.timestamp, and attributes {"c","a","o"} with o = "p".
 func TestPayloads(t *testing.T) {
 	now := time.Unix(1796400000, 0)
 	end := now.Add(20 * time.Minute)
@@ -118,7 +117,7 @@ func TestPayloads(t *testing.T) {
 		},
 		{
 			// A countdown that inherited a replaced one's channel names itself
-			// in "k" (owner, 2026-12-15: the card changes in place).
+			// in "k".
 			name:  "update_handed",
 			got:   UpdatePayload(end, false, w, key),
 			want:  `{"aps":{"timestamp":1796400000,"event":"update","content-state":{"e":1796401200,"z":0,"w":1796400000,"k":"2IjN394M6ZDurAcUIrF4gA"},"stale-date":1796401200}}`,

@@ -5,21 +5,19 @@ import Testing
 import UIKit
 @testable import FeatureUI
 
-/// The chat takes another width (the side pane to Full Width and back, its divider, a fold): every
-/// row on screen is drawn as it was measured for that width. A line that is one line at both widths
-/// keeps its height and moves only sideways, so a cell the collection view kept off screen has to
-/// hear of the change too, or the user's own bubble comes back at the wide column's edge, out of
-/// the narrow one.
+/// The side pane to Full Width and back, its divider, a fold. A line that is one line at both
+/// widths keeps its height and moves only sideways, so a cell the collection view kept off screen
+/// has to hear of the change too, or the user's own bubble stands at the wide column's edge.
 @MainActor
 @Suite(.serialized, .timeLimit(.minutes(3))) struct ConversationWidthTests {
     private let conversation = MessagesFixtureModel.Conversation.runClub
     private static let me = ChatPerson(id: MessagesFixtureModel.id(0), name: "Abe", handle: "abe")
     private static let sam = ChatPerson(id: MessagesFixtureModel.id(5), name: "Sam Okafor", handle: "sam")
-    /// The open Duo's pane beside the page, and over the whole width.
+    /// The open Duo's.
     private static let narrow: CGFloat = 250, wide: CGFloat = 668
 
-    /// Short lines from both sides (one line at either width), now and then a long one, a photo or
-    /// a reaction, and a friend's key change near the end.
+    /// One line at either width, now and then a long one, a photo or a reaction, and a friend's key
+    /// change near the end.
     private static func history(_ count: Int) -> [ChatMessage] {
         (0..<count).map { index in
             let own = index % 5 < 3
@@ -68,15 +66,14 @@ import UIKit
         return screen
     }
 
-    /// Waits until the rows shown are the ones measured for the width the chat has now, and no
-    /// measure is under way: the rows of a width already left have come back and been dropped.
+    /// No measure is under way: the rows of a width already left have come back and been dropped.
     private func settle(_ screen: Screen, count: Int) async {
         let controller = screen.controller
         func done() -> Bool {
             controller.measuredWidth == controller.columnWidth && controller.layout.width == controller.columnWidth
                 && controller.indexByMessage.count == count && !controller.measureInFlight && !controller.measureQueuedForTests
         }
-        // A poll inside a bounded wait: the deadline only guards against a hang (docs/testing.md).
+        // The deadline only guards against a hang (docs/testing.md).
         let deadline = ContinuousClock.now + .seconds(30)
         while !done(), ContinuousClock.now < deadline {
             await Task.yield()
@@ -85,7 +82,7 @@ import UIKit
         #expect(done(), "the rows for this width did not come")
     }
 
-    /// The pane's width, set at once or inside an animation as the pane sets it.
+    /// As the pane sets it.
     private func take(_ width: CGFloat, _ screen: Screen, animated: Bool) {
         let view = screen.controller.view!
         func change() {
@@ -95,8 +92,8 @@ import UIKit
         if animated { UIView.animate(withDuration: 0.3, animations: change) } else { change() }
     }
 
-    /// What is wrong with the rows in view: one without a cell, one standing elsewhere than the
-    /// layout says, one drawn for another width.
+    /// One without a cell, one standing elsewhere than the layout says, one drawn for another
+    /// width.
     private func wrongRows(_ screen: Screen) -> [String] {
         let controller = screen.controller, list = controller.collectionView
         controller.view.layoutIfNeeded()
@@ -139,21 +136,20 @@ import UIKit
         case atRest, animated, shrunkAtOnce, scrolledUp, messageMeanwhile, divider
         /// The shrink comes while the wide column's measure is held; the same with a message in it.
         case measureUnderWay, messageUnderWay
-        /// The shrink is cut off by another expand, and then goes through.
+        /// And then goes through.
         case cutOff
         /// The chat leaves its window and comes back at the other width, as a fold moves it.
         case fold
-        /// Something in the rows moves in the same change (a read face, "Sent"), so the rows on
-        /// screen are filled in before the layout pass that gives the cells their new width.
+        /// A read face or "Sent": the rows on screen are filled in before the layout pass that
+        /// gives the cells their new width.
         case movingToo
         /// The chat opened at Full Width.
         case openedWide
-        /// The wide column was scrolled a frame at a time, so the list made cells ahead of the
-        /// screen, before the shrink.
+        /// Scrolled a frame at a time, so the list made cells ahead of the screen before the
+        /// shrink.
         case prefetched
     }
 
-    /// Full Width and back, with a short and a long history.
     @Test(arguments: Way.allCases, [30, 300])
     func everyRowIsDrawnForTheWidthItHas(way: Way, count: Int) async {
         let all = Self.history(count + 1)
@@ -180,7 +176,6 @@ import UIKit
         take(Self.wide, screen, animated: animated)
         if way == .fold { screen.window.rootViewController?.view.addSubview(controller.view) }
         if way == .measureUnderWay || way == .messageUnderWay {
-            // The wide rows are measured and wait to show.
             await held.reached()
             if way == .messageUnderWay {
                 shown.append(all[count])
@@ -223,7 +218,6 @@ import UIKit
         }
         let wrong = wrongRows(screen)
         #expect(wrong.isEmpty, "back beside the page: \(wrong.joined(separator: "; "))")
-        // The rows a scroll brings in are drawn for this width as well.
         let height = list.bounds.height
         for _ in 0..<4 {
             list.contentOffset.y = max(0, list.contentOffset.y - height / 2)
@@ -233,8 +227,7 @@ import UIKit
         withExtendedLifetime(screen.window) {}
     }
 
-    /// What runs in a row goes on through the change: a send's bar stands where its transfer is,
-    /// never back at the start, and a countdown still counts.
+    /// A send's bar stands where its transfer is, never back at the start.
     @Test func whatRunsInARowGoesOn() async throws {
         var messages = Self.history(30)
         let sending = messages.count - 2, counting = messages.count - 4
@@ -279,7 +272,6 @@ import UIKit
     }
 }
 
-/// Holds a measure that is back until the test lets it show.
 @MainActor
 private final class Gate {
     private var isOpen = false, isReached = false

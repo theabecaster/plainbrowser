@@ -7,12 +7,11 @@ import QuartzCore
 import UIKit
 #endif
 
-/// Shared test helpers for `ChatGalleryTests` and `ChatGalleryCostTests`.
 protocol ChatGalleryTestSupport: Sendable {}
 
 #if os(iOS)
 enum ChatGalleryTestSupportTypes {
-    /// A small seeded generator: the random states are the same on every run.
+    /// The random states are the same on every run.
     nonisolated struct SplitMix: RandomNumberGenerator {
         var state: UInt64
         init(seed: UInt64) { state = seed }
@@ -27,7 +26,7 @@ enum ChatGalleryTestSupportTypes {
 
     struct TimedOut: Error { let what: String }
 
-    /// A visit: Hide Media covers what carries media and marked messages, until Show All.
+    /// Hide Media covers what carries media and marked messages, until Show All.
     @MainActor final class StubHost: ChatGalleryHost {
         struct NoteCall {
             var changed: [ChatGalleryCoverQuery]
@@ -36,16 +35,16 @@ enum ChatGalleryTestSupportTypes {
         }
         var hidesMedia = true
         var shown: Set<UUID> = []
-        /// What Show All was given (the gallery's covered items at the tap).
+        /// The gallery's covered items at the tap.
         var shownByShowAll: Set<UUID> = []
-        /// Messages covered whatever they carry (a Hide from another phone).
+        /// As by a Hide from another phone.
         var covered: Set<UUID> = []
-        /// Optional real `HiddenVisit` backing this stub (mirrors `ChatGalleryBridge` +
-        /// `ConversationViewController.noteGalleryItems` when set).
+        /// A real `HiddenVisit` behind this stub, if set (as `ChatGalleryBridge` and
+        /// `ConversationViewController.noteGalleryItems`).
         var visit: HiddenVisit?
         private var galleryHidden: [UUID: (marked: Bool, byChat: Bool)] = [:]
         var changed: (@MainActor () -> Void)?
-        /// The chat's own rule: `covered` as the visit's marks (a Hide), never shown.
+        /// `covered` as the visit's marks (a Hide), never shown.
         func galleryCoverRule() -> HiddenCoverRule {
             if let visit { return visit.coverRule(hidesMedia: hidesMedia) }
             return HiddenCoverRule(
@@ -66,7 +65,7 @@ enum ChatGalleryTestSupportTypes {
         func galleryObserveVisit(_ changed: @escaping @MainActor () -> Void) { self.changed = changed }
         private var notedByID: [UUID: ChatGalleryCoverQuery] = [:]
         var noted: [ChatGalleryCoverQuery] { Array(notedByID.values) }
-        /// Every `galleryNote` / `galleryNoteChanges` call received, in delivery order.
+        /// In delivery order.
         var noteLog: [NoteCall] = []
         func galleryNote(_ items: [ChatGalleryCoverQuery]) {
             let previousIDs = Set(notedByID.keys)
@@ -81,7 +80,7 @@ enum ChatGalleryTestSupportTypes {
                 visit = current
             }
         }
-        /// The Hide Media each `galleryNoteChanges` carried, in delivery order.
+        /// In delivery order.
         var notedHidesMedia: [Bool] = []
         func galleryNoteChanges(_ changed: [ChatGalleryCoverQuery], removed: Set<UUID>, hidesMedia notedHides: Bool) {
             notedHidesMedia.append(notedHides)
@@ -108,7 +107,7 @@ enum ChatGalleryTestSupportTypes {
                 visit = current
             }
         }
-        /// The visit's filter, as the chat's bridge gives it; nil tells every item.
+        /// Nil tells every item.
         var noteFilter: ChatGalleryNoteFilter?
         func galleryNoteFilter() -> ChatGalleryNoteFilter? {
             if let noteFilter { return noteFilter }
@@ -131,7 +130,7 @@ enum ChatGalleryTestSupportTypes {
                 openPost: { [weak self] post in self?.openedViaOpenerPosts.append(post) }
             )
         }
-        /// The last link opened, with the opener captured at the tap and its check that the item is still there.
+        /// The opener captured at the tap, and its check that the item is still there.
         var opened: (link: ChatGalleryLink, opener: MessagesLateOpener, stillThere: @MainActor () async -> Bool)?
         func galleryOpen(
             _ link: ChatGalleryLink, item: ChatGalleryCoverQuery, opener: MessagesLateOpener,
@@ -147,9 +146,9 @@ extension ChatGalleryTestSupport {
     typealias TimedOut = ChatGalleryTestSupportTypes.TimedOut
     typealias StubHost = ChatGalleryTestSupportTypes.StubHost
 
-    /// Waits until `condition` holds, checked at each change Info reports (`changesForTest`: an
-    /// apply, a tab's data, a close): a wait for the event, never for time. `seconds` only guards
-    /// against a hang. `each` runs at every change first (a layout, so cells come and go).
+    /// Checked at each change Info reports (`changesForTest`): a wait for the event, never for
+    /// time; `seconds` only guards against a hang. `each` runs at every change first (a layout, so
+    /// cells come and go).
     @MainActor func until(
         _ controller: ChatInfoViewController, _ what: @autoclosure () -> String, seconds: Double = 30,
         recordFailure: Bool = true, each: () -> Void = {}, _ condition: () -> Bool
@@ -201,8 +200,7 @@ extension ChatGalleryTestSupport {
         await nextMainTurn()
     }
 
-    /// Mounts `root` in a window without presenting any view controller, flushes its initial
-    /// layout turn before running `body`, and always tears down the window before returning.
+    /// Presents no view controller, and always tears the window down before returning.
     @MainActor func withWindow(
         frame: CGRect = CGRect(x: 0, y: 0, width: 402, height: 874),
         root: UIViewController,
@@ -223,8 +221,6 @@ extension ChatGalleryTestSupport {
         }
     }
 
-    /// Embeds `child` inside `parent` (`addChild` + view in hierarchy + `didMove`) without
-    /// presenting.
     @MainActor func embedChild(_ child: UIViewController, in parent: UIViewController) {
         parent.addChild(child)
         child.view.frame = parent.view.bounds
@@ -241,8 +237,7 @@ extension ChatGalleryTestSupport {
         child.removeFromParent()
     }
 
-    /// Info embedded as a child of a plain container root view controller (never presented), its
-    /// first page read and listed.
+    /// As a child of a plain container (never presented), its first page read and listed.
     @MainActor func withEmbeddedInfo(
         _ model: MessagesFixtureModel,
         _ chat: UUID,

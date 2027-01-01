@@ -4,33 +4,29 @@ import ImageIO
 import PlainShared
 import UniformTypeIdentifiers
 
-/// The countdown card's photo: a square thumbnail of a profile photo, no larger than the ring
-/// draws it at 3x (`FixedChoices.messagesCountdownCardPhotoPixels`), so the widget decodes a few
-/// kilobytes, never the photo itself. Made by the record writer, off the main thread.
+/// The countdown card's photo: a square thumbnail no larger than the ring draws it at 3x, so the
+/// widget never decodes the photo itself. Made off the main thread.
 public enum CountdownCardThumbnail {
-    /// Writes the thumbnail of the image at `source` to `destination` (complete until first
-    /// unlock, as the records); false when the source cannot be read or decoded.
+    /// False when the source cannot be read or decoded.
     @discardableResult
     public static func write(from source: URL, to destination: URL) -> Bool {
         guard let bytes = try? Data(contentsOf: source) else { return false }
         return write(bytes, to: destination)
     }
 
-    /// Writes the thumbnail of the image `bytes` to `destination`.
     @discardableResult
     public static func write(_ bytes: Data, to destination: URL) -> Bool {
         guard let data = make(from: bytes) else { return false }
         return (try? publish(data, to: destination)) != nil
     }
 
-    /// Puts made thumbnail bytes at `destination` (`photos/<account>/<id>.jpg`): atomic through a
-    /// temp file of our own, and neither it nor the thumbnails' folder in a backup.
+    /// Atomic, and neither the thumbnail nor its folder goes in a backup.
     static func publish(_ data: Data, to destination: URL) throws {
         try CountdownCardFiles.writeAtomically(data, to: destination)
         CountdownCardFiles.excludeFromBackup(destination.deletingLastPathComponent().deletingLastPathComponent())
     }
 
-    /// The thumbnail's JPEG bytes: the source's center square, scaled to fit the side.
+    /// The source's center square, as JPEG.
     public static func make(from bytes: Data, side: Int = FixedChoices.messagesCountdownCardPhotoPixels) -> Data? {
         guard let image = CGImageSourceCreateWithData(bytes as CFData, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
         // Decoded straight at about the size needed (twice the side keeps the crop sharp), never

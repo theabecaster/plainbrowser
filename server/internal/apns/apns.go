@@ -300,9 +300,8 @@ func isAppleID(s string) bool {
 	return true
 }
 
-// defaultHTTPClient speaks HTTP/2 only (APNs has no HTTP/1), keeps
-// connections open as Apple asks, and pings idle ones so a dead
-// connection is noticed before a push is lost on it.
+// defaultHTTPClient speaks HTTP/2 only (APNs has no HTTP/1), and pings idle
+// connections so a dead one is noticed before a push is lost on it.
 func defaultHTTPClient() *http.Client {
 	protocols := new(http.Protocols)
 	protocols.SetHTTP2(true)
@@ -462,39 +461,34 @@ func scrub(err error) error {
 	return errors.New("apns: request failed")
 }
 
-// Broadcast push notifications (Live Activities on a channel, iOS 18). Each
-// line below was read on developer.apple.com on 2026-12-09:
+// Broadcast push notifications (Live Activities on a channel). From Apple's
+// pages, under /documentation/usernotifications:
 //
-//   - [CHAN] /documentation/usernotifications/sending-channel-management-requests-to-apns:
-//     channels are managed on "api-manage-broadcast.sandbox.push.apple.com:2195"
-//     (development) and "api-manage-broadcast.push.apple.com:2196" (production) over
-//     HTTP/2 with the same provider token; create is POST /1/apps/<bundleId>/channels
-//     with {"message-storage-policy": 0|1, "push-type": "LiveActivity"}, answered 201
-//     with the channel in the apns-channel-id header and an empty body; delete is
-//     DELETE /1/apps/<bundleId>/channels with apns-channel-id, answered 204. "Up to
-//     10,000 channels for your app in the development and production environment,
-//     respectively." "Channels can't be shared across environments." "Don't make
-//     assumptions on the channel ID size." "APNs may still deliver stored messages
-//     after you delete the channel." Most Recent Message Stored keeps a message "for
-//     a maximum duration of 8 hours".
-//   - [BCAST] /documentation/usernotifications/sending-broadcast-push-notification-requests-to-apns:
-//     POST /4/broadcasts/apps/<bundle ID> with apns-channel-id, apns-expiration
+//   - [CHAN] sending-channel-management-requests-to-apns: channels are managed
+//     on their own hosts and ports with the same provider token; create is POST
+//     /1/apps/<bundleId>/channels, answered 201 with the channel in the
+//     apns-channel-id header and an empty body; delete is DELETE on the same
+//     path, answered 204. At most 10,000 channels per environment, never shared
+//     across environments; the id's size is not fixed. APNs may still deliver
+//     stored messages after a delete, and keeps the most recent message at most
+//     8 hours.
+//   - [BCAST] sending-broadcast-push-notification-requests-to-apns: POST
+//     /4/broadcasts/apps/<bundle ID> with apns-channel-id, apns-expiration
 //     (required; nonzero stores until then), apns-priority (10, 5 or 1) and
-//     apns-push-type liveactivity; payload at most 5 KB (5,120 bytes); 200 on success.
-//     UNVERIFIED, the host: the page's connection section names
-//     "api.sandbox.push.apple.com:443" and "api.push.apple.com:443", but its own
-//     sample request shows "host = api-broadcast.sandbox.push.apple.com". This client
-//     follows the connection section; the device check (plan §15 C12) settles it, and
-//     Config.BroadcastURL changes it without code.
-//   - Error reasons ([ERRS] /documentation/usernotifications/handling-error-responses-from-apns):
-//     400 MissingChannelId, BadChannelId, ChannelNotRegistered, CannotCreateChannelConfig
-//     (the channel limit), BadExpirationDate.
+//     apns-push-type liveactivity; payload at most 5,120 bytes; 200 on success.
+//     UNVERIFIED, the host: the page's connection section names the ordinary
+//     push hosts, its sample request api-broadcast.sandbox.push.apple.com. This
+//     client follows the connection section; Config.BroadcastURL changes it
+//     without code.
+//   - [ERRS] handling-error-responses-from-apns: 400 MissingChannelId,
+//     BadChannelId, ChannelNotRegistered, CannotCreateChannelConfig (the
+//     channel limit), BadExpirationDate.
 
 // MaxBroadcastPayload is a broadcast's payload limit [BCAST].
 const MaxBroadcastPayload = 5120
 
-// maxChannelID bounds a channel id APNs hands back. Apple says not to assume its size
-// [CHAN]; 512 bytes leaves room while keeping a hostile answer out of the database.
+// maxChannelID bounds a channel id APNs hands back: Apple says not to assume
+// its size, and 512 bytes keeps a hostile answer out of the database.
 const maxChannelID = 512
 
 var defaultManage = map[Environment]string{
@@ -640,10 +634,9 @@ func (c *Client) DeleteChannel(ctx context.Context, env Environment, bundle, cha
 	return res, err
 }
 
-// ListChannels implements Broadcaster [CHAN] "Read all channel IDs for a bundle
-// ID": GET /1/apps/<bundleId>/all-channels, 200 with {"channels": [...]}.
-// UNVERIFIED: the page says both "the body of the response empty" and that the
-// body holds "channels"; this reads the body and takes an empty one as no list.
+// ListChannels implements Broadcaster: GET /1/apps/<bundleId>/all-channels, 200
+// with {"channels": [...]} [CHAN]. UNVERIFIED: the page says both that the body
+// is empty and that it holds "channels"; an empty one is taken as no list.
 func (c *Client) ListChannels(ctx context.Context, env Environment, bundle string) ([]string, Result, error) {
 	if _, ok := defaultBase[env]; !ok || bundle == "" || !headerSafe(bundle) || strings.ContainsAny(bundle, "/?#% ") {
 		return nil, Result{}, invalid("bad channel request")

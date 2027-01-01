@@ -5,12 +5,10 @@ import ObjectiveC
 import PerfSignposts
 import UIKit
 
-/// Files a page sends that belong in another part of iOS, as Safari hands them over
-/// (docs/decisions.md, "Calendar, contact and AR files"): a calendar event (`.ics`) to the
-/// system's Add to Calendar sheet, a contact card (`.vcf`) to its New Contact sheet, and a 3D model
-/// (`.usdz`, `.reality`) to AR Quick Look. Like a Wallet pass (`WalletPassRules`), it downloads in
-/// the page's own session, never shows in Downloads, and the person confirms in the system's sheet:
-/// Plain adds nothing by itself.
+/// Files a page sends that belong in another part of iOS (docs/decisions.md, "Calendar, contact and
+/// AR files"): a calendar event (`.ics`), a contact card (`.vcf`) and a 3D model (`.usdz`,
+/// `.reality`). Like a Wallet pass, it downloads in the page's own session, never shows in
+/// Downloads, and the person confirms in the system's sheet.
 nonisolated public enum SystemFileKind: String, Sendable, Equatable {
     case calendar, contact, arModel
 }
@@ -29,8 +27,7 @@ nonisolated enum SystemFileRules {
     static let genericTypes = WalletPassRules.genericTypes.union(["text/plain"])
 
     /// The kind by its type, or by its name (`Content-Disposition`'s, then the address's) when the
-    /// type says only "a file". A page of another type at such an address (an HTML error page at
-    /// an `.ics` address) is never one.
+    /// type says only "a file". An HTML error page at an `.ics` address is never one.
     static func kind(mimeType: String?, filename: String?, url: URL?) -> SystemFileKind? {
         let type = WalletPassRules.essence(of: mimeType)
         if let kind = types[type] { return kind }
@@ -63,10 +60,8 @@ nonisolated enum SystemFileRules {
         }
     }
 
-    /// A model AR Quick Look can open: a zip whose first file is a USD scene (Apple's usdz rule:
-    /// the scene is the archive's first file), or for a `.reality` file any zip. Reads the first
-    /// file's header and name only (`modelHeaderBytes`).
-    /// A zip's local header (30 bytes) and its first file's name, up to 1 KB.
+    /// A zip's local header (30 bytes) and its first file's name, up to 1 KB: a usdz is a zip whose
+    /// first file is a USD scene (Apple's rule); a `.reality` file may be any zip.
     static let modelHeaderBytes = 30 + 1_024
 
     static func isModel(header: Data, isReality: Bool) -> Bool {
@@ -80,12 +75,12 @@ nonisolated enum SystemFileRules {
     }
 }
 
-/// What a system file read into: what the system's sheet shows.
+/// What the system's sheet shows.
 nonisolated public enum SystemFileContent: @unchecked Sendable {
-    /// One event, for EventKit's Add sheet.
+    /// For EventKit's Add sheet.
     case calendarEvent(CalendarEventDraft)
-    /// One contact (a `CNContact`, held as `NSObject`: Contacts is not linked, `ContactsKit`), for
-    /// the New Contact sheet. Read once off the main thread and never changed after.
+    /// One contact (a `CNContact`, held as `NSObject`: Contacts is not linked). Read once off the
+    /// main thread and never changed after.
     case contact(NSObject)
     /// A model on disk, for AR Quick Look. The file is deleted once the viewer closes.
     case arModel(URL)
@@ -99,11 +94,10 @@ nonisolated public enum SystemFileContent: @unchecked Sendable {
     }
 }
 
-/// Reads a finished download into what its sheet shows, off the main thread. A value so tests can
-/// stand in for the system's frameworks.
+/// Off the main thread. A value so tests can stand in for the system's frameworks.
 nonisolated public struct SystemFileReader: Sendable {
-    /// The file's content, or nil when it is not one the sheet can show whole (the download is
-    /// then saved to Downloads instead).
+    /// Nil when the file is not one the sheet can show whole (the download is then saved to
+    /// Downloads instead).
     public var read: @Sendable (SystemFileKind, URL) async -> SystemFileContent?
 
     public init(read: @escaping @Sendable (SystemFileKind, URL) async -> SystemFileContent?) {
@@ -143,12 +137,12 @@ nonisolated public struct SystemFileReader: Sendable {
         }
     }
 
-    /// The file's size; when it can't be read, too big for any limit (never read on a guess).
+    /// When the size can't be read, too big for any limit (never read on a guess).
     nonisolated static func size(of file: URL) -> Int {
         (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? NSNumber)?.intValue ?? .max
     }
 
-    /// The file's bytes when it is at most `limit`. Disk work: callers are off the main thread.
+    /// Nil over `limit`. Disk work: callers are off the main thread.
     nonisolated static func contents(of file: URL, limit: Int) -> Data? {
         // Read at most one byte past the limit, whatever the file's size says (or fails to).
         guard let handle = try? FileHandle(forReadingFrom: file) else { return nil }
@@ -161,7 +155,7 @@ nonisolated public struct SystemFileReader: Sendable {
 // MARK: - Frameworks by name
 
 /// Objective-C objects made by class name, for frameworks the app loads on first use and never
-/// links (`WalletPassKit` has the reason: a linked framework loads before `main` on every launch).
+/// links (`WalletPassKit` has the reason).
 nonisolated enum RuntimeObjects {
     /// `[[Class alloc] init]`, owned.
     static func new(_ className: String) -> NSObject? {
@@ -179,7 +173,7 @@ nonisolated enum RuntimeObjects {
         return (made as AnyObject).perform(NSSelectorFromString(selector), with: argument)?.takeUnretainedValue() as? NSObject
     }
 
-    /// A class method's implementation, to call through a C function type.
+    /// To call through a C function type.
     static func classMethod(_ className: String, _ selector: String) -> (AnyClass, Selector, IMP)? {
         let name = NSSelectorFromString(selector)
         guard let made = NSClassFromString(className), let method = class_getClassMethod(made, name) else { return nil }
@@ -203,16 +197,15 @@ nonisolated enum RuntimeObjects {
         return Unmanaged<NSObject>.fromOpaque(object).takeRetainedValue()
     }
 
-    /// Loads a system framework once per process, off the main thread.
+    /// Once per process, off the main thread.
     static func load(_ path: String) -> Bool {
         dlopen(path, RTLD_NOW) != nil
     }
 }
 
 /// EventKit and EventKitUI, loaded the first time a page sends a calendar file, never at launch
-/// (docs/decisions.md, "Calendar, contact and AR files"; `scripts/check.sh --lint` keeps them
-/// unimported). Since iOS 17 the Add sheet (`EKEventEditViewController`) runs in its own process
-/// and needs no calendar access: no prompt, no usage string.
+/// (`scripts/check.sh --lint` keeps them unimported). The Add sheet (`EKEventEditViewController`)
+/// runs in its own process and needs no calendar access: no prompt, no usage string.
 nonisolated public enum CalendarKit {
     private static let isLoaded: Bool = {
         let state = Signposts.signposter.beginInterval(Signposts.systemFileLoad)
@@ -225,8 +218,8 @@ nonisolated public enum CalendarKit {
     @concurrent
     static func load() async -> Bool { isLoaded }
 
-    /// The system's Add to Calendar sheet with `draft` filled in, or nil. `delegate` hears
-    /// `eventEditViewController:didCompleteWithAction:` (Add or Cancel); the sheet holds it weakly.
+    /// Nil when it can't be made. `delegate` hears
+    /// `eventEditViewController:didCompleteWithAction:`; the sheet holds it weakly.
     @MainActor
     public static func addSheet(for draft: CalendarEventDraft, delegate: NSObject) -> UIViewController? {
         guard isLoaded, let store = RuntimeObjects.new("EKEventStore"),
@@ -270,7 +263,7 @@ nonisolated public enum CalendarKit {
         return Unmanaged<NSObject>.fromOpaque(object).takeUnretainedValue()
     }
 
-    /// `EKRecurrenceRule` for `recurrence`, by its designated initializer.
+    /// By its designated initializer.
     @MainActor
     private static func rule(_ recurrence: CalendarEventDraft.Recurrence) -> NSObject? {
         var end: NSObject?
@@ -309,9 +302,8 @@ nonisolated public enum CalendarKit {
     }
 }
 
-/// Contacts and ContactsUI, loaded the first time a page sends a contact card, never at launch.
-/// The New Contact sheet runs in the system's own process: Plain never asks for the person's
-/// contacts.
+/// Contacts and ContactsUI, loaded the first time a page sends a contact card, never at launch. The
+/// New Contact sheet runs in the system's own process: Plain never asks for the person's contacts.
 nonisolated public enum ContactsKit {
     private static let isLoaded: Bool = {
         let state = Signposts.signposter.beginInterval(Signposts.systemFileLoad)
@@ -324,7 +316,7 @@ nonisolated public enum ContactsKit {
     @concurrent
     static func load() async -> Bool { isLoaded }
 
-    /// `[CNContactVCardSerialization contactsWithData:error:]`: the cards in a file, or nil.
+    /// `[CNContactVCardSerialization contactsWithData:error:]`.
     static func contacts(_ data: Data) -> [NSObject]? {
         typealias Read = @convention(c) (
             AnyClass, Selector, NSData, AutoreleasingUnsafeMutablePointer<NSError?>?
@@ -336,8 +328,8 @@ nonisolated public enum ContactsKit {
         return Unmanaged<NSArray>.fromOpaque(pointer).takeUnretainedValue() as? [NSObject]
     }
 
-    /// The system's New Contact sheet for `contact`, in its navigation controller (Cancel and
-    /// Done), or nil. `delegate` hears `contactViewController:didCompleteWithContact:`.
+    /// The New Contact sheet in its navigation controller (Cancel and Done), or nil. `delegate`
+    /// hears `contactViewController:didCompleteWithContact:`.
     @MainActor
     public static func newContactSheet(for contact: NSObject, delegate: NSObject) -> UIViewController? {
         guard isLoaded,

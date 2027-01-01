@@ -3,9 +3,8 @@
 import Testing
 import UIKit
 
-/// A bar swipe's incoming host waits where the resting host will sit once the swipe lands, so it
-/// arrives with no sideways step: a long host beside Reload sits off center, cut to the room
-/// between the pill's ends (docs/polish-backlog.md, B1).
+/// It arrives with no sideways step: a long host beside Reload sits off center, cut to the room
+/// between the pill's ends.
 @MainActor
 struct AddressPillHostSlideTests {
     private func pill(width: CGFloat, url: URL, reload: Bool) -> AddressPill {
@@ -20,9 +19,9 @@ struct AddressPillHostSlideTests {
     }
 
     @Test func aLongHostBesideReloadLandsOnTheRestingFrame() throws {
-        // One long name that still fits beside Reload (a longer one takes Reload's room), too long
-        // to sit centred with Reload's room kept at both ends: between 362 - 100 and 362 - 66 pt.
-        // No subdomain: a site with one would rest as the site alone, centred.
+        // It fits beside Reload, too long to sit centred with Reload's room kept at both ends:
+        // between 362 - 100 and 362 - 66 pt. No subdomain: a site with one would rest as the site
+        // alone, centred.
         let font = UIFont.preferredFont(forTextStyle: .body)
         var name = "long-name-"
         while ceil(("\(name).com" as NSString).size(withAttributes: [.font: font]).width) < 280 { name += "a" }
@@ -39,8 +38,7 @@ struct AddressPillHostSlideTests {
         #expect(resting.midX < pill.bounds.midX - 1)
     }
 
-    /// From a short name beside Reload to one that takes Reload's room: the incoming host waits
-    /// where it will rest without Reload, so it does not widen or shift as the swipe lands.
+    /// The incoming host waits where it will rest without Reload.
     @Test func aHostThatTakesReloadsRoomLandsOnTheRestingFrame() throws {
         let short = try #require(URL(string: "https://x.com/home"))
         let long = try #require(URL(string: "https://stackoverflow.com/questions"))
@@ -71,7 +69,6 @@ struct AddressPillHostSlideTests {
     @Test func spanFollowsTheConstraints() {
         // Fits: centered.
         #expect(AddressPill.restingHostSpan(textWidth: 100, width: 300, leading: 16, trailing: 50, scale: 3) == 100...200)
-        // Too long: the whole room, from the leading inset to Reload's.
         #expect(AddressPill.restingHostSpan(textWidth: 400, width: 300, leading: 16, trailing: 50, scale: 3) == 16...250)
         // Centered would cross Reload's room: pushed in from the trailing end.
         #expect(AddressPill.restingHostSpan(textWidth: 220, width: 300, leading: 16, trailing: 50, scale: 3) == 30...250)

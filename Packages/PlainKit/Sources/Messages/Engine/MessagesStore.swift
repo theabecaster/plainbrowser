@@ -3,9 +3,9 @@ import MessagesCore
 import PerfSignposts
 import PlainSQLite
 
-/// `messages.sqlite` (docs/messages-storage.md): the one writer of Messages' data. Foundation and
-/// PlainSQLite only. The engine owns the single instance; no UI code holds it. Every entry point
-/// is async and runs on the SQLite layer's own queues, never the main thread.
+/// `messages.sqlite` (docs/messages-storage.md): the one writer of Messages' data. The engine owns
+/// the single instance; no UI code holds it. Every entry point runs on the SQLite layer's own
+/// queues, never the main thread.
 final class MessagesStore: Sendable {
     let writer: any DatabaseWriter
     /// The folder that holds the database and the attachments; nil in memory.
@@ -32,21 +32,21 @@ final class MessagesStore: Sendable {
                 """)
         }
         m.registerMigration("m3.groups") { db in
-            // Who added this account to a group: the person a group request is from.
+            // The person a group request is from.
             try db.execute(sql: "ALTER TABLE conversation ADD COLUMN added_by_contact_id INTEGER")
         }
         m.registerMigration("m4.pending_prekeys") { db in
             // A prekey signed and stored before its upload (state 3) keeps the bytes it was sent
-            // with, so a lost answer retries the very same keys (review M13).
+            // with, so a lost answer retries the very same keys.
             try db.execute(sql: """
                 ALTER TABLE own_prekey ADD COLUMN signed_pk BLOB;
                 ALTER TABLE own_prekey ADD COLUMN signed_sig BLOB;
                 """)
         }
         m.registerMigration("m4.trust") { db in
-            // The whole pin, read back as stored (docs/decisions.md "Messages trust: the stored
-            // pin"); commit rows that wait for their actor's key; the accounts a sent message left
-            // out ("Not delivered to Ana") until it reaches them.
+            // The whole pin (docs/decisions.md "Messages trust: the stored pin"); commit rows that
+            // wait for their actor's key; the accounts a sent message left out ("Not delivered to
+            // Ana").
             try db.execute(sql: """
                 ALTER TABLE contact ADD COLUMN trust_record BLOB;
                 CREATE TABLE held_commit (
@@ -71,10 +71,10 @@ final class MessagesStore: Sendable {
                 """)
         }
         m.registerMigration("m4.account-data") { db in
-            // Account data follows the account (docs/messages-account-data.md): the history log's
-            // records waiting to go up, the ids this device has written or read, records whose
-            // conversation is not here yet, ids to forget on the server, and the messages stored
-            // before the log existed (each becomes one snapshot record).
+            // docs/messages-account-data.md: the history log's records waiting to go up, the ids
+            // this device has written or read, records whose conversation is not here yet, ids to
+            // forget on the server, and the messages stored before the log existed (each becomes
+            // one snapshot record).
             try db.execute(sql: """
                 CREATE TABLE history_out (
                   record_id BLOB PRIMARY KEY NOT NULL,
@@ -111,8 +111,8 @@ final class MessagesStore: Sendable {
         m.registerMigration("m5.key-notice") { db in
             // "Ana's identity changed." in each conversation shared with her, at the place it
             // happened (docs/decisions.md "Messages: the Accept row"). This device's own line:
-            // never sent, never in the history log. `accepted_at` settles it ("You accepted
-            // Ana's new key."), on whichever of the account's devices the choice was made.
+            // never sent, never in the history log. `accepted_at` settles it, on whichever of the
+            // account's devices the choice was made.
             try db.execute(sql: """
                 CREATE TABLE key_notice (
                   id INTEGER PRIMARY KEY,
@@ -128,10 +128,10 @@ final class MessagesStore: Sendable {
                 """)
         }
         m.registerMigration("m6.history-wait") { db in
-            // History records whose sender device this phone has not learned yet, or whose
-            // sender's new key waits for Accept: kept, and tried again when that sender's pin
-            // moves (`ready`), instead of being lost (review N7). A parked effect keeps when it
-            // was parked, so one whose target never comes expires (storage S13.3).
+            // History records whose sender device this phone has not learned yet, or whose sender's
+            // new key waits for Accept: tried again when that sender's pin moves (`ready`). A
+            // parked effect keeps when it was parked, so one whose target never comes expires
+            // (storage S13.3).
             try db.execute(sql: """
                 CREATE TABLE history_wait (
                   record_id BLOB PRIMARY KEY NOT NULL,
@@ -145,27 +145,23 @@ final class MessagesStore: Sendable {
                 """)
         }
         m.registerMigration("m5.key-notice-quiet") { db in
-            // "Hold only verified friends" (docs/decisions.md "Messages: key changes"): an
-            // unverified friend's new key is taken by itself, and its row is the quiet notice
-            // ("Leo's key changed." with Check Code), never the Accept card.
+            // `quiet` (docs/decisions.md "Messages: key changes"): an unverified friend's new key
+            // is taken by itself, and its row is the notice with Check Code, never the Accept card.
             try db.execute(sql: "ALTER TABLE key_notice ADD COLUMN quiet INTEGER NOT NULL DEFAULT 0")
         }
         m.registerMigration("m7.name-versions") { db in
-            // Friends' names and group names keep the newest one, not the one applied last: a
-            // name's server time (`name_at`, a friend's name comes in many conversations) and a
-            // group name's `seq` (`title_seq`) (review round 2, sync minors).
+            // Names keep the newest one, not the one applied last: a friend's by its server time
+            // (`name_at`; it comes in many conversations), a group's by its `seq` (`title_seq`).
             try db.execute(sql: """
                 ALTER TABLE contact ADD COLUMN name_at INTEGER NOT NULL DEFAULT 0;
                 ALTER TABLE conversation ADD COLUMN title_seq INTEGER NOT NULL DEFAULT 0;
                 """)
         }
         m.registerMigration("m8.profile-photos") { db in
-            // Profile photos to and from friends (protocol §9 `profile`, docs/decisions.md
-            // "Messages: profile photos"). Sent: the ref this device last sent to a conversation,
-            // the photo it carries (SHA-256 of the JPEG) and when the server deletes it;
-            // `profile_sent` 2 means the name went and the photo is still owed. Received: the
-            // newest profile's server time that spoke about the photo (`photo_at`), the photo
-            // shown (`avatar_attachment_id`, an attachment row of kind 3) and the one on its way.
+            // Profile photos (protocol §9 `profile`, docs/decisions.md "Messages: profile photos").
+            // `profile_sent` 2: the name went and the photo is still owed. `photo_at`: the newest
+            // profile's server time that spoke about the photo. `avatar_attachment_id`: the photo
+            // shown, an attachment row of kind 3.
             try db.execute(sql: """
                 ALTER TABLE conversation ADD COLUMN profile_photo_ref BLOB;
                 ALTER TABLE conversation ADD COLUMN profile_photo_hash BLOB;
@@ -175,9 +171,9 @@ final class MessagesStore: Sendable {
                 """)
         }
         m.registerMigration("m9.media-send") { db in
-            // Photos, videos and files (2026-12-07): a file's name, the inline stand-in, whether
-            // an outgoing file is still the picked one (not yet downscaled or compressed), when a
-            // transfer tries next, and whether an incoming one loads by itself (storage §12).
+            // Storage §12: a file's name, the inline stand-in, whether an outgoing file is still
+            // the picked one (not yet compressed), when a transfer tries next, and whether an
+            // incoming one loads by itself.
             try db.execute(sql: """
                 ALTER TABLE attachment ADD COLUMN title TEXT;
                 ALTER TABLE attachment ADD COLUMN thumb BLOB;
@@ -193,14 +189,13 @@ final class MessagesStore: Sendable {
                   INSERT OR IGNORE INTO file_removal (name) VALUES (old.file_name);
                 END;
                 """)
-            // S12.5: a file whose row went (an unsend, a delete, a cancelled send) is removed after
-            // the commit by `sweepAttachmentFiles`, whatever its age, and again after a crash.
+            // S12.5: a file whose row went is removed after the commit by `sweepAttachmentFiles`,
+            // whatever its age, and again after a crash.
         }
         m.registerMigration("m10.deleted-for-me") { db in
-            // Messages deleted for me on any phone of the account (protocol §9C kind 4, MS-212):
-            // `target` is conversation || author || client id, the message's name everywhere; `at`
-            // when it was deleted. The queue, the history log and a placeholder never bring one
-            // back. A deleted conversation takes the names its range covers.
+            // Messages deleted for me on any phone of the account (protocol §9C kind 4): `target`
+            // is conversation || author || client id. The queue, the history log and a placeholder
+            // never bring one back. A deleted conversation takes the names its range covers.
             try db.execute(sql: """
                 CREATE TABLE message_deleted (
                   target BLOB PRIMARY KEY NOT NULL,
@@ -208,24 +203,22 @@ final class MessagesStore: Sendable {
                   at INTEGER NOT NULL
                 ) WITHOUT ROWID;
                 """)
-            // A phone that read the log before this build skipped deletion records as an unknown
-            // kind and marked them seen: it reads the log once more for them (`rescanDeletions`).
+            // A phone that read the log before this migration marked deletion records seen as an
+            // unknown kind: it reads the log once more for them (`rescanDeletions`).
             try db.execute(sql: """
                 INSERT OR IGNORE INTO engine_value (key, value)
                 SELECT 'history.rescan-deletions', x'01' WHERE EXISTS (SELECT 1 FROM engine_value WHERE key = 'history.cursor')
                 """)
         }
         m.registerMigration("m11.accept-proof") { db in
-            // An accept is proved by the friend's phone (protocol §10A). `accept_proven`: this
-            // device checked the other member's signed accept statement for this DM. A message
-            // of theirs or their own create commit is proof too, read when it is needed
-            // (`MessagesEngine.unprovenSQL`): whether a DM waits is worked out, never stored.
-            // `accept_owed`: the mark of an accept made on this device whose statement the
-            // server does not hold yet. `accepted_contact_id`: the person tapped Accept for this
-            // conversation on this device, and whom that accepted (a DM's other member, or who
-            // had added them to the group); 0 for none. `accept_refused`: the person deleted, declined or
-            // left it on this device, set at that moment and never cleared: a group that has it
-            // is no evidence for signing with no tap, and a DM that has it is never signed so.
+            // Protocol §10A. `accept_proven`: this device checked the other member's signed accept
+            // statement for this DM; other proof is read when needed
+            // (`MessagesEngine.unprovenSQL`), so whether a DM waits is never stored. `accept_owed`:
+            // the mark of an accept made on this device whose statement the server does not hold
+            // yet. `accepted_contact_id`: whom an Accept tapped on this device accepted (a DM's
+            // other member, or who had added them to the group); 0 for none. `accept_refused`: the
+            // person deleted, declined or left it on this device, never cleared: a group that has
+            // it is no evidence for signing with no tap, and a DM that has it is never signed so.
             try db.execute(sql: """
                 ALTER TABLE conversation ADD COLUMN accept_proven INTEGER NOT NULL DEFAULT 0;
                 ALTER TABLE conversation ADD COLUMN accept_owed INTEGER NOT NULL DEFAULT 0;
@@ -235,10 +228,9 @@ final class MessagesStore: Sendable {
                 """)
         }
         m.registerMigration("m12.hidden") { db in
-            // Hidden messages (docs/decisions.md, "Hidden messages"): a chat's Hide Media, and the
-            // messages marked hidden, by the names the settings record uses (the chat's server id
-            // and the message's client id), so a mark can arrive before its message does.
-            // `local_only`: past the record's mark limit, kept on this phone only.
+            // docs/decisions.md, "Hidden messages". Marks use the names the settings record uses
+            // (the chat's server id and the message's client id), so one can arrive before its
+            // message does. `local_only`: past the record's mark limit, kept on this phone only.
             try db.execute(sql: """
                 ALTER TABLE conversation ADD COLUMN hides_media INTEGER NOT NULL DEFAULT 0;
                 CREATE TABLE hidden_mark (
@@ -250,17 +242,12 @@ final class MessagesStore: Sendable {
                 """)
         }
         m.registerMigration("m13.group-photo") { db in
-            // A group's photo (protocol §9 `group_meta`, docs/decisions.md "Messages: group
-            // photos"). `avatar_attachment_id` (there since `m1`, unused until now) is the photo
-            // shown, an attachment row of kind 3 as a friend's is; `photo_pending_id` the one on
-            // its way. The newest word about the photo wins by its order (`photo_seq`: the `seq`
-            // of the change, which a repeat names in `of`), as the name does; `photo_hash` is
-            // the picture that word named (SHA-256 of its bytes; NULL for none), `photo_by` who
-            // changed it (NULL when only a repeat said so), and `photo_repeat` 1 while this
-            // device owes the group the photo again (it added someone) and could not send it
-            // yet.
-            // `photo_fresh_until` is until when the server holds a copy someone uploaded, as
-            // far as this device heard (its own ref's expiry, or a later repeat's).
+            // Protocol §9 `group_meta`, docs/decisions.md "Messages: group photos".
+            // `avatar_attachment_id`: the photo shown; `photo_pending_id`: the one on its way. The
+            // newest word wins by `photo_seq` (the `seq` of the change, which a repeat names in
+            // `of`). `photo_hash`: NULL for no photo. `photo_by`: NULL when only a repeat said so.
+            // `photo_repeat` 1: this device owes the group the photo again (it added someone).
+            // `photo_fresh_until`: until when the server holds a copy, as far as this device heard.
             try db.execute(sql: """
                 ALTER TABLE conversation ADD COLUMN photo_pending_id INTEGER;
                 ALTER TABLE conversation ADD COLUMN photo_seq INTEGER NOT NULL DEFAULT 0;
@@ -270,32 +257,26 @@ final class MessagesStore: Sendable {
                 ALTER TABLE conversation ADD COLUMN photo_fresh_until INTEGER NOT NULL DEFAULT 0;
                 """)
         }
-        // Group mentions (2026-12-09, docs/research/group-mentions-design.md): a message's
-        // mention ranges, bound to the text they count (`StoredMentions`): a path that changes
-        // `body` without them leaves ranges that no longer match, which readers ignore.
+        // Ranges bound to the text they count (`StoredMentions`): a path that changes `body`
+        // without them leaves ranges readers ignore.
         m.registerMigration("m14.mentions") { db in
             try db.execute(sql: "ALTER TABLE message ADD COLUMN mentions TEXT; ALTER TABLE draft ADD COLUMN mentions TEXT")
         }
         m.registerMigration("m15.list-time") { db in
-            // The list's time was the later of the time this phone wrote a conversation and its
-            // newest message, so every chat restored from the history log after a reinstall
-            // showed the time of the restore, in the order they were restored (owner,
-            // 2026-12-09). Every conversation with messages takes its latest one's time again
-            // (`MessagesEngine.listTime`); one with none keeps its own. Once, in the migration's
-            // transaction, before the list reads anything. First, any message whose server
-            // place is known takes it (`repairThreadOrder`): the list's time reads that order.
+            // Every conversation with messages takes its latest one's time again
+            // (`MessagesEngine.listTime`): chats restored from the history log held the time of the
+            // restore. `repairThreadOrder` first: the list's time reads that order.
             try MessagesEngine.repairThreadOrder(in: db)
             try MessagesEngine.repairListTimes(in: db)
         }
-        // Comment mentions (2026-12-10, docs/research/comment-mentions-design.md §2.2, §1.4).
         // `comment_mention`: one row per friend a comment's post told, until its card is in the
-        // outbox (`state` is `CommentMentionState`; `post_unknown` 1 once a post of that comment
-        // may have left: marked before it is sent, cleared only by a definite refusal). `comment_retraction`: a Delete within 2 minutes, owned by the engine
-        // until the server's answer is definite (`phase`: 0 deleting, 1 confirmed; `unknown` 1
-        // after a request with no answer; `needs_mine` 1 once a later one was refused or never
-        // left, so `GET …/mine` settles it; `unsends_done` 1 once the cards were taken back).
-        // `comment_mention_removed`: the comments this account removed its name from, by a card.
-        // Ids are lowercase UUID text, as the comments API spells them.
+        // outbox (`post_unknown` 1 once a post may have left: marked before it is sent, cleared
+        // only by a definite refusal). `comment_retraction`: a Delete within 2 minutes, owned by
+        // the engine until the server's answer is definite (`phase`: 0 deleting, 1 confirmed;
+        // `unknown` 1 after a request with no answer; `needs_mine` 1: `GET …/mine` settles it;
+        // `unsends_done` 1 once the cards were taken back). `comment_mention_removed`: the comments
+        // this account removed its name from, by a card. Ids are lowercase UUID text, as the
+        // comments API spells them.
         m.registerMigration("m16.comment-mentions") { db in
             try db.execute(sql: """
                 CREATE TABLE comment_mention (
@@ -327,11 +308,9 @@ final class MessagesStore: Sendable {
                 ) WITHOUT ROWID;
                 """)
         }
-        // Comment mentions, review C1 (2026-12-10, design §2.2 steps 1 and 2): a row is the
-        // reservation, keyed by comment and recipient; its card's `client_id` (a UUIDv7 the
-        // server refuses after 30 days, the NSE after 7) is minted only when the card first
-        // enters the outbox, so `client_id` is NULL until then. Rows from m16 that never had a
-        // card lose the id minted at Post; `queued` and `unsent` rows keep theirs.
+        // A `comment_mention` row is the reservation, keyed by comment and recipient. Its card's
+        // `client_id` (a UUIDv7 the server refuses after 30 days, the NSE after 7) is minted only
+        // when the card first enters the outbox, so it is NULL until then.
         m.registerMigration("m17.comment-mention-client-at-enqueue") { db in
             try db.execute(sql: """
                 CREATE TABLE comment_mention_new (
@@ -360,14 +339,13 @@ final class MessagesStore: Sendable {
             try db.execute(sql: MessagesSchema.perfMessageIndexes)
         }
         m.registerMigration("m18.countdowns") { db in
-            // Countdowns on messages (docs/research/chat-timer-plan.md §13). `countdown`: the
-            // member a text or card message carried (`void` 1: stored while the chat was a
-            // request, never a countdown). `countdown_event`: every change and every reaction on a
+            // `countdown`: the member a message carried (`void` 1: stored while the chat was a
+            // request, never a countdown). `countdown_event`: every change and reaction on a
             // countdown, keyed by its sender and client id, with its own `seq` and `at`, so the
-            // fold runs over all of them in `seq` order whatever order they came in (a change may
-            // land before its countdown). `countdown_local`: what this phone did for a countdown
-            // (its reminder, its Live Activity), never shared. `reaction.answer`: the answer a
-            // reaction of this account carries while it is on its way (the shown reaction).
+            // fold runs in `seq` order whatever order they came in (a change may land before its
+            // countdown). `countdown_local`: this phone's own reminder and Live Activity, never
+            // shared. `reaction.answer`: the answer a reaction of this account carries while it is
+            // on its way.
             try db.execute(sql: """
                 CREATE TABLE countdown (
                   message_id INTEGER PRIMARY KEY REFERENCES message(id) ON DELETE CASCADE,
@@ -417,11 +395,10 @@ final class MessagesStore: Sendable {
                 """)
         }
         m.registerMigration("m19.countdown-effects") { db in
-            // Durable state for the countdown effects runner (build/l2-design-plan.md §5.4):
-            // account-scoped `countdown_local` (with rem state machine, stop intents, per-boot
-            // card sightings, and delivered-row flags), `countdown_card_local` per-card rows,
-            // and `countdown_known` so conversation-left checks (`13.4#8left`) stay true even
-            // after `clearConversation` deletes message/countdown rows on Leave Group.
+            // The countdown effects runner's state: `countdown_local` per account,
+            // `countdown_card_local` per card, and `countdown_known`, so conversation-left checks
+            // stay true even after `clearConversation` deletes the message and countdown rows on
+            // Leave Group.
             try db.execute(sql: """
                 CREATE TABLE countdown_local_new (
                   account_tag TEXT NOT NULL DEFAULT '',
@@ -500,10 +477,8 @@ final class MessagesStore: Sendable {
                 """)
         }
         m.registerMigration("countdown-journal") { db in
-            // Countdowns L3b durable action log, suppression cuts, chat leave counters, and
-            // per-account read watermarks (build/l3b-design-plan.md §3.1; lead rulings Q3, Q6–Q8).
-            // Backfills legacy `countdown_suppressed` into `countdown_cut`, then drops the legacy
-            // table and triggers.
+            // The countdowns' durable action log, suppression cuts, chat leave counters and
+            // per-account read watermarks. `countdown_suppressed` moves into `countdown_cut`.
             try db.execute(sql: """
                 CREATE TABLE countdown_action (
                   account_tag TEXT NOT NULL,
@@ -562,9 +537,8 @@ final class MessagesStore: Sendable {
                 UPDATE countdown_card_local SET seen_lc = seen_drain WHERE seen_drain IS NOT NULL AND seen_lc IS NULL;
                 """)
 
-            // Backfill legacy `countdown_suppressed` (keyed by `message_id`) into `countdown_cut`
-            // using `CountdownBody.key` and G12 unread/cut retention from the message's server_at
-            // (falling back to sent_at), then drop the legacy triggers and table.
+            // Keyed by `CountdownBody.key`, with the retention of the message's `server_at` (else
+            // `sent_at`).
             let suppressedRows = try Row.fetchAll(
                 db,
                 sql: """
@@ -598,11 +572,9 @@ final class MessagesStore: Sendable {
                 DROP TABLE IF EXISTS countdown_suppressed;
                 """)
 
-            // F15: convert any pre-existing L2 pending countdown reactions in `outbox`
-            // (`state IN (0, 1, 2)`, preserving any sealed `bundle` and `state`) into
-            // `countdown_action` rows with legacy `account_tag = ''` and link
-            // `outbox.countdown_action_lc` so they follow the sampled-clock gate, `lc` ordering,
-            // dispatch expiry check, and selection.
+            // Pending countdown reactions already in `outbox` become `countdown_action` rows with
+            // `account_tag = ''`, linked by `outbox.countdown_action_lc`, so they follow the
+            // sampled-clock gate, `lc` ordering, dispatch expiry check and selection.
             let pendingCountdownReactions = try Row.fetchAll(
                 db,
                 sql: """
@@ -692,38 +664,32 @@ final class MessagesStore: Sendable {
             }
         }
         m.registerMigration("m20.gallery") { db in
-            // A chat's gallery (docs/research/chat-gallery-design.md §4.1): an index per kind, the
-            // addresses found in its messages, and the user's pins.
+            // An index per kind, the addresses found in a chat's messages, and the user's pins.
             try db.execute(sql: MessagesEngine.gallerySchema)
         }
         m.registerMigration("m21.gallery-pin-time") { db in
-            // When each gallery pin was pinned (milliseconds since 1970; NULL = unknown, older
-            // than any known time), so synced and phone-only pins stay in cross-device
-            // chronological order.
+            // ms since 1970; NULL is unknown, older than any known time. Synced and phone-only pins
+            // then stay in order across devices.
             try db.execute(sql: "ALTER TABLE gallery_pin ADD COLUMN pinned_at INTEGER")
         }
         m.registerMigration("m22.countdown-unsent-seq") { db in
-            // The retract envelope's server `seq` when a countdown message is unsent (NULL for
-            // countdowns that were not unsent, own unsends not yet acknowledged, or legacy rows
-            // unsent before this column existed). Needed by the one-running-countdown-per-chat
-            // rule (owner, 2026-12-14) to judge whether an unsend happened before or after a
-            // later countdown's `seq`; legacy unsent rows with NULL count as unsent before any
-            // later countdown so they never block one.
+            // The retract envelope's server `seq` when a countdown message is unsent. The
+            // one-running-countdown-per-chat rule needs it to judge whether an unsend came before a
+            // later countdown; an unsent row with NULL counts as unsent before any later one, so it
+            // never blocks one.
             try db.execute(sql: "ALTER TABLE countdown ADD COLUMN unsent_seq INTEGER")
         }
         m.registerMigration("m23.countdown-short-label") { db in
-            // The Live Activity's short text for a long countdown message (owner, 2026-12-14),
-            // made on this device by the on-device model, and the words it was made from: an
-            // edit of the message makes a new one. NULL until made (the card cuts the text at a
-            // word meanwhile). Local only, like the message it shortens.
+            // The Live Activity's short text for a long countdown message, made by the on-device
+            // model, and the words it was made from: an edit of the message makes a new one. NULL
+            // until made. Local only.
             try db.execute(sql: "ALTER TABLE countdown ADD COLUMN short_label TEXT")
             try db.execute(sql: "ALTER TABLE countdown ADD COLUMN short_label_source TEXT")
         }
         m.registerMigration("m24.plain-team") { db in
-            // Plain Team (docs/research/team-friend-design.md §6.2, §18): a text from Plain Team
-            // keeps its `team` mark (JSON: who wrote it, the place, the report it answers), shown
-            // only while Plain Team's key is the one the app ships. Idempotent: a development
-            // build of this branch applied it under an older name (m16, m22, m23.plain-team).
+            // A text from Plain Team keeps its `team` mark, shown only while Plain Team's key is
+            // the one the app ships. Idempotent: a development build may have applied it under an
+            // older name.
             let hasTeam = try Row.fetchAll(db, sql: "PRAGMA table_info(message)").contains { ($0["name"] as String?) == "team" }
             if !hasTeam { try db.execute(sql: "ALTER TABLE message ADD COLUMN team TEXT") }
             try db.execute(sql: """
@@ -735,21 +701,19 @@ final class MessagesStore: Sendable {
                 """)
         }
         m.registerMigration("m25.empty-chat-list-time") { db in
-            // m15 left a hole: a chat whose only message was deleted for me, or whose only send
-            // was taken back, kept that message's time in the list, above chats with newer
-            // messages. Every list time is read again (`MessagesEngine.listTime`): an empty chat
-            // takes the time it was made here. Once, inside the open, before the list reads
-            // anything; idempotent.
+            // Every list time is read again (`MessagesEngine.listTime`): a chat whose only message
+            // was deleted or taken back still held that message's time. Idempotent.
             try MessagesEngine.repairListTimes(in: db)
         }
         m.registerMigration("m26.friends-and-deletes") { db in
-            // The account's friends as the server last listed them (`GET /v1/friends`, api §8
-            // "Friends"): a friend whose chat was deleted is still one, on every phone.
+            // As the server last listed them (`GET /v1/friends`, wire §8 "Friends"): a friend whose
+            // chat was deleted is still one, on every phone.
+            //
             // And the deletes of each chat this phone knows of, by the chat's server id (the row
-            // may not exist yet on a new phone): the delete's id (`delete_id` in its sync,
-            // `cleared_by` in the settings record; empty for an older sender's), so a new delete is
-            // told from one applied before whatever its cutoff, and a chat the account deleted is
-            // known to be one, with its cutoff (a chat this phone makes again starts past it).
+            // may not exist yet on a new phone). The delete's id (`delete_id` in its sync,
+            // `cleared_by` in the settings record; empty for an old sender's) tells a new delete
+            // from one applied before, whatever its cutoff, and a chat this phone makes again
+            // starts past the cutoff.
             try db.execute(sql: """
                 CREATE TABLE IF NOT EXISTS friend (
                   account_id TEXT PRIMARY KEY,
@@ -762,28 +726,49 @@ final class MessagesStore: Sendable {
                   PRIMARY KEY (conversation, delete_id)
                 ) WITHOUT ROWID;
                 """)
-            // When the server took a body to Plain Team, by its clock: a block of Plain Team made
-            // on another phone drops what the server took from then on (`withdrawTeamBodies`).
+            // By the server's clock: a block of Plain Team made on another phone drops what the
+            // server took from then on (`withdrawTeamBodies`).
             try db.execute(sql: "ALTER TABLE team_send ADD COLUMN server_at INTEGER")
         }
         m.registerMigration("m27.package-mentions") { db in
-            // Where each package tracking code was mentioned (docs/research/tracking-codes.md
-            // §8.2): a local index by the code's key, never synced; every message with a code's
-            // digits waits to be read once.
+            // By the code's key, never synced; every message with a code's digits waits to be read
+            // once.
             try db.execute(sql: MessagesEngine.packageMentionSchema)
         }
         m.registerMigration("m28.reaction-evidence") { db in
-            // Someone else's reaction keeps its signed envelope, as a message does
-            // (`message_evidence`), so Report sends it (App Review 1.2, ugc-report-block). Kept
-            // 30 days; a reaction that came before this migration has none and is not reportable.
+            // Someone else's reaction keeps its signed envelope for 30 days, as a message does
+            // (`message_evidence`), so Report can send it; a reaction without one is not
+            // reportable.
             try db.execute(sql: "ALTER TABLE reaction ADD COLUMN evidence BLOB")
             try db.execute(sql: "ALTER TABLE reaction ADD COLUMN keep_until INTEGER")
+        }
+        m.registerMigration("m29.queue-count") { db in
+            // Places of two queues tell apart by the queue's count (S6.7); 0 is before there were
+            // counts. Triggers, so it also counts under a build that does not know of it.
+            let now = "(SELECT CAST(CAST(value AS TEXT) AS INTEGER) FROM engine_value WHERE key = 'queue.count')"
+            try db.setEngineValue("queue.count", Data("1".utf8))
+            try db.execute(sql: """
+                CREATE TRIGGER queue_begins AFTER UPDATE OF queue_committed ON account WHEN NEW.queue_committed < OLD.queue_committed BEGIN
+                  UPDATE engine_value SET value = CAST(CAST(\(now) + 1 AS TEXT) AS BLOB) WHERE key = 'queue.count';
+                  -- A number of the queue before; the server names its retired prekeys again.
+                  UPDATE own_prekey SET watermark = NULL WHERE watermark IS NOT NULL;
+                END;
+                """)
+            for table in ["held_envelope", "held_commit"] {
+                try db.execute(sql: """
+                    ALTER TABLE \(table) ADD COLUMN queue_count INTEGER NOT NULL DEFAULT 0;
+                    CREATE TRIGGER \(table)_queue_count AFTER INSERT ON \(table) BEGIN
+                      UPDATE \(table) SET queue_count = \(now) WHERE id = NEW.id;
+                    END;
+                    """)
+            }
         }
         return m
     }
 
-    /// Opens (creating and migrating) the database under `directory` (S3, S4.2, S4.3).
+    /// Creating and migrating it when needed (S3, S4.2, S4.3).
     static func open(directory: URL) throws -> MessagesStore {
+        guard resetMarker(in: directory) == .absent else { throw StoreResetOwed() }
         let fm = FileManager.default
         try fm.createDirectory(at: directory, withIntermediateDirectories: true)
         #if os(iOS)
@@ -829,27 +814,30 @@ final class MessagesStore: Sendable {
         try await writer.write(body)
     }
 
-    /// A write whose failure is reported (`WriteFailures`, under `site`) and then passed up.
     func write<T: Sendable>(_ site: StaticString, _ body: @escaping @Sendable (Database) throws -> T) async throws -> T {
         do { return try await writer.write(body) } catch { WriteFailures.note(site, error); throw error }
     }
 
-    /// A best-effort write: nil when it failed, and the failure is reported under `site`. Only for
-    /// writes whose loss leaves nothing wrong (a hint, a cache, a cursor that is moved again, a
-    /// row that is written again on the next pass); every other write passes its error up.
+    /// Only for writes whose loss leaves nothing wrong (a hint, a cache, a cursor that is moved
+    /// again); every other write passes its error up. Nil when it failed; the failure is reported
+    /// under `site`.
     @discardableResult
     func attempt<T: Sendable>(_ site: StaticString, _ body: @escaping @Sendable (Database) throws -> T) async -> T? {
         do { return try await writer.write(body) } catch { WriteFailures.note(site, error); return nil }
     }
 
-    /// `attempt`, but a failure comes back as the error (reported under `site` as well).
     func attemptReporting<T: Sendable>(_ site: StaticString, _ body: @escaping @Sendable (Database) throws -> T) async -> Result<T, any Error> {
         do { return .success(try await writer.write(body)) } catch { WriteFailures.note(site, error); return .failure(error) }
     }
 
+    /// False while a reader still needs the log.
+    func wipeLog() async -> Bool {
+        (try? await writer.writeWithoutTransaction { db in try db.checkpoint(.truncate) }) != nil
+    }
+
     func close() { try? writer.close() }
 
-    /// Reads `account.account_id` synchronously during store opening (construction only, C6/A5).
+    /// Read synchronously: only while the store opens.
     func storedAccountID() throws -> String? {
         try writer.bootstrapRead { db in
             try String.fetchOne(db, sql: "SELECT account_id FROM account WHERE id = 1")
@@ -857,20 +845,19 @@ final class MessagesStore: Sendable {
     }
 }
 
-/// A write that had to commit did not (its error was reported where it failed): the work that
-/// needed it waits and is tried again.
+/// A write that had to commit did not (already reported): the work that needed it waits and is
+/// tried again.
 struct StoreWriteFailed: Error {}
 
 // MARK: - Values
 
-/// Storage's enumerations (S5 "Enumerations"). Raw values are never renumbered.
 enum StoredConversationState: Int64 { case active = 0, request = 1, left = 2, deleted = 3, unverifiable = 4 }
 
 enum StoredMessageKind: Int64 {
     case text = 0, media = 1, card = 2, system = 3, undecryptable = 4
-    /// The engine's own: a kind this build does not know (protocol §9, "needs a newer version").
+    /// A kind this build does not know (protocol §9, "needs a newer version").
     case unsupported = 5
-    /// A document (`file`, 2026-12-07).
+    /// A document (`file`).
     case file = 6
 }
 
@@ -880,7 +867,7 @@ enum StoredAttachmentState: Int64 {
     case local = 10, uploading = 11, finalized = 12, cancelled = 14
 }
 
-/// `attachment.kind` (storage §5): 4 is a file (2026-12-07).
+/// `attachment.kind` (storage §5).
 enum StoredAttachmentKind: Int64 { case photo = 0, video = 1, cardImage = 2, avatar = 3, file = 4 }
 
 enum StoredMessageState: Int64 { case queued = 0, sent = 1, failed = 2, received = 3, unsent = 4 }
@@ -889,25 +876,23 @@ enum StoredOutboxKind: Int64 { case message = 0, edit = 1, unsend = 2, reaction 
 
 enum StoredOutboxState: Int64 {
     case waiting = 0, ready = 1, sealed = 2, failed = 3, expired = 4, accepted = 5
-    /// A photo or file message whose items are still going up (2026-12-07): its body is written,
-    /// and it becomes `ready`, once every one is finalized. Never released by an accept.
+    /// A photo or file message whose items are still going up: it becomes `ready` once every one is
+    /// finalized. Never released by an accept.
     case uploading = 6
 }
 
 enum StoredContactState: Int64 { case known = 0, accepted = 1, blocked = 2, deleted = 3 }
 
-/// What an outbox item seals (stored as JSON in `outbox.content`).
+/// Stored as JSON in `outbox.content`.
 struct OutboxContent: Codable, Sendable, Equatable {
     enum Audience: String, Codable, Sendable {
-        /// Every required device (a `message` bundle).
         case everyone
         /// The other members' devices and the own devices (edit, unsend).
         case members
-        /// One account's devices (a receipt to a message's sender), plus nothing else.
+        /// One account's devices only (a receipt to a message's sender).
         case account
-        /// The other members' devices, not the own and not a blocked account's (a group's `read` with its position).
+        /// The other members' devices, not the own and not a blocked account's (a group's `read`).
         case others
-        /// The own devices only (`sync`).
         case own
     }
 
@@ -916,8 +901,7 @@ struct OutboxContent: Codable, Sendable, Equatable {
     var audience: Audience
     /// For `.account`.
     var toAccount: String?
-    /// For `.others`: the other members when it was queued. Someone added after never gets it
-    /// (a group's `read` says nothing about before they came).
+    /// For `.others`: the other members when it was queued. Someone added later never gets it.
     var toAccounts: [String]?
     var replyClientID: String?
     var replyAuthor: String?
@@ -927,18 +911,16 @@ struct OutboxContent: Codable, Sendable, Equatable {
     var retractSeq: UInt64?
     /// Accounts whose handle the text mentions: they get `ping`.
     var pingAccounts: [String] = []
-    /// A `profile` that goes with a message of this account's: it may go to a DM that still
-    /// waits for its accept (`MessagesEngine.mayPost`).
+    /// A `profile` that goes with a message of this account's: it may go to a DM that still waits
+    /// for its accept (`MessagesEngine.mayPost`).
     var withMessage: Bool?
-    /// Countdowns tier B: what the bundle tells the server (messages-api.md "Countdowns").
+    /// What the bundle tells the server of a countdown (messages-api.md "Countdowns").
     var countdownStart: Wire.BundleRequest.CountdownStart?
     var countdownChange: Wire.BundleRequest.CountdownChange?
-    /// An edit's: the membership version its ranges were checked at, kept for its acknowledgement
-    /// (whatever the message's row holds by then).
+    /// The membership version an edit's ranges were checked at, kept for its acknowledgement.
     var mentionVersion: UInt64?
-    /// A reaction's: the own reaction row it replaced on this phone, as last confirmed (a tap
-    /// still on its way passes on the one it replaced). A reaction refused for good puts it back
-    /// (bug audit W9 follow-up). Nil: there was none, or the item is from an earlier build.
+    /// The own reaction row a reaction replaced on this phone, as last confirmed: one refused for
+    /// good puts it back. Nil when there was none or it is not known.
     var previousReaction: PreviousReaction?
 
     struct PreviousReaction: Codable, Sendable, Equatable {
@@ -950,7 +932,7 @@ struct OutboxContent: Codable, Sendable, Equatable {
     }
 }
 
-/// The card members a message row keeps beside its indexed text columns (`message.card_data`).
+/// Beside the row's indexed text columns (`message.card_data`).
 struct StoredCardData: Codable, Sendable, Equatable {
     var handle: String?
     var video: Bool?
@@ -958,38 +940,34 @@ struct StoredCardData: Codable, Sendable, Equatable {
     var imageAspect: Double?
     var thumb: Data?
     var attachmentRowID: Int64?
-    /// The card's `mention` member (comment mentions, design §2.1): present, the card is a
-    /// mention card by its body; `page` as sent, checked again wherever it is used.
+    /// Present: a mention card by its body. `page` as sent is checked again wherever it is used.
     var mention: Bool?
     var page: String?
 
-    /// The `mention` member as stored.
     var cardMention: CardMention? { mention == true ? CardMention(page: page) : nil }
 }
 
-/// What a `system` message row says (`message.card_data`): a group's new name, or its new photo.
-/// A row holds one of the two.
+/// A `system` row (`message.card_data`): a group's new name or its new photo, never both.
 struct StoredNotice: Codable, Sendable, Equatable {
-    /// The group's new name; empty when it was cleared.
+    /// Empty when it was cleared.
     var renamed: String?
-    /// The group's new photo, by the SHA-256 of its bytes (hex); empty when it was removed.
+    /// The SHA-256 of its bytes (hex); empty when it was removed.
     var photo: String?
-    /// The same name (or photo) as the line before it (sent again to someone added, to a new device): kept,
-    /// so the lines stay right whatever order the names come in, and never shown (the message
-    /// window leaves out rows whose JSON holds `"repeated":true`).
+    /// The same name (or photo) as the line before it (sent again to someone added): kept, so the
+    /// lines stay right whatever order the names come in, and never shown (the message window
+    /// leaves out rows whose JSON holds `"repeated":true`).
     var repeated: Bool?
 }
 
 extension ID16 {
-    /// Client ids are stored as 16-byte blobs (S5 "Value encoding").
+    /// Stored as 16-byte blobs (S5 "Value encoding").
     init?(blob: Data?) {
         guard let blob, let id = ID16(blob) else { return nil }
         self = id
     }
 }
 
-/// A signed value as one blob: `u32 length || first || second` (`contact.device_list`,
-/// `membership_change.change`).
+/// `u32 length || first || second` (`contact.device_list`, `membership_change.change`).
 enum SignedBlob {
     static func encode(_ first: Data, _ second: Data) -> Data {
         var w = ByteWriter(capacity: 4 + first.count + second.count)
@@ -1023,7 +1001,12 @@ extension Database {
         }
     }
 
-    /// The contact row of an account, made when missing.
+    /// How often this phone's queue has begun, the present one included. The `queue_begins` trigger
+    /// raises it when `queue_committed` goes back.
+    func queueCount() throws -> Int64 {
+        try engineValue("queue.count").flatMap { Int64(String(decoding: $0, as: UTF8.self)) } ?? 1
+    }
+
     func contactID(_ account: ID16, nowMs: UInt64) throws -> Int64 {
         if let id = try int("SELECT id FROM contact WHERE account_id = ?", [account.uuidString]) { return id }
         try execute(sql: "INSERT INTO contact (account_id, updated_at) VALUES (?, ?)", arguments: [account.uuidString, Int64(nowMs)])

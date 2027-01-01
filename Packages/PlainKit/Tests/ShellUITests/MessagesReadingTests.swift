@@ -11,15 +11,14 @@ import UIKit
 import WebEngine
 
 /// A chat that comes on screen is read, whichever way it came there, and one that left counts
-/// nowhere: a screen that stayed counted left every later message of that chat unread until Plain
-/// was opened again (owner, 2026-12-23).
+/// nowhere, or its later messages would stay unread.
 ///
-/// Inside `PaneGateTests`, so they run one at a time (`.serialized`, `.ownMessages`): both put a
-/// model of their own in `MessagesEntry`, which the whole process shares.
+/// Inside `PaneGateTests`, so they run one at a time: both put a model of their own in
+/// `MessagesEntry`, which the whole process shares.
 extension PaneGateTests {
 @MainActor
 @Suite(.serialized) struct MessagesReadingTests {
-    /// One window on the made-up Messages, with the real count of the screens showing each chat.
+    /// With the real count of the screens showing each chat.
     @MainActor private final class Screen {
         let backend = PreviewBackend(signedIn: true)
         let service: MessagesService
@@ -48,13 +47,13 @@ extension PaneGateTests {
             size(wide: wide)
             let model = model
             await MessagesReadingTests.until("the chats") { model.conversations.count >= 2 }
-            // The launch puts its own tab on screen, which closes a post: the app opens no chat before it.
+            // The launch puts its own tab on screen, which closes a post, so no chat opens before
+            // it.
             let browser = browser
             await MessagesReadingTests.until("the launch") { browser.canOpenMessages }
             await settle()
         }
 
-        /// Folded or not: the pane beside the page only where it is wide.
         func size(wide: Bool) {
             size(wide ? CGSize(width: 951, height: 669) : CGSize(width: 402, height: 874), wide ? .regular : .compact)
         }
@@ -70,7 +69,7 @@ extension PaneGateTests {
         }
 
         func showing(_ chat: UUID) -> Int { model.screensShowing[chat]?.count ?? 0 }
-        /// A message comes for `chat`: whether its notice may show, by the app's own rule and word.
+        /// By the app's own rule and word.
         func noticeShows(for chat: UUID) -> Bool {
             let id = chat.uuidString.lowercased()
             let push = InAppPush(
@@ -80,33 +79,31 @@ extension PaneGateTests {
             return InAppNoticeRules.notice(for: push, app: .init(account: "test", conversation: id, isOnScreen: service.isVisible(id))) != nil
         }
         func say(_ visible: Bool, _ chat: UUID, _ screen: UUID) { model.setVisible(visible, conversation: chat, screen: screen) }
-        /// How often the engine heard that `chat` is on screen: each time it reads it.
+        /// Each time it reads it.
         func opened(_ chat: UUID) async -> Int {
-            // What the service said is on its way in tasks: they run first.
+            // What the service said is on its way in tasks.
             for _ in 0..<3 { await Task { @MainActor in _ = await backend.draft(conversationID: "") }.value }
             return await backend.visibilityCallsForTests.filter { $0.visible && $0.conversationID == chat.uuidString.lowercased() }.count
         }
 
-        /// Every word the engine heard about `chat`.
         func said(_ chat: UUID) async -> [Bool] {
             _ = await opened(chat)
             return await backend.visibilityCallsForTests.filter { $0.conversationID == chat.uuidString.lowercased() }.map(\.visible)
         }
 
-        /// UIKit's moves have ended: a pause, for what must not be there after it.
+        /// A pause, for what must not be there after UIKit's moves have ended.
         func settle(_ seconds: Double = 0.8) async {
             try? await Task.sleep(for: .seconds(seconds))
             window.layoutIfNeeded()
         }
 
-        /// The post just asked for has landed: its zoom, or its fade beside the pane, is over.
+        /// Its zoom, or its fade beside the pane, is over.
         func postLands() async {
             await MessagesReadingTests.until("the post on screen") {
                 self.browser.messagesUI.zoom == nil && self.browser.messagesUI.viewer.rules.phase == .shown
             }
         }
 
-        /// The post is gone, its zoom with it.
         func postLeaves() async {
             await MessagesReadingTests.until("the post gone") {
                 self.browser.messagesUI.zoom == nil && !self.browser.isShowingPostViewer
@@ -146,7 +143,7 @@ extension PaneGateTests {
         if !condition() { Issue.record("waited 30 s for \(what)") }
     }
 
-    /// A screen that never said it left: the next opening reads the chat all the same.
+    /// The next opening reads the chat all the same.
     @Test func aScreenLeftBehindStopsNoReading() async throws {
         let s = try await Screen()
         defer { s.end() }
@@ -162,8 +159,7 @@ extension PaneGateTests {
         }
     }
 
-    /// Its window goes to the background and comes back, the chat open: away it shows nothing (a
-    /// second window may keep Plain active), and back it is read again.
+    /// Away it shows nothing (a second window may keep Plain active), and back it is read again.
     @Test(.ownMotion) func aWindowAwayShowsNothing() async throws {
         let s = try await Screen()
         defer { s.end() }
@@ -180,7 +176,7 @@ extension PaneGateTests {
         #expect(await s.opened(chat) == before + 1)
     }
 
-    /// The return comes while a fold has the chat in no window: it is read once it is back in it.
+    /// It is read once it is back in a window.
     @Test(.ownMotion) func aReturnDuringAFoldIsHeard() async throws {
         let s = try await Screen()
         defer { s.end() }
@@ -207,8 +203,7 @@ extension PaneGateTests {
         quiet.view.removeFromSuperview()
     }
 
-    /// Back from a post on the closed Duo, let go or overtaken by Messages itself: the chat counts
-    /// exactly while Messages is what shows.
+    /// The chat counts exactly while Messages is what shows.
     @Test func anInterruptedBackLeavesNoChatUnread() async throws {
         let s = try await Screen()
         defer { s.end() }
@@ -246,8 +241,7 @@ extension PaneGateTests {
         }
     }
 
-    /// A screen kept by something and out of sight, though UIKit never said that it left: a message
-    /// that comes now is nobody's to read.
+    /// UIKit never said that it left.
     @Test(arguments: [false, true]) func aScreenOutOfSightReadsNothing(leavesItsNavigation: Bool) async throws {
         let s = try await Screen()
         defer { s.end() }
@@ -274,8 +268,7 @@ extension PaneGateTests {
         quiet.view.removeFromSuperview()
     }
 
-    /// Taken out of its window and put back in one pass, as a fold or a turn may: nothing is said and
-    /// nothing is read again.
+    /// As a fold or a turn may.
     @Test func aScreenMovedInOnePassSaysNothing() async throws {
         let s = try await Screen()
         defer { s.end() }
@@ -299,7 +292,6 @@ extension PaneGateTests {
         quiet.view.removeFromSuperview()
     }
 
-    /// The edge swipe's states, with no finger.
     private final class StubEdgePan: UIScreenEdgePanGestureRecognizer {
         var stub = UIGestureRecognizer.State.possible
         override var state: UIGestureRecognizer.State {
@@ -315,7 +307,7 @@ extension PaneGateTests {
         override var shouldAutomaticallyForwardAppearanceMethods: Bool { false }
     }
 
-    /// A screen that says it twice counts once, and one word is enough to leave.
+    /// One word is enough to leave.
     @Test func aScreenCountsOnce() async throws {
         let s = try await Screen()
         defer { s.end() }
@@ -327,7 +319,6 @@ extension PaneGateTests {
         #expect(s.showing(chat) == 0)
     }
 
-    /// A screen let go before UIKit said that it left takes its place with it.
     @Test func aScreenThatIsGoneShowsNothing() async throws {
         let s = try await Screen()
         defer { s.end() }
@@ -348,8 +339,7 @@ extension PaneGateTests {
         #expect(s.showing(chat) == 0)
     }
 
-    /// A post fills the window over its chat, opened there or brought there by a fold: what comes is
-    /// not read, and gives its notice. Closed, the chat is read again (owner, 2026-12-23).
+    /// Opened there or brought there by a fold. Closed, the chat is read again.
     @Test(arguments: [false, true]) func aChatUnderAPostReadsNothing(folded: Bool) async throws {
         let s = try await Screen(wide: folded)
         defer { s.end() }
@@ -377,8 +367,7 @@ extension PaneGateTests {
         #expect(await s.said(chat) == [true, false, true])
     }
 
-    /// Covered is not left: hidden messages shown on this visit stay shown under a post, and
-    /// leaving the chat still ends the visit.
+    /// Leaving the chat still ends the visit.
     @Test func aPostKeepsTheHiddenVisit() async throws {
         let s = try await Screen()
         defer { s.end() }
@@ -388,7 +377,7 @@ extension PaneGateTests {
         await s.settle(1.2)
         let surface = try #require(s.browser.messagesUI.surface)
         let screen = try #require(surface.openConversationControllerForTests)
-        // A hidden message, shown: a visit with none closes by itself.
+        // A visit with no hidden message shown closes by itself.
         let raw = s.model.messages(in: chat), secret = try #require(raw.first(where: HiddenMessages.canHide)).id
         screen.hiddenVisit.hide(secret)
         screen.hiddenVisit.confirm()
@@ -409,8 +398,7 @@ extension PaneGateTests {
         #expect(!screen.hiddenVisit.mayShow && screen.hiddenVisit.shown.isEmpty, "leaving kept the visit")
     }
 
-    /// The post goes because its chat is left in the same moment (its page becomes a tab, or a
-    /// notification asks for another chat): the chat left behind is not read on the way.
+    /// Its page becomes a tab, or a notification asks for another chat.
     @Test(arguments: ["tab", "other"]) func aChatLeftFromAPostIsNotRead(_ way: String) async throws {
         let s = try await Screen()
         defer { s.end() }
@@ -436,8 +424,8 @@ extension PaneGateTests {
         await Self.until("the chat on screen again") { s.showing(chat) == 1 }
     }
 
-    /// The covered chat's own notice, held, can write its draft: that text stays, whether the post
-    /// closes or the chat is left from it.
+    /// The covered chat's held notice can write its draft: that text stays, whether the post closes
+    /// or the chat is left from it.
     @Test(arguments: ["close", "tab", "lastWord"]) func aDraftWrittenUnderAPostStays(_ way: String) async throws {
         let s = try await Screen()
         defer { s.end() }
@@ -453,7 +441,6 @@ extension PaneGateTests {
         await s.settle(1.2)
         #expect(s.model.draft(in: chat) == "before", "the draft was not kept as the post came")
         if way == "lastWord" {
-            // The keyboard's last word comes in this field, and the chat is left at once.
             screen.composer.textView.text = "newer"
             screen.composer.textChanged(byHand: true)
         } else {
@@ -467,8 +454,8 @@ extension PaneGateTests {
         #expect(screen.composer.text == "newer")
     }
 
-    /// A card asked for beside the chat and answered only after a fold opens its post behind the
-    /// full window's Messages: the chat is what shows, and is read.
+    /// A card asked for beside the chat, answered only after a fold, opens its post behind the full
+    /// window's Messages.
     @Test func aLatePostBehindTheChatCoversNothing() async throws {
         let s = try await Screen(wide: true)
         defer { s.end() }
@@ -488,8 +475,7 @@ extension PaneGateTests {
         s.browser.dismissPostViewer()
     }
 
-    /// After an unfold the full window's chat is kept out of sight with its older text: a post
-    /// opened beside the pane never saves it over the pane's.
+    /// After an unfold the full window's chat is kept out of sight with its older text.
     @Test func aPostBesideThePaneKeepsItsDraft() async throws {
         let s = try await Screen()
         defer { s.end() }
@@ -514,8 +500,7 @@ extension PaneGateTests {
         s.browser.dismissPostViewer()
     }
 
-    /// The app goes to the background with a post over the chat and comes back: nothing under it is
-    /// read, also when the post goes with its hidden message's visit; then the chat reads again.
+    /// Also when the post goes with its hidden message's visit.
     @Test(.ownMotion, arguments: [false, true]) func theBackgroundUnderAPostReadsNothing(hidden: Bool) async throws {
         let s = try await Screen()
         defer { s.end() }
@@ -560,8 +545,8 @@ extension PaneGateTests {
         ))
     }
 
-    /// A notification tapped after an unfold, before Messages has followed the layout into the
-    /// pane: what the tap asked for shows, never the chat the folded screen held.
+    /// Before Messages has followed the layout into the pane: never the chat the folded screen
+    /// held.
     @Test(arguments: ["chat", "message", "list", "zoom"], [false, true])
     func aTapJustAfterAnUnfoldWins(_ ask: String, paneHeldIt: Bool) async throws {
         let s = try await Screen(wide: paneHeldIt)
@@ -577,7 +562,7 @@ extension PaneGateTests {
         }
         let before = await s.said(old)
         if ask == "zoom" {
-            // A post's zoom holds Messages back longer: the tap comes while it runs.
+            // A post's zoom holds Messages back longer.
             let surface = try #require(s.browser.messagesUI.surface)
             #expect(s.browser.openPostViewer(Self.post(in: old), from: surface, cause: .user))
         }
@@ -598,8 +583,7 @@ extension PaneGateTests {
         if ask != "list" { #expect(!s.noticeShows(for: new)) }
     }
 
-    /// The pane's chat, out of sight since the fold, goes as another is asked for: its older text
-    /// is never saved over the draft written on the folded screen.
+    /// The pane's chat has been out of sight since the fold and goes as another is asked for.
     @Test(arguments: ["justUnfolded", "settled"]) func aDraftOfTheFoldedScreenStays(_ when: String) async throws {
         let s = try await Screen(wide: true)
         defer { s.end() }
@@ -620,7 +604,7 @@ extension PaneGateTests {
         #expect(s.model.draft(in: chat) == "newer", "the older text was saved over it")
     }
 
-    /// Not here: over a sheet (UIKit puts none up in this test's window).
+    /// Not covered here: over a sheet (UIKit puts none up in this test's window).
     enum Way: String, CaseIterable {
         case tap, tapTwice, tapHiddenSame, tapHiddenOther, tapWhileOtherPushes, tapWhileBack, tapWhileLeaving
         case holdClose, holdOpen, holdOpenHiddenSame, holdCloseAtOnce, holdOpenAtOnce
@@ -629,7 +613,7 @@ extension PaneGateTests {
         case paneAgainList, paneListFirst, paneFoldOtherUnfold, paneSwitcherFold, paneDivider, paneDividerTurned, paneEdgeSwipeCancelled
         case paneSwitcherOther, paneUnfoldUnderPost
         var isWide: Bool { self == .foldOpen || rawValue.hasPrefix("pane") }
-        /// A tap on the sticker or on the system's notification: one way in.
+        /// On the sticker or on the system's notification: one way in.
         static let taps = allCases.filter { $0.rawValue.hasPrefix("tap") }
         static let others = allCases.filter { !$0.rawValue.hasPrefix("tap") }
     }
@@ -638,7 +622,6 @@ extension PaneGateTests {
     /// `.ownMotion`: one of them turns Reduce Motion on, for the whole process.
     @Test(.ownMotion, arguments: Way.others) func noScreenStaysCounted(_ way: Way) async throws { try await walk(way) }
 
-    /// The pane asked again for what it shows, and laid out again: nothing new is said or read.
     @Test func aPaneAlreadyShownSaysNothingAgain() async throws {
         let s = try await Screen(wide: true)
         defer { s.end() }
@@ -722,17 +705,16 @@ extension PaneGateTests {
             pan.stub = .cancelled; s.browser.sidePaneEdgePanChanged(pan); await s.settle(1.2); note("let go")
             s.tap(a)
         case .paneSwitcherOther:
-            // With Reduce Motion the switcher is gone at once, before the chat asked for is in.
+            // With Reduce Motion the switcher is gone at once.
             Motion.debugReducesMotion = true
             defer { Motion.debugReducesMotion = false }
             s.tap(b); await s.settle(); s.browser.perform(.showTabs, cause: .user); await s.settle(1.2); note("switcher")
             s.tap(a); await s.settle()
         case .paneUnfoldUnderPost:
-            // An unfold while a post opens over the chat, and the post goes before its zoom ends.
+            // The post goes before its zoom ends.
             s.size(wide: false); await s.settle(); s.tap(a); await s.settle(1.2)
             #expect(s.browser.openPostViewer(Self.post(in: a), from: try surface(), cause: .user))
             s.size(wide: true)
-            // The layout's own turn, which leaves Messages to the zoom.
             await withCheckedContinuation { turn in DispatchQueue.main.async { turn.resume() } }
             #expect(s.browser.messagesUI.zoom != nil, "the zoom is over: this proves nothing")
             s.browser.dismissPostViewer()
@@ -743,7 +725,6 @@ extension PaneGateTests {
         await s.settle(1.2)
         note("after")
         #expect(s.showing(b) == 0, "\(way): the other chat counts")
-        // Asked for by its notice, one chat never marks the other read on its way in.
         if way == .paneAgainOther || way == .paneSwitcherOther { #expect(await s.said(b) == [true, false], "\(way): the other chat was read again") }
         if way.rawValue.hasPrefix("pane") { #expect(s.browser.isMessagesInPane, "the pane is not what shows: this proves nothing") }
         if ![.holdClose, .holdCloseAtOnce, .leaveWhileBack, .switcher].contains(way) {

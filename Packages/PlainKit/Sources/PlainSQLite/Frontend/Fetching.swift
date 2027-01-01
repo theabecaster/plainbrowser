@@ -1,11 +1,11 @@
 import SQLite3
 
-// The fetch spellings Storage uses (design section 9 inventory), over the stepping contract.
+// The fetch spellings Storage uses, over the stepping contract (`Statement`).
 //
-// - `sql:` variants prepare with `makeStatement`, as GRDB's do; use `cachedStatement` and the
-//   `Statement` variants for cached SQL.
+// - `sql:` variants prepare with `makeStatement`; use `cachedStatement` and the `Statement`
+//   variants for cached SQL.
 // - Every fetch resets its statement when it returns or throws.
-// - Typed fetches and borrowed rows use the fast path; owned rows the strict path (section 6).
+// - Typed fetches and borrowed rows use the fast path; owned rows the strict path (`Row`).
 // - Scalar `fetchOne` returns nil both for no row and for a NULL value. `fetchAll` and `fetchSet`
 //   throw on NULL. Every fetch throws on a non-NULL value that does not convert.
 
@@ -62,7 +62,6 @@ extension DatabaseValueConvertible where Self: StatementColumnDecodable & Hashab
 }
 
 extension Row {
-    /// An owned row, or nil when there is none.
     package static func fetchOne(_ db: Database, sql: String, arguments: StatementArguments = []) throws -> Row? {
         let statement = try db.makeStatement(sql: sql)
         try statement.start(arguments: arguments)
@@ -71,7 +70,6 @@ extension Row {
         return Row(copying: statement, layout: RowLayout(statement: statement))
     }
 
-    /// Owned rows sharing one layout.
     package static func fetchAll(_ db: Database, sql: String, arguments: StatementArguments = []) throws -> [Row] {
         try fetchAll(db.makeStatement(sql: sql), arguments: arguments)
     }

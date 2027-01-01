@@ -6,33 +6,26 @@ import PerfSignposts
 import SwiftUI
 import UIKit
 
-// The intro's Messages step (docs/research/messages-placement.md §7): onboarding's, and the
-// first update intro's one slide (docs/research/messages-update-intro.md §2). The step signs in
-// and up in place, on the same page, with Passport's one sign-in form (`PassportSignInForm`):
-// Continue with Apple, Continue with Email opening into the field, the code, the profile and the
-// print (docs/research/messages-signin-flow.md, "One page that reveals itself").
+// The intro's Messages step: onboarding's, and the first update intro's one slide. It signs in
+// and up in place, with Passport's one sign-in form (`PassportSignInForm`).
 
 /// How the sign-in on the step ended.
 public nonisolated enum PassportSignInOutcome: Sendable, Equatable {
-    /// Signed in, or signed up through the profile and the print: the step is done (onboarding
-    /// goes on; an update intro ends with Done's resolve).
+    /// Signed in, or signed up through the profile and the print.
     case finished
-    /// Not Now: the step is left.
     case notNow
     /// The account is banned. An update intro ends.
     case banned
 }
 
-/// The Messages engine for the step's sign-in: the app's, started on first use. Set by the app on
-/// the intro (`IntroViewController.messagesEngine`).
+/// The Messages engine for the step's sign-in: the app's, started on first use.
 public typealias IntroMessagesEngine = @MainActor () -> MessagesService
 
-/// What the step says when no engine was wired (a build without Messages).
+/// Shown when no engine was wired (a build without Messages).
 let messagesUnreachableLine = String(localized: "Messages can't be reached right now.")
 
-/// The phone's step: the headline, its line and the conversation, then the sign-in at the foot,
-/// on one page that scrolls. When a field opens and the keyboard rises, the conversation steps
-/// aside and the page keeps the open field above the keyboard.
+/// The phone's step, on one page that scrolls. When a field opens and the keyboard rises, the
+/// conversation steps aside and the page keeps the open field above the keyboard.
 struct MessagesPage: View {
     @Bindable var model: IntroModel
     @State private var formHeight: CGFloat = 0
@@ -51,17 +44,14 @@ struct MessagesPage: View {
                         MessagesHeading(model: model, compact: true)
                             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headingHeight = $0 }
                             .background(alignment: .top) {
-                                // The conversation's height, measured whether or not it shows.
                                 MessagesConversation()
                                     .fixedSize(horizontal: false, vertical: true)
                                     .hidden()
                                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { pictureHeight = $0 }
                             }
-                            // Measured while hidden too, so the choice holds.
                             .opacity(showsHeading ? 1 : 0)
                             .frame(height: showsHeading ? nil : 0, alignment: .top)
                         if model.messagesFlow?.stage == .notifications {
-                            // The Turn On card: what a friend's message will look like.
                             NotificationPreviewBanner()
                                 .padding(.top, 32)
                         } else if showsPicture(in: proxy.size.height) {
@@ -77,10 +67,9 @@ struct MessagesPage: View {
                             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { formHeight = $0 }
                             .entrance(4)
                     }
-                    // The room over the keyboard, where the scroll view says it.
                     .frame(minHeight: room > 0 ? min(room, proxy.size.height) : proxy.size.height)
-                    // Room beside the page for the end of the headline's underline, which reaches past
-                    // the words: the scroll view cut it on the iPhone SE.
+                    // Room for the end of the headline's underline, which reaches past the words: the scroll view cut
+                    // it.
                     .padding(.horizontal, 12)
                     .animation(reduceMotion ? IntroMotion.crossfade : Motion.reveal, value: model.messagesEngaged)
                     .animation(reduceMotion ? IntroMotion.crossfade : Motion.reveal, value: model.messagesFlow?.stage == .notifications)
@@ -93,27 +82,25 @@ struct MessagesPage: View {
         }
     }
 
-    /// The headline steps aside while a field is open and it would not fit over the keyboard with
-    /// the form: cut in half under the dawn window it read as broken (keyboard pass, 2026-12-05).
+    /// The headline steps aside while a field is open and it would not fit over the keyboard with the
+    /// form.
     private var showsHeading: Bool {
         guard model.messagesEngaged, room > 0, headingHeight > 0 else { return true }
         // The form's height has its own padding in it.
         return 24 + headingHeight + 12 + formHeight <= room
     }
 
-    /// The conversation shows at the start, when the headline, it and the form all fit.
     private func showsPicture(in height: CGFloat) -> Bool {
         guard !model.messagesEngaged, model.messagesFlow?.stage != .print else { return false }
         return height >= 24 + headingHeight + 24 + pictureHeight + 12 + formHeight
     }
 }
 
-/// The step's sign-in: Passport's form with the intro's Not Now, or with no engine, the line
-/// that says so over Not Now.
+/// Passport's form with the intro's Not Now, or with no engine, the line that says so over Not
+/// Now.
 struct MessagesForm: View {
     @Bindable var model: IntroModel
     var scroll: ScrollViewProxy?
-    /// The page's visible height over the keyboard (`PassportSignInForm.room`).
     var room: CGFloat = 0
 
     var body: some View {
@@ -155,12 +142,10 @@ struct MessagesForm: View {
     }
 }
 
-/// "Your Plain *account*" and what it is for; "*Your Profile*" once the account is in, as the sheet says it.
-/// On the phone's page the line steps aside while a field is open, so the heading stays in view
-/// over the fields and the keyboard (design round, 2026-12-05: it scrolled under the dawn).
+/// The step's heading and line; "*Your Profile*" once the account is in, as the sheet says it. On
+/// the phone's page the line steps aside while a field is open, so the heading stays in view.
 struct MessagesHeading: View {
     var model: IntroModel
-    /// The phone's page, where the keyboard leaves little room.
     var compact = false
 
     private var isProfile: Bool { model.messagesFlow?.stage == .handle || model.messagesFlow?.stage == .name }
@@ -178,14 +163,12 @@ struct MessagesHeading: View {
                 .contentTransition(.opacity)
                 .entrance(1)
             if !isProfile, !(compact && model.messagesEngaged) {
-                // The same words as the sign-in sheet's heading (the Turn On card's own line).
                 ViewThatFits(in: .horizontal) {
                     Text(isNotifications ? PassportNotificationsWords.benefit : PassportWords.accountLine)
                     Text(isNotifications ? PassportNotificationsWords.benefit : PassportWords.accountLineInTwo)
                 }
                     .font(.title3)
-                    // On the phone's page, the default page's cap: past it the line pushed the
-                    // second way to sign in off a small screen.
+                    // Past this the line pushed the second way to sign in off a small screen.
                     .dynamicTypeSize(...(compact ? DynamicTypeSize.accessibility1 : .accessibility5))
                     .opacity(0.75)
                     .multilineTextAlignment(.center)
@@ -198,8 +181,8 @@ struct MessagesHeading: View {
     }
 }
 
-/// A still picture of a short conversation: Plain Team's hello, as it comes after a sign-up, and a
-/// question back. True for someone with no friends on Plain yet; decorative, so VoiceOver skips it.
+/// A still picture of a short conversation, true for someone with no friends on Plain yet.
+/// Decorative: VoiceOver skips it.
 struct MessagesConversation: View {
     @ScaledMetric(relativeTo: .body) private var width: CGFloat = 280
 
@@ -228,14 +211,13 @@ struct MessagesConversation: View {
                         .overlay { shape.strokeBorder(IntroStyle.text.opacity(0.12), lineWidth: 1) }
                 }
             }
-            // A bubble stops short of the other side, as in a chat.
             .padding(mine ? .leading : .trailing, 28)
             .frame(maxWidth: .infinity, alignment: mine ? .trailing : .leading)
     }
 }
 
-/// The sign-in's buttons' height: the intro's large button's, shared by Apple's button, Continue
-/// with Email and Not Now on every place the sign-in shows.
+/// The height shared by Apple's button, Continue with Email and Not Now wherever the sign-in
+/// shows.
 enum MessagesButtons {
     static let height: CGFloat = 52
 }
@@ -243,8 +225,8 @@ enum MessagesButtons {
 
 #if os(iOS)
 /// Apple's "Continue with Apple" button (`ASAuthorizationAppleIDButton`), as a plain control: the
-/// tap goes to the step, and Passport makes the request. Its style follows light and dark; a
-/// spinner covers it while the trip is out.
+/// tap goes to the step, and Passport makes the request. A spinner covers it while the trip is
+/// out.
 struct AppleContinueButton: UIViewRepresentable {
     let busy: Bool
     var identifier = "introMessagesApple"

@@ -4,8 +4,7 @@ import Foundation
 import TabGalleryUI
 import WebEngine
 
-/// The sidebar's data source over `EngineTabs` (and so `TabStore`, the one owner of tabs). It
-/// keeps no tab state; actions that move what is on screen go to the browser.
+/// Keeps no tab state; actions that move what is on screen go to the browser.
 final class SideTabs: SideTabsDataSource {
     private let engineTabs: EngineTabs
     weak var host: BrowserViewController?
@@ -20,8 +19,7 @@ final class SideTabs: SideTabsDataSource {
     var otherPaneTabID: UUID? { host?.otherShownPaneTabID }
     var canOpenInOtherPane: Bool { host?.canSplit ?? false }
 
-    /// The shown mode's splits, where a split can show: elsewhere (the outer screen, a compact
-    /// window) the two list as normal tabs.
+    /// Only where a split can show: elsewhere the two list as normal tabs.
     var splits: [TabListSplit] {
         guard let host, host.canSplit else { return [] }
         let shown = engineTabs.shownSplit?.id
@@ -82,7 +80,7 @@ final class SideTabs: SideTabsDataSource {
         host?.swapSplit(id)
     }
 
-    /// A tab dragged onto another's row: the two show as one split; a drawer closes to show it.
+    /// A drawer closes to show the split.
     func combine(_ tab: UUID, onto target: UUID) -> Bool {
         guard let host, host.combineTabs(tab, onto: target) else { return false }
         SplitDragTip.splitByDrag()
@@ -94,8 +92,6 @@ final class SideTabs: SideTabsDataSource {
         host?.combineCandidates(for: tab) ?? []
     }
 
-    /// Close Split from the entry's menu: both tabs as one close, with the Reopen toast (the
-    /// strip's and the sidebar's close is ⌘W's).
     func closeSplit(_ id: UUID) {
         host?.closeSplit(id, offer: .toast)
     }
@@ -104,12 +100,11 @@ final class SideTabs: SideTabsDataSource {
         host?.openNewTab(private: isPrivate)
     }
 
-    /// The row's or the strip tab's menu: undoable when it starts a split.
     func openInOtherPane(_ id: UUID) {
         host?.openInOtherPaneFromMenu(id, cause: .user)
     }
 
-    /// A regular tab dropped at an iPad's screen edge opens its page in a new window.
+    /// For a regular tab dropped at an iPad's screen edge.
     func newWindowActivity(for id: UUID) -> NSUserActivity? {
         guard let entry = engineTabs.store.tabs[id], !entry.isPrivate, let url = entry.url else { return nil }
         return Windows.activity(opening: url, isPrivate: false)
@@ -127,16 +122,14 @@ final class SideTabs: SideTabsDataSource {
 }
 
 extension EngineTabs {
-    /// Whose icon a tab's row shows: its profile's, or the private tabs' (memory only).
+    /// Its profile's, or the private tabs' (memory only).
     func iconScope(of id: TabID) -> SiteIconScope {
         guard let entry = entry(id) else { return .profile(activeProfile) }
         return entry.isPrivate ? .privateTabs : .profile(entry.profileID)
     }
 
-    /// The window's tabs as the gallery and the sidebar show them.
     func galleryItems(private isPrivate: Bool, profile: ProfileID? = nil) -> [TabGalleryItem] {
-        // Every tab is a card and a row, an empty one too (docs/state-rules.md, principle 7). A
-        // list holding only its fallback has none: it has no tab of the user's (principle 1).
+        // An empty tab is a row too; a list holding only its fallback has none (docs/state-rules.md, principles 7 and 1).
         guard loneFallback(private: isPrivate, profile: profile) == nil else { return [] }
         let favicons = pool.favicons
         return entries(private: isPrivate, profile: profile).map { entry in
@@ -149,7 +142,6 @@ extension EngineTabs {
                 url: url,
                 isPrivate: entry.isPrivate,
                 thumbnailRevision: entry.thumbnail?.revision ?? 0,
-                // Bumps when the site's icon arrives, so the row and the card show it.
                 faviconRevision: FaviconService.site(of: url).map { favicons.revision(site: $0, scope: scope) } ?? 0,
                 isPinned: entry.isPinned
             )

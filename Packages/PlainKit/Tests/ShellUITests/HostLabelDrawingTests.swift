@@ -5,10 +5,9 @@ import DesignSystem
 import Testing
 import UIKit
 
-/// A host label draws its line itself, at rest and in motion (`HostLabel.Canvas`, one
-/// rasterizer for the line and its faded head): what UIKit's own label gave it must hold. Its
-/// pixels at rest are a stock label's, whatever the script or direction; it draws again on every
-/// trait that changes them; VoiceOver and the large content viewer get what a stock label gives.
+/// A host label draws its line itself (`HostLabel.Canvas`, one rasterizer for the line and its
+/// faded head), so what UIKit's own label gave it must hold: its pixels at rest, a new drawing on
+/// every trait that changes them, and what VoiceOver and the large content viewer get.
 @MainActor
 struct HostLabelDrawingTests {
     private let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 600, height: 200))
@@ -16,13 +15,10 @@ struct HostLabelDrawingTests {
     /// The crossover check's tolerance (`AddressPillCollapseTests.HostCheck.tolerance`): rounding.
     private static let tolerance = 8.0 / 255
 
-    /// Where a host at rest may differ from a stock label past rounding: each host's worst pixel
-    /// in run 16 (e6e38eefd, 2x and 3x) plus a margin, per the lead's ruling of 2026-12-11 (a
-    /// residual below perception is bounded, and the strips beside dev's go to the lead). Emoji:
-    /// 0.247 at 2x, 0.267 at 3x, the color glyph images resampled (their places equal). Arabic:
-    /// 0.792 at 2x, 0.722 at 3x, one mark's pixels. Drawing the string straight into the layer,
-    /// as a Core Text line, or by UILabel's own drawText in this label leaves misses of the same
-    /// order (0.25 to 1). Every other host: rounding only.
+    /// Where a host at rest may differ from a stock label past rounding: the color glyph images of
+    /// emoji are resampled, and one Arabic mark's pixels differ. Drawing the string straight into
+    /// the layer, as a Core Text line, or by UILabel's own `drawText` leaves misses of the same
+    /// order.
     private static func allowed(_ name: String) -> Double {
         switch name {
         case "emoji", "emoji-sequence": 0.30
@@ -31,8 +27,7 @@ struct HostLabelDrawingTests {
         }
     }
 
-    /// Lines in each script and direction a host can be shown in, each at rest whole: the label's
-    /// pixels and a stock label's with the same text, frame and scale, the line where both set it.
+    /// Each at rest whole, with the same text, frame and scale as the stock label.
     @Test(arguments: [
         ("latin", "apple.com", false),
         ("emoji", "🍕🍕.ws", false),
@@ -50,8 +45,8 @@ struct HostLabelDrawingTests {
         stock.attributedText = text
         stock.textAlignment = .left
         let size = stock.intrinsicContentSize
-        // As wide as the line, so it starts at the label's start in both; as tall as a stock
-        // label sets it (a fraction of a pixel over whole, as in the pill).
+        // As wide as the line, so it starts at the label's start in both; as tall as a stock label
+        // sets it (a fraction of a pixel over whole, as in the pill).
         let frame = CGRect(x: 0, y: 0, width: ceil(size.width), height: size.height)
         let label = HostLabel(frame: frame)
         label.font = font
@@ -94,12 +89,9 @@ struct HostLabelDrawingTests {
         ]
     }
 
-    /// A pill mid-crossover with a faded head being revealed (both a plain faded host and a
-    /// warning host with both lead reveals): each trait that changes the line's pixels draws every
-    /// host label again, copies every visible reveal again (at the new scale where the scale
-    /// changed), keeps the shared crossover running, and renders the same pixels as a fresh pill
-    /// built under the new traits. Text size, bold text, dark, increased contrast, the private
-    /// tint, and the display's scale (a window moved to another screen).
+    /// A pill mid-crossover with a faded head being revealed (a plain host, and a warning host with
+    /// both lead reveals). Every host label and every visible reveal draws again, the crossover
+    /// keeps running, and the pixels are a fresh pill's under the new traits.
     @Test(arguments: traitCases)
     func everyTraitThatChangesItsPixelsDrawsItAgain(trait: String, name: String, urlString: String, notSecure: Bool) throws {
         window.traitOverrides.userInterfaceStyle = .light
@@ -119,7 +111,7 @@ struct HostLabelDrawingTests {
         pill.layoutIfNeeded()
         try #require(pill.restingHostFades, "\(trait) (\(name)): the rest fades the host's head")
         pill.setCollapse(0.5)
-        // Mid-crossover (the shared drawing shows only then; at either rest one label shows alone).
+        // The shared drawing shows only then.
         var wideningE: CGFloat?
         for step in 5..<20 {
             let e = CGFloat(step) / 20
@@ -165,7 +157,6 @@ struct HostLabelDrawingTests {
         default: window.traitOverrides.displayScale = newScale
         }
         display()
-        // Require the shared crossover is still running with every expected reveal visible.
         try #require(pill.hostSharedForTest, "\(trait) (\(name)): crossover is no longer shared after trait change")
         try #require(pill.wideHostTailView != nil, "\(trait) (\(name)): the shared reveal disappeared after trait change")
         let crossoverAfter = try #require(pill.hostCrossoverForTest, "\(trait) (\(name)): crossover stopped after trait change")
@@ -199,8 +190,8 @@ struct HostLabelDrawingTests {
             if label.drawCountForTest <= before[ObjectIdentifier(label)] ?? 0 { failing.append("\(labelName) did not draw again") }
             if trait == "display scale", label.contentScaleFactor != newScale { failing.append("\(labelName) at scale \(label.contentScaleFactor)") }
         }
-        // The shared line and any lead reveals, copied from hidden labels: each copied again, at
-        // the new scale where the scale changed.
+        // The reveals are copied from hidden labels: each is copied again, at the new scale where
+        // the scale changed.
         if pill.hostRevealLoadsForTest <= loadsBefore { failing.append("the shared line was not copied again") }
         if trait == "display scale", pill.hostRevealScaleForTest != newScale {
             failing.append("the shared line at scale \(pill.hostRevealScaleForTest)")
@@ -219,8 +210,7 @@ struct HostLabelDrawingTests {
             }
         }
         #expect(failing.isEmpty, "\(trait) (\(name)): \(failing)")
-        // Compare the mid-crossover render directly against a fresh pill built under the new traits
-        // and driven to the same widening, so stale pixels from the old appearance cannot pass.
+        // So stale pixels from the old appearance cannot pass.
         let fresh = AddressPill(frame: CGRect(x: 100, y: 80, width: 226, height: ChromeGeometry.pillHeight))
         window.addSubview(fresh)
         defer { fresh.removeFromSuperview() }
@@ -263,9 +253,8 @@ struct HostLabelDrawingTests {
         #expect(most <= Self.tolerance, "\(trait) (\(name)): mid-crossover pixels differ by \(most) from a fresh pill under the new traits")
     }
 
-    /// VoiceOver and the large content viewer get from a host label what they get from a stock
-    /// label with its text (the label draws its own line, its text is UIKit's), and the pill's
-    /// own element still names the page.
+    /// The label draws its own line, but its text is UIKit's; the pill's own element still names
+    /// the page.
     @Test func voiceOverAndTheLargeContentViewerAreAStockLabels() throws {
         let font = UIFont.preferredFont(forTextStyle: .body)
         for host in ["apple.com", "🍕🍕.ws", "مثال.إختبار"] {
@@ -293,7 +282,7 @@ struct HostLabelDrawingTests {
         #expect(pill.accessibilityValue == "https://www.apple.com/iphone")
     }
 
-    /// The label's layer as drawn at `scale`, on white.
+    /// On white.
     private static func render(_ view: UIView, scale: CGFloat) -> UIImage {
         view.contentScaleFactor = scale
         view.setNeedsDisplay()
@@ -307,9 +296,8 @@ struct HostLabelDrawingTests {
         }
     }
 
-    /// The glass's content as the screen's compositor draws it (its reveals composited without
-    /// software edge antialiasing), at `scale`, without triggering any redraw on its labels.
-    /// Light letters (dark mode, private tint) are rendered on black and inverted to dark on white.
+    /// Its reveals composited without software edge antialiasing, and no redraw triggered on its
+    /// labels. Light letters (dark mode, private tint) are rendered on black and inverted.
     private static func renderContent(_ content: UIView, scale: CGFloat, lightLetters: Bool) -> UIImage {
         let reveals = content.subviews.compactMap { $0 as? HostReveal }
         for reveal in reveals { reveal.compositedForTest = true }
@@ -327,8 +315,8 @@ struct HostLabelDrawingTests {
         }
     }
 
-    /// The most two renders differ at a pixel, and the least ink either holds at its darkest (1
-    /// black): two blank renders compare as equal, so a comparison needs both inked.
+    /// The most two renders differ at a pixel, and the least ink either holds at its darkest: two
+    /// blank renders compare as equal, so a comparison needs both inked.
     private static func compare(_ a: UIImage, _ b: UIImage) -> (most: Double, ink: Double) {
         let pa = gray(a), pb = gray(b)
         var most = 0.0, inkA = 0.0, inkB = 0.0

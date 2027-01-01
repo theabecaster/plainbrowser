@@ -7,9 +7,9 @@ import WebKit
 enum UserScripts {
     static let world = WKContentWorld.world(name: "PlainEngine")
 
-    /// Preconnect on touch (docs/plan.md, "Engine rules" 7). When a finger lands on a link to
-    /// another origin, add `<link rel=preconnect>` for it, so DNS, TCP and TLS overlap the ~100 ms
-    /// until the tap completes. Once per origin per page; passive listeners never delay scrolling.
+    /// When a finger lands on a link to another origin, adds `<link rel=preconnect>` for it, so
+    /// DNS, TCP and TLS overlap the ~100 ms until the tap completes. Once per origin per page;
+    /// passive listeners never delay scrolling.
     static let preconnectSource = """
         (() => {
           const seen = new Set([location.origin]);
@@ -34,14 +34,10 @@ enum UserScripts {
         source: preconnectSource, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: world
     )
 
-    /// The launch argument that lets presses a page dispatched itself count, for the UI tests
-    /// that show a page can't hide its image items only because presses must be real. Never set
-    /// outside a test. A test switch, not a value Plain decides, so it stays beside its one use
-    /// rather than in `FixedChoices`.
+    /// Lets presses a page dispatched itself count, for UI tests. Never set outside a test.
     static let syntheticPressesArgument = "-PlainSyntheticPresses"
 
-    /// Whether presses a page made itself count (`syntheticPressesArgument`). Off in every real
-    /// launch; Release never reads the argument (App Store audit A13).
+    /// Off in every real launch; Release never reads the argument.
     static let allowsSyntheticPresses: Bool = {
         #if DEBUG
         ProcessInfo.processInfo.arguments.contains(syntheticPressesArgument)
@@ -50,16 +46,16 @@ enum UserScripts {
         #endif
     }()
 
-    /// The first line of each press listener: a press a page dispatched itself (`isTrusted`
-    /// false) is not a finger, so it can't move the pressed element (and hide a real press's image
-    /// items) or report an iframe press.
+    /// The first line of each press listener: a press a page dispatched itself (`isTrusted` false)
+    /// can't move the pressed element (and hide a real press's image items) or report an iframe
+    /// press.
     static func trustCheck(allowsSynthetic: Bool) -> String {
         allowsSynthetic ? "" : "if (!event.isTrusted) return;"
     }
 
-    /// Remembers the element under the last finger down, so the link context menu can tell that a
-    /// long press landed on an image (WebKit's public menu callback gives the link URL only). One
-    /// passive listener storing a reference; nothing crosses to the app until a menu asks.
+    /// Remembers the element under the last finger down, so the link menu can tell that a long
+    /// press landed on an image: WebKit's public menu callback gives the link URL only. Nothing
+    /// crosses to the app until a menu asks.
     static func pressedElementSource(allowsSynthetic: Bool) -> String {
         """
         (() => {
@@ -72,7 +68,7 @@ enum UserScripts {
         """
     }
 
-    /// The two press scripts (`pressedElementSource`, `subframePressSource`), made once per kind.
+    /// Made once per kind.
     static func pressScripts(allowsSynthetic: Bool) -> [WKUserScript] {
         allowsSynthetic ? syntheticPressScripts : trustedPressScripts
     }
@@ -93,18 +89,15 @@ enum UserScripts {
         ]
     }
 
-    /// The name of the message handler `subframePressSource` posts to.
     static let subframePressHandlerName = "plainPress"
 
-    /// The longest image address an iframe sends with a press (`FixedChoices.subframeImageSourceLimit`).
+    /// The longest image address an iframe sends with a press.
     static let subframeImageSourceLimit = FixedChoices.subframeImageSourceLimit
 
-    /// A press inside an iframe never reaches the main document, so the main document's last press
-    /// could be an older one. Each iframe reports its presses (one small message per finger down in
-    /// an iframe): the time, and the pressed image's address and enclosing link when the finger is
-    /// on one, so the link menu offers Save Image and Copy Image there too. The menu ignores a
-    /// main-frame press older than that. Every frame, the main one included, also says once that
-    /// someone typed in it, and when a field in it takes or loses the keys.
+    /// A press inside an iframe never reaches the main document, so each iframe reports its own:
+    /// the time, and the pressed image's address and enclosing link. The menu ignores a main-frame
+    /// press older than that. Every frame, the main one included, also says once that someone typed
+    /// in it, and when a field in it takes or loses the keys.
     static func subframePressSource(allowsSynthetic: Bool) -> String {
         """
         (() => {
@@ -175,8 +168,8 @@ enum UserScripts {
         """
     }
 
-    /// Asked when a link menu opens: when the last press here was, and the pressed image's
-    /// address and its enclosing link when the press was on one.
+    /// Asked when a link menu opens: when the last press here was, and the pressed image's address
+    /// and its enclosing link.
     static let pressedImageQuery = """
         // A press in an iframe never reaches this document, so an old press here is not this
         // menu's: only one from the last two seconds (a long press takes about half of one).
@@ -189,13 +182,12 @@ enum UserScripts {
         return { src: image.currentSrc || image.src, href: link ? link.href : null, at };
         """
 
-    /// The name of the message handler `mediaSource` posts to.
     static let mediaHandlerName = "plainMedia"
 
-    /// Reports whether media plays, whether any of it can be heard (not muted, volume above
-    /// zero: a muted autoplay video is not), and whether a video is in picture in picture, per
-    /// frame, only when one changes. Media events don't bubble, so the listeners capture at the
-    /// window. Each frame posts with its own id; the app combines the frames.
+    /// Reports whether media plays, whether any of it can be heard (not muted, volume above zero),
+    /// and whether a video is in picture in picture, only when one changes. Media events don't
+    /// bubble, so the listeners capture at the window. Each frame posts with its own id; the app
+    /// combines them.
     static let mediaSource = """
         (() => {
           const id = Math.random().toString(36).slice(2);
@@ -233,20 +225,17 @@ enum UserScripts {
         source: mediaSource, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: world
     )
 
-    /// The name of the message handler `blockedLoadsSource` posts to.
     static let blockedLoadsHandlerName = "plainBlockedLoads"
 
-    /// The Privacy Report's eyes (docs/decisions.md, "Privacy Report"): the subresource loads of
-    /// the main document that failed, with the address WebKit was asked for and the load's kind
-    /// in WebKit's rule names. A load a content rule blocks fires a trusted `error` on its
-    /// element (measured); the app then judges which of them a rule blocked for certain
-    /// (`TrackerJudging`). One capture listener and nothing else: no work while loads succeed,
-    /// no wrapped `fetch` or `XMLHttpRequest` a page could notice or break on. Each address once
-    /// per document, at most `blockedLoadsPerPage`, sent together `blockedLoadBatchDelay` after
-    /// the first. A load the page's own Content Security Policy refused (its origin got a
-    /// `securitypolicyviolation`) is left out: Plain didn't block it. A page back from the
-    /// back-forward cache says so (a trusted `pageshow`), and the app shows the count it kept for
-    /// that page (`Slot.restoreTrackers`): nothing is reported or recorded again.
+    /// The Privacy Report's eyes (docs/decisions.md, "Privacy Report"): the main document's
+    /// subresource loads that failed. A load a content rule blocks fires a trusted `error` on its
+    /// element; the app then judges which of them a rule blocked for certain (`TrackerJudging`). No
+    /// wrapped `fetch` or `XMLHttpRequest` a page could notice or break on.
+    ///
+    /// Each address once per document, at most `blockedLoadsPerPage`, sent together. A load the
+    /// page's own Content Security Policy refused is left out: Plain didn't block it. A page back
+    /// from the back-forward cache says so (a trusted `pageshow`), and the app shows the count it
+    /// kept (`Slot.restoreTrackers`): nothing is recorded again.
     static let blockedLoadsSource = """
         (() => {
           const kinds = { IMG: 'image', INPUT: 'image', SCRIPT: 'script', VIDEO: 'media', AUDIO: 'media', SOURCE: 'media', TRACK: 'media' };
@@ -315,8 +304,8 @@ enum UserScripts {
         source: blockedLoadsSource, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: world
     )
 
-    /// Reads a `blob:` URL from inside the page that made it and returns it as base64. The fallback
-    /// for blob downloads WebKit could not turn into a `WKDownload`.
+    /// Returns a `blob:` URL's bytes as base64, read from inside the page that made it: the
+    /// fallback for blob downloads WebKit could not turn into a `WKDownload`.
     static let readBlobSource = """
         const response = await fetch(url);
         const blob = await response.blob();

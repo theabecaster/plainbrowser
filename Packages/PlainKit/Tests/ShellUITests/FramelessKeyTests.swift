@@ -6,8 +6,8 @@ import Testing
 import UIKit
 import WebKit
 
-/// Escape on a frameless page. No simulator hands XCTest's Escape to the app, so the key's command is asked for and
-/// performed here, as UIKit does it.
+/// No simulator hands XCTest's Escape to the app, so the key's command is asked for and performed
+/// here, as UIKit does it.
 @MainActor @Suite(.serialized, .ownMotion, .timeLimit(.minutes(2))) struct FramelessKeyTests {
     typealias Walk = PrivateFlowWalkTests
 
@@ -40,7 +40,7 @@ import WebKit
         #expect(!browser.canPerformAction(action, withSender: escape), "and it is the page's again")
     }
 
-    /// A touch on a toast is no use of the bars: they would stay for it.
+    /// The bars would stay for it.
     @Test func whatCountsAsTheBars() async throws {
         let (browser, window) = try await Walk.makeHost(width: .phone, layout: .above)
         defer { Walk.tearDown(browser, in: window) }
@@ -48,7 +48,6 @@ import WebKit
         #expect(!browser.isOfTheBars(browser.tabsUI.toast) && !browser.isOfTheBars(browser.webContainer))
     }
 
-    /// A bounded poll.
     private static func until(_ seconds: Double, _ condition: () -> Bool) async {
         let limit = ContinuousClock.now + .seconds(seconds)
         while !condition(), ContinuousClock.now < limit {

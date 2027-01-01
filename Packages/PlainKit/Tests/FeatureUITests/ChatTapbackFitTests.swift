@@ -4,8 +4,6 @@ import DesignSystem
 import Testing
 import UIKit
 
-/// The tapback's row shows whole inside its container: on the Duo's side pane the heart was cut
-/// at the pane's edge (design review, 2026-12-07).
 @MainActor
 struct ChatTapbackFitTests {
     private let emojis = ["❤️", "👍", "👎", "😂", "‼️", "❓"]
@@ -31,7 +29,6 @@ struct ChatTapbackFitTests {
         }
     }
 
-    /// A side pane as narrow as the Duo's keeps every reaction a full 44 pt target.
     @Test func aSidePaneKeepsFullTapTargets() {
         let (card, _) = shown(containerWidth: 290, own: false)
         #expect(card.width >= 6 * Metrics.tapTarget, "\(card.width)")

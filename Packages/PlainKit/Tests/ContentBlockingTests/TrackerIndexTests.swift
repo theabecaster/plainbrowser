@@ -1,11 +1,11 @@
-// The Privacy Report's matching (`TrackerIndex`): plain data, no WebKit, so it runs on macOS too.
+// Plain data, no WebKit, so it runs on macOS too.
 import BrowserCore
 @testable import ContentBlocking
 import Foundation
 import Testing
 
 @Suite struct TrackerIndexTests {
-    /// A small index in the generated format: hosts sorted by bytes.
+    /// In the generated format: hosts sorted by bytes.
     static let trackers = """
         # plain-tracker-index 2
         # blocklist-01 0000
@@ -38,7 +38,7 @@ import Testing
         #expect(try tracker("https://x.y.ads.example/a?b=c") == "ads.example")
         #expect(try tracker("https://notads.example/banner.png") == nil)
         #expect(try tracker("https://example/banner.png") == nil)
-        // The same host, the page's own: an outright rule blocks it there too.
+        // An outright rule blocks the page's own host too.
         #expect(try tracker("https://ads.example/a", page: "ads.example") == "ads.example")
     }
 
@@ -68,13 +68,11 @@ import Testing
 
     @Test func aPossibleExceptionMeansNoCount() throws {
         #expect(try tracker("https://ads.example/allowed/x.png") == nil)
-        // An exception for one page domain applies there only.
         #expect(try tracker("https://ads.example/a.png", page: "www.partner.test") == nil)
         #expect(try tracker("https://ads.example/a.png", page: "other.test") == "ads.example")
         // A whole-page exception: nothing counted on that site.
         #expect(try tracker("https://ads.example/a.png", page: "trusted.test") == nil)
         #expect(try tracker("https://ads.example/a.png", page: "Trusted.Test.") == nil, "the same site")
-        // A generic exception, except where `unless-domain` rules it out.
         #expect(try tracker("https://ads.example/broad-exception.js") == nil)
         #expect(try tracker("https://ads.example/broad-exception.js", page: "strict.test") == "ads.example")
     }
@@ -95,7 +93,6 @@ import Testing
         // Exact ifDomain matches only itself, never a subdomain.
         #expect(match("https://ads.example/a.png", page: "exact.test") == nil)
         #expect(match("https://ads.example/a.png", page: "sub.exact.test") == "ads.example")
-        // Multi-entry ifDomain with both wildcard and exact + unlessDomain.
         #expect(match("https://ads.example/special.js", page: "www.alpha.test") == nil)
         #expect(match("https://ads.example/special.js", page: "alpha.test") == nil)
         #expect(match("https://ads.example/special.js", page: "blocked.alpha.test") == "ads.example")
@@ -169,8 +166,7 @@ import Testing
 
     // MARK: The bundled index
 
-    /// The index describes exactly the lists the app compiles: a list update without
-    /// `plain-tracker-index` fails here.
+    /// A list update without `plain-tracker-index` fails here.
     @Test func bundledIndexMatchesTheManifest() async throws {
         let index = try TrackerIndex.bundled()
         let manifest = try await RuleListManifest.load(from: RuleListManifest.bundledDirectory!)
@@ -189,5 +185,86 @@ import Testing
         // Not trackers.
         #expect(name("https://www.google.com/", "image") == nil)
         #expect(name("https://cdn.jsdelivr.net/npm/x.js", "script") == nil)
+    }
+
+    // MARK: The work an address may cost
+
+    /// The longest address that is judged, where each `.*` of a pattern has many places to end.
+    static func costly(_ start: String, _ pieces: [(text: String, count: Int)]) -> String {
+        let text = pieces.reduce(start) { $0 + String(repeating: $1.text, count: $1.count) }
+        return String((text + String(repeating: "a", count: FixedChoices.blockedLoadAddressLimit)).prefix(FixedChoices.blockedLoadAddressLimit))
+    }
+
+    static let costlyRule = costly(
+        "https://youtube.com/ptracking?html5=1&video_id=", [("&cpn=", 270), ("&ei=", 340), ("&ptk=youtube_", 100)]
+    )
+    static let costlyException = costly(
+        "https://www.google.com", [("/search?q=", 100), ("&oq=", 250), ("&aqs=chrome.", 80)]
+    )
+
+    /// The most costly pattern of the shipped lists stops, and the load is not counted.
+    @Test(.timeLimit(.minutes(1))) func aCostlyAddressIsLeftOut() throws {
+        let index = try TrackerIndex.bundled()
+        var calls = FixedChoices.blockedLoadMatchCalls
+        let load = BlockedLoad(url: Self.costlyRule, resourceType: "image")
+        #expect(index.tracker(for: load, pageHost: "news.test", pageIsSecure: true, calls: &calls) == nil)
+        #expect(calls == 0)
+    }
+
+    /// An exception that ran out counts as one that applies.
+    @Test(.timeLimit(.minutes(1))) func aCostlyExceptionLeavesTheLoadOut() throws {
+        let exceptions = #"[{"filter": "^[^:]+://+([^:/]+\\.)?www\\.google\\..*\\/search\\?q=.*&oq=.*&aqs=chrome\\..*&sourceid=chrome&"}]"#
+        let index = try TrackerIndex(trackers: Data("google.com\n".utf8), exceptions: Data(exceptions.utf8))
+        func name(_ url: String) -> String? {
+            index.tracker(for: BlockedLoad(url: url, resourceType: "image"), pageHost: "news.test", pageIsSecure: true)?.tracker
+        }
+        #expect(name("https://www.google.com/search?q=a&oq=b&aqs=chrome.1&sourceid=chrome&x=1") == nil, "the exception applies")
+        #expect(name("https://www.google.com/search?q=a&oq=b") == "google.com")
+        #expect(name(Self.costlyException) == nil)
+    }
+
+    /// Every host with a pattern, on an ordinary address of the longest length: the answer is the one
+    /// without a bound, with most of the work left.
+    @Test func ordinaryAddressesNeverRunOut() throws {
+        let index = try TrackerIndex.bundled()
+        let directory = try #require(RuleListManifest.bundledDirectory)
+        let text = try String(contentsOf: directory.appendingPathComponent("trackers.txt"), encoding: .utf8)
+        let hosts = Set(text.split(separator: "\n").filter { !$0.hasPrefix("#") }.compactMap { line -> String? in
+            let fields = line.split(separator: "\t", omittingEmptySubsequences: false)
+            return fields.count > 2 && fields[2] != "[/:]" ? String(fields[0]) : nil
+        })
+        #expect(hosts.count > 1000)
+        let query = (0..<400).map { "k\($0)=v\($0 &* 7919)" }.joined(separator: "&")
+        var least = FixedChoices.blockedLoadMatchCalls
+        for host in hosts {
+            for path in ["/pixel.gif?", "/js/v2/collect.php?site=1&s=2&"] {
+                let url = String("https://\(host)\(path)\(query)".prefix(FixedChoices.blockedLoadAddressLimit))
+                let load = BlockedLoad(url: url, resourceType: "image")
+                var calls = FixedChoices.blockedLoadMatchCalls, free = Int.max / 2
+                let bounded = index.tracker(for: load, pageHost: "news.test", pageIsSecure: true, calls: &calls)
+                let whole = index.tracker(for: load, pageHost: "news.test", pageIsSecure: true, calls: &free)
+                #expect(bounded == whole, "\(host)\(path)")
+                least = min(least, calls)
+            }
+        }
+        #expect(least >= FixedChoices.blockedLoadMatchCalls / 2, "left: \(least)")
+    }
+
+    /// A page's whole report at its worst: printed, and bounded.
+    @Test func theWorstPageEnds() throws {
+        let index = try TrackerIndex.bundled()
+        let long = "https://" + String(repeating: "a.", count: 2030) + "youtube.com/"
+        // On a tracker's host, for the exceptions that apply to every host.
+        let generic = Self.costly("https://doubleclick.net", [("/wp-content/plugins/bwp-minify/min/?", 110)])
+        for (name, url) in [("rule", Self.costlyRule), ("exception", Self.costlyException), ("generic exception", generic), ("host", long)] {
+            let start = ContinuousClock.now
+            for i in 0..<FixedChoices.blockedLoadsPerPage {
+                let load = BlockedLoad(url: String(url.dropLast(3)) + String(100 + i), resourceType: "image")
+                _ = index.tracker(for: load, pageHost: "news.test", pageIsSecure: true)
+            }
+            let took = ContinuousClock.now - start
+            print("worst page, \(name): \(took)")
+            #expect(took < .seconds(30))
+        }
     }
 }

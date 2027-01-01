@@ -8,30 +8,22 @@ import Observation
 import PerfSignposts
 import UIKit
 
-/// Add Friends (docs/research/add-friends-redesign.md): one screen for every way to add someone.
-/// A typed username's row, friend requests with Accept in place, people nearby live, and the
-/// people this account asked. Every action answers in the row it was taken from: Add turns into
-/// "Requested" with Message, Accept into "Friends" with Message, and the rows stay until the
-/// screen closes.
+/// Add Friends: one screen for every way to add someone. Every action answers in the row it was taken
+/// from, and the rows stay until the screen closes.
 @MainActor
 @Observable
 public final class AddFriendsModel {
-    /// Where the typed username stands.
     public enum Search: Equatable, Sendable {
         case empty
         /// Typed, not looked up yet (too short, or the automatic lookups are spent): Return looks up.
         case typed(String)
-        /// Return on a name that can't be a username: the rule it breaks.
         case invalid(HandleProblem)
         case checking(String)
         case found(String, PassportCheck)
-        /// The user's own username.
         case own(String)
         case notFound(String)
-        /// A line, with Try Again where trying again can help.
         case failed(String, line: String, canRetry: Bool)
 
-        /// The username this state is about, when it is about one.
         public var handle: String? {
             switch self {
             case .empty, .invalid: nil
@@ -41,22 +33,15 @@ public final class AddFriendsModel {
         }
     }
 
-    /// Where the user stands with one person, for the button on their row.
     public enum Relation: Equatable, Sendable {
-        /// Add.
         case none
         case adding
-        /// Asked; they have not answered. Message opens the conversation.
         case requested(conversationID: String?)
-        /// They asked: Accept.
         case wantsYou(FriendRequest)
-        /// Friends (or just accepted): Message.
         case friends(conversationID: String?)
         case blocked
-        /// The row's line; the button tries again.
         case failed(String)
 
-        /// The conversation with them, where one is known: a report reads it.
         public var conversationID: String? {
             switch self {
             case .requested(let id), .friends(let id): id
@@ -66,7 +51,6 @@ public final class AddFriendsModel {
         }
     }
 
-    /// One Add's progress, per account (lowercased id).
     enum AddStep: Equatable {
         case adding
         case requested(conversationID: String)
@@ -77,14 +61,11 @@ public final class AddFriendsModel {
     public private(set) var search = Search.empty
     /// "Checking…" in the row, once the wait is noticeable.
     public private(set) var isSlow = false
-    /// Accounts whose Add has waited long enough to show a spinner.
     public private(set) var slowAdds: Set<String> = []
-    /// Accounts whose chat is being made (`openChat`), and those where that failed.
     @ObservationIgnored private var openingChats: Set<String> = []
     @ObservationIgnored private var failedChats: Set<String> = []
     private(set) var steps: [String: AddStep] = [:]
-    /// Requests answered here, by conversation, kept so their rows stay ("Friends" or "Joined",
-    /// Message or Open) until the screen closes.
+    /// Requests answered here, by conversation, kept so their rows stay until the screen closes.
     private(set) var accepted: [String: FriendRequest] = [:]
     public var showsAllRequests = false
     /// People Nearby is on: it runs whenever Add Friends is on top. Kept across launches.
@@ -92,8 +73,6 @@ public final class AddFriendsModel {
 
     @ObservationIgnored let service: any PassportService
     @ObservationIgnored let home: PassportHomeModel
-    /// People Nearby (nearby-v2's API, docs/research/nearby.md "The API"); nil where the app can't
-    /// look for people nearby.
     @ObservationIgnored let nearby: PassportNearby?
     /// Whether this screen has told People Nearby it shows it (`setShown` counts).
     @ObservationIgnored private var showsNearby = false
@@ -105,7 +84,6 @@ public final class AddFriendsModel {
     @ObservationIgnored private var slowTask: Task<Void, Never>?
     @ObservationIgnored private var isShown = false
     @ObservationIgnored private var isActive = true
-    /// What covers Add Friends now (a person card, the scanner, the share sheet).
     @ObservationIgnored private var covers: Set<String> = []
 
     /// Waits for tests: the pause before a lookup and the spinner's delay.
@@ -159,7 +137,6 @@ public final class AddFriendsModel {
         }
     }
 
-    /// Return: look up now, or say which rule the name breaks.
     public func submit() {
         switch HandleRules.searchReturn(query) {
         case .nothing: return
@@ -173,7 +150,6 @@ public final class AddFriendsModel {
         }
     }
 
-    /// Try Again on a failed lookup.
     public func retry() {
         guard let handle = search.handle else { return }
         cache[handle] = nil
@@ -209,7 +185,6 @@ public final class AddFriendsModel {
         }
         Signposts.signposter.endInterval(Signposts.addFriendsLookup, interval)
         slowTask?.cancel()
-        // Only for the text in the field now.
         guard query == handle, !Task.isCancelled else { return }
         isSlow = false
         search = next
@@ -261,8 +236,8 @@ public final class AddFriendsModel {
 
     // MARK: Add
 
-    /// Add on a checked person: the request goes, and the row says Requested. A person who already
-    /// asked is accepted instead; a friend's Message opens the conversation (the view does that).
+    /// Add on a checked person: sends the request, or accepts theirs if they already asked. The view
+    /// handles a friend's Message.
     public func add(_ check: PassportCheck, from source: StaticString = "search") async {
         let account = check.friend.id.lowercased()
         if case .wantsYou(let request) = relation(of: check.friend, state: check.state) {
@@ -280,8 +255,8 @@ public final class AddFriendsModel {
             self.slowAdds.insert(account)
         }
         do {
-            // The engine keeps one check at a time, and any screen's check (the scanner, People
-            // Nearby, another lookup) replaces it: an Add checks again right before it acts.
+            // The engine keeps one check at a time and any screen's check replaces it, so an Add checks
+            // again right before it acts.
             let service = service
             let code = PassportCode(handle: check.friend.handle)
             let fresh = try await withPassportTimeout(FixedChoices.scanCheckTimeout) { try await service.check(code, scanned: false) }
@@ -319,7 +294,6 @@ public final class AddFriendsModel {
         }
     }
 
-    /// The row's failure is of `openChat`, not of an Add.
     public func isChatFailed(_ friend: Friend) -> Bool { failedChats.contains(friend.id.lowercased()) }
 
     static func addLine(_ failure: PassportFailure, handle: String) -> String {
@@ -341,7 +315,6 @@ public final class AddFriendsModel {
         return (live + kept).sorted { $0.receivedAt > $1.receivedAt }
     }
 
-    /// The requests the section shows: three, or all after Show All.
     public var shownRequests: [FriendRequest] {
         let all = requests
         return showsAllRequests ? all : Array(all.prefix(FixedChoices.addFriendsRequestsShown))
@@ -349,7 +322,6 @@ public final class AddFriendsModel {
 
     public var hiddenRequestCount: Int { showsAllRequests ? 0 : max(0, requests.count - FixedChoices.addFriendsRequestsShown) }
 
-    /// True once the request was accepted here (its row says Friends or Joined).
     public func isAccepted(_ request: FriendRequest) -> Bool { accepted[request.id] != nil }
 
     @discardableResult
@@ -366,8 +338,8 @@ public final class AddFriendsModel {
 
     // MARK: Requested
 
-    /// People this account asked who have not answered, except the ones asked on this screen
-    /// (their rows say so where they were added).
+    /// People this account asked who have not answered, except those asked on this screen, whose rows
+    /// already say so.
     public var outgoing: [FriendRequest] {
         service.requests.filter { request in
             guard request.direction == .outgoing, !request.isGroup else { return false }
@@ -380,10 +352,9 @@ public final class AddFriendsModel {
 
     // MARK: People Nearby
 
-    /// The people nearby the section lists: arrival order (a newcomer joins at the end, never
-    /// above a row under a finger), and not anyone already in Friend Requests. Never someone
-    /// this account blocked: the server leaves them out of its answers, and one heard before the
-    /// block (or over Wi-Fi alone) goes the moment the block is made (report-gaps).
+    /// The people nearby the section lists, in arrival order (a newcomer never lands above a row under
+    /// a finger), without anyone already in Friend Requests or blocked. The server leaves the blocked
+    /// out, but one heard before the block, or over Wi-Fi alone, must be dropped here.
     public var nearbyPeople: [NearbySession.Person] {
         guard let nearby else { return [] }
         let asking = Set(requests.map { $0.from.id.lowercased() })
@@ -395,11 +366,8 @@ public final class AddFriendsModel {
 
     public var nearbyPhase: NearbySession.Phase { nearby?.session.phase ?? .unsupported }
 
-    /// Looking a while with nobody found: the row says what to try, and the pulse stops.
     public var nearbyIsQuiet: Bool { nearby?.session.isQuiet ?? false }
 
-    /// Where the user stands with someone nearby, in this screen's terms: People Nearby's own
-    /// answer (live adds and accepts), with the conversation of a request sent.
     public func relation(nearby person: NearbySession.Person) -> Relation {
         guard let nearby else { return .none }
         let account = person.accountID.lowercased()
@@ -429,7 +397,6 @@ public final class AddFriendsModel {
         if nearby?.session.phase == .explaining { nearby?.session.allow() }
     }
 
-    /// Turn Off from the section's menu: the first-time row comes back.
     public func turnOffNearby() {
         Signposts.signposter.emitEvent(Signposts.addFriendsNearby, "off")
         nearbyOn = false
@@ -437,20 +404,18 @@ public final class AddFriendsModel {
         apply()
     }
 
-    /// Add Friends came on screen or left it.
     public func setShown(_ shown: Bool) {
         isShown = shown
         apply()
     }
 
-    /// A sheet over Add Friends (a person card, the scanner, the share sheet): People Nearby
-    /// pauses until every one has gone; My Code keeps it (showing a code is an in-person moment).
+    /// A sheet over Add Friends: People Nearby pauses until every one has gone. My Code keeps it
+    /// running, since showing a code is an in-person moment.
     public func setCovered(_ covered: Bool, by cover: String = "sheet") {
         if covered { covers.insert(cover) } else { covers.remove(cover) }
         apply()
     }
 
-    /// Plain went to the background or came back.
     public func setActive(_ active: Bool) {
         isActive = active
         apply()
@@ -464,7 +429,6 @@ public final class AddFriendsModel {
         nearby.setShown(shows)
     }
 
-    /// The Nearby section's first-time row shows: never asked, or turned off.
     public var nearbyAsks: Bool { !nearbyOn || nearby?.session.phase == .explaining }
 }
 #endif

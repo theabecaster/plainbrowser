@@ -3,15 +3,11 @@ import BrowserCore
 import DesignSystem
 import UIKit
 
-/// The page's buttons: Back, Forward, Tabs (the gallery; a long press for the tab menu), New Tab (a
-/// long press for a tab of the other kind) and More (the page menu, which holds Share).
+/// The page's buttons: Back, Forward, Tabs, New Tab and More.
 ///
-/// Where the system has a vertical bar (the iPhone Duo's outer screen), they are the navigation
-/// controller's toolbar items with `.verticalPreferred`, so the system places them in its side
-/// column (docs/plan.md, section 6). Elsewhere they are this glass bar: two capsules at the ends of
-/// the pill's row (a phone's bottom row without New Tab, the top bar with it), which collapse
-/// with the pill as the page scrolls. A system toolbar would change the page's safe
-/// area as it hides, which relayouts the page; this bar moves by transform only.
+/// Where the system has a vertical bar (the iPhone Duo's outer screen), they are the navigation controller's toolbar items with
+/// `.verticalPreferred`. Elsewhere they are this glass bar. A system toolbar would change the page's safe area as it hides, which
+/// relayouts the page; this bar moves by transform only.
 enum PageButton: CaseIterable {
     case back, forward, messages, tabs, newTab, more
 
@@ -49,20 +45,18 @@ enum PageButton: CaseIterable {
     }
 }
 
-/// The glass button bar beside the pill on iPhones without a vertical bar.
 final class ButtonBar: UIView {
     private let glass = Glass.makeView(shape: .capsule)
-    /// The soft paper glow under the glass shapes, so the symbols read over any page.
+    /// The glow under the glass shapes, so the symbols read over any page.
     private let scrim = ChromeScrim(
         feather: FixedChoices.chromeGlowFeather, inset: FixedChoices.chromeGlowInset, opacity: FixedChoices.chromeGlowOpacity
     )
     private(set) var stack = UIStackView()
     private(set) var buttons: [PageButton: UIButton] = [:]
-    /// Beside the pill on the start screen: only the buttons that show, each a round glass slot.
+    /// Beside the pill on the start screen, only the buttons that show.
     private(set) var isBesidePill = false
-    /// The phone bar: a dimmed glyph on the private (Coal) glass is drawn in
-    /// `Palette.privateGlyphDimmed`, whatever UIKit would dim it to. There a dimmed Back sits
-    /// alone in its capsule and must still read as a chevron. Off in the top bar, as it was.
+    /// The phone bar: a dimmed glyph on the private (Coal) glass is drawn in `Palette.privateGlyphDimmed`, whatever UIKit would dim it
+    /// to: a dimmed Back sits alone in its capsule and must still read as a chevron.
     var keepsDimmedGlyphReadable = false {
         didSet {
             guard keepsDimmedGlyphReadable != oldValue else { return }
@@ -71,23 +65,13 @@ final class ButtonBar: UIView {
     }
     private var stackLeading: NSLayoutConstraint!
     private var stackTrailing: NSLayoutConstraint!
-    /// The bar's width while beside the pill: one `ChromeGeometry.barHeight` per button.
     private(set) var besideWidth: NSLayoutConstraint!
 
-    /// The split shape, the top bar's (a wide screen) and the phone bar's one bottom row: Back and
-    /// Forward in a group at the row's leading end, Tabs, New Tab and More in one at its trailing
-    /// end, the pill between them, where Safari has them. Each group holds only what shows. In the
-    /// top bar Back and Forward are always there (`ControlRules.back`, `.forward`), so its leading
-    /// group never changes; in the phone bar it grows away from Back (Forward comes in to its
-    /// right), so Back never moves. The trailing group grows away from More (Tabs and New Tab come
-    /// in to its left), so More never moves and the start screen has no empty glass beside it
-    /// (clarity audit: "the inner start screen shows an empty trailing capsule"). The pill keeps
-    /// its place either way.
+    /// The top bar's shape and the phone bar's one bottom row: Back and Forward in a group at the leading end, Tabs, New Tab and More
+    /// in one at the trailing end, the pill between them. Each group holds only what shows and grows away from Back or More, so those
+    /// two never move.
     private(set) var isSplit = false
-    /// The top bar's look (owner, 2026-11-29: "I'd like the buttons around the search bar to not
-    /// have that bubble-like background; the bare button glyphs are better"): no glass behind the
-    /// two groups, only the glyphs in ink on the band's glass, each in its 44 pt slot with the
-    /// pointer's highlight and the button's own press dimming. The pill keeps its glass.
+    /// The top bar's look: no glass behind the two groups, only the glyphs on the band's glass. The pill keeps its glass.
     private(set) var isBare = false
     private var isPrivate = false
     private let trailingGlass = Glass.makeView(shape: .capsule)
@@ -96,26 +80,18 @@ final class ButtonBar: UIView {
     private var splitConstraints: [NSLayoutConstraint] = []
     private var leadingWidth: NSLayoutConstraint?
     private var trailingWidth: NSLayoutConstraint?
-    /// Where the status items keep to a corner of the row (the Duo's inner screen), Messages and Tabs
-    /// stand as a pair of their own against the pill, on its side away from that corner, so the row
-    /// reads as even pairs around a pill in the middle of the screen: Back and Forward, Messages and
-    /// Tabs, the pill, New Tab and More, the clock (docs/research/duo-bar-composition.md). Nil: they
-    /// are in the trailing group, as on iPad.
+    /// Where the status items keep to a corner of the row (the Duo's inner screen), Messages and Tabs stand as a pair against the pill,
+    /// on its side away from that corner. Nil: they are in the trailing group.
     private(set) var pairSide: PairSide?
     enum PairSide: Equatable {
         case leading, trailing
     }
-    /// The pair's buttons; whoever places the bar ties its inner end to the pill. A plain view, not a
-    /// stack: both buttons always have their slot, and a stack view that takes in a hidden button as
-    /// the fold opens can keep laying it out as hidden after it shows (Messages took the whole pair
-    /// and Tabs stood over the pill, 2026-12-23).
+    /// The pair's buttons; whoever places the bar ties its inner end to the pill. Not a stack: a stack view that takes in a hidden
+    /// button as the fold opens can keep laying it out as hidden after it shows.
     let pairGroup = UIView()
     static let pairKinds: [PageButton] = [.messages, .tabs]
-    /// The pair's buttons in their slots, one at each end of the pair.
     private var pairSlots: [NSLayoutConstraint] = []
-    /// The buttons in the trailing capsule of the split shape.
-    /// Messages leads them, by the pill (owner, 2026-12-07: a Messages button in Plain's own bar on
-    /// every screen).
+    /// The buttons in the trailing capsule of the split shape. Messages leads them, by the pill.
     static let trailingKinds: [PageButton] = [.messages, .tabs, .newTab, .more]
     /// The width of each capsule of the split shape: one 44 pt slot per button.
     static var splitLeadingWidth: CGFloat { slot * CGFloat(PageButton.allCases.count - trailingKinds.count) }
@@ -136,7 +112,6 @@ final class ButtonBar: UIView {
         for kind in PageButton.allCases {
             var configuration = UIButton.Configuration.plain()
             configuration.image = UIImage(systemName: kind.symbol)
-            // Two bubbles are wider than the other glyphs: a size smaller, so the row reads even.
             configuration.preferredSymbolConfigurationForImage = kind == .messages
                 ? BarButton.messagesSymbolConfiguration
                 : UIImage.SymbolConfiguration(pointSize: 19, weight: .medium)
@@ -148,8 +123,8 @@ final class ButtonBar: UIView {
                 button.turnsOn = true
                 button.configurationUpdateHandler = { button in ButtonBar.applyGlassButtonLook(button) }
             }
-            // The glyphs keep their size at every text size: a long press shows them large, each
-            // with its own viewer while it has no menu (`BarButton.menu`).
+            // The glyphs keep their size at every text size: a long press shows them large while the button has no menu
+            // (`BarButton.menu`).
             LargeContent.show(button, title: kind.title, image: UIImage(systemName: kind.symbol))
             Pointer.highlight(button)
             buttons[kind] = button
@@ -169,7 +144,6 @@ final class ButtonBar: UIView {
             stack.bottomAnchor.constraint(equalTo: glass.contentView.bottomAnchor),
         ])
 
-        // The split shape's trailing capsule: built once, in the view only while split.
         trailingStack.axis = .horizontal
         trailingStack.distribution = .fillEqually
         trailingStack.translatesAutoresizingMaskIntoConstraints = false
@@ -181,17 +155,14 @@ final class ButtonBar: UIView {
         trailingStack.trailingAnchor.constraint(equalTo: trailingGlass.contentView.trailingAnchor).isActive = true
 
         pairGroup.translatesAutoresizingMaskIntoConstraints = false
-        // A little air inside the pair, so the gap before it reads as one of the row's gaps and not
-        // as a missing button. Where the pill needs the room (upright beside the side pane) it goes:
-        // the pill's own width comes first.
         let slots = Self.slot * CGFloat(Self.pairKinds.count)
         let airy = pairGroup.widthAnchor.constraint(equalToConstant: slots + CGFloat(FixedChoices.topBarPairGap))
         airy.priority = .defaultHigh - 5
         NSLayoutConstraint.activate([airy, pairGroup.widthAnchor.constraint(greaterThanOrEqualToConstant: slots)])
     }
 
-    /// Takes Messages and Tabs out of the trailing group into the pair by the pill, or puts them
-    /// back. Only in the split shape with Tabs in its usual place (no sidebar toggle).
+    /// Takes Messages and Tabs out of the trailing group into the pair by the pill, or puts them back. Only in the split shape without
+    /// the sidebar toggle.
     func setPair(_ side: PairSide?) {
         let side = isSplit && sidebarToggle == nil ? side : nil
         guard side != pairSide else { return }
@@ -222,8 +193,7 @@ final class ButtonBar: UIView {
         updateCapsules()
     }
 
-    /// Messages at the pair's leading end, Tabs at its trailing end. They start there too: inside an
-    /// animation they would otherwise come from the frames they had in the group they left.
+    /// They start in their places too: inside an animation they would otherwise come from the frames they had in the group they left.
     private func placePairButtons() {
         let (messages, tabs) = (button(.messages), button(.tabs))
         pairSlots = [
@@ -245,10 +215,8 @@ final class ButtonBar: UIView {
         }
     }
 
-    /// Between the bar under the pill (or beside it) and the top bar's two capsules. The buttons
-    /// move between the capsules and keep their actions and menus. The caller owns the constraints
-    /// that place the bar: in the split shape it spans the row, and the pill sits between the
-    /// capsules. Call inside the layout's animation.
+    /// The buttons move between the capsules and keep their actions and menus. The caller owns the constraints that place the bar.
+    /// Call inside the layout's animation.
     func setSplit(_ split: Bool) {
         guard split != isSplit else { return }
         if split { setBesidePill(false) } else { setPair(nil) }
@@ -300,20 +268,17 @@ final class ButtonBar: UIView {
         updateCapsules()
     }
 
-    /// The glass behind the buttons: Plain's tint, or none in the top bar (`isBare`). The glass
-    /// views stay as the groups' containers either way, so nothing is moved between views.
+    /// The glass views stay as the groups' containers either way, so nothing is moved between views.
     func setBare(_ bare: Bool) {
         guard bare != isBare else { return }
         isBare = bare
         applyLook()
     }
 
-    /// A group of the split shape with no button showing (Back and Forward on a phone's start
-    /// screen) leaves no empty glass behind.
+    /// A group with no button showing leaves no empty glass behind.
     private func updateCapsules() {
         if pairSide != nil {
-            // Every button keeps its slot, shown or not: nothing beside the pill moves as a tab
-            // opens or closes or a button comes and goes.
+            // Every button keeps its slot, shown or not: nothing beside the pill moves as a button comes and goes.
             for button in buttons.values where button.isHidden { button.isHidden = false }
             let leading = Self.slot * CGFloat(stack.arrangedSubviews.count)
             if leadingWidth?.constant != leading { leadingWidth?.constant = leading }
@@ -326,14 +291,12 @@ final class ButtonBar: UIView {
         }
         let leadingShown = stack.arrangedSubviews.filter { $0.isUserInteractionEnabled }
         if isSplit {
-            // Back and Forward: only what shows, packed from Back.
             for view in stack.arrangedSubviews {
                 let hidden = !view.isUserInteractionEnabled
                 if view.isHidden != hidden { view.isHidden = hidden }
             }
             let width = Self.slot * CGFloat(max(1, leadingShown.count))
             if leadingWidth?.constant != width { leadingWidth?.constant = width }
-            // Tabs, New Tab and More: only what shows, packed toward More.
             var trailingShown = 0
             for view in trailingStack.arrangedSubviews {
                 let hidden = !view.isUserInteractionEnabled
@@ -362,22 +325,17 @@ final class ButtonBar: UIView {
 
     func button(_ kind: PageButton) -> UIButton { buttons[kind]! }
 
-    /// One of the bar's buttons shows its menu, or the menu is still shrinking away.
     var showsMenu: Bool { buttons.values.contains { ($0 as? MenuReportingButton)?.showsMenu == true } }
 
-    /// The tabs slot as the sidebar's toggle (the skinny bar beside the sidebar, Tab Layout Left
-    /// or Right; owner, 2026-12-01): its glyph is the sidebar's, and in the split shape it sits at
-    /// the row's end on the sidebar's side, before Back for Left, after the pill for Right. Nil:
-    /// the Tabs button in its usual place. `sidebar.leading` and `sidebar.trailing` mirror in
-    /// right-to-left, as Left and Right do.
+    /// The tabs slot as the sidebar's toggle (Tab Layout Left or Right): in the split shape it sits at the row's end on the sidebar's
+    /// side. Nil: the Tabs button in its usual place. The two symbols mirror in right-to-left, as Left and Right do.
     private(set) var sidebarToggle: SidebarToggleSide?
 
     enum SidebarToggleSide: Equatable {
         case leading, trailing
     }
 
-    /// Sets the tabs slot's face: Tabs, or the sidebar's toggle on `side`, named for what a tap
-    /// does ("Show Sidebar" while it is hidden). Call inside the layout's animation.
+    /// Sets the tabs slot's face, named for what a tap does. Call inside the layout's animation.
     func setSidebarToggle(_ side: SidebarToggleSide?, sidebarShown: Bool) {
         let button = button(.tabs)
         let symbol = switch side {
@@ -398,8 +356,6 @@ final class ButtonBar: UIView {
         placeTabsSlot()
     }
 
-    /// The tabs slot in the stack its face puts it in: the leading group's first for a leading
-    /// toggle in the split shape, else its own place among the trailing kinds.
     private func placeTabsSlot() {
         let tabs = button(.tabs)
         if isSplit, sidebarToggle == .leading {
@@ -413,7 +369,6 @@ final class ButtonBar: UIView {
             let after = trailingStack.arrangedSubviews.firstIndex(of: button(.messages)).map { $0 + 1 } ?? 0
             trailingStack.insertArrangedSubview(tabs, at: after)
         } else {
-            // One stack: the kinds in their order (Back, Forward, Messages, Tabs, ...).
             let place = PageButton.allCases.firstIndex(of: .tabs) ?? 2
             guard let index = stack.arrangedSubviews.firstIndex(of: tabs), index != place else { return }
             stack.removeArrangedSubview(tabs)
@@ -422,8 +377,8 @@ final class ButtonBar: UIView {
         updateCapsules()
     }
 
-    /// The buttons of each group of the split shape that show, in their order on screen (the
-    /// whole bar in the leading one outside the split shape), for VoiceOver's reading order.
+    /// The buttons that show, in their order on screen, for VoiceOver's reading order. Outside the split shape the leading one holds
+    /// the whole bar.
     var shownLeadingButtons: [UIView] {
         shown(stack) + (pairSide == .leading ? shownPair : [])
     }
@@ -439,21 +394,18 @@ final class ButtonBar: UIView {
         group.arrangedSubviews.filter { !$0.isHidden && (pairSide == nil || $0.isUserInteractionEnabled) }
     }
 
-    /// The room each group of the split shape takes at most, for the pill's clearance: one slot
-    /// per button that can show there (Back and Forward always; the toggle on its side; Tabs, New
-    /// Tab and More beside the pill except on the skinny bar).
+    /// The most room each group of the split shape takes, for the pill's clearance: one slot per button that can show there.
     func splitReserves(skinny: Bool) -> (leading: CGFloat, trailing: CGFloat) {
         guard skinny else {
             let pair = pairSide == .leading ? Self.slot * CGFloat(Self.pairKinds.count) : 0
             return (Self.splitLeadingWidth + pair, Self.splitTrailingWidth - pair)
         }
         let toggleLeading = sidebarToggle == .leading
-        // Messages by the pill on the trailing side, wherever the app has it.
         let messages: CGFloat = button(.messages).isUserInteractionEnabled ? 1 : 0
         return (Self.slot * (toggleLeading ? 3 : 2), Self.slot * ((toggleLeading ? 0 : 1) + messages))
     }
 
-    /// Fades `view` to `alpha` on `Motion.quickSpring` as a layer animation, from what shows now.
+    /// A layer animation, from what shows now.
     static func fade(_ view: UIView, to alpha: CGFloat) {
         let layer = view.layer
         let from = layer.presentation()?.opacity ?? layer.opacity
@@ -469,7 +421,6 @@ final class ButtonBar: UIView {
 
     static let fadeKey = "plain.barFade"
 
-    /// The view or any view above it is hidden: nothing on it is drawn or animated.
     static func isHiddenInHierarchy(_ view: UIView) -> Bool {
         var current: UIView? = view
         while let v = current {
@@ -479,10 +430,8 @@ final class ButtonBar: UIView {
         return false
     }
 
-    /// Shows, dims or hides a button (docs/state-rules.md, principle 5). A hidden button leaves
-    /// the accessibility tree and gives up its slot: each capsule holds what shows, growing away
-    /// from its anchored button (Back, More), which never moves. `animatesAlpha` off inside the
-    /// caller's own animation, which then carries the fade.
+    /// Shows, dims or hides a button (docs/state-rules.md, principle 5). A hidden button leaves the accessibility tree and gives up its
+    /// slot. `animatesAlpha` off inside the caller's own animation, which then carries the fade.
     func setVisibility(_ visibility: ControlVisibility, for kind: PageButton, animatesAlpha: Bool = true) {
         let button = button(kind)
         button.isEnabled = visibility.isEnabled
@@ -490,14 +439,10 @@ final class ButtonBar: UIView {
         button.isUserInteractionEnabled = visibility.isVisible
         button.accessibilityElementsHidden = !visibility.isVisible
         button.isAccessibilityElement = visibility.isVisible
-        // Beside the pill and in the split shape a hidden button gives up its slot: the bar is
-        // only what it shows.
         let removed = (isBesidePill || (isSplit && pairSide == nil)) && !visibility.isVisible
-        // A button coming back inside an animation starts in the slot it lands in, never from the
-        // frame it had when it was last laid out (owner, 2026-12-02: Back and Forward "swapped for
-        // a second and misaligned" as Forward joined on the unfold). Placed in the next layout
-        // pass (`placeArrivals`), once every button's visibility for this change is set: Back and
-        // Forward arriving together (an unfold from the start screen) land in order.
+        // A button coming back inside an animation starts in the slot it lands in, never from the frame it had when it was
+        // last laid out. Placed in the next layout pass (`placeArrivals`), once every button's visibility for this change is
+        // set, so Back and Forward arriving together land in order.
         if button.isHidden, !removed {
             arrivals.append(button)
             setNeedsLayout()
@@ -505,12 +450,9 @@ final class ButtonBar: UIView {
         if button.isHidden != removed { button.isHidden = removed }
         if isBesidePill { updateBesideWidth() }
         if isSplit { updateCapsules() }
-        // A button that gives up its slot is hidden, and so is a bar whose row is hidden: Core
-        // Animation never runs, and so never ends, an animation on a hidden layer, and UIKit's
-        // animation state stayed open until the button came back. XCUITest then waited 60 s
-        // before every step (iPad, the launch search beside the side pane, -PlainIdleProbe
-        // 2026-12-16). Hidden or off screen, the alpha is set at once, outside any caller's
-        // animation too, and a fade still running ends.
+        // Core Animation never runs, and so never ends, an animation on a hidden layer: UIKit's animation state then stays
+        // open, and XCUITest waits 60 s before every step. Hidden or off screen, the alpha is set at once, outside any
+        // caller's animation too, and a fade still running ends.
         if window == nil || Self.isHiddenInHierarchy(button) {
             button.layer.removeAnimation(forKey: Self.fadeKey)
             if button.alpha != alpha { UIView.performWithoutAnimation { button.alpha = alpha } }
@@ -518,23 +460,17 @@ final class ButtonBar: UIView {
         }
         guard button.alpha != alpha else { return }
         if UIView.inheritedAnimationDuration > 0 || !animatesAlpha {
-            // The caller's animation carries the fade; a fade of ours still running gives way.
             button.layer.removeAnimation(forKey: Self.fadeKey)
             button.alpha = alpha
         } else {
-            // A plain Core Animation spring on the layer, outside UIKit's animation blocks: as a
-            // SwiftUI animation UIKit stepped it and kept its state open when a tab change cut it
-            // (ci-green-2), and as a UIView spring its state still stayed open on the iPad with
-            // the launch search beside the side pane, holding XCUITest 60 s before each step
-            // (-PlainIdleProbe, 2026-12-16). A layer animation keeps no UIKit state, so nothing
-            // waits on it; the next change starts from what is on screen.
+            // A Core Animation spring on the layer, outside UIKit's animation blocks: UIKit can keep its state for a cut SwiftUI
+            // or UIView spring open, holding XCUITest 60 s before each step.
             Self.fade(button, to: alpha)
         }
     }
 
-    /// Before a hidden button joins the leading capsule inside an animation: it starts in the slot
-    /// it will take, beside the last button showing, clear, so it fades in where it lands while
-    /// the capsule grows over it (never sliding in from a stale frame).
+    /// Before a hidden button joins the leading capsule inside an animation: it starts, clear, in the slot it will take, so it fades in
+    /// where it lands while the capsule grows over it.
     func prepareArrival(of kind: PageButton) {
         let button = button(kind)
         guard isSplit, button.superview === stack, button.isHidden else { return }
@@ -542,13 +478,10 @@ final class ButtonBar: UIView {
         placeInLandingSlot(button)
     }
 
-    /// Buttons that came back since the last layout pass (`setVisibility`).
     private var arrivals: [UIView] = []
 
-    /// Puts each button that came back in its landing slot, in its stack's order, so one arriving
-    /// before another (Back before Forward) is already in place when the later one is measured
-    /// from it. Runs at the top of the bar's layout pass, before its stacks lay out (and inside
-    /// the same animation, which then moves them from there).
+    /// Puts each button that came back in its landing slot, in its stack's order, so an earlier one is in place when a later one is
+    /// measured from it. Runs before the bar's stacks lay out, inside the same animation.
     private func placeArrivals() {
         guard !arrivals.isEmpty else { return }
         let arrived = arrivals
@@ -560,12 +493,8 @@ final class ButtonBar: UIView {
         }
     }
 
-    /// A hidden button about to show, put where its stack will lay it out: beside the nearest
-    /// button before it that shows, on that button's line (or at the stack's leading end), one
-    /// slot wide. A hidden arranged view keeps whatever frame it last had (zero if it never
-    /// showed, at the stack's top-leading corner), and inside an animation the stack would move
-    /// it from there: Forward grew out of Back's corner, over it and off its line, as the top bar
-    /// came in on the unfold. Without an animation the layout pass places it anyway.
+    /// Puts a hidden button about to show where its stack will lay it out. A hidden arranged view keeps whatever frame it last had
+    /// (zero if it never showed), and inside an animation the stack would move it from there.
     private func placeInLandingSlot(_ button: UIView) {
         guard let stack = button.superview as? UIStackView,
               let index = stack.arrangedSubviews.firstIndex(of: button) else { return }
@@ -586,9 +515,8 @@ final class ButtonBar: UIView {
         }
     }
 
-    /// Between the split shape (a page) and the round glass button beside the pill (the start
-    /// screen, `ControlRules.barBesidePill`). The caller owns the constraints that place the bar;
-    /// this sets its own width and packs the buttons that show. Call inside the layout's animation.
+    /// The round glass buttons beside the pill (the start screen, `ControlRules.barBesidePill`). The caller owns the constraints that
+    /// place the bar. Call inside the layout's animation.
     func setBesidePill(_ beside: Bool) {
         guard beside != isBesidePill, !(beside && isSplit) else { return }
         isBesidePill = beside
@@ -609,27 +537,23 @@ final class ButtonBar: UIView {
         if besideWidth.constant != width { besideWidth.constant = width }
     }
 
-    /// What VoiceOver reads as a button's value (the tabs slot: how many tabs are open).
     func setAccessibilityValue(_ value: String?, for kind: PageButton) {
         button(kind).accessibilityValue = value
     }
 
-    /// The Messages button's face: bubbles, in the accent's circle while Messages is on screen
-    /// (`ControlRules.messagesButtonSelected`, `OnCircle`); its red dot while something is unread, and
-    /// VoiceOver's value ("3 unread").
+    /// The Messages button's face: in the accent's circle while Messages is on screen (`OnCircle`), with a red dot while something is
+    /// unread.
     func setMessages(selected: Bool, unread: MessagesUnread) {
         guard let button = buttons[.messages] as? BarButton else { return }
         button.applyMessagesFace(selected: selected, unread: unread)
     }
 
-    /// The glass tint: Paper, or Coal while a private tab is on screen, drawn dark
-    /// so the glyphs stay light on it (as the pill).
+    /// A private tab's Coal is drawn dark, so the glyphs stay light on it.
     func setPrivate(_ isPrivate: Bool) {
         self.isPrivate = isPrivate
         applyLook()
     }
 
-    /// The glass and the glyphs for the mode (private or not) and the look (bare or on glass).
     private func applyLook() {
         let isPrivate = isPrivate
         var effect: UIGlassEffect?
@@ -648,7 +572,7 @@ final class ButtonBar: UIView {
         trailingGlass.overrideUserInterfaceStyle = overrideUserInterfaceStyle
         for button in buttons.values {
             if isPrivate {
-                // Over a white page the glass still drew the glyphs dark on Coal.
+                // Over a white page the glass still draws the glyphs dark on Coal.
                 button.configurationUpdateHandler = { [weak self] button in
                     guard self?.keepsDimmedGlyphReadable == true else {
                         button.configuration?.baseForegroundColor = button.isEnabled ? Palette.privateGlyph : UIColor(white: 1, alpha: 0.45)
@@ -657,12 +581,10 @@ final class ButtonBar: UIView {
                     }
                     let color: UIColor = button.isEnabled ? Palette.privateGlyph : Palette.privateGlyphDimmed
                     button.configuration?.baseForegroundColor = color
-                    // A disabled button dims its color again on its own: on Coal that left a
-                    // lone Back as an empty capsule. The transformer has the last word.
+                    // A disabled button dims its color again on its own: the transformer has the last word.
                     button.configuration?.imageColorTransformer = UIConfigurationColorTransformer { _ in color }
                 }
             } else if isBare {
-                // Bare, on the band: ink, and the system's disabled weight of it when dimmed.
                 button.configurationUpdateHandler = { button in
                     button.configuration?.baseForegroundColor = button.isEnabled ? Palette.ink : Palette.inkDisabled
                     button.configuration?.imageColorTransformer = nil
@@ -674,7 +596,6 @@ final class ButtonBar: UIView {
         }
     }
 
-    /// The glass's own tint.
     private static func applyGlassButtonLook(_ button: UIButton) {
         guard var configuration = button.configuration else { return }
         configuration.baseForegroundColor = nil
@@ -682,8 +603,7 @@ final class ButtonBar: UIView {
         button.configuration = configuration
     }
 
-    /// The soft ground under the capsules: off on the top band, whose glass already keeps the
-    /// symbols legible, so the capsules there show the glass's own refraction (design review).
+    /// Off on the top band, whose glass already keeps the symbols legible.
     func setScrimShown(_ shown: Bool) {
         if scrim.isHidden == shown { scrim.isHidden = !shown }
     }
@@ -694,8 +614,6 @@ final class ButtonBar: UIView {
         updateScrim()
     }
 
-    /// The glow follows the glass shapes that show: one capsule, the round slot beside the pill,
-    /// or the split shape's two. None under bare buttons.
     private func updateScrim() {
         let shown = isBare ? [] : [glass, trailingGlass].filter { $0.superview === self && !$0.isHidden }
         // Only under the glass: the page shows in the gaps, so the capsules float apart.
@@ -704,10 +622,8 @@ final class ButtonBar: UIView {
 }
 
 extension BarButton {
-    /// Messages in the Duo's vertical bar: the same button as in Plain's own bars, as its item's
-    /// custom view. The system draws the capsule around it; the glyph takes the bar's ink, and grows
-    /// with the text as its neighbours there do. The view has the size of the system's own buttons,
-    /// so the capsule and every place in it stay as they were; the disc and the target reach past it.
+    /// Messages in the Duo's vertical bar, as its item's custom view. The system draws the capsule around it. The view has the size of
+    /// the system's own buttons, so the capsule stays as it is; the disc and the target reach past it.
     static func forVerticalBar() -> BarButton {
         var configuration = UIButton.Configuration.plain()
         configuration.image = UIImage(glyph: .messages)
@@ -729,8 +645,7 @@ extension BarButton {
         return button
     }
 
-    /// A button's side in the system's vertical bar (iOS 27.2: 38 pt in a slot of 48; a larger view
-    /// makes its slot, and the capsule, as much longer).
+    /// iOS 27.2: 38 pt in a slot of 48; a larger view makes its slot, and the capsule, as much longer.
     private static let systemButtonSide: CGFloat = 38
 
     /// The system's bar draws its symbols by the text size, up to Extra Extra Large and no further.
@@ -740,14 +655,10 @@ extension BarButton {
     }
 }
 
-/// A bar button whose long-press menu (Tabs, New Tab, Back and Forward) lifts only the button's own
-/// round slot of glass, on the ground the bar's glass shows (Paper, or Coal in a private tab).
-/// Left to UIKit, the lift took a blurred rectangle with the soft glow under the glass
-/// (`ChromeScrim`) in it.
+/// A bar button whose long-press menu lifts only the button's own round slot of glass. Left to UIKit, the lift takes a blurred
+/// rectangle with the glow under the glass (`ChromeScrim`) in it.
 final class BarButton: MenuReportingButton {
-    /// The private tint's ground in place of Paper (`ButtonBar.setPrivate`).
     var isPrivate = false { didSet { onCircle?.onColor = onColor } }
-    /// Messages' unread dot (`ButtonBar.setMessages`), made the first time it shows.
     private var dot: UnreadDot?
     /// Messages: a tap turns it on or off.
     var turnsOn = false
@@ -755,7 +666,6 @@ final class BarButton: MenuReportingButton {
     fileprivate var isInSystemBar = false
     /// Called as the button comes into a window: the system makes its vertical bar anew after a fold.
     var onJoiningWindow: (() -> Void)?
-    /// Messages' symbol size.
     fileprivate var glyphSize: CGFloat = 17 {
         didSet {
             guard glyphSize != oldValue else { return }
@@ -764,8 +674,7 @@ final class BarButton: MenuReportingButton {
             setNeedsLayout()
         }
     }
-    /// Messages on screen: the circle, made at the first press or turn. The button's own image
-    /// stays the outline in every state; the circle covers it where it has come.
+    /// Messages on screen: the circle, made at the first press or turn. It covers the button's own outline image.
     private(set) var onCircle: OnCircle?
     private var onColor: UIColor { isPrivate ? Palette.privateAccent : Palette.accentOnGlass }
 
@@ -831,13 +740,11 @@ final class BarButton: MenuReportingButton {
         let symbol = Self.messagesSymbol(glyphSize)
         onCircle.symbolConfiguration = symbol
         onCircle.glyphOffset = Self.offset(of: UIImage(glyph: .messagesShown), onto: UIImage(glyph: .messages), symbol)
-        // Two bubbles are wide: on, they come down to about the width of Tabs beside them, a little
-        // further where the text size makes them larger than the disc has room for.
+        // Two bubbles are wide: on, they come down to about the width of Tabs beside them.
         onCircle.onScale = 0.8 - 0.02 * (glyphSize - 17)
     }
 
-    /// How far down the filled glyph moves so its baseline is the outline's: the two images are
-    /// centered, and the filled one is taller.
+    /// How far down the filled glyph moves so its baseline is the outline's: the images are centered, and the filled one is taller.
     private static func offset(of filled: UIImage?, onto outline: UIImage?, _ symbol: UIImage.SymbolConfiguration) -> CGFloat {
         func baseline(_ image: UIImage?) -> CGFloat? {
             guard let image = image?.applyingSymbolConfiguration(symbol),
@@ -848,12 +755,9 @@ final class BarButton: MenuReportingButton {
         return outline - filled
     }
 
-    /// A button whose hold opens a menu (Back with history, Forward, Tabs, New Tab) has no
-    /// large-content viewer, neither its own nor one on the bar: at the accessibility
-    /// sizes any viewer interaction on it or above it held the menu back until about 1.5 s into the
-    /// hold, even one that found no item there, so an ordinary hold never reached it. Without it
-    /// the menu opens at a second, as at every size (fix-page-sheet-landscape, 2026-12-11). The
-    /// menu's own words grow with the text size. Without a menu the button carries its own viewer.
+    /// A button whose hold opens a menu has no large-content viewer, neither its own nor one on the bar: at the accessibility sizes any
+    /// viewer interaction on it or above it holds the menu back until about 1.5 s into the hold. Without a menu the button carries its
+    /// own viewer.
     override var menu: UIMenu? {
         didSet { updateViewer() }
     }
@@ -869,21 +773,16 @@ final class BarButton: MenuReportingButton {
         }
     }
 
-    /// The Messages glyph's symbol configuration: two bubbles are wider than the other bar glyphs,
-    /// so a step smaller keeps every row balanced. The scale is a button's own default, said here so
-    /// the circle's glyph, drawn outside the button, is the same size.
+    /// Two bubbles are wider than the other bar glyphs, so a step smaller. The scale is a button's own default, said here so the
+    /// circle's glyph, drawn outside the button, is the same size.
     static let messagesSymbolConfiguration = messagesSymbol(17)
     private static func messagesSymbol(_ size: CGFloat) -> UIImage.SymbolConfiguration {
         UIImage.SymbolConfiguration(pointSize: size, weight: .medium, scale: .large)
     }
 
-    /// Its disc is its whole target: a bar has no field's edge to keep clear of, and the wide glyph
-    /// needs the room (owner, 2026-12-22: "the circle is also too small").
+    /// Its disc is its whole target: the wide glyph needs the room.
     static let messagesDisc = Metrics.tapTarget
 
-    /// Draws Messages' face on this button: the outline bubbles, or the accent's circle with the
-    /// filled ones while Messages is on screen; the unread red dot, the large-content image and
-    /// VoiceOver's value ("3 unread").
     func applyMessagesFace(selected: Bool, unread: MessagesUnread) {
         LargeContent.set(self, title: PageButton.messages.title, image: UIImage(glyph: selected ? .messagesShown : .messages))
         setOn(selected)
@@ -893,7 +792,6 @@ final class BarButton: MenuReportingButton {
         if accessibilityValue != unread.spoken { accessibilityValue = unread.spoken }
     }
 
-    /// The red dot at the symbol's top trailing corner while Messages has something unread.
     func setDot(_ shown: Bool) {
         if shown, dot == nil {
             let made = UnreadDot(diameter: CGFloat(FixedChoices.messagesDotDiameter))
@@ -928,8 +826,7 @@ final class BarButton: MenuReportingButton {
         slotPreview() ?? super.contextMenuInteraction(interaction, previewForDismissingMenuWithConfiguration: configuration)
     }
 
-    /// The slot: a circle as tall as the bar, centered on the symbol, as the glass beside the pill
-    /// draws one.
+    /// A circle as tall as the bar, centered on the symbol.
     private func slotPreview() -> UITargetedPreview? {
         guard window != nil, !bounds.isEmpty else { return nil }
         let side = min(bounds.width, bounds.height)
@@ -943,26 +840,19 @@ final class BarButton: MenuReportingButton {
     }
 }
 
-/// The bar's row: the button bar and the pill in a plain view of their own inside the chrome's
-/// glass container, so VoiceOver reads the row in its order, not by place. The glass container
-/// exposes its content by place, and an `accessibilityElements` set on it or on its content view
-/// is not followed; the pill sits a point higher than the buttons, so the address came before
-/// Back. Here the split row (the phone bar, the top bar) reads Back, Forward, the address, Tabs,
-/// New Tab, More (what shows of them); a bar under or beside the pill, the address first. Only
-/// the buttons and the pill take touches; its empty area passes them to the page.
+/// The bar's row: the button bar and the pill in a plain view of their own inside the chrome's glass container, so VoiceOver reads
+/// the row in its order: the glass container exposes its content by place, and an `accessibilityElements` set on it or on its
+/// content view is not followed. Its empty area passes touches to the page.
 final class ChromeRowView: UIView {
     weak var buttonBar: ButtonBar?
     weak var pill: UIView?
-    /// The bar slides under the finger with the side pane; while it moves (`isSliding`), only the
-    /// control that started the slide takes touches until rest, and any other bar control's hit is
-    /// swallowed here so it neither fires nor falls through to the page.
+    /// The bar slides under the finger with the side pane; while it moves (`isSliding`), only the control that started the slide takes
+    /// touches, and any other bar control's hit is swallowed here so it neither fires nor falls through to the page.
     ///
-    /// Set by a bar control's action only for the duration of its synchronous call, then copied to
-    /// `slideStarter` when an animated slide starts.
+    /// Set only for the duration of a bar control's synchronous action, then copied to `slideStarter` when an animated slide starts.
     weak var armedStarter: UIView?
-    /// The bar control that started the current slide, or `nil` when the slide began elsewhere.
+    /// `nil` when the slide began elsewhere.
     weak var slideStarter: UIView?
-    /// Whether the side pane's slide is currently running.
     var isSliding: () -> Bool = { false }
 
     override init(frame: CGRect) {
@@ -983,8 +873,8 @@ final class ChromeRowView: UIView {
         return hit
     }
 
-    /// While the search sheet opens or closes (`RenderedMotion`) the pill and the bar already stand
-    /// where they end: a touch takes what is drawn under it, and what has faded takes none.
+    /// While the search sheet opens or closes the pill and the bar already stand where they end: a touch takes what is drawn under it,
+    /// and what has faded takes none.
     private func hitAsDrawn(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         guard subviews.contains(where: { RenderedMotion.drawn($0.layer) != nil }) else { return super.hitTest(point, with: event) }
         guard isUserInteractionEnabled, !isHidden, self.point(inside: point, with: event) else { return nil }
@@ -1002,11 +892,9 @@ final class ChromeRowView: UIView {
     override var accessibilityElements: [Any]? {
         get {
             var elements: [Any] = []
-            // The pill as it is: its own flags say whether VoiceOver reaches it (a sinking pill
-            // hides its elements, a collapsed one stays the address to tap).
+            // The pill's own flags say whether VoiceOver reaches it.
             let pill = pill.flatMap { $0.superview === self ? $0 : nil }
             guard let bar = buttonBar, bar.superview === self, !bar.isHidden else { return pill.map { [$0] } ?? [] }
-            // In the order on screen: the sidebar's toggle comes first on the skinny bar with Left.
             if bar.isSplit {
                 elements = bar.shownLeadingButtons + (pill.map { [$0] } ?? []) + bar.shownTrailingButtons
             } else {

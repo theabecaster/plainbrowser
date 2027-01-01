@@ -2,8 +2,7 @@ import Foundation
 import Testing
 @testable import BrowserCore
 
-/// AutoFill's rules (docs/decisions.md, "AutoFill"): what a field asks for, what a fill may
-/// touch, what a sent form may keep. The corpus of real forms is in WebEngineTests
+/// docs/decisions.md, "AutoFill". The corpus of real forms is in WebEngineTests
 /// (`AutoFillCorpusTests`), where a web view reads the fields.
 struct AutoFillClassifierTests {
     private func field(
@@ -37,8 +36,6 @@ struct AutoFillClassifierTests {
     }
 
     @Test func tokensPlainDoesNotFillAreNeverGuessed() {
-        // A field the site named a one-time code, a username or a new password is left alone
-        // whatever its words say.
         let matches = AutoFillClassifier.classify([
             field(0, "one-time-code", name: "card_number"),
             field(1, "username", name: "email"),
@@ -96,7 +93,6 @@ struct AutoFillClassifierTests {
     }
 
     @Test func aGuessNeedsTheFormBehindIt() {
-        // A search box named "name", a comment form, a coupon: nothing to fill.
         #expect(AutoFillClassifier.classify([field(0, name: "name")]).isEmpty)
         #expect(AutoFillClassifier.classify([field(0, name: "name"), field(1, name: "message", tag: "textarea")]).isEmpty)
         #expect(AutoFillClassifier.classify([field(0, name: "city"), field(1, name: "state")]).isEmpty)
@@ -278,7 +274,6 @@ struct AutoFillPlanTests {
             AutoFillField(index: 2, autocomplete: "email"),
             AutoFillField(index: 3, autocomplete: "tel", isEditable: false),
         ])
-        // The focused field is replaced; the other typed one and the read-only one are left.
         #expect(AutoFillPlan.instructions(for: .address(address), in: form, focused: 0).map(\.field) == [0, 2])
     }
 
@@ -301,14 +296,12 @@ struct AutoFillPlanTests {
         #expect(kept.number == "4242424242424242")
         #expect(kept.expiryMonth == 3 && kept.expiryYear == 2029)
         #expect(kept.holderName == "Ada Lovelace")
-        // Nothing of the card as stored carries the code.
         let stored = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(kept)) as? [String: Any])
         #expect(Set(stored.keys) == ["id", "number", "expiryMonth", "expiryYear", "holderName"])
     }
 
     @Test func aCodeFieldCalledANameFieldIsACodeField() throws {
-        // The token says name, the field's own words say security code: the words win, so the
-        // code is neither filled nor kept.
+        // The field's own words win over the token.
         let form = AutoFillForm(fields: [
             AutoFillField(index: 0, autocomplete: "cc-given-name", label: "Security code", value: "123"),
             AutoFillField(index: 1, autocomplete: "cc-family-name", value: "Lovelace"),
@@ -384,7 +377,6 @@ struct PaymentCardTests {
         }
         #expect(!CardNumber.isValid("4242424242424243"))
         #expect(!CardNumber.isValid("424242424242"))
-        // A length no Visa has, whatever its check digit.
         #expect(!CardNumber.isValid("424242424242424"))
         #expect(!CardNumber.isValid("4242 4242 4242 4242"))
         #expect(!CardNumber.isValid("37828224631000"))
@@ -523,8 +515,8 @@ struct AutoFillRulesTests {
         #expect(AutoFillRules.fillReason(card.summary) == "Fill Visa •••• 4242")
         #expect(AutoFillRules.cardLabel(card.summary, site: "js.stripe.com") == "Fill Visa ending in 4 2 4 2, on js.stripe.com")
         #expect(AutoFillRules.settingsValue(addresses: 0, cards: 0) == "")
-        // Plural keys: without the catalog (package tests) a count of one reads "1 addresses",
-        // so the counts here are two or more; the catalog words the one forms.
+        // Without the catalog (package tests) a count of one reads "1 addresses", so the counts
+        // here are two or more.
         #expect(AutoFillRules.settingsValue(addresses: 2, cards: 3) == "2 addresses, 3 cards")
         #expect(AutoFillRules.settingsValue(addresses: 2, cards: 0) == "2 addresses")
         #expect(AutoFillRules.settingsValue(addresses: 0, cards: 2) == "2 cards")
@@ -561,7 +553,7 @@ struct CardScanTests {
     }
 
     @Test func theExpiryIsTheLatestDateThatIsNotPast() {
-        // "Member since" is in the past; the later date is the expiry.
+        // The later date is the expiry.
         #expect(read(["3782 822463 10005", "MEMBER SINCE 05/19", "VALID THRU 08/2028"])?.expiryYear == 2028)
         #expect(read(["4242 4242 4242 4242", "01/22"])?.expiryMonth == nil)
         #expect(read(["4242 4242 4242 4242", "GOOD THRU 12 / 26"])?.expiryMonth == 12)

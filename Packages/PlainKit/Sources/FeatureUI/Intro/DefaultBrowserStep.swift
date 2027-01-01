@@ -2,10 +2,9 @@
 import DesignSystem
 import SwiftUI
 
-// The intro's default-browser page (docs/decisions.md, "The intro ends in setup"). Only iOS can make Plain the
-// default, in its Settings, so the page names the two taps there, waits for the person to come back
-// and says what the system answered. Nothing on it moves between states: both headlines share one
-// place, and what is over keeps its room.
+// The intro's default-browser page. Only iOS can make Plain the default, in its Settings, so the
+// page names the two taps there, waits for the person to come back and says what the system
+// answered. Nothing on it moves between states.
 
 /// The phone's page, under the window; the wide layouts arrange the same parts (`IntroWideSteps`).
 struct DefaultBrowserStep: View {
@@ -15,14 +14,13 @@ struct DefaultBrowserStep: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // Outside what may scroll: it stands on the window's sill, over the page's top.
+            // Outside what may scroll: it stands on the window's sill.
             DefaultBrowserMark(model: model)
             ViewThatFits(in: .vertical) {
-                // At the accessibility sizes the words need the room.
                 if !typeSize.isAccessibilitySize { page(example: true) }
                 page(example: false)
-                // Where the line under the headline would be cut through by the buttons, it takes
-                // the largest size that shows it whole; the headline keeps its own.
+                // Where the buttons would cut the line under the headline, it takes the largest size that shows
+                // it whole.
                 if typeSize.isAccessibilitySize {
                     page(example: false, lineLimit: .accessibility1)
                     page(example: false, lineLimit: .xxxLarge)
@@ -52,7 +50,6 @@ struct DefaultBrowserStep: View {
             DefaultBrowserHeadline(model: model, focused: $headingFocused)
                 .entrance(2)
             if example {
-                // Shown, not told: a link from another app opening in Plain, already blocked.
                 LinkHandoffDemo()
                     .padding(.top, 18)
                     .entrance(3)
@@ -63,7 +60,6 @@ struct DefaultBrowserStep: View {
     }
 }
 
-/// What being the default does, in every state.
 struct DefaultBrowserLine: View {
     var body: some View {
         ViewThatFits(in: .horizontal) {
@@ -80,8 +76,8 @@ struct DefaultBrowserLine: View {
     }
 }
 
-/// The mark resting on the window's sill, like the promise step's, in the picked icon's colors; with
-/// a check once Plain is the default, as iOS marks the app that was chosen.
+/// The mark resting on the window's sill, in the picked icon's colors, with a check once Plain is
+/// the default.
 struct DefaultBrowserMark: View {
     var model: IntroModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -107,9 +103,9 @@ struct DefaultBrowserMark: View {
     }
 }
 
-/// "Make Plain your default", and "Plain is your default" once the system said so. Both are laid out
-/// all the time, on the same last line, so the page keeps its height and only the first line's words
-/// change; VoiceOver has one heading, which takes its focus as it changes.
+/// "Make Plain your default", and "Plain is your default" once the system said so. Both are
+/// always laid out, so the page keeps its height; VoiceOver has one heading, which takes its
+/// focus as it changes.
 struct DefaultBrowserHeadline: View {
     var model: IntroModel
     /// The page's one heading focus: a second on the same words would fight it.
@@ -131,7 +127,6 @@ struct DefaultBrowserHeadline: View {
         .accessibilityFocused(focused)
         .onChange(of: done) {
             guard done, UIAccessibility.isVoiceOverRunning else { return }
-            // The focus says the words; already there, it would say nothing.
             if focused.wrappedValue {
                 AccessibilityNotification.Announcement(String(localized: "Plain is your default")).post()
                 return
@@ -145,9 +140,9 @@ struct DefaultBrowserHeadline: View {
     }
 }
 
-/// The page's buttons, as Browse for Me's: one main button in its place in every state, only its
-/// words changing, its meaning decided as the tap lands. The route to the choice in Settings and Not
-/// Now fade out when the asking is over; their room stays.
+/// The page's buttons: one main button in its place in every state, only its words changing, its
+/// meaning decided as the tap lands. The route and Not Now fade out when the asking is over;
+/// their room stays.
 struct DefaultBrowserButtons: View {
     /// Its own key: the heading above already says "browser", so a language may leave it out here
     /// to keep the button on one line.
@@ -162,7 +157,6 @@ struct DefaultBrowserButtons: View {
                 .padding(.bottom, 8)
                 .opacity(asks ? 1 : 0)
                 .accessibilityHidden(!asks)
-                // The largest sizes on a short screen: two lines here leave the page's words room.
                 .dynamicTypeSize(...DynamicTypeSize.accessibility1)
             Button { model.defaultMainTapped() } label: {
                 ZStack {
@@ -171,7 +165,6 @@ struct DefaultBrowserButtons: View {
                     IntroButtonLabel(title: asks ? Self.buttonTitle : model.onwardTitle)
                         .contentTransition(.opacity)
                 }
-                // The words stay whole on the smallest screen: capped as the route is, then smaller.
                 .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                 .minimumScaleFactor(0.6)
             }
@@ -191,10 +184,10 @@ struct DefaultBrowserButtons: View {
     }
 }
 
-/// The two taps in Settings, with the button that goes there: iOS opens a list of kinds of apps, and
-/// most people don't find the browser's row in it by themselves.
+/// The two taps in Settings, with the button that goes there: most people don't find the
+/// browser's row in iOS's list of app kinds by themselves.
 private struct DefaultBrowserRoute: View {
-    /// The Home Screen icon, as Settings shows it; nil until it is decoded (its room is kept).
+    /// The Home Screen icon; nil until it is decoded (its room is kept).
     let icon: UIImage?
     @ScaledMetric(relativeTo: .subheadline) private var side: CGFloat = 22
 

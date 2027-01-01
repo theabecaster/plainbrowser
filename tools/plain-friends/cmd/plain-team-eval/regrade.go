@@ -1,9 +1,8 @@
 package main
 
-// -regrade DIR,DIR (lead, batch 9): the faithfulness of the owner and release
-// replies saved in earlier runs' results.jsonl, graded again with the release
-// tier's grader, and every verdict that flips listed. Nothing is asked of the
-// model: the saved reply is graded as it was sent.
+// -regrade DIR,DIR: the faithfulness of the owner and release replies saved in
+// earlier runs' results.jsonl, graded again with the release tier's grader, and
+// every verdict that flips listed. Nothing is asked of the model.
 
 import (
 	"context"
@@ -93,11 +92,10 @@ func verdict(pass bool) string {
 	return "unfaithful"
 }
 
-// runMajority shows on saved runs what best of three changes (lead, batch 10):
-// every saved rubric or faithfulness verdict that failed a reply is graded twice
-// more on the same reply, and every grader's proof that must fail is graded
-// twice more too; a verdict that the majority (or, for a proof, any good vote)
-// turns is listed, in both directions.
+// runMajority shows on saved runs what best of three changes: every saved
+// rubric or faithfulness verdict that failed a reply is graded twice more, and
+// every grader's proof that must fail too; a verdict that the majority (or, for
+// a proof, any good vote) turns is listed, in both directions.
 func runMajority(ctx context.Context, bot Bot, rows []Row, dirs []string, run, out string) error {
 	byID := map[string]Row{}
 	for _, r := range rows {

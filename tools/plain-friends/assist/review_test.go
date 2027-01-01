@@ -11,8 +11,8 @@ import (
 	"time"
 )
 
-// Finding 6: danger in any language, "tell Abe" and small talk never reach
-// the provider, whatever language the question claims.
+// Danger in any language, "tell Abe" and small talk never reach the provider,
+// whatever language the question claims.
 func TestLocalDecisionsNeverCallProvider(t *testing.T) {
 	ctx := context.Background()
 	cases := []struct {
@@ -56,8 +56,8 @@ func TestLocalDecisionsNeverCallProvider(t *testing.T) {
 	}
 }
 
-// Finding 7: the reservation is a true worst case: bytes as tokens, the
-// higher of the input and cache-write prices, and both attempts.
+// The reservation is a true worst case: bytes as tokens, the higher of the
+// input and cache-write prices, and both attempts.
 func TestReservationCoversBothAttempts(t *testing.T) {
 	c := newClock()
 	s := newService(t, &fakeAnswerer{}, c, nil)
@@ -97,8 +97,8 @@ func lastActual(t *testing.T, s *Service) (reserved, actual int64) {
 	return
 }
 
-// Findings 7 and 8: every attempt settles; one that reported no usage keeps
-// its worst case, never zero.
+// Every attempt settles; one that reported no usage keeps its worst case, never
+// zero.
 func TestSettleKeepsUnknownAttempts(t *testing.T) {
 	okBody := map[string]any{"status": "completed", "output": []any{map[string]any{"type": "message", "content": []any{map[string]any{"type": "output_text", "text": `{"kind":"answer","text":"They're in Favorites.","place":"none","offer":"none"}`}}}},
 		"usage": map[string]any{"input_tokens": 1000, "output_tokens": 20}}
@@ -149,7 +149,7 @@ func TestSettleKeepsUnknownAttempts(t *testing.T) {
 	}
 }
 
-// Finding 14: error bodies are never kept: only the status and request id.
+// Error bodies are never kept: only the status and request id.
 func TestStatusErrorHoldsNoBody(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		io.Copy(io.Discard, r.Body)
@@ -170,8 +170,8 @@ func TestStatusErrorHoldsNoBody(t *testing.T) {
 	}
 }
 
-// Finding 10: one deadline, bounded by the server's row time, the client's
-// expiry and the bot's budget, and returned.
+// One deadline, bounded by the server's row time, the client's expiry and the
+// bot's budget, and returned.
 func TestQuestionDeadline(t *testing.T) {
 	start := time.Now()
 	q := Question{Expires: start.Add(time.Hour)}
@@ -207,7 +207,7 @@ func TestQuestionDeadline(t *testing.T) {
 	}
 }
 
-// Finding 13: Maintain purges even with layer 2 off.
+// Maintain purges even with layer 2 off.
 func TestMaintainWhenOff(t *testing.T) {
 	c := newClock()
 	f := &fakeAnswerer{}
@@ -230,7 +230,7 @@ func TestMaintainWhenOff(t *testing.T) {
 	}
 }
 
-// Finding 15: the per-minute limit holds across midnight.
+// The per-minute limit holds across midnight.
 func TestPerMinuteAcrossMidnight(t *testing.T) {
 	c := newClock()
 	y, m, d := c.Now().UTC().Date() // tomorrow: still ahead of the wall clock
@@ -249,7 +249,7 @@ func TestPerMinuteAcrossMidnight(t *testing.T) {
 	}
 }
 
-// Finding 9: filters see through Unicode tricks and lower-case paths.
+// Filters see through Unicode tricks and lower-case paths.
 func TestFilterBypasses(t *testing.T) {
 	h := seedHelp(t)
 	for _, text := range []string{

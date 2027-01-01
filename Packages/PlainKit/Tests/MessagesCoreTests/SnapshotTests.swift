@@ -2,7 +2,7 @@ import Foundation
 @testable import MessagesCore
 import Testing
 
-/// Milestone 4: the trust snapshot for extensions and the NSE's reduced opening (protocol §8, §14).
+/// The trust snapshot for extensions and the NSE's reduced opening (protocol §8, §14).
 @Suite struct SnapshotTests {
     let now: UInt64 = 1_796_342_400_000
     let key = Crypto.random32(), pushSecret = Crypto.random32()
@@ -53,7 +53,6 @@ import Testing
         let snapshot = try w.snapshot(now: now)
         let file = try #require(snapshot.file(key: key))
         #expect(TrustSnapshot.read(file: file, key: key, account: w.me.id, device: w.myDevice) == snapshot)
-        // The MAC is the vector's construction over the JSON bytes.
         #expect(Data(file.prefix(32)) == TrustSnapshotFile.mac(key: key, json: Data(file.dropFirst(32))).raw)
         // Another key, one changed byte, another account or device, a truncated file: unreadable.
         #expect(TrustSnapshot.read(file: file, key: Crypto.random32(), account: w.me.id, device: w.myDevice) == nil)
@@ -82,7 +81,6 @@ import Testing
         ] {
             #expect(TrustSnapshot.read(file: remac(edit), key: key, account: w.me.id, device: w.myDevice) == nil)
         }
-        // Unknown members are ignored.
         #expect(TrustSnapshot.read(file: remac { $0.replacingOccurrences(of: #""v":1"#, with: #""v":1,"future":[1]"#) }, key: key, account: w.me.id, device: w.myDevice) == snapshot)
 
         // Past the size limit the least recently active conversations are left out.
@@ -91,7 +89,6 @@ import Testing
         #expect(read.conversations.map(\.id) == [w.conversation] && read.contacts == snapshot.contacts)
         #expect(snapshot.file(key: key, maxBytes: 100) == nil)
 
-        // Avatars are named by their hash.
         let avatar = Data("jpeg".utf8)
         #expect(TrustSnapshot.isValidAvatar(name: TrustSnapshot.avatarFileName(avatar), bytes: avatar))
         #expect(!TrustSnapshot.isValidAvatar(name: TrustSnapshot.avatarFileName(avatar), bytes: Data("other".utf8)))
@@ -141,13 +138,10 @@ import Testing
         #expect(open(good, at: now + 7 * 86_400_000) != .generic && open(good, at: now + 7 * 86_400_000 + 1) == .generic)  // 7
         #expect(open(try w.seal(#"{"t":"receipt","state":"read","targets":["01a23e59-d788-77ed-85e7-19a7d552df44"]}"#, from: w.ana, at: now, class: .control, notify: .none)) == .generic)  // 8
         #expect(open(try w.seal(#"{"t":"text","text":"x"}"#, from: w.ana, at: now, class: .control, notify: .none)) == .generic)  // the matrix
-        // A device the snapshot lists as removed is not trusted.
         snapshot.contacts[0].removed = [w.ana.firstDevice]
         #expect(open(good) == .generic)
     }
 
-    /// State test "an NSE unsend rebuild with a `previous` from another sender (removed, not
-    /// rebuilt)" (protocol §15).
     @Test func nseUnsendRebuildsOnlyFromTheUnsendersOwnWords() throws {
         let w = World()
         let snapshot = try w.snapshot(now: now)
@@ -181,7 +175,6 @@ import Testing
     }
 }
 
-/// Review round fixes for the wire models and the NSE.
 @Suite struct WireReviewTests {
     @Test func pushMembersFitTheirKind() throws {
         let aps = #""aps":{"alert":{"loc-key":"NEW_MESSAGE"},"badge":1,"category":"msg","interruption-level":"active","mutable-content":1,"target-content-id":"r","thread-id":"r""#

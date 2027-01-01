@@ -7,26 +7,23 @@ import Foundation
 import Network
 import UIKit
 
-/// What iOS lets Plain use right now: the camera, microphone and location websites ask for,
-/// adding to Photos, and cellular data (docs/research/permissions-states.md).
+/// What iOS lets Plain use right now: camera, microphone, location, adding to Photos, and cellular
+/// data.
 ///
-/// WebKit itself denies a site's camera, microphone or location request when Plain is off for it
-/// in Settings, without asking Plain (its `UserMediaPermissionRequestManagerProxy` and
-/// `CoreLocationGeolocationProvider` check the app's authorization first), so the page only sees
-/// an error. The pool reads this to know when to listen for such requests
-/// (`AccessRequestWatch`), and the shell to say why in one line.
+/// WebKit denies a site's request without asking Plain when the feature is off for Plain, so the
+/// pool reads this to know when to listen for such requests (`AccessRequestWatch`), and the shell
+/// to say why.
 ///
 /// Read off the main thread after the first frame and each time the app becomes active: a switch
-/// can only change in Settings, while Plain is away, or in a system prompt, which also makes the
-/// app inactive. Cellular data reports its own changes. Until the first read every feature is
-/// `.notDetermined`, which shows nothing.
+/// can only change while Plain is away, or in a system prompt, which also makes the app inactive.
+/// Cellular data reports its own changes. Until the first read every feature is `.notDetermined`,
+/// which shows nothing.
 @MainActor
 public final class SystemAccessMonitor {
     public private(set) var access: [SystemFeature: SystemAccess] = [:]
-    /// The features whose access changed, after a read.
     public var onChange: (Set<SystemFeature>) -> Void = { _ in }
-    /// The device came back online (the network path is satisfied again after it was not): the
-    /// shell loads again a page that failed for want of the network.
+    /// The network path is satisfied again after it was not: the shell loads again a page that
+    /// failed for want of the network.
     public var onReconnect: () -> Void = {}
     private var network = NetworkSnapshot()
     private var started = false
@@ -35,8 +32,8 @@ public final class SystemAccessMonitor {
     private let pathMonitor = NWPathMonitor()
     private var cellularData: CTCellularData?
     private var overrides: [SystemFeature: SystemAccess]
-    /// Debug's `-PlainSystemAccessOnReturn`: overrides that apply from the first return to the
-    /// app on, as a switch turned off in Settings while Plain was away.
+    /// Debug's `-PlainSystemAccessOnReturn`: overrides that apply from the first return to the app
+    /// on.
     private var overridesOnReturn: [SystemFeature: SystemAccess] = [:]
     private var backgroundObserver: (any NSObjectProtocol)?
 
@@ -44,12 +41,11 @@ public final class SystemAccessMonitor {
         var cellularDenied = false
         var wifiDenied = false
         var hasWiFi = false
-        /// The path is satisfied: some network can carry a request. True until the first answer.
+        /// Some network can carry a request. True until the first answer.
         var isOnline = true
     }
 
-    /// Whether the device has a network now, as the system's path says (true until its first
-    /// answer). Debug's `-PlainNetworkPath offline` reports offline, for the offline captures.
+    /// True until the system's first answer. Debug's `-PlainNetworkPath offline` reports offline.
     public var isOnline: Bool { !forcesOffline && network.isOnline }
     private var forcesOffline = false
 
@@ -73,13 +69,13 @@ public final class SystemAccessMonitor {
         cellularData?.cellularDataRestrictionDidUpdateNotifier = nil
     }
 
-    /// What iOS allows for `feature`, as last read.
+    /// As last read.
     public func access(_ feature: SystemFeature) -> SystemAccess {
         access[feature] ?? .notDetermined
     }
 
-    /// Why a load failed for want of the network, when it is a switch of Plain's (cellular data
-    /// or Wi-Fi off for Plain) rather than the connection itself.
+    /// Why a load failed for want of the network, when it is a switch of Plain's (cellular data or
+    /// Wi-Fi off for Plain) rather than the connection itself.
     public var networkBlock: NetworkBlock? {
         if overrides[.cellular]?.isBlocked == true { return .cellularOffForPlain }
         return NetworkBlock.from(
@@ -88,12 +84,11 @@ public final class SystemAccessMonitor {
         )
     }
 
-    /// Debug's `-PlainSystemAccess cellular=denied`: the error page treats every connection
-    /// failure as the network's, as an offline phone with cellular data off for Plain reports it.
+    /// Debug's `-PlainSystemAccess cellular=denied`: the error page treats every connection failure
+    /// as the network's.
     public var simulatesNetworkBlock: Bool { overrides[.cellular]?.isBlocked == true }
 
-    /// Starts following the app becoming active, the network path and cellular data. Call after
-    /// the first frame.
+    /// Call after the first frame.
     public func start() {
         guard !started else { return }
         started = true
@@ -114,7 +109,7 @@ public final class SystemAccessMonitor {
         }
         pathMonitor.start(queue: DispatchQueue(label: "Plain.SystemAccess.path", qos: .utility))
         let cellular = CTCellularData()
-        // Called on a queue of Core Telephony's when cellular data is turned on or off for Plain.
+        // Called on a queue of Core Telephony's.
         cellular.cellularDataRestrictionDidUpdateNotifier = { @Sendable [weak self] _ in
             Task { @MainActor in self?.refresh() }
         }
@@ -133,8 +128,8 @@ public final class SystemAccessMonitor {
         refresh()
     }
 
-    /// The network path changed: when that changes why pages can't load (Wi-Fi back, cellular
-    /// data allowed again), it is reported as a cellular change.
+    /// When the new path changes why pages can't load (Wi-Fi back), it is reported as a cellular
+    /// change.
     private func pathDidChange(_ snapshot: NetworkSnapshot) {
         guard snapshot != network else { return }
         let before = networkBlock
@@ -156,7 +151,6 @@ public final class SystemAccessMonitor {
         onChange([feature])
     }
 
-    /// Reads every feature off the main thread, then reports those that changed.
     public func refresh() {
         reading?.cancel()
         let overrides = overrides
@@ -214,9 +208,9 @@ public final class SystemAccessMonitor {
 
     #if DEBUG
     /// `-PlainSystemAccess camera=denied,location=servicesOff,cellular=denied`: what iOS reports,
-    /// for UI tests and captures of states a simulator can't reach (no camera, no cellular).
-    /// Debug builds only; it changes nothing outside the run. `-PlainSystemAccessOnReturn` takes
-    /// the same list and applies it once Plain comes back from the background.
+    /// for UI tests of states a simulator can't reach. Debug builds only.
+    /// `-PlainSystemAccessOnReturn` takes the same list and applies it once Plain comes back from
+    /// the background.
     nonisolated static func debugOverrides(
         _ arguments: [String], flag: String = "-PlainSystemAccess"
     ) -> [SystemFeature: SystemAccess] {

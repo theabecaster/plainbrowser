@@ -1,4 +1,4 @@
-// Messages' safety interactions (docs/messages-moderation.md): every one is user-visible.
+// Messages' safety interactions (docs/messages-moderation.md).
 extension Signposts {
     /// The report sheet opened, to its first frame of candidates.
     public static let messagesReportOpen: StaticString = "messages.report.open"

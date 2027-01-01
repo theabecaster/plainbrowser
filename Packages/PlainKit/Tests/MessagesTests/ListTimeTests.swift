@@ -5,12 +5,10 @@ import PlainSQLite
 import Testing
 
 /// A conversation's time in the list, and its order there (docs/state-rules.md, "Messages: list
-/// order"): the time of its latest message, never the time this phone wrote the row. Until
-/// 2026-12-09 every chat restored after a reinstall showed the restore's time (owner).
+/// order"): the time of its latest message, never the time this phone wrote the row.
 @Suite struct ListTimeRuleTests {
     private static let pending = Int64(1) << 62
 
-    /// One conversation made at `created`, and a contact to write its messages.
     private func store(created: Int64 = 1_000) async throws -> (MessagesStore, Int64) {
         let store = try MessagesStore.inMemory()
         let contact = try await store.write { db in
@@ -24,8 +22,8 @@ import Testing
         return (store, contact)
     }
 
-    /// A stored message: `seq` nil is the user's own on its way (its `sort_key` after every
-    /// ordered one, as the engine writes it).
+    /// `seq` nil: the user's own on its way (its `sort_key` after every ordered one, as the engine
+    /// writes it).
     @discardableResult
     private func message(
         _ store: MessagesStore, _ contact: Int64, seq: Int64?, sent: Int64, server: Int64?, kind: Int64 = 0, state: Int64 = 3, bump: Bool = true
@@ -49,16 +47,13 @@ import Testing
         try await store.read { db in try Int64.fetchOne(db, sql: "SELECT last_activity_at FROM conversation WHERE id = 1") }
     }
 
-    /// A received message dates the row by the server's time for it, not the sender's clock and
-    /// not the time this phone wrote the row (made later, as on a restore).
+    /// Not the sender's clock, nor the time this phone wrote the row (later, on a restore).
     @Test func aReceivedMessageDatesTheRowByTheServersTime() async throws {
         let (store, contact) = try await store(created: 90_000)
         try await message(store, contact, seq: 5, sent: 4_000, server: 5_000)
         #expect(try await time(store) == 5_000)
     }
 
-    /// The user's own message on its way leads at the time it was sent here; once the server
-    /// takes it, the server's time for it replaces the phone's clock.
     @Test func aSentMessageLeadsThenTakesTheServersTime() async throws {
         let (store, contact) = try await store()
         try await message(store, contact, seq: 5, sent: 5_000, server: 5_000)
@@ -73,8 +68,8 @@ import Testing
         #expect(try await time(store) == 8_500)
     }
 
-    /// An `id_reused` answer numbers the user's message without the server's time: the row is
-    /// dated by the phone's clock until the message's own copy brings the time, then by it.
+    /// An `id_reused` answer numbers the message without the server's time: the phone's clock dates
+    /// the row until the message's own copy brings it.
     @Test func aServerTimeLearnedLaterDatesTheRow() async throws {
         let (store, contact) = try await store()
         try await message(store, contact, seq: 5, sent: 5_000, server: 5_000)
@@ -82,13 +77,12 @@ import Testing
         #expect(try await time(store) == 9_000)
         try await store.write { db in try MessagesEngine.fillServerTime(own, at: 8_500, conversation: 1, in: db) }
         #expect(try await time(store) == 8_500)
-        // Known already: a repeat copy changes nothing.
         try await store.write { db in try MessagesEngine.fillServerTime(own, at: 7_000, conversation: 1, in: db) }
         #expect(try await time(store) == 8_500)
     }
 
-    /// A message the user sent that has not left yet is newer than what the server ordered:
-    /// a received one that lands meanwhile does not push the row back.
+    /// It is newer than what the server ordered: a received message that lands meanwhile does not
+    /// push the row back.
     @Test func anUnsentOwnMessageStillCounts() async throws {
         let (store, contact) = try await store()
         try await message(store, contact, seq: nil, sent: 9_000, server: nil, state: 2)
@@ -96,7 +90,6 @@ import Testing
         #expect(try await time(store) == 9_000)
     }
 
-    /// Out of order: an older message arriving late leaves the row's time and place.
     @Test func aLateOlderMessageDoesNotMoveTheRow() async throws {
         let (store, contact) = try await store()
         try await message(store, contact, seq: 10, sent: 10_000, server: 10_000)
@@ -104,8 +97,7 @@ import Testing
         #expect(try await time(store) == 10_000)
     }
 
-    /// A line about the group (a rename, a new photo) is not a message: it never dates the row,
-    /// even when a later bump reads the rows again.
+    /// Even when a later bump reads the rows again.
     @Test func aGroupLineDoesNotCount() async throws {
         let (store, contact) = try await store()
         try await message(store, contact, seq: 10, sent: 10_000, server: 10_000)
@@ -114,7 +106,6 @@ import Testing
         #expect(try await time(store) == 10_000)
     }
 
-    /// An unsent message keeps its place, as its "Message unsent" bubble does.
     @Test func anUnsentMessageKeepsItsPlace() async throws {
         let (store, contact) = try await store()
         try await message(store, contact, seq: 9, sent: 9_000, server: 9_000)
@@ -124,8 +115,7 @@ import Testing
         #expect(try await time(store) == 10_000)
     }
 
-    /// Deleted for me, the newest message leaves the row at the one before it: the same time a
-    /// phone restoring the history (where it is gone) shows, whichever came first.
+    /// The same time as a phone restoring the history shows, whichever came first.
     @Test func deletingTheNewestMessageFallsBackToTheOneBefore() async throws {
         let store = try MessagesStore.inMemory()
         let conversation = ID16.random(), author = ID16.random(), client = ID16.random()
@@ -153,8 +143,6 @@ import Testing
         #expect(try await time(store) == 9_000)
     }
 
-    /// Deleted for me, a chat's only message leaves the row at the time the chat was made here,
-    /// not at the deleted message's (Codex, 2026-12-10: it kept 9,000).
     @Test func deletingTheOnlyMessageReturnsToTheChatsOwnTime() async throws {
         let store = try MessagesStore.inMemory()
         let conversation = ID16.random(), author = ID16.random(), client = ID16.random()
@@ -180,8 +168,7 @@ import Testing
         #expect(try await time(store) == 1_000)
     }
 
-    /// An unsend from the history log whose message was forgotten stands at the message's place,
-    /// dated by the message's own time, not the unsend's.
+    /// The unsend comes from the history log and its message was forgotten.
     @Test func aRestoredUnsendIsDatedByItsMessage() async throws {
         let (store, contact) = try await store()
         try await message(store, contact, seq: 9, sent: 9_000, server: 9_000)
@@ -190,8 +177,8 @@ import Testing
         #expect(try await time(store) == 10_000)
     }
 
-    /// The repair (migration `m15.list-time`): rows dated by their restore take their latest
-    /// message's time; an empty conversation keeps its own; a second run changes nothing.
+    /// Migration `m15.list-time`. An empty conversation keeps its own time, and a second run
+    /// changes nothing.
     @Test func theRepairDatesEachRowByItsLastMessage() async throws {
         let (store, contact) = try await store()
         try await message(store, contact, seq: 3, sent: 3_000, server: 3_100, bump: false)
@@ -208,7 +195,6 @@ import Testing
     }
 }
 
-/// A thread's order on a phone is the server's: a message whose place is known sorts there.
 @Suite struct ThreadOrderRepairTests {
     @Test func aMessageWithItsPlaceKnownTakesIt() async throws {
         let store = try MessagesStore.inMemory()
@@ -219,7 +205,6 @@ import Testing
         try await store.write { db in
             let contact = try db.contactID(ID16.random(), nowMs: 1)
             try db.execute(sql: "INSERT INTO conversation (server_id, kind, state, last_activity_at, created_at) VALUES ('c', 0, 0, 1, 1)")
-            // Known place, sorted as on its way; known and sorted; truly on its way.
             for (seq, key) in [(Int64(3), pending + 1), (4, 4), (nil, pending + 3)] as [(Int64?, Int64)] {
                 try db.execute(
                     sql: """
@@ -237,8 +222,7 @@ import Testing
     }
 }
 
-/// The same rule end to end: a new phone, a reinstall and Start Fresh, against the scripted
-/// server, on one clock that moves an hour between the messages and the restore.
+/// The same rule end to end, on one clock that moves an hour between the messages and the restore.
 @Suite(.serialized) struct ListTimeRestoreTests {
     let server = FakeServer()
     let clock = TestClock()
@@ -248,7 +232,6 @@ import Testing
         await server.useClock(clock)
         return await TestDevice.make(
             transport: server, baseURL: Self.base, secret: "x", secrets: secrets,
-            // The engine's own backoff waits, made short (as in the other engine suites).
             sleep: { _ in try? await Task.sleep(for: .milliseconds(5)) }, now: { [clock] in clock.now }
         )
     }
@@ -273,7 +256,7 @@ import Testing
         return d
     }
 
-    /// Another phone of the account (the account key came through iCloud Keychain).
+    /// The account key came through iCloud Keychain.
     private func phone(of first: TestDevice, name: String) async throws -> TestDevice {
         let secrets = InMemorySecretStore()
         let account = try #require(ID16(uuidString: await first.accountID))
@@ -281,7 +264,7 @@ import Testing
         return try await signIn(secrets, name: name)
     }
 
-    /// A reinstall: this phone's own items and files are gone; the account key stays.
+    /// This phone's own items and files are gone; the account key stays.
     private func reinstall(_ d: TestDevice, name: String) async throws -> TestDevice {
         await d.engine.setActive(false)
         await d.probe.stop()
@@ -294,12 +277,10 @@ import Testing
         return try await a.engine.openConversation(withAccount: friend.id)
     }
 
-    /// The list's time of each conversation, as the list reads it.
     private func times(_ d: TestDevice) async -> [String: Date] {
         Dictionary(await d.probe.conversations.map { ($0.id, $0.lastActivity) }, uniquingKeysWith: { first, _ in first })
     }
 
-    /// The time of each conversation's latest message as stored (the server's time for it).
     private func lastMessageTimes(_ d: TestDevice) async throws -> [String: Date] {
         let store = try #require(await d.engine.store)
         let rows: [(String, Int64)] = try await store.read { db in
@@ -320,7 +301,6 @@ import Testing
         }
     }
 
-    /// Ana talks with Ben, then (later) with Cat: the Cat chat is the newer.
     private func twoChats() async throws -> (ana: TestDevice, ben: TestDevice, cat: TestDevice, withBen: String, withCat: String) {
         let ana = try await signUp("ana")
         let ben = try await signUp("ben")
@@ -337,9 +317,8 @@ import Testing
         _ = await cat.send("hi ana", in: withCat)
         try await eventually("ana has cat's") { await ana.texts(in: withCat) == ["hi cat", "hi ana"] }
         try await eventually("ana's history is up") { await server.historyCount("ana") >= 4 }
-        // The list comes as events, after the store's write the transcript reads: under load it
-        // still showed "hi cat"'s time when a test took it as the first phone's (a full run,
-        // 2026-12-09). The first phone's times are taken once its list shows its last messages.
+        // The list comes as events, after the write the transcript reads, so under load it can
+        // trail. The first phone's times are taken once its list shows its last messages.
         try await eventually("ana's list follows her messages") {
             let listed = await times(ana), last = (try? await lastMessageTimes(ana)) ?? [:]
             return listed.count == 2 && listed[withBen] == last[withBen] && listed[withCat] == last[withCat]
@@ -347,8 +326,6 @@ import Testing
         return (ana, ben, cat, withBen, withCat)
     }
 
-    /// A new phone of the account reads the history log an hour later: each chat keeps the time
-    /// of its last message, the same as on the first phone, and the newer chat leads.
     @Test func aNewPhoneDatesEachChatByItsLastMessage() async throws {
         let (ana, ben, cat, withBen, withCat) = try await twoChats()
         let first = await times(ana)
@@ -359,7 +336,7 @@ import Testing
             let a = await second.texts(in: withBen), b = await second.texts(in: withCat)
             return a.count == 2 && b.count == 2
         }
-        // The list's read follows the last write: it may trail the transcript by a moment.
+        // The list's read may trail the transcript by a moment.
         try await eventually("each chat dated by its last message") {
             let t = await times(second)
             return t.count == 2 && t[withBen] == first[withBen] && t[withCat] == first[withCat]
@@ -375,8 +352,7 @@ import Testing
         await stop(ana, second, ben, cat)
     }
 
-    /// A reinstall reads the log back, and what arrives meanwhile comes from the queue: the old
-    /// chats keep their times, and the one that just got a message leads with that message's.
+    /// What arrives meanwhile comes from the queue: that chat leads with its new message's time.
     @Test func aReinstallDatesEachChatByItsLastMessage() async throws {
         let (ana, ben, cat, withBen, withCat) = try await twoChats()
         let first = await times(ana)
@@ -387,7 +363,7 @@ import Testing
             let a = await again.texts(in: withBen), b = await again.texts(in: withCat)
             return a.count == 2 && b.count == 2
         }
-        // The list's read follows the last write: it may trail the transcript by a moment.
+        // The list's read may trail the transcript by a moment.
         try await eventually("each chat dated by its last message") {
             let t = await times(again)
             return t.count == 2 && t[withBen] == first[withBen] && t[withCat] == first[withCat]
@@ -398,7 +374,6 @@ import Testing
         #expect(restored.values.allSatisfy { $0 < restoreStart }, "dated by the restore: \(restored)")
         #expect(await order(again) == [withCat, withBen])
 
-        // Ben writes now: his chat moves up, dated by his message.
         clock.advance(60)
         _ = await ben.send("welcome back", in: withBen)
         try await eventually("it arrives") { await again.texts(in: withBen).contains("welcome back") }
@@ -409,8 +384,8 @@ import Testing
         await stop(again, ben, cat)
     }
 
-    /// Start Fresh: the earlier messages are not on the new phone, so each chat is listed empty
-    /// at the time it came back; the first new message dates it, and that chat leads.
+    /// The earlier messages are not on the new phone, so each chat is listed empty at the time it
+    /// came back.
     @Test func startFreshDatesAChatByItsFirstNewMessage() async throws {
         let (ana, ben, cat, withBen, withCat) = try await twoChats()
         clock.advance(3600)
@@ -419,7 +394,7 @@ import Testing
         clock.advance(60)
         _ = await ben.send("new key?", in: withBen)
         try await eventually("it arrives") { await phone.texts(in: withBen).contains("new key?") }
-        // Both chats start empty, either may lead; the list's time follows the message's.
+        // Both chats start empty, so either may lead; the list's time follows the message's.
         try await eventually("ben's chat dated by his message") {
             let last = (try? await lastMessageTimes(phone)) ?? [:]
             let listed = await times(phone)
@@ -429,8 +404,6 @@ import Testing
         await stop(ana, phone, ben, cat)
     }
 
-    /// Reactions, receipts, typing, drafts and a group's rename are not messages: the older chat
-    /// stays dated by its last message, below the newer one.
     @Test func whatIsNotAMessageDoesNotMoveAChat() async throws {
         let (ana, ben, cat, withBen, withCat) = try await twoChats()
         let group = try await ana.engine.createGroup(name: "Trip", memberAccountIDs: [await ben.accountID])
@@ -452,8 +425,7 @@ import Testing
         await ben.engine.setTyping(true, conversationID: withBen)
         _ = try await ana.engine.renameGroup(conversationID: group, name: "Trip 2")
         try await eventually("ben has the rename") { await ben.probe.conversations.first { $0.id == group }?.title == "Trip 2" }
-        // Nothing should happen: a short pause before checking that nothing moved (a slow Mac
-        // makes this pass, never fail).
+        // Nothing should happen; a slow Mac only makes this pass.
         try await Task.sleep(for: .milliseconds(300))
 
         let after = await times(ana)
@@ -463,8 +435,6 @@ import Testing
         await stop(ana, ben, cat)
     }
 
-    /// A chat's only message, written while offline and taken back before it left: the row goes
-    /// back to the time the chat was made, not the time of the message that never went.
     @Test func takingBackTheOnlySendReturnsTheChatToItsOwnTime() async throws {
         let ana = try await signUp("ana")
         let ben = try await signUp("ben")
@@ -473,7 +443,7 @@ import Testing
         let made: @Sendable () async -> Int64? = {
             (try? await store.read { db in try db.int("SELECT created_at FROM conversation WHERE upper(server_id) = upper(?)", [withBen]) }) ?? nil
         }
-        // The row comes with the chain the server answers with: wait for it.
+        // The row comes with the chain the server answers with.
         try await eventually("the chat is stored") { await made() != nil }
         let created = try #require(await made())
         try await ana.engine.closeForTest()
@@ -492,10 +462,8 @@ import Testing
         await stop(ana, ben)
     }
 
-    /// A message a new phone restored from a snapshot in the log (no device of its own, as the
-    /// snapshot does not say which), unsent afterwards: it keeps its server time through the
-    /// repair (`m25.empty-chat-list-time`, which only dates every chat again), and its chat stays
-    /// dated by it.
+    /// A message restored from a snapshot has no device, as the snapshot does not say which. Unsent
+    /// later, it keeps its server time through the repair (`m25.empty-chat-list-time`).
     @Test func aSnapshotMessageUnsentLaterKeepsItsTimeThroughTheRepair() async throws {
         let ana1 = try await signUp("ana")
         let ben = try await signUp("ben")
@@ -551,15 +519,15 @@ import Testing
         let listed = try await store2.read { db in try db.int("SELECT last_activity_at FROM conversation WHERE upper(server_id) = upper(?)", [chat]) }
         #expect(listed == own)
 
-        // The account seeds its log again from this phone (Codex round 4): the unsent message
-        // goes out as an "unsent" record carrying its server time, and a third phone restoring
-        // it keeps that time, not the sender's clock in its client id.
+        // The account seeds its log again from this phone: the unsent message goes out as an
+        // "unsent" record with its server time, and a third phone keeps that, not the sender's
+        // clock in its client id.
         let waiting2: @Sendable () async -> Int64? = {
             (try? await store2.read { db in try db.int("SELECT (SELECT count(*) FROM history_seed) + (SELECT count(*) FROM history_out)") }) ?? nil
         }
-        // The unsend's own record and forgets go up from both phones when it comes, on their own
-        // task: up before the drop, so the log holds the seeded place alone (a loaded Mac sent
-        // the unsend's record after it; the order with it is `aLoggedUnsendBeforeItsPlace...`).
+        // The unsend's own record and forgets go up from both phones on their own task. They must
+        // be up before the drop, so the log holds the seeded place alone;
+        // `aLoggedUnsendBeforeItsPlace...` covers the other order.
         try await eventually("ana1 shows it unsent") {
             let state = try? await store1.read { db in try db.int("SELECT state FROM message ORDER BY sort_key DESC LIMIT 1") }
             return state == StoredMessageState.unsent.rawValue
@@ -598,13 +566,9 @@ import Testing
         await stop(ana1, ana2, ana3, ben)
     }
 
-    /// The log holds Ben's unsend, sent up when it came, and a phone restored it before the
-    /// unsent message's place reached the log (a phone seeding the log again, as after a server
-    /// restore): the unsend's target was forgotten, so its place has no server time. The place
-    /// record then gives it its server time, and the chat is dated by it, not by the sender's
-    /// clock in its client id (flakes-6: a loaded Mac uploaded the unsend after
-    /// `aSnapshotMessageUnsentLaterKeepsItsTimeThroughTheRepair`'s drop, and its third phone
-    /// kept no time).
+    /// A phone restored Ben's unsend before the unsent message's place reached the log (as when a
+    /// phone seeds it again), so its place has no server time. The place record then brings it, and
+    /// the chat is dated by it, not by the sender's clock in its client id.
     @Test func aLoggedUnsendBeforeItsPlaceKeepsTheServerTime() async throws {
         let ana1 = try await signUp("ana")
         let ben = try await signUp("ben")
@@ -630,13 +594,11 @@ import Testing
             await ana1.engine.flushHistory()
             return await Self.outgoing(store1) == 0
         }
-        // A new phone restores the log as it is: the unsend, whose target is gone from it.
         let ana2 = try await phone(of: ana1, name: "ana")
         let store2 = try #require(await ana2.engine.store)
         try await eventually("ana2 restored the unsent place") { await newest(store2)?.state == StoredMessageState.unsent.rawValue }
         let before = try #require(await newest(store2))
         try #require(before.at == nil, "the unsend's place has no server time yet")
-        // Then the place goes up from ana1, and ana2 reads it as it comes.
         _ = try await store1.write { db in
             try db.execute(sql: "INSERT OR IGNORE INTO history_seed (message_id) SELECT id FROM message WHERE seq IS NOT NULL")
         }
@@ -652,16 +614,15 @@ import Testing
         await stop(ana1, ana2, ben)
     }
 
-    /// What a phone still has to send to the history log: seeds, records and forgets.
+    /// Seeds, records and forgets.
     static func outgoing(_ store: SessionStore) async -> Int64? {
         (try? await store.read { db in
             try db.int("SELECT (SELECT count(*) FROM history_seed) + (SELECT count(*) FROM history_out) + (SELECT count(*) FROM history_forget)")
         }) ?? nil
     }
 
-    /// Ana's new phone without the account key, Set Up Again, active, on this suite's clock.
+    /// Without the account key: Set Up Again.
     static func startFresh(server: FakeServer, clock: TestClock) async throws -> TestDevice {
-        // The engine's own backoff waits, made short.
         let phone = await TestDevice.make(
             transport: server, baseURL: base, secret: "x", sleep: { _ in try? await Task.sleep(for: .milliseconds(5)) }, now: { clock.now }
         )

@@ -3,10 +3,7 @@ import BrowserCore
 import DesignSystem
 import UIKit
 
-/// A shared post's card, drawn natively from the message's data (docs/research/messages.md §4,
-/// "The card"): the platform mark, the author, the image at its real aspect ratio with a play
-/// glyph for video, three lines of caption; or, when nothing could be read, the mark, the address
-/// and "<Platform> post". No like counts. Messages phase 0 proofs only (Debug).
+/// A shared post's card, drawn natively from the message's data. Messages proofs only (Debug).
 final class PostCardView: UIView {
     /// The image's frame is where a post's tab zooms from and back to.
     let imageView = UIImageView()
@@ -104,12 +101,9 @@ final class PostCardView: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    /// The bubble's corner: a little rounder than the image inside it.
     static let radius: CGFloat = 18
 
-    /// `fadesPicture`: the picture has just landed on a card already showing its text; it fades
-    /// into the place the card kept for it (`Motion.crossfadeDuration`, a fade under Reduce
-    /// Motion too: nothing moves).
+    /// `fadesPicture`: the picture has just landed on a card already showing its text.
     func configure(_ card: PostCard, image: UIImage?, fadesPicture: Bool = false) {
         let platform = card.platform
         mark.image = UIImage(systemName: Self.symbol(for: platform))
@@ -127,10 +121,7 @@ final class PostCardView: UIView {
         } else {
             imageView.image = image
         }
-        // The picture's place comes from the card's data (its aspect ratio), not from the picture:
-        // a card is the same height before and after its picture arrives, so the list never
-        // moves under a zoom that started before the pictures were ready (Back right after a
-        // relaunch landed beside its card on the Duo's inner screen).
+        // The picture's place comes from the card's data, not from the picture, so a card's height never changes as it arrives.
         let hasPicture = image != nil || (card.imageAspect != nil && !card.isFallback)
         imageView.isHidden = !hasPicture
         aspect?.isActive = false

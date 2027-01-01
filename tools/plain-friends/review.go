@@ -1,27 +1,27 @@
 package main
 
-// Review mode (docs/app-review-guide.md, "The review accounts"; decisions
-// "App Review: the review accounts"): one friend, Plain Team (@plain.team),
-// on the production server, for App Review.
+// Review mode (docs/app-review-guide.md, "The review accounts"): one friend,
+// Plain Team (@plain.team), on the production server, for App Review.
 //
 //	plain-friends -review
 //
 // It signs in with the team's review code (no email: auth/review.go), then
 // behaves as a quiet, polite friend to exactly one account, @plain.review:
-//   - once that account has published its keys (the reviewer signed in on
-//     a phone), it opens their DM and says hello, so the reviewer sees a
-//     real end-to-end encrypted conversation at once;
+//
+//   - once that account has published its keys (the reviewer signed in on a
+//     phone), it opens their DM and says hello;
 //   - it answers @plain.review's messages with a read receipt, typing and one
-//     short reply that fits the kind of message (reviewreplies.go), and
-//     reacts back once; no cards, edits, unsends or groups;
+//     short reply that fits the kind of message (reviewreplies.go), and reacts
+//     back once; no cards, edits, unsends or groups;
 //   - it never accepts a request, and ignores everyone else;
 //   - once, it seeds a few comments on plainbrowser.com's Site Comments.
-// `plain-server review setup` made both accounts and their friendship; a
-// reset gives @plain.review a new account, which the bot notices by itself.
+//
+// `plain-server review setup` made both accounts and their friendship; a reset
+// gives @plain.review a new account, which the bot notices by itself.
 //
 // Credentials: PLAIN_REVIEW_TEAM_EMAIL and PLAIN_REVIEW_TEAM_CODE, else the
-// login Keychain item "plain-review-team" (account: the address, password:
-// the code). Read only to sign in, never written or logged.
+// login Keychain item "plain-review-team" (account: the address, password: the
+// code). Read only to sign in, never written or logged.
 
 import (
 	"bytes"
@@ -116,10 +116,9 @@ func (f *Friend) isReviewer(ctx context.Context, a proto.ID) bool {
 	return f.reviewer(ctx) == a && !a.IsZero()
 }
 
-// reviewTick says hello to a review account that has keys and has not
-// been greeted under them, and seeds the comments once. The greeting is
-// per account key (docs/research/new-device-keys.md §3.6): a reviewer who
-// signs in on another phone and starts fresh gets a new key, an empty
+// reviewTick says hello to a review account that has keys and has not been
+// greeted under them, and seeds the comments once. The greeting is per account
+// key: a reviewer who starts fresh on another phone gets a new key, an empty
 // chat, and so the hello again.
 func (f *Friend) reviewTick(ctx context.Context) {
 	if !f.st.CommentsSeeded && f.cfg.Review.CommentsHost != "" && time.Since(f.seedTried) > time.Hour {

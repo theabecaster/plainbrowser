@@ -1,4 +1,4 @@
-// Plain Team (docs/research/team-friend-design.md §6.3): every user-visible step it takes.
+// Plain Team.
 extension Signposts {
     /// A question to its answer on screen; the metadata says which layer answered (`1` the help on
     /// the phone, `2` the cloud).

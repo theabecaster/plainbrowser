@@ -11,9 +11,9 @@ import (
 	"plainbrowser.com/plain-friends/evalwire"
 )
 
-// A send the server refuses (429) is sent again after its wait with a fresh
-// deadline, and its reply still comes back: the row is never lost. Sends are
-// at least SendGap apart.
+// A send the server refuses is sent again after its wait with a fresh deadline,
+// and its reply still comes back: the row is never lost. Sends are at least
+// SendGap apart.
 func TestARefusedSendIsSentAgainAfterItsWait(t *testing.T) {
 	gap, tries := SendGap, SendTries
 	SendGap, SendTries = 50*time.Millisecond, 4

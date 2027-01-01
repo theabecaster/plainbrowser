@@ -5,16 +5,9 @@ import os
 import PerfSignposts
 import UIKit
 
-/// The side pane's section picker: Reader, Find, History and Messages as glyphs in one capsule
-/// track, the selected one wrapped in a pill with its word beside its glyph (owner, 2026-12-07:
-/// "the tab switcher titles looks squished"; docs/decisions.md, "The side pane's picker").
-///
-/// The system's segmented control fit the selected word into a glyph-sized segment by squeezing
-/// it, and drew its thumb around the glyph alone. Here every frame comes from
-/// `SidePanePickerLayout`: the selected segment grows to hold its glyph and word, the others keep
-/// their glyph, the word is left out (never squeezed) when the room is short, and a change of
-/// section moves the pill and the segments on one spring (`Motion.selection`) while the old
-/// word fades and the new one arrives. A tap mid-flight retargets from where everything is.
+/// The side pane's section picker (docs/decisions.md, "The side pane's picker"): glyphs in one capsule track, the
+/// selected one with its word. Every frame comes from `SidePanePickerLayout`; the system's segmented control squeezes the
+/// word into a glyph-sized segment.
 final class SidePanePicker: UIControl {
     private(set) var sections: [SidePaneSection]
     private(set) var selectedIndex = 0
@@ -66,10 +59,8 @@ final class SidePanePicker: UIControl {
         return segment
     }
 
-    /// The sections change (Messages arrives after the picker was built): segments kept for the
-    /// sections that stay, new ones made, `selected` the one on screen. Animated (on screen), the
-    /// segments and the pill move to their new places on the picker's spring (`Motion.selection`)
-    /// while a new segment fades in where it lands; Reduce Motion: a crossfade. Never a jump.
+    /// The sections change (Messages arrives after the picker was built): the segments and the pill move to their new places
+    /// while a new segment fades in where it lands.
     func setSections(_ sections: [SidePaneSection], selected: Int, animated: Bool) {
         guard sections != self.sections else { return select(selected, animated: animated) }
         let kept = Dictionary(uniqueKeysWithValues: segments.map { ($0.section, $0) })
@@ -124,7 +115,6 @@ final class SidePanePicker: UIControl {
         traits.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.2) : .white
     }
 
-    /// The section on screen. Animated: the spring; at once without a window or `animated`.
     func select(_ index: Int, animated: Bool) {
         guard sections.indices.contains(index) else { return }
         let changed = index != selectedIndex
@@ -135,15 +125,13 @@ final class SidePanePicker: UIControl {
         relayout(animated: animated)
     }
 
-    /// Messages' unread count: a red dot on its segment while it is not the one on screen, and
-    /// its count for VoiceOver.
+    /// Messages' unread count: a red dot on its segment while it is not the one on screen.
     func setUnread(_ unread: MessagesUnread) {
         guard unread != self.unread else { return }
         self.unread = unread
         applyDots()
     }
 
-    /// Dims `section`'s segment while it cannot work here (`SidePanePickerSegment.isEnabled`).
     func setUsable(_ usable: Bool, for section: SidePaneSection) {
         segments.first { $0.section == section }?.isEnabled = usable
     }
@@ -175,7 +163,6 @@ final class SidePanePicker: UIControl {
 
     // MARK: Layout
 
-    /// The track's width with every glyph at its full slot and no word (`glyphsWidth`).
     var glyphsWidth: CGFloat {
         SidePanePickerLayout.glyphsWidth(count: segments.count, glyph: segments.map(\.glyphWidth).max() ?? 0)
     }
@@ -192,8 +179,8 @@ final class SidePanePicker: UIControl {
         let layout = makeLayout()
         // A pass with nothing new (the header's own layout mid-spring) changes nothing.
         guard layout != applied || bounds.height != appliedHeight else { return }
-        // The word comes or goes as the pane's width crosses its room (the divider moving, a
-        // rotation): a quick fade and resize, never a snap. Any other width change follows at once.
+        // The word comes or goes as the pane's width crosses its room: a quick fade and resize. Any other width change
+        // follows at once.
         if let applied, applied.showsLabel != layout.showsLabel, window != nil, !Motion.prefersCrossfade {
             UIView.animate(Motion.quick) { self.apply(layout, labels: true) }
             return
@@ -218,8 +205,7 @@ final class SidePanePicker: UIControl {
             }
             return
         }
-        // A change mid-flight: the words' fades still running (a delayed fade-in above all) stop
-        // where they are, so a word whose segment is now shrinking never comes back.
+        // Fades still running stop where they are, so a word whose segment is now shrinking never comes back.
         for segment in segments {
             let shown = CGFloat(segment.label.layer.presentation()?.opacity ?? Float(segment.label.alpha))
             segment.label.layer.removeAllAnimations()
@@ -247,8 +233,7 @@ final class SidePanePicker: UIControl {
         }
     }
 
-    /// Every frame from `layout`: the track around the segments, the pill on the selected one,
-    /// each segment's glyph and word inside it. `labels`: the words' opacity too.
+    /// Every frame from `layout`. `labels`: the words' opacity too.
     private func apply(_ layout: SidePanePickerLayout, labels: Bool) {
         applied = layout
         appliedHeight = bounds.height
@@ -261,7 +246,6 @@ final class SidePanePicker: UIControl {
         let inset = SidePanePickerLayout.inset
         for (i, span) in layout.spans.enumerated() {
             let x = rtl ? layout.trackWidth - span.maxX : span.x
-            // Each segment takes the whole track height (its touches the header's: 44 pt).
             segments[i].frame = CGRect(x: x, y: 0, width: span.width, height: height)
             segments[i].place(labelled: layout.showsLabel && i == selectedIndex)
         }
@@ -287,10 +271,8 @@ final class SidePanePicker: UIControl {
         setNeedsLayout()
     }
 
-    /// Touches anywhere in the header's height reach the segment under them (the track is drawn
-    /// 36 pt tall inside a 44 pt row), and the segments' areas meet edge to edge across the whole
-    /// track, its end insets included (`SidePanePickerLayout.touchSpans`). The pointer's hover
-    /// follows the same test.
+    /// Touches anywhere in the header's height reach the segment under them: the track is drawn 36 pt tall inside a 44 pt
+    /// row.
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         guard isUserInteractionEnabled, !isHidden, alpha > 0.01, self.point(inside: point, with: event) else { return nil }
         for segment in segments where segment.touchRect.minX <= point.x && point.x < segment.touchRect.maxX {
@@ -299,8 +281,6 @@ final class SidePanePicker: UIControl {
         return nil
     }
 
-    /// Each segment's touch area in the picker, the header's full height: also its VoiceOver
-    /// frame, so the cursor outlines what a tap reaches.
     private func applyTouchAreas(_ layout: SidePanePickerLayout) {
         let rtl = effectiveUserInterfaceLayoutDirection == .rightToLeft
         for (i, span) in layout.touchSpans.enumerated() where segments.indices.contains(i) {
@@ -311,9 +291,7 @@ final class SidePanePicker: UIControl {
     }
 }
 
-/// One segment: its glyph, and its word beside it when selected. Laid out by frames only; the
-/// segment clips, so a word is cut by its shrinking segment, never narrowed. A button with no
-/// title or image of its own: its tap and VoiceOver's activation send the primary action.
+/// One segment, laid out by frames only; it clips, so a word is cut by its shrinking segment, never narrowed.
 final class SidePanePickerSegment: UIButton {
     let section: SidePaneSection
     private let glyph = UIImageView()
@@ -339,7 +317,6 @@ final class SidePanePickerSegment: UIButton {
         isAccessibilityElement = true
         accessibilityLabel = section.title
         accessibilityIdentifier = "sidePane.section.\(section.rawValue)"
-        // A long press shows the segment large at the biggest text sizes, as a toolbar does.
         showsLargeContentViewer = true
         largeContentTitle = section.title
         addInteraction(UILargeContentViewerInteraction())
@@ -348,15 +325,12 @@ final class SidePanePickerSegment: UIButton {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    /// A touch that began in this segment's area stays inside while it is in the area, the
-    /// header's full height: UIKit's tracking (inside or outside on release) follows the same
-    /// area the picker's hit test gives this segment.
+    /// UIKit's tracking (inside or outside on release) follows the same area the picker's hit test gives this segment.
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
         guard let picker, !touchRect.isEmpty else { return super.point(inside: point, with: event) }
         return touchRect.contains(convert(point, to: picker))
     }
 
-    /// VoiceOver outlines the whole area a tap reaches, the header's full height.
     override var accessibilityFrame: CGRect {
         get {
             guard let picker, !touchRect.isEmpty else { return super.accessibilityFrame }
@@ -374,8 +348,7 @@ final class SidePanePickerSegment: UIButton {
         set {}
     }
 
-    /// Dimmed where it cannot work for the page (Reader on a page with no article): its state
-    /// says so, never an empty screen behind it.
+    /// Dimmed where it cannot work for the page (Reader on a page with no article).
     override var isEnabled: Bool {
         didSet {
             guard isEnabled != oldValue else { return }
@@ -387,8 +360,7 @@ final class SidePanePickerSegment: UIButton {
     var glyphWidth: CGFloat { glyph.image?.size.width ?? 0 }
     var labelWidth: CGFloat { ceil(label.intrinsicContentSize.width) }
 
-    /// The glyph and the word at the text size: the word as the system's control sets its titles
-    /// (footnote, semibold), both stopping at the largest standard size.
+    /// The word as the system's control sets its titles, stopping at the largest standard size.
     func restyle(traits: UITraitCollection) {
         let size = min(traits.preferredContentSizeCategory, .extraExtraExtraLarge)
         let capped = UITraitCollection(preferredContentSizeCategory: size)
@@ -400,8 +372,7 @@ final class SidePanePickerSegment: UIButton {
         setNeedsLayout()
     }
 
-    /// The glyph centered alone; with the word, glyph and word centered together, so the pill's
-    /// padding is even at both ends.
+    /// With the word, glyph and word are centered together, so the pill's padding is even at both ends.
     func place(labelled: Bool) {
         let height = bounds.height
         let glyphSize = glyph.image?.size ?? .zero
@@ -411,8 +382,7 @@ final class SidePanePickerSegment: UIButton {
         let group = labelled ? glyphSize.width + gap + labelSize.width : glyphSize.width
         let start = ((bounds.width - group) / 2).rounded()
         var glyphX = start
-        // The word always sits right after the glyph, labelled or not (hidden then, and clipped):
-        // the two move as one, so the word never slides across the glyph as it fades in.
+        // The word always sits right after the glyph, so it never slides across it as it fades in.
         var labelX = start + glyphSize.width + gap
         if rtl {
             glyphX = bounds.width - glyphX - glyphSize.width
@@ -437,8 +407,7 @@ final class SidePanePickerSegment: UIButton {
 #if DEBUG
 // MARK: - Measuring the motion (Debug builds, `-PlainPaneWalk`)
 
-/// Frame intervals while the picker moves, logged as one `[plain-measure]` line per change, for
-/// the motion's proof (as `SidePaneDividerMeter` does for the divider).
+/// Frame intervals while the picker moves, logged as one `[plain-measure]` line per change.
 @MainActor
 final class SidePanePickerMeter {
     private static let isOn = ProcessInfo.processInfo.arguments.contains("-PlainPaneWalk")

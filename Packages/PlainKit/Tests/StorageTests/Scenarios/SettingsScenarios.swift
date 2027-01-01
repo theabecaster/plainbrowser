@@ -3,7 +3,6 @@ import Foundation
 @testable import Storage
 import Testing
 
-/// Settings: defaults, saves, updates and the custom search engine.
 struct SettingsScenarios {
     func settings() async throws {
         let run = try ScenarioRun("Settings")

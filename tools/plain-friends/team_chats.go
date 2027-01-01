@@ -1,29 +1,22 @@
 package main
 
-// The owner reads and answers every Plain Team chat (option A, owner,
-// 2026-12-10; docs/research/team-assistant-next.md §3). Always on: no switch
-// (lead ruling 2026-12-15).
+// The owner reads and answers every Plain Team chat.
 //
-//   - The notice comes first. The welcome says "I read this chat too, and I
-//     might jump in" and carries "notice": 2 in its mark. New accounts get it
-//     as their welcome; every account the bot already knows gets it once as
-//     its own message (outbox key notice2-<account>). The app keeps nothing
-//     for reading until that welcome's cell was on screen on that device,
-//     and only questions asked after it.
-//   - The reading log (chat_log): each question and the answer shown. With
-//     AI consent the bot already has the question (team_q with "log": true)
-//     and keeps it with the answer it sent; without, the app sends both as a
-//     team_log body. Kept 30 days, deleted with the account, and when the
-//     person deletes the chat (team_forget.go). Never read by
-//     the assistant: only the owner's own replies reach the model, for an
-//     account that consented, after that consent (answerOne, ownerTurns).
-//   - The operator commands (plain-team chats list | show | reply), audited
-//     in chat_audit for 30 days (owner, 2026-12-15), with hourly limits and no bulk export.
-//
-// Off, nothing here runs: team_log bodies are dropped unread, team_q's
-// "log" is ignored, the welcome carries no notice and no notice goes out,
-// and the commands refuse. The app learns nothing new: it logs only after
-// a notice it was sent, and the bot drops what it sends while off.
+//   - The notice comes first. The welcome says he reads the chat too, and
+//     carries "notice": 2 in its mark. New accounts get it as their welcome;
+//     every account the bot already knows gets it once as its own message
+//     (outbox key notice2-<account>). The app keeps nothing for reading until
+//     that welcome's cell was on screen on that device, and only questions
+//     asked after it.
+//   - The reading log (chat_log): each question and the answer shown. With AI
+//     consent the bot already has the question (team_q with "log": true) and
+//     keeps it with the answer the phone showed; without, the app sends both as
+//     a team_log body. Kept 30 days, deleted with the account, and when the
+//     person deletes the chat (team_forget.go). Never read by the assistant:
+//     only the owner's own replies reach the model, for an account that
+//     consented, after that consent (answerOne, ownerTurns).
+//   - The operator commands (plain-team chats list | show | reply), audited in
+//     chat_audit for 30 days, with hourly limits and no bulk export.
 
 import (
 	"context"
@@ -49,11 +42,10 @@ import (
 const (
 	// chatNotice is the welcome's notice level that says Abe can read the chat.
 	chatNotice = 2
-	// chatLogDays is how long the reading log is kept (owner, 2026-12-10).
+	// chatLogDays is how long the reading log is kept.
 	chatLogDays = 30
-	// chatAuditDays is how long the operator's audit is kept: 30 days, as the
-	// reading log (owner, 2026-12-15, "cut to 30 days"), so the approved
-	// reading-log sentence covers it.
+	// chatAuditDays is how long the operator's audit is kept: as long as the
+	// reading log, so the approved reading-log sentence covers it.
 	chatAuditDays = 30
 	// chatAnswerMax bounds an answer the app logs (team_a answers are at most 1,000).
 	chatAnswerMax = 2000
@@ -79,8 +71,7 @@ const (
 	kindNotice2 = "notice2"
 )
 
-// welcomeBody is the welcome (text and mark); with reading on, its mark says
-// notice 2.
+// welcomeBody is the welcome: its text, and a mark that says notice 2.
 func (t *Team) welcomeBody() []byte {
 	team := map[string]any{"v": 1, "by": "owner", "kind": "welcome"}
 	team["notice"] = chatNotice
@@ -200,7 +191,7 @@ func (t *Team) overLogLimit(q interface {
 }
 
 // onLog keeps a team_log: a question answered on the phone and the answer it
-// showed. Off: dropped unread.
+// showed.
 func (t *Team) onLog(f *Friend, in *Incoming) error {
 	e, err := parseLog(in.Raw, t.now())
 	if err != nil {
@@ -287,9 +278,8 @@ func (t *Team) ownerTurns(account string, epoch int64) []string {
 	return out
 }
 
-// chatMaintain is the reading log's part of the maintenance pass: the log
-// past 30 days, the audit past 30 days and sent replies past a day go; with
-// reading on, the next notices are queued.
+// chatMaintain is the reading log's part of the maintenance pass: chatPrune,
+// then the next notices are queued.
 func (t *Team) chatMaintain() error {
 	if err := t.chatPrune(); err != nil {
 		return err

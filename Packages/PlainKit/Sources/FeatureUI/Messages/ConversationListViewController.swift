@@ -6,10 +6,8 @@ import SwiftUI
 import UIKit
 import os
 
-/// The pinned header of a Messages screen, as every sheet's (`sheetTitle` in Style.swift, in
-/// UIKit): opaque paper, the title in New York centered between a leading and a trailing control
-/// in the accent, a hairline once rows run under it. Never the system's bar, which hides on
-/// scroll at a compact height.
+/// The pinned header of a Messages screen, as every sheet's (`sheetTitle`). Never the system's bar,
+/// which hides on scroll at a compact height.
 final class ChatHeaderView: UIView {
     private let titleLabel = UILabel()
     private var titleView: UIView?
@@ -17,17 +15,13 @@ final class ChatHeaderView: UIView {
     private let trailing = UIButton(type: .system)
     private let hairline = UIView()
     private let row = UIView()
-    /// The title view's edge against the trailing control: only while that control shows. Gone,
-    /// its room is the title's (a conversation's Hide Again, hidden almost always, took a third
-    /// of the narrow pane's header and cut a name to a few letters, lead 2026-12-16).
+    /// The title view's edge against the trailing control: only while that control shows.
     private var titleBeforeTrailing: NSLayoutConstraint?
 
-    /// Centring gives way before any of the title's words: a title too wide to sit centred
-    /// between the controls slides toward the free side instead of being cut. Below a label's
-    /// compression resistance (750), so a name is never truncated to stay centred.
+    /// Centring gives way before any of the title's words: below a label's compression resistance
+    /// (750), so a title too wide slides toward the free side instead of being cut.
     static let centring = UILayoutPriority.defaultHigh - 1
 
-    /// `SheetHeader.titleScaleFloor`, for the title beside UIKit's controls.
     private static let titleScaleFloor: CGFloat = SheetHeader<EmptyView, EmptyView>.titleScaleFloor
 
     override init(frame: CGRect) {
@@ -57,7 +51,6 @@ final class ChatHeaderView: UIView {
         }
         let centered = titleLabel.centerXAnchor.constraint(equalTo: row.centerXAnchor)
         centered.priority = Self.centring
-        // As short as its controls allow: the header never takes the list's room.
         let short = row.heightAnchor.constraint(equalToConstant: Metrics.tapTarget)
         short.priority = .defaultHigh
         NSLayoutConstraint.activate([
@@ -89,13 +82,10 @@ final class ChatHeaderView: UIView {
         titleLabel.text = title
     }
 
-    /// Fades the header's controls and title with the navigation's push or pop, as the system's
-    /// bar crossfades its items: the leaving screen's go out as the arriving screen's come in, so
-    /// one Back and one Done never show side by side (design round, 2026-12-07). An interactive
-    /// pop drives the fade with the finger; a cancelled one plays it back. Only the controls fade:
-    /// the paper moves with its screen. At rest they are always whole.
+    /// Fades the header's controls and title with the navigation's push or pop, so one Back and one
+    /// Done never show side by side. An interactive pop drives the fade; a cancelled one plays it back.
     func crossfade(with coordinator: UIViewControllerTransitionCoordinator?, appearing: Bool) {
-        // Between Messages' own screens only (a push or pop in its stack), never a sheet.
+        // Between Messages' own screens only, never a sheet.
         let isScreen = { (controller: UIViewController?) in
             controller is ConversationViewController || controller is ConversationListViewController
         }
@@ -109,13 +99,9 @@ final class ChatHeaderView: UIView {
         })
     }
 
-    /// A view in the title's place (the conversation's avatar and name), at the row's leading
-    /// end, right after Back: "back" and "who" read as one unit, as the system's toolbar puts the
-    /// view's title after the way back (HIG, Toolbars), and on a wide window the name never floats
-    /// half a screen from Back (owner, 2026-12-18; docs/research/chat-details-design.md §2). Back
-    /// draws only its chevron's width (`backSlot`), its tap target grows into the margin instead,
-    /// so the picture sits one chevron away. Without Back (none to go to) the title takes Back's
-    /// edge, the cards' edge.
+    /// A view in the title's place, at the row's leading end, right after Back. Back draws only its
+    /// chevron's width (`backSlot`) and its tap target grows into the margin. Without Back the title
+    /// takes its edge.
     func setTitleView(_ view: UIView) {
         titleLabel.isHidden = true
         titleView?.removeFromSuperview()
@@ -137,8 +123,8 @@ final class ChatHeaderView: UIView {
         ])
     }
 
-    /// Back's tap target reaches into the margin before it (`HeaderButton.fitsChevron`), outside
-    /// the row that holds it: the header hands it those touches itself.
+    /// Back's tap target reaches into the margin before it, outside the row that holds it: the header
+    /// hands it those touches itself.
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         if !leading.isHidden, leading.isUserInteractionEnabled, row.alpha > 0.01, isUserInteractionEnabled,
            leading.point(inside: convert(point, to: leading), with: event) {
@@ -151,7 +137,6 @@ final class ChatHeaderView: UIView {
         configure(leading, symbol: symbol, title: nil, label: label, identifier: identifier, alignment: .leading, action: action)
     }
 
-    /// A second control after the leading one (the list's Passport, after New Message).
     func addLeading(symbol: String, label: String, identifier: String, action: @escaping () -> Void) {
         let button = UIButton(type: .system)
         button.translatesAutoresizingMaskIntoConstraints = false
@@ -172,8 +157,7 @@ final class ChatHeaderView: UIView {
         configure(trailing, symbol: symbol, title: nil, label: label, identifier: identifier, alignment: .trailing, action: action)
     }
 
-    /// The user's own small picture before the trailing control (the list's Passport, before
-    /// Done): a 44-point target around a 30-point avatar. Call after `setTrailing`, if any.
+    /// The user's own small picture before the trailing control. Call after `setTrailing`, if any.
     func addTrailingAvatar(label: String, identifier: String, action: @escaping () -> Void) -> ChatAvatarView {
         let button = UIButton(type: .system)
         let avatar = ChatAvatarView()
@@ -236,17 +220,14 @@ final class ChatHeaderView: UIView {
             button.widthAnchor.constraint(greaterThanOrEqualToConstant: Metrics.tapTarget),
             button.heightAnchor.constraint(greaterThanOrEqualToConstant: Metrics.tapTarget),
         ])
-        // A control keeps its word on one line: the centered title gives way first, not the
-        // control (in the narrow pane beside the page, Hide Again broke onto two lines).
+        // A control keeps its word on one line: the centered title gives way first.
         button.setContentCompressionResistancePriority(.required, for: .horizontal)
         Pointer.highlight(button, .rounded(Radius.large))
     }
 
-    /// A new word for the trailing text control, set in place (a conversation's Show All turning
-    /// into Hide Again): the old word fades out (`stepFadeOut`), the button takes its new width
-    /// while nothing shows, then the new word fades in (`suggestionFade`), so two words never show
-    /// at once and no snapshot stretches (docs/ui-motion.md §4.2). Nothing slides. Configure it
-    /// first (`setTrailing(title:)`).
+    /// A new word for the trailing text control: the old one fades out, the button takes its new width
+    /// while nothing shows, then the new one fades in (docs/ui-motion.md §4.2). Configure it first
+    /// (`setTrailing(title:)`).
     func retitleTrailing(_ title: String, identifier: String, animated: Bool, action: @escaping () -> Void) {
         guard var configuration = trailing.configuration else { return }
         configuration.attributedTitle = AttributedString(title, attributes: AttributeContainer([
@@ -260,10 +241,8 @@ final class ChatHeaderView: UIView {
         trailing.addAction(UIAction(identifier: Self.trailingAction) { _ in action() }, for: .primaryActionTriggered)
         retitles += 1
         let retitle = retitles
-        // Shown or not is `setTrailingShown`'s; this fade only runs on a shown control.
         guard animated, trailing.isUserInteractionEnabled else {
-            // No fade: the word is set now, after any fade still drawing ends (a word never
-            // changes while it shows).
+            // No fade: the word is set after any fade still drawing ends (a word never changes while it shows).
             trailing.layer.removeAnimation(forKey: "opacity")
             setTrailingWord(configuration)
             if trailing.isUserInteractionEnabled { trailing.alpha = 1 }
@@ -282,7 +261,6 @@ final class ChatHeaderView: UIView {
         }
     }
 
-    /// The word's configuration at its new width, with nothing animating; no word is pending after.
     private func setTrailingWord(_ configuration: UIButton.Configuration) {
         pendingWord = nil
         UIView.performWithoutAnimation {
@@ -291,26 +269,24 @@ final class ChatHeaderView: UIView {
         }
     }
 
-    /// The trailing control (a conversation's Show All or Hide Again), for VoiceOver's focus.
     var trailingControl: UIView { trailing }
 
     /// Counts `retitleTrailing` calls: a fade that a newer word overtook leaves the button to it.
     private var retitles = 0
-    /// The word a fade-out is taking the control to: while it is set, the control's opacity is
-    /// that fade's, not `setTrailingShown`'s (Codex code rounds 3 and 4).
+    /// The word a fade-out is taking the control to: while it is set, the control's opacity is that
+    /// fade's, not `setTrailingShown`'s.
     private var pendingWord: UIButton.Configuration?
 
-    /// The trailing control's one action, replaced whole by `retitleTrailing`.
     private static let trailingAction = UIAction.Identifier("chat.header.trailing")
 
-    /// The trailing control (a conversation's Hide Again) comes and goes in a quick fade, out of
-    /// VoiceOver's and the finger's way while gone. Configure it first (`setTrailing`).
+    /// The trailing control comes and goes in a quick fade, out of VoiceOver's and the finger's way
+    /// while gone. Configure it first (`setTrailing`).
     func setTrailingShown(_ shown: Bool, animated: Bool) {
         let changes = trailing.isUserInteractionEnabled != shown
         guard changes || (pendingWord == nil && (shown ? trailing.alpha < 1 : trailing.alpha > 0)) else { return }
         if changes, let word = pendingWord {
-            // Coming or going mid word change: the fade-out stops where it has the word unseen
-            // (its target, 0), the new word is set, and this fade is the only one.
+            // Coming or going mid word change: the fade-out stops where it has the word unseen, the new word
+            // is set, and this fade is the only one.
             retitles += 1
             trailing.layer.removeAnimation(forKey: "opacity")
             setTrailingWord(word)
@@ -318,16 +294,16 @@ final class ChatHeaderView: UIView {
         trailing.isUserInteractionEnabled = shown
         trailing.accessibilityElementsHidden = !shown
         trailing.isAccessibilityElement = shown
-        // The title and the control never overlap, even mid fade: the title gives the room back
-        // before the control fades in, and takes the room only once the control has faded out.
+        // The title and the control never overlap mid fade: the title gives the room back before the
+        // control fades in, and takes it once the control has faded out.
         let titleMoves = titleBeforeTrailing.map { $0.isActive != shown } ?? false
         if shown, titleMoves {
             titleBeforeTrailing?.isActive = true
             UIView.performWithoutAnimation { row.layoutIfNeeded() }
         }
         if animated {
-            // `Motion.quick`'s curve as a Core Animation spring: drawn at the screen's rate, where
-            // UIKit's stepping of the SwiftUI animation ran at 60 Hz on a 120 Hz phone.
+            // `Motion.quick`'s curve as a Core Animation spring, drawn at the screen's rate: UIKit steps a
+            // SwiftUI animation at 60 Hz on a 120 Hz phone.
             Motion.animate(spring: .snappy(duration: 0.15)) {
                 self.trailing.alpha = shown ? 1 : 0
             } completion: {
@@ -349,8 +325,7 @@ final class ChatHeaderView: UIView {
 }
 
 /// A header control. Back before a leading title (`fitsChevron`) draws only its chevron's width,
-/// so the title sits one chevron away, and its tap target grows into the margin before it to stay
-/// 44 points wide (docs/ui-reference.md: the tappable area, not only the frame).
+/// and its tap target grows into the margin before it to stay 44 points wide.
 final class HeaderButton: UIButton {
     /// How far the tap target reaches past the frame's leading edge.
     private var leadingReach: CGFloat = 0
@@ -381,34 +356,29 @@ final class HeaderButton: UIButton {
     }
 }
 
-/// What the list asks of whoever shows it.
 @MainActor
 protocol ConversationListHost: AnyObject {
     func listOpen(_ conversation: UUID)
     func listNewMessage()
     func listDone()
     func listAddFriend()
-    /// The Passport: the account, friends, Sign Out and Delete Account.
     func listShowPassport()
-    /// Start Fresh, tapped on the list of a phone without the account key: the Passport opens
-    /// with the confirmation up (docs/research/new-device-keys.md §3.2).
+    /// Start Fresh, on the list of a phone without the account key: the Passport with the confirmation
+    /// up.
     func listStartFresh()
-    /// Use Another Device on the list of a phone without the account key: the Passport opens
-    /// with the code (key-recovery-design §4.2).
+    /// Use Another Device, on the list of a phone without the account key: the Passport with the code.
     func listUseAnotherDevice()
     /// The Scan Code row of a signed-in device while another shows a code: the scanner.
     func listScanJoinCode()
     func listShowRequests()
-    /// More items for a conversation's menu (Report, Block).
     func listMenuItems(for conversation: UUID) -> [UIMenuElement]
     var listShowsDone: Bool { get }
     var listCanAddFriend: Bool { get }
     var listCanShowPassport: Bool { get }
 }
 
-/// The conversation list: pinned people as large avatars on top, then rows by recency, bold with
-/// a dot when unread, with what waits (requests, an unsent message, no connection) said once at
-/// the top. Swipe a row for Pin, Mark Unread, Mute and Delete; hold it for the same as a menu.
+/// The conversation list: pinned people as large avatars on top, then rows by recency, with what
+/// waits (requests, an unsent message, no connection) said once at the top.
 final class ConversationListViewController: UIViewController, UICollectionViewDelegate, UISearchTextFieldDelegate {
     private let model: any MessagesUIModel
     private weak var host: (any ConversationListHost)?
@@ -421,23 +391,20 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
     private var query = ""
     private var openInterval: OSSignpostIntervalState?
     private var hasDrawn = false
-    /// Once a second while a row on screen shows a running countdown: only those rows' digits
-    /// move (ui-motion §5.6: nothing ticks off screen).
+    /// Once a second while a row on screen shows a running countdown: only those rows' digits move.
     private(set) var countdownTicker: Timer?
     private var banner: String?
-    /// The Passport's picture in the header: the user's own avatar.
     private var passportAvatar: ChatAvatarView?
     private var setup: ChatSetup?
     private var joinAvailable = false
     private var pendingJoinIsPad: Bool?
     private var setupProblemIsOffline: Bool?
     private var requestCount = 0
-    /// New activity would move rows while the person scrolls or swipes one: the list keeps its
-    /// order until their hands are off it, then moves once (docs/state-rules.md, "Messages: list
-    /// order").
+    /// The list keeps its order while the person scrolls or swipes a row, then moves once
+    /// (docs/state-rules.md, "Messages: list order").
     private var reorderWaits = false
     /// A look again at a waiting order is due: a finger resting on the list ends with no scroll
-    /// callback, so the wait checks every `FixedChoices.messagesReorderRecheck` until it is gone.
+    /// callback.
     private var reorderRecheck = false
     /// Model changes arrived while the list was out of a window: rebuilt once when visible again.
     private var isStale = false
@@ -452,15 +419,12 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
         set { isStale = newValue }
     }
     var hasDrawnForTest: Bool { hasDrawn }
-    /// The pinned grid's tiles on screen, in order.
     var pinnedTilesForTest: [PinnedTile] {
         pinnedCellForTest?.tilesForTest ?? []
     }
-    /// The pinned grid's cell on screen.
     var pinnedCellForTest: PinnedCell? {
         dataSource.indexPath(for: .pinned).flatMap { collectionView.cellForItem(at: $0) as? PinnedCell }
     }
-    /// The row on screen for a conversation, if it is laid out.
     func rowCellForTest(_ id: UUID) -> ConversationRowCell? {
         dataSource.indexPath(for: .conversation(id)).flatMap { collectionView.cellForItem(at: $0) as? ConversationRowCell }
     }
@@ -478,7 +442,7 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
 
     nonisolated enum Item: Hashable, Sendable {
         case search
-        /// This phone is still setting up (review N4): one line over the history it has.
+        /// This phone is still setting up: one line over the history it has.
         case setup
         /// Another device of the account shows a code: "Scan Code for New iPhone".
         case joinScan
@@ -518,13 +482,12 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
 
     // MARK: Countdowns in the rows
 
-    /// A row prepared ahead of the scroll (prefetch) comes on screen here: its countdown starts
-    /// the ticker if a tick already stopped it while the row was off screen.
+    /// A prefetched row comes on screen here: its countdown starts the ticker if a tick stopped it
+    /// while the row was off screen.
     func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
         if let row = cell as? ConversationRowCell, row.countdown != nil { startCountdownTickerIfNeeded() }
     }
 
-    /// Starts the ticker when a row with a running countdown is on screen.
     func startCountdownTickerIfNeeded() {
         guard countdownTicker == nil, viewIfLoaded?.window != nil else { return }
         let now = Date()
@@ -548,7 +511,6 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
         countdownTicker = nil
     }
 
-    /// One tick: the visible rows' digits; stops once no row on screen counts.
     func tickCountdowns(now: Date = Date()) {
         guard viewIfLoaded?.window != nil else {
             stopCountdownTicker()
@@ -569,12 +531,10 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
         openInterval = Signposts.signposter.beginInterval(Signposts.messagesOpen)
         Paper.apply(to: view)
         view.accessibilityIdentifier = "messages.list"
-        // Beside the page the pane's own picker already says "Messages".
         if host?.listShowsDone == true { header.setTitle(MessagesWording.title) }
         header.setLeading(symbol: "square.and.pencil", label: MessagesWording.newMessage, identifier: "messages.new") { [weak self] in
             self?.host?.listNewMessage()
         }
-        // Add Friends beside New Message, always (docs/research/add-friends-redesign.md §3.5).
         if host?.listCanAddFriend == true {
             header.addLeading(symbol: Glyph.addFriend.rawValue, label: MessagesWording.addFriend, identifier: "messages.addFriends") { [weak self] in
                 self?.host?.listAddFriend()
@@ -583,7 +543,6 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
         if host?.listShowsDone == true {
             header.setTrailing(title: MessagesWording.done, identifier: "messages.done") { [weak self] in self?.host?.listDone() }
         }
-        // Signed in, the Passport is the user's own picture, trailing (owner, 2026-12-07).
         if host?.listCanShowPassport == true {
             passportAvatar = header.addTrailingAvatar(label: MessagesWording.passport, identifier: "messages.passport") { [weak self] in
                 self?.host?.listShowPassport()
@@ -709,8 +668,7 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
         ])
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (controller: ConversationListViewController, _) in
             controller.refresh(animated: false)
-            // Every row lays out again at the new size now (a row's name takes its own line at
-            // the accessibility sizes), not only the rows whose content changes next.
+            // Every row lays out again at the new size now, not only the rows whose content changes next.
             var snapshot = controller.dataSource.snapshot()
             snapshot.reconfigureItems(snapshot.itemIdentifiers)
             controller.dataSource.apply(snapshot, animatingDifferences: false)
@@ -753,8 +711,7 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
         hasDrawn = true
         startCountdownTickerIfNeeded()
         #if DEBUG
-        // Frame strips (`-PlainAnimationSpeed`, `MessagesListOrderTests`): the window's animations
-        // run at that share of their speed, so screenshots sample a row's move.
+        // `-PlainAnimationSpeed`: slowed animations, so screenshots sample a row's move.
         if let speed = Self.debugAnimationSpeed, speed > 0 { view.window?.layer.speed = speed }
         #endif
     }
@@ -769,9 +726,8 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
 
     // MARK: Rows
 
-    /// Reads every `model` property that `refresh(animated:)` and `emptyState.show(...)` read,
-    /// without touching the list, so `withObservationTracking` stays armed for future changes
-    /// while the view is out of a window and marked stale.
+    /// Reads every `model` property that `refresh(animated:)` and `emptyState.show(...)` read, so
+    /// observation stays armed while the list is out of a window and stale.
     private func observeModelWhileStale() {
         _ = model.conversations
         _ = model.connection
@@ -823,8 +779,7 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
         summaries = Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let searching = !query.isEmpty
         let shown = searching ? all.filter { Self.matches($0, query) } : all
-        // The pinned people are large avatars on top; at accessibility sizes, and while searching,
-        // they are rows like the rest, in front (`messages-placement.md`, "Large text").
+        // At accessibility sizes, and while searching, the pinned are rows like the rest, in front.
         let large = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
         let grid = !searching && !large
         pinned = grid ? Array(Self.pinnedInOrder(shown).prefix(FixedChoices.messagesMaxPinned)) : []
@@ -916,8 +871,6 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
         lastReconfiguredItemsForTest = changedItems
         #endif
         if moves, !reorderWaits, animated, hasDrawn, !searching {
-            // A row moving up with new activity: the list's own move, once; under Reduce Motion
-            // the rows take their places inside one crossfade.
             Signposts.signposter.emitEvent(Signposts.messagesListReorder, "moved")
             if Motion.prefersCrossfade {
                 Motion.crossfade(collectionView) { [dataSource] in dataSource?.apply(snapshot, animatingDifferences: false) }
@@ -957,18 +910,16 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
         }
     }
 
-    /// The pinned chats of `rows` in the account's pin order (`ChatSummary.pinOrder`); a model
-    /// with no order keeps the list's.
+    /// The pinned chats of `rows` in the account's pin order; a model with no order keeps the list's.
     static func pinnedInOrder(_ rows: [ChatSummary]) -> [ChatSummary] {
         rows.enumerated().filter(\.element.isPinned)
             .sorted { ($0.element.pinOrder ?? .max, $0.offset) < ($1.element.pinOrder ?? .max, $1.offset) }
             .map(\.element)
     }
 
-    /// The list's rows in their order (docs/state-rules.md, "Messages: list order"): pinned
-    /// people past the grid's room first, in pin order, then newest activity first
-    /// (`ChatSummary.date`, the engine's stored time of the latest message); equal times keep
-    /// the engine's order.
+    /// The list's rows in their order (docs/state-rules.md, "Messages: list order"): pinned people past
+    /// the grid's room first, in pin order, then newest activity first; equal times keep the engine's
+    /// order.
     static func ordered(_ rows: [ChatSummary], engineOrder: [UUID]) -> [ChatSummary] {
         let place = Dictionary(engineOrder.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
         return rows.sorted { first, second in
@@ -985,20 +936,18 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
         return rows.filter { wasShown.contains($0) } != shown.filter { kept.contains($0) }
     }
 
-    /// `rows` while the person's hands are on the list: the rows it shows keep their places, and
-    /// one new to it leads (it is the newest).
+    /// `rows` while the person's hands are on the list: the rows it shows keep their places, and one
+    /// new to it leads.
     static func held(_ rows: [ChatSummary], places shown: [UUID]) -> [ChatSummary] {
         let place = Dictionary(shown.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
         return rows.filter { place[$0.id] == nil } + rows.filter { place[$0.id] != nil }.sorted { place[$0.id]! < place[$1.id]! }
     }
 
-    /// The person is moving the list or has a row's swipe actions out.
     private var isHandsOn: Bool {
         collectionView.isTracking || collectionView.isDragging || collectionView.isDecelerating
             || collectionView.visibleCells.contains { $0.configurationState.isSwiped }
     }
 
-    /// The order that waited for the person's hands takes its place now.
     private func reorderIfWaiting() {
         guard reorderWaits, !isHandsOn else { return }
         if viewIfLoaded?.window == nil {
@@ -1083,7 +1032,6 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
         }
     }
 
-    /// The setup's choices: the Passport's setup rows.
     private func showSetup() {
         Signposts.signposter.emitEvent(Signposts.messagesSetupBanner)
         host?.listShowPassport()
@@ -1135,9 +1083,8 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
         if summary.isUnread { model.markRead(id) } else { model.markUnread(id) }
     }
 
-    /// VoiceOver's Move Before and Move After on a pinned row (the accessibility sizes, where the
-    /// pinned are rows): its neighbours in pin order. None while searching, or with the grid up
-    /// (its tiles carry their own).
+    /// VoiceOver's Move Before and Move After on a pinned row. None while searching, or with the grid
+    /// up (its tiles carry their own).
     private func pinMoves(for id: UUID) -> [UIAccessibilityCustomAction] {
         guard query.isEmpty, pinned.isEmpty else { return [] }
         let order = Self.pinnedInOrder(model.conversations.filter { !$0.hidesFromList }).map(\.id)
@@ -1201,7 +1148,6 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
         present(alert, animated: true)
     }
 
-    /// The same actions as the swipes, for a long press and for VoiceOver.
     private func menu(for id: UUID) -> UIMenu? {
         guard let summary = summaries[id] else { return nil }
         let capabilities = model.capabilities
@@ -1244,8 +1190,7 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
 
 // MARK: - Cells
 
-/// A conversation's row: the unread dot, the avatar, the name and the time, two lines of the
-/// last message, and what stands out about it (muted, waiting, not sent).
+/// A conversation's row.
 final class ConversationRowCell: UICollectionViewListCell {
     /// Where the picture starts: the search field's edge, and room for the unread dot.
     private static let avatarInset = Spacing.l + Spacing.s
@@ -1259,21 +1204,19 @@ final class ConversationRowCell: UICollectionViewListCell {
     private let preview = UILabel()
     private let state = UIImageView()
     private let count = UnreadCountBadge(color: MessagesDesign.unreadDot, digits: Palette.onAccentOnPaper)
-    /// The count's room at the preview's end; the count itself sits on the preview's first line.
     private let countRoom = UIView()
     private lazy var countLine = count.centerYAnchor.constraint(equalTo: preview.firstBaselineAnchor)
-    /// `@`: a group with an unread mention of the user or reply to them (group mentions).
+    /// `@`: a group with an unread mention of the user or reply to them.
     private let mentionMark = UIImageView(image: UIImage(glyph: .mention))
     private let top = UIStackView()
-    /// A running countdown here (owner, 2026-12-14): its ring and the time left take the time
-    /// label's place, drawn by the bubble's own ring and digits.
+    /// A running countdown takes the time label's place, drawn by the bubble's own ring and digits.
     private let countdownRing = CountdownRingView()
     private let countdownTime = UILabel()
     private var ringSide: NSLayoutConstraint?
     /// The countdown shown, while it runs; nil once it ends (the time label is back).
     private(set) var countdown: ChatRowCountdown?
-    /// A pinned row's Move Before and Move After (pinned chats as rows: the accessibility sizes),
-    /// asked when VoiceOver reads the actions, so the neighbours' names are always the current ones.
+    /// A pinned row's Move Before and Move After, asked when VoiceOver reads the actions, so the
+    /// neighbours' names are current.
     var pinMoves: () -> [UIAccessibilityCustomAction] = { [] }
 
     override var accessibilityCustomActions: [UIAccessibilityCustomAction]? {
@@ -1310,12 +1253,9 @@ final class ConversationRowCell: UICollectionViewListCell {
         countdownRing.setColors(ink: Palette.accentOnPaper, track: Palette.accentOnPaper.withAlphaComponent(0.22))
         countdownRing.translatesAutoresizingMaskIntoConstraints = false
         let side = countdownRing.widthAnchor.constraint(equalToConstant: 12)
-        // Below required, so the stack's own zero width wins while the ring is hidden.
         side.priority = .init(999)
         ringSide = side
         NSLayoutConstraint.activate([side, countdownRing.heightAnchor.constraint(equalTo: countdownRing.widthAnchor)])
-        // Ring and digits sit in the meta row on its first baseline: the ring, as tall as the
-        // digits' cap height, rests on the baseline beside them.
         countdownRing.isHidden = true
         countdownTime.isHidden = true
         countdownTime.accessibilityIdentifier = "conversationRowCountdown"
@@ -1346,7 +1286,6 @@ final class ConversationRowCell: UICollectionViewListCell {
             view.translatesAutoresizingMaskIntoConstraints = false
             contentView.addSubview(view)
         }
-        // Below required, so the stack's own zero size wins while there is no count.
         let countSize = [countRoom.widthAnchor.constraint(equalTo: count.widthAnchor), countRoom.heightAnchor.constraint(equalTo: count.heightAnchor)]
         countSize.forEach { $0.priority = .init(999) }
         NSLayoutConstraint.activate(countSize + [count.leadingAnchor.constraint(equalTo: countRoom.leadingAnchor), countLine])
@@ -1376,7 +1315,6 @@ final class ConversationRowCell: UICollectionViewListCell {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    /// The row's swipe actions went away (`isSwiped` true, then false).
     var onSwipeEnded: () -> Void = {}
     private var wasSwiped = false
 
@@ -1390,7 +1328,7 @@ final class ConversationRowCell: UICollectionViewListCell {
 
     func show(_ summary: ChatSummary, now: Date, showsPin: Bool) {
         let unread = summary.isUnread
-        // At the accessibility sizes the name has its own line: beside the time it was cut to a word.
+        // At the accessibility sizes the name has its own line: beside the time it is cut to a word.
         let large = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
         top.axis = large ? .vertical : .horizontal
         top.alignment = large ? .leading : .firstBaseline
@@ -1404,7 +1342,6 @@ final class ConversationRowCell: UICollectionViewListCell {
         preview.font = unread ? MessagesDesign.font(.subheadline, weight: .medium) : .preferredFont(forTextStyle: .subheadline)
         preview.textColor = unread ? Palette.ink : Palette.inkSecondary
         if let typing = MessagesWording.typing(summary.typing, isGroup: summary.isGroup) {
-            // Someone is writing here now: said in place of the last message, while it lasts.
             preview.attributedText = nil
             preview.text = typing
             preview.textColor = Palette.inkSecondary
@@ -1426,7 +1363,6 @@ final class ConversationRowCell: UICollectionViewListCell {
             symbol = "exclamationmark.circle.fill"
             tint = MessagesDesign.failed
         } else if !summary.keyChanged.isEmpty {
-            // A key change waits for the user's Accept, in the conversation: a mark, no words.
             symbol = "person.badge.key.fill"
             tint = Palette.accentOnPaper
         } else if summary.isWaitingToSend {
@@ -1460,12 +1396,10 @@ final class ConversationRowCell: UICollectionViewListCell {
 
 extension ConversationRowCell {
     #if DEBUG
-    /// Tests: the countdown's digits while they show, nil while the time label shows instead.
     var countdownTextForTest: String? { countdownTime.isHidden ? nil : countdownTime.text }
     var showsTimeForTest: Bool { !time.isHidden }
     #endif
 
-    /// Shows the chat's running countdown in place of the time, or the time once it has ended.
     func showCountdown(_ c: ChatRowCountdown?, now: Date) {
         let running = c.flatMap { $0.isRunning(at: now) ? $0 : nil }
         countdown = running
@@ -1473,8 +1407,6 @@ extension ConversationRowCell {
         countdownTime.isHidden = running == nil
         time.isHidden = running != nil
         guard let running else { return }
-        // The digits at the footnote size the time label uses, scaled with Dynamic Type; the
-        // ring matches their cap height.
         let size = UIFontMetrics(forTextStyle: .footnote).scaledValue(for: 13)
         countdownTime.font = .monospacedDigitSystemFont(ofSize: size, weight: .semibold)
         ringSide?.constant = round(size * 0.72)
@@ -1482,8 +1414,8 @@ extension ConversationRowCell {
         countdownRing.show(running.asChatCountdown, now: now, reduceMotion: UIAccessibility.isReduceMotionEnabled)
     }
 
-    /// The list's ticker, once a second: only the digits change (monospaced, so no layout
-    /// unless an hour boundary changes their count). Returns whether it still runs.
+    /// Only the digits change (monospaced, so no layout unless an hour boundary changes their count).
+    /// Returns whether it still runs.
     @discardableResult
     func tickCountdown(now: Date) -> Bool {
         guard let c = countdown else { return false }
@@ -1499,11 +1431,9 @@ extension ConversationRowCell {
     }
 }
 
-/// The list's first row: the search field. It scrolls away with the rows.
 final class ListSearchCell: UICollectionViewListCell {
-    /// The sheets' search row (`SheetSearchRow`) in UIKit: a flat capsule a step darker than the
-    /// paper, the magnifying glass in the secondary ink. Not the system's search field, whose
-    /// lifted glass no other Plain sheet shows.
+    /// The sheets' search row (`SheetSearchRow`) in UIKit; the system's field has a lifted glass no
+    /// other Plain sheet shows.
     let field = UITextField()
     var onChange: (String) -> Void = { _ in }
 
@@ -1516,10 +1446,8 @@ final class ListSearchCell: UICollectionViewListCell {
         field.textColor = Palette.ink
         field.borderStyle = .none
         field.backgroundColor = Palette.iconLetterFill
-        // A capsule by its own shape, not a radius read from a height: the cell's layout used to
-        // read the field's height before Auto Layout had placed it (zero on a first pass, the
-        // old height after a text-size change), and the field drew square until the next
-        // layout (owner, 2026-12-09).
+        // A capsule by its own shape: a radius read from the field's height is read before Auto Layout has
+        // placed it, and the field draws square.
         field.cornerConfiguration = .capsule()
         field.clipsToBounds = true
         field.clearButtonMode = .whileEditing
@@ -1561,7 +1489,6 @@ final class ListSearchCell: UICollectionViewListCell {
     required init?(coder: NSCoder) { fatalError() }
 }
 
-/// One quiet line in the list: why nothing sends, how many requests wait, no matches.
 final class ListLineCell: UICollectionViewListCell {
     private let symbol = UIImageView()
     private let label = UILabel()
@@ -1616,15 +1543,12 @@ final class ListLineCell: UICollectionViewListCell {
     }
 }
 
-/// The pinned conversations: large avatars with the name under each, three to a row, as the
-/// people one talks to most (`messages.md` §4, "Screens"), in the account's pin order. Hold one
-/// and move: it lifts and the others make room; the drop keeps the new place on every device of
-/// the account (owner, 2026-12-18). A hold without moving opens its menu, as before.
+/// The pinned conversations: large avatars, three to a row, in the account's pin order. Hold one
+/// and move to give it a new place, kept on every device; a hold without moving opens its menu.
 final class PinnedCell: UICollectionViewListCell, UIContextMenuInteractionDelegate, UIDragInteractionDelegate,
     UIDropInteractionDelegate {
     private let grid = PinnedGrid()
 
-    /// The pinned chats in the order the person put them (a drop, VoiceOver's Move).
     var onOrder: (_ order: [UUID]) -> Void = { _ in }
 
     override init(frame: CGRect) {
@@ -1644,22 +1568,21 @@ final class PinnedCell: UICollectionViewListCell, UIContextMenuInteractionDelega
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    /// The tiles shown, in order. A tile stays while its chat is pinned, so a finger resting on
-    /// it keeps its target when its look or place changes.
+    /// A tile stays while its chat is pinned, so a finger resting on it keeps its target when its look
+    /// or place changes.
     private var tiles: [PinnedTile] { grid.order.compactMap { grid.tiles[$0] } }
     #if DEBUG
     var tilesForTest: [PinnedTile] { tiles }
     var gridForTest: PinnedGrid { grid }
     #endif
 
-    /// The order this phone showed at a drop, kept over the model's until the model has it (the
-    /// account's write is on its way), so the tiles never go back and forth; past
-    /// `FixedChoices.messagesPinMoveHold` the model's order shows again, asked or not.
+    /// The order this phone showed at a drop, kept over the model's until the model has it, so the
+    /// tiles never go back and forth; past `FixedChoices.messagesPinMoveHold` the model's order shows
+    /// again.
     private var dropped: (order: [UUID], turn: Int)?
     private var droppedTurn = 0
     /// The carry under way (the hold's, from its start; lifted once the finger moved).
     private var carry: PinCarry?
-    /// Landings still springing into place.
     private var landings = 0
     /// What the model gave last, to show again when a held drop order lapses.
     private var latest: (pinned: [ChatSummary], open: (UUID) -> Void, menu: (UUID) -> UIMenu?)?
@@ -1683,12 +1606,9 @@ final class PinnedCell: UICollectionViewListCell, UIContextMenuInteractionDelega
             if Set(held.order) == Set(ids), ids != held.order { ids = held.order } else { dropped = nil }
         }
         if let current = carry {
-            // Mid-carry: a let-go away, or one that never moved, goes back to the model's order as
-            // it is now. With the same chats the grid under the finger stands, moved or not
-            // (another phone's order taken mid-carry would put the carried chat elsewhere, and the
-            // finger at rest would read as a move back and write over that order); with other
-            // chats pinned or unpinned elsewhere the model's shows, the carried tile still under
-            // the finger while pinned.
+            // Mid-carry with the same chats, the grid under the finger stands: another phone's order would put
+            // the carried chat elsewhere, and the finger at rest would read as a move back and write over that
+            // order. With other chats pinned or unpinned the model's shows.
             current.home = ids
             if Set(grid.order) == Set(ids) { ids = grid.order }
         }
@@ -1697,16 +1617,15 @@ final class PinnedCell: UICollectionViewListCell, UIContextMenuInteractionDelega
         for (id, tile) in grid.tiles where byID[id] == nil {
             tile.removeFromSuperview()
             grid.tiles[id] = nil
-            // The carried chat was unpinned elsewhere: the hold has nothing left to carry.
+            // The carried chat was unpinned elsewhere.
             if carry?.id == id { dropCarry() }
         }
         for id in ids {
             guard let summary = byID[id] else { continue }
             let tile = grid.tiles[id] ?? {
                 let tile = PinnedTile()
-                // The menu and the carry share the hold, as in Messages' own pinned chats: the face
-                // lifts with the menu, and moving the finger closes it and carries the tile
-                // (UIKit hands a menu's touch to a drag interaction on the same view; "Carry").
+                // The menu and the carry share the hold: moving the finger closes the menu and carries the tile
+                // (UIKit hands a menu's touch to a drag interaction on the same view).
                 tile.addInteraction(UIContextMenuInteraction(delegate: self))
                 tile.addInteraction(UIDragInteraction(delegate: self))
                 grid.addSubview(tile)
@@ -1718,7 +1637,7 @@ final class PinnedCell: UICollectionViewListCell, UIContextMenuInteractionDelega
         }
         grid.order = ids
         bindMoves()
-        // Another device's order (or a pin, an unpin) glides into place; the first draw does not.
+        // Another device's order glides into place; the first draw does not.
         if before != ids, !before.isEmpty, Set(before) == Set(ids), window != nil {
             Motion.animate(spring: Motion.cardReflow) { self.grid.layoutIfNeeded() }
         } else {
@@ -1729,7 +1648,6 @@ final class PinnedCell: UICollectionViewListCell, UIContextMenuInteractionDelega
 
     // MARK: VoiceOver
 
-    /// Each tile's Move Before and Move After its neighbours (`MessagesWording.movePin…`).
     private func bindMoves() {
         let order = grid.order
         for (index, id) in order.enumerated() {
@@ -1760,7 +1678,7 @@ final class PinnedCell: UICollectionViewListCell, UIContextMenuInteractionDelega
         return true
     }
 
-    /// Tells the model the new order, and holds it over the model's until the model has it.
+    /// Tells the model the new order, and holds it (`dropped`).
     private func commit(_ order: [UUID]) {
         droppedTurn += 1
         let turn = droppedTurn
@@ -1793,14 +1711,13 @@ final class PinnedCell: UICollectionViewListCell, UIContextMenuInteractionDelega
         _ interaction: UIContextMenuInteraction, configuration: UIContextMenuConfiguration,
         dismissalPreviewForItemWithIdentifier identifier: any NSCopying
     ) -> UITargetedPreview? {
-        // A carry closed the menu: its lifted face fades where it is, over the tile rising under
-        // the finger. Otherwise it settles back on the face.
+        // A carry closed the menu: its lifted face fades where it is, over the tile rising under the
+        // finger.
         carry != nil ? nil : facePreview(interaction.view)
     }
 
-    /// The face, round, as the menu lifts it: a still copy in the face's place, never the face
-    /// itself. UIKit hides the view a menu lifts until the menu has gone, and a carry takes the
-    /// face out from under the menu as it closes.
+    /// A still copy of the face, never the face itself: UIKit hides the view a menu lifts until the
+    /// menu has gone, and a carry takes the face out from under it as it closes.
     private func facePreview(_ view: UIView?) -> UITargetedPreview? {
         guard let tile = view as? PinnedTile, tile.avatarView.window != nil else { return nil }
         let face = tile.avatarView
@@ -1816,16 +1733,11 @@ final class PinnedCell: UICollectionViewListCell, UIContextMenuInteractionDelega
 
     // MARK: Carry
 
-    // The system's drag session carries the finger: it is the only thing that takes a hold out of
-    // its menu (UIKit hands the menu's touch to a drag interaction on the same view; a gesture of
-    // our own stops at the menu, tried 2026-12-19). What moves on screen is the tile itself: the
-    // session's own picture is clear (`clearPreview`), so its fade at the let-go, about 80 ms at
-    // about 60% before the drop could place it, shows nothing (owner, TestFlight 2026-12-18: the
-    // dropped photo blinked). Moving the finger past the system's drag start closes the menu and
-    // lifts the real tile under the finger; the others make room; the let-go springs the same tile
-    // into its place.
+    // The system's drag session carries the finger: it is the only thing that takes a hold out of its
+    // menu (a gesture of our own stops at the menu). What moves on screen is the tile itself: the
+    // session's own picture is clear (`clearPreview`), as it fades at the let-go before the drop can
+    // place it, and the photo would blink.
 
-    /// The carry under way, when `session` is it.
     private func current(_ session: (any UIDragSession)?) -> PinCarry? {
         guard let carry, (session?.localContext as? PinCarry) === carry else { return nil }
         return carry
@@ -1882,7 +1794,6 @@ final class PinnedCell: UICollectionViewListCell, UIContextMenuInteractionDelega
     }
 
     func dragInteraction(_ interaction: UIDragInteraction, session: any UIDragSession, didEndWith operation: UIDropOperation) {
-        // Whatever ended it (a cancel no preview was asked for), the carry ends.
         guard let current = current(session) else { return }
         endCarry(current, inside: false, at: nil)
     }
@@ -1901,8 +1812,8 @@ final class PinnedCell: UICollectionViewListCell, UIContextMenuInteractionDelega
 
     func dropInteraction(_ interaction: UIDropInteraction, performDrop session: any UIDropSession) {
         guard let current = current(session.localDragSession) else { return }
-        // The place under the finger now: a pin or unpin from another device mid-carry showed
-        // the model's order, and the drop still goes where the finger is.
+        // The place under the finger now: a pin or unpin from another device mid-carry showed the model's
+        // order.
         follow(current, to: session.location(in: grid))
         endCarry(current, inside: true, at: session.location(in: self))
     }
@@ -1913,7 +1824,6 @@ final class PinnedCell: UICollectionViewListCell, UIContextMenuInteractionDelega
         nil
     }
 
-    /// The finger has moved: the menu closes and the tile rises under it.
     private func lift(_ carry: PinCarry) {
         guard let tile = grid.tiles[carry.id] else { return }
         carry.interval = Signposts.signposter.beginInterval(Signposts.messagesPinCarry)
@@ -1921,16 +1831,14 @@ final class PinnedCell: UICollectionViewListCell, UIContextMenuInteractionDelega
         grid.carried = carry.id
         grid.bringSubviewToFront(tile)
         Motion.animate(spring: Motion.quickSpring) { tile.isCarried = true }
-        // The lift played the system's haptic; ours are the places and the drop.
         Haptic.selection.prepare(in: self)
         Haptic.drop.prepare(in: self)
     }
 
-    /// The tile under the finger; the others make room when it nears another place.
     private func follow(_ carry: PinCarry, to location: CGPoint) {
         guard let tile = grid.tiles[carry.id] else { return }
         tile.center = CGPoint(x: location.x + carry.grab.x, y: location.y + carry.grab.y)
-        // Away from the grid the places stay as they are; a let-go there puts every tile back.
+        // Away from the grid the places stay as they are.
         guard grid.bounds.contains(location), let target = grid.slot(nearest: location),
               let from = grid.order.firstIndex(of: carry.id), target != from else { return }
         var order = grid.order
@@ -1938,15 +1846,12 @@ final class PinnedCell: UICollectionViewListCell, UIContextMenuInteractionDelega
         order.insert(carry.id, at: target)
         grid.order = order
         carry.moved = true
-        // The others make room on the reflow spring; a tick per place, as in the tab gallery.
         Motion.animate(spring: Motion.cardReflow) { self.grid.layoutIfNeeded() }
         Haptic.selection.play(in: self, at: convert(location, from: grid))
     }
 
-    /// The finger let go: over the grid the tile springs into the place it made, the order kept
-    /// on every device when it moved; away from it every tile goes back. The tile is the same
-    /// view all the way, so nothing fades and no place is ever empty. The carry is over at once:
-    /// an order from another device during the landing shows.
+    /// Over the grid the tile springs into the place it made; away from it every tile goes back. The
+    /// carry is over at once: an order from another device during the landing shows.
     private func endCarry(_ carry: PinCarry, inside: Bool, at location: CGPoint?) {
         guard self.carry === carry else { return }
         self.carry = nil
@@ -1954,7 +1859,6 @@ final class PinnedCell: UICollectionViewListCell, UIContextMenuInteractionDelega
         if inside, carry.moved, order != carry.home {
             Signposts.signposter.emitEvent(Signposts.messagesPinReorder, "moved")
             commit(order)
-            // The release is the landing: the drop, in a new place only.
             Haptic.drop.play(in: self, at: location ?? grid.center)
         } else {
             if inside {
@@ -1978,7 +1882,6 @@ final class PinnedCell: UICollectionViewListCell, UIContextMenuInteractionDelega
         })
     }
 
-    /// The carry ends with no landing (the cell is reused, the chat was unpinned elsewhere).
     private func dropCarry() {
         carry?.endInterval()
         if let id = carry?.id { grid.tiles[id]?.isCarried = false }
@@ -1986,7 +1889,6 @@ final class PinnedCell: UICollectionViewListCell, UIContextMenuInteractionDelega
         grid.carried = nil
     }
 
-    /// Back to `order` (the model's): the tiles glide there.
     private func restore(_ order: [UUID]) {
         let shown = order.filter { grid.tiles[$0] != nil }
         guard grid.order != shown else { return }
@@ -1995,8 +1897,7 @@ final class PinnedCell: UICollectionViewListCell, UIContextMenuInteractionDelega
     }
 
     #if DEBUG
-    /// The carry's own steps without a finger: lifted from the tile at `location` (in the grid),
-    /// the moves, the let-go (`inside`: over the grid).
+    /// The carry's own steps without a finger, `location` and `moves` in the grid.
     func carryForTest(from location: CGPoint, through moves: [CGPoint], inside: Bool = true, beforeLetGo: () -> Void = {}) {
         guard carry == nil, let tile = grid.tiles.values.first(where: { $0.frame.contains(location) }), let id = tile.chatID else { return }
         let started = PinCarry(id: id, home: grid.order, grab: CGPoint(x: tile.center.x - location.x, y: tile.center.y - location.y))
@@ -2011,19 +1912,16 @@ final class PinnedCell: UICollectionViewListCell, UIContextMenuInteractionDelega
 
     func liftPreviewForTest(_ tile: PinnedTile) -> UITargetedDragPreview { clearPreview(at: tile.avatarView) }
 
-    /// A carry under way, or its landing still moving.
     var isCarryingForTest: Bool { carry != nil || landings > 0 }
     #endif
 }
 
-/// One carry of a pinned tile: the chat, the model's order (the one a let-go away goes back to),
-/// the finger's offset from the tile's center, and whether it has moved from its place yet.
+/// One carry of a pinned tile. `home`: the model's order, which a let-go away goes back to.
 final class PinCarry {
     let id: UUID
     var home: [UUID]
     let grab: CGPoint
     var moved = false
-    /// The carry's signpost interval, from the lift; ended once, however the carry ends.
     var interval: OSSignpostIntervalState?
     init(id: UUID, home: [UUID], grab: CGPoint) {
         self.id = id
@@ -2038,18 +1936,15 @@ final class PinCarry {
     }
 }
 
-/// The pinned tiles' places: three to a row, each a third of the width; a short row (one or two,
-/// or the last) sits centered, so two avatars stay a pair, not the screen's two ends. Laid out by
-/// hand, so a tile glides from any place to any other while a drag rearranges them.
+/// The pinned tiles' places: three to a row, a short row centered. Laid out by hand, so a tile
+/// glides from any place to any other while a drag rearranges them.
 final class PinnedGrid: UIView {
     static let perRow = 3
     var tiles: [UUID: PinnedTile] = [:]
-    /// The tile under the finger: its place is kept in `order`, but the finger places the tile.
     var carried: UUID?
     var order: [UUID] = [] {
         didSet { if order != oldValue { setNeedsLayout() } }
     }
-    /// One tile's height, at the text size it was measured at.
     private var tileHeight: (CGFloat, UIContentSizeCategory)?
 
     override init(frame: CGRect) {
@@ -2063,8 +1958,7 @@ final class PinnedGrid: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    /// `order` with `id` moved `step` places (VoiceOver's Move Before: -1, Move After: 1), or nil
-    /// when it cannot go there.
+    /// `order` with `id` moved `step` places, or nil when it cannot go there.
     static func moving(_ id: UUID, by step: Int, in order: [UUID]) -> [UUID]? {
         guard let from = order.firstIndex(of: id), order.indices.contains(from + step) else { return nil }
         var moved = order
@@ -2075,7 +1969,6 @@ final class PinnedGrid: UIView {
     var rowHeight: CGFloat {
         let category = traitCollection.preferredContentSizeCategory
         if let tileHeight, tileHeight.1 == category { return tileHeight.0 }
-        // A bound tile: its name line has text, so it has its height.
         guard let sample = tiles.values.first else { return 0 }
         let height = ceil(sample.systemLayoutSizeFitting(
             CGSize(width: 120, height: UIView.layoutFittingCompressedSize.height),
@@ -2091,7 +1984,6 @@ final class PinnedGrid: UIView {
         return CGSize(width: UIView.noIntrinsicMetric, height: CGFloat(rows) * rowHeight + CGFloat(rows - 1) * Spacing.m)
     }
 
-    /// Where the tile at `index` of `count` rests.
     func frame(at index: Int, count: Int) -> CGRect {
         let width = bounds.width / CGFloat(Self.perRow)
         let row = index / Self.perRow, column = index % Self.perRow
@@ -2112,7 +2004,6 @@ final class PinnedGrid: UIView {
         }
     }
 
-    /// The place nearest `location` (in the grid), by the places' centers.
     func slot(nearest location: CGPoint) -> Int? {
         let count = order.count
         guard count > 0 else { return nil }
@@ -2122,7 +2013,6 @@ final class PinnedGrid: UIView {
         }
     }
 
-    /// The center of `id`'s face at its resting place, in the grid.
     func avatarCenter(of id: UUID) -> CGPoint? {
         guard let index = order.firstIndex(of: id), let tile = tiles[id] else { return nil }
         let frame = frame(at: index, count: order.count)
@@ -2133,24 +2023,20 @@ final class PinnedGrid: UIView {
 
 final class PinnedTile: UIControl {
     private let avatar = ChatAvatarView()
-    /// The face: what lifts in a drag.
     var avatarView: UIView { avatar }
     var avatarForTest: ChatAvatarView { avatar }
     /// The name under the face, for VoiceOver's Move Before and Move After.
     private(set) var shortName = ""
     private let name = UILabel()
     private let dot = UIView()
-    /// "Not sent" or a key change waiting for Accept: the row's mark, on the avatar's lower
-    /// corner (review §4: a pinned chat hid both).
+    /// "Not sent" or a key change waiting for Accept.
     private let mark = UIImageView()
-    /// The carried face's shadow, under the face (`isCarried`).
     private let shade = UIView()
     var menuProvider: () -> UIMenu? = { nil }
     private var onOpen: () -> Void = {}
     private(set) var chatID: UUID?
 
-    /// What `show` draws from a summary, and nothing else (a pinned row reconfigures only when
-    /// this changes).
+    /// What `show` draws from a summary: a pinned row reconfigures only when this changes.
     struct Look: Equatable {
         let id: UUID
         let title: String
@@ -2230,7 +2116,6 @@ final class PinnedTile: UIControl {
         addAction(UIAction { [weak self] _ in self?.onOpen() }, for: .touchUpInside)
     }
 
-    /// Shows `summary` and points the tile's tap and menu at its chat.
     func bind(_ summary: ChatSummary, open: @escaping (UUID) -> Void, menu: @escaping (UUID) -> UIMenu?) {
         let id = summary.id
         chatID = id
@@ -2256,15 +2141,13 @@ final class PinnedTile: UIControl {
 
     func show(_ summary: ChatSummary) {
         avatar.show(summary)
-        // The first name is enough under an avatar.
         let typing = MessagesWording.typing(summary.typing, isGroup: false)
         shortName = summary.isGroup ? summary.title : (summary.title.split(separator: " ").first.map(String.init) ?? summary.title)
         name.text = typing ?? shortName
         name.textColor = typing == nil ? Palette.ink : Palette.inkSecondary
         name.font = summary.isUnread ? MessagesDesign.font(.caption1, weight: .semibold) : .preferredFont(forTextStyle: .caption1)
         dot.isHidden = !summary.isUnread
-        // The marks that ask something of the user, in the row's order: a send that failed, a
-        // key change waiting for Accept, then a mention of the user not read yet.
+        // The marks that ask something of the user, in the row's order.
         let mentioned = summary.hasUnreadMention && summary.isUnread
         if summary.hasFailed {
             mark.image = UIImage(glyph: .notSent)
@@ -2290,10 +2173,8 @@ final class PinnedTile: UIControl {
         largeContentTitle = summary.title
     }
 
-    /// The press dims the tile; a hold that lifts the face (the menu, a carry) undims it first, so
-    /// the lifted face is the face as it rests, and the let-go lands the same picture it carried
-    /// (owner, TestFlight 2026-12-18: the dimmed face lifted, and the full one snapped in at the
-    /// drop). One owner for the tile's alpha: these two flags.
+    /// The press dims the tile; a hold that lifts the face undims it first, so the let-go lands the
+    /// same picture it carried. One owner for the tile's alpha: `isHighlighted` and `isLifting`.
     override var isHighlighted: Bool {
         didSet {
             if !isHighlighted { isLifting = false }
@@ -2301,7 +2182,6 @@ final class PinnedTile: UIControl {
         }
     }
 
-    /// The face is lifted (the menu's preview, a carry): no press dim under it.
     var isLifting = false {
         didSet { if isLifting != oldValue { updateAlpha() } }
     }
@@ -2310,8 +2190,8 @@ final class PinnedTile: UIControl {
         alpha = isHighlighted && !isLifting ? FixedChoices.messagesPinnedPressAlpha : 1
     }
 
-    /// Under the finger: the face up and a little larger, on its shadow; its name, dot and mark
-    /// wait in the place it lands in. Set in a spring, the face rises and settles.
+    /// Under the finger: the face up on its shadow; its name, dot and mark wait in the place it lands
+    /// in.
     var isCarried = false {
         didSet {
             guard isCarried != oldValue else { return }
@@ -2325,14 +2205,13 @@ final class PinnedTile: UIControl {
     }
 }
 
-/// The empty list: the symbol, one sentence, one button (`docs/state-rules.md`, empty states).
-/// While this phone is still setting up (review N4) it says that instead: what is happening, and
-/// the way to the choices when there are any.
+/// The empty list: the symbol, one sentence, one button. While this phone is still setting up it
+/// says that instead, with the way to the choices when there are any.
 final class ListEmptyView: UIView {
     var onAction: () -> Void = {}
     /// The setup's button: Start Fresh (the Passport, its confirmation up), or the Passport.
     var onSetupAction: () -> Void = {}
-    /// Start Fresh as the plain choice under Use Another Device (key-recovery-design §2).
+    /// Start Fresh as the plain choice under Use Another Device.
     var onStartFresh: () -> Void = {}
     /// An empty list on a signed-in device while another shows a code: the scanner.
     var onScanJoinCode: () -> Void = {}
@@ -2345,8 +2224,7 @@ final class ListEmptyView: UIView {
     private let spinner = UIActivityIndicatorView(style: .medium)
     private let title = UILabel()
     private let label = UILabel()
-    /// Scrolls the card when its words and buttons outgrow the space (accessibility sizes on a
-    /// short screen); centered while they fit.
+    /// Scrolls the card when it outgrows the space; centered while it fits.
     let scroll = UIScrollView()
     private var setup: ChatSetup?
 
@@ -2376,8 +2254,6 @@ final class ListEmptyView: UIView {
         label.textAlignment = .center
         label.numberOfLines = 0
         label.accessibilityIdentifier = "messages.empty"
-        // The Passport's main button (`passportMainButton`): the accent a step deeper for a
-        // white label at 4.5:1, headline type, a capsule.
         var configuration = UIButton.Configuration.filled()
         configuration.title = MessagesWording.addFriend
         configuration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
@@ -2425,16 +2301,14 @@ final class ListEmptyView: UIView {
         scroll.addSubview(stack)
         let content = scroll.contentLayoutGuide
         let frame = scroll.frameLayoutGuide
-        // The words' column: a phone's width keeps wide margins; a narrow column (the list
-        // beside the page) gives up margin before the words go under a readable width, and
-        // never comes closer to the edges than the smallest margin. Constraints, not a width
-        // read in a layout pass: they hold at whatever width the column settles on.
+        // A phone's width keeps wide margins; a narrow column gives up margin before the words go under a
+        // readable width. Constraints, not a width read in a layout pass, so they hold at whatever width
+        // the column settles on.
         let wide = stack.widthAnchor.constraint(equalTo: frame.widthAnchor, constant: -Spacing.xl * 4)
         wide.priority = .defaultLow
         let readable = stack.widthAnchor.constraint(greaterThanOrEqualToConstant: FixedChoices.messagesSetupMinColumn)
         readable.priority = .defaultHigh
-        // The content is the view's height while the card fits (centered in it, a little above
-        // the middle as before), and grows to the card's height when it does not: it scrolls.
+        // The card is centered while it fits, and scrolls when it does not.
         let fitsHeight = content.heightAnchor.constraint(equalTo: frame.heightAnchor)
         fitsHeight.priority = .defaultLow
         let centered = stack.centerYAnchor.constraint(equalTo: content.centerYAnchor, constant: -Spacing.xl)
@@ -2454,15 +2328,12 @@ final class ListEmptyView: UIView {
             stack.topAnchor.constraint(greaterThanOrEqualTo: content.topAnchor, constant: Spacing.l),
             stack.bottomAnchor.constraint(lessThanOrEqualTo: content.bottomAnchor, constant: -Spacing.l),
         ])
-        // The words and the buttons may use the column's whole width (centered in it).
         for view in [title, label] { view.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true }
         for view in [button, secondary] { view.widthAnchor.constraint(lessThanOrEqualTo: stack.widthAnchor).isActive = true }
-        // The plain Start Fresh is a whole tap target too (docs/ui-reference.md), not its words' height.
         secondary.heightAnchor.constraint(greaterThanOrEqualToConstant: Metrics.tapTarget).isActive = true
     }
 
-    /// Button titles wrap between words, never inside one ("Use An-oth-er De-vice" beside the
-    /// page).
+    /// Button titles wrap between words, never inside one.
     private static let wholeWords: NSParagraphStyle = {
         let style = NSMutableParagraphStyle()
         style.alignment = .center
@@ -2474,7 +2345,6 @@ final class ListEmptyView: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    /// The setup's words in place of the empty list's, or the empty list again (nil).
     func show(setup: ChatSetup?, joinAvailable: Bool = false, problemIsOffline: Bool? = nil, scanIsPad: Bool? = nil) {
         guard setup != self.setup || joinAvailable != self.joinAvailable || problemIsOffline != self.problemIsOffline
             || scanIsPad != self.scanIsPad
@@ -2484,8 +2354,7 @@ final class ListEmptyView: UIView {
         self.joinAvailable = joinAvailable
         self.problemIsOffline = problemIsOffline
         self.scanIsPad = scanIsPad
-        // A wait turns the spinner, and so does the ask of a phone without the account key: it
-        // is still looking for the key while it offers Start Fresh.
+        // The spinner turns while the phone still looks for the key, also as it offers Start Fresh.
         let busy = setup == .publishing || setup == .waitingForKey || setup == .keyMissing
         symbol.image = UIImage(systemName: setup == nil ? "bubble.left.and.bubble.right" : "exclamationmark.icloud")
         symbol.isHidden = busy
@@ -2498,16 +2367,13 @@ final class ListEmptyView: UIView {
         label.isHidden = label.text == nil
         label.accessibilityIdentifier = setup == nil ? "messages.empty" : "messages.setup"
         layoutButton()
-        // VoiceOver hears the new state where it shows.
         if announce, window != nil { UIAccessibility.post(notification: .layoutChanged, argument: title) }
     }
 
     private func layoutButton() {
         if let setup {
-            // Only a choice to make has a button; a wait has nothing to tap.
             button.isHidden = setup == .publishing || setup == .waitingForKey
-            // A scan that can work is the main way; Start Fresh the plain choice under it. Too
-            // many devices leads to the Passport.
+            // A scan that can work is the main way, Start Fresh the plain choice under it.
             let scan = setup == .keyMissing && joinAvailable
             button.configuration?.title = scan ? JoinWording.useAnotherDevice
                 : setup == .keyMissing ? MessagesWording.startFresh : MessagesWording.setupOptions

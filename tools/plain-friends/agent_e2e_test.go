@@ -3,8 +3,8 @@ package main
 // The plain-dev CLI end to end against the DEV server, with two dev test
 // accounts in place of real people: "owner", the only recipient, and
 // "stranger", who must never get through. Opt-in, on the owner's Mac only
-// (the CLI's keys live in its Keychain), in three phases around the lead's
-// dev steps (docs/messages-prod-deploy.md §9, "The agents' account"):
+// (the CLI's keys live in its Keychain), in three phases around the
+// dev server's steps (docs/messages-prod-deploy.md §9, "The agents' account"):
 //
 //	PLAIN_DEV_E2E=https://api.dev.plainbrowser.com PLAIN_DEV_E2E_STATE=<0700 dir> \
 //	PLAIN_DEV_E2E_PHASE=setup|run|cleanup PLAIN_DEV_BIN=<signed plain-dev> \
@@ -189,10 +189,9 @@ func TestAgentE2E(t *testing.T) {
 	code, out, _ := cli(nil, "", "enroll")
 	want(code, 0, "enroll")
 	// The request is one per item (a fresh one needs a new provision), so a
-	// rerun goes on from where an earlier run stopped: the earlier run's log
-	// proves the steps it skips. The state is read before the owner reads
-	// anything. A rerun starts 10 minutes after lead's last send (the limits
-	// below).
+	// rerun goes on from where an earlier run stopped. The state is read before
+	// the owner reads anything. A rerun starts 10 minutes after lead's last
+	// send (the limits below).
 	dm := proto.DMConversationID(owner.st.AccountID, agentID)
 	// Before the accept a send waits; then the stand-in taps Accept (the
 	// test's observer replaces a test friend's own accept).

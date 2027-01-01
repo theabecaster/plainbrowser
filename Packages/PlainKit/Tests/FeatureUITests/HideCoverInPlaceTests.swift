@@ -5,11 +5,9 @@ import Testing
 import UIKit
 @testable import FeatureUI
 
-/// Hide and Hide Again cover a message's row in the same pass, whatever the message holds
-/// (fix-emoji-hide-cover, found by the chat-send-scroll lane's tests). In a long chat the covered
-/// layout is measured off the main thread; until it comes, the row covers in place
-/// (`ChatRowLayout.coveredInPlace`), over what the message showed. An emoji-only message has no
-/// bubble, only its text: its row was left as it was, readable until the next measure.
+/// In a long chat the covered layout is measured off the main thread; until it comes, the row
+/// covers in place (`ChatRowLayout.coveredInPlace`), over what the message showed. An emoji-only
+/// message has no bubble, only its text, so it needs a cover of its own.
 @MainActor
 @Suite(.serialized) struct HideCoverInPlaceTests {
     private let conversation = MessagesFixtureModel.Conversation.runClub
@@ -22,9 +20,8 @@ import UIKit
         )
     }
 
-    /// Every kind of message whose rows have no bubble, or more than a bubble: emoji only, a photo
-    /// with an emoji caption, a card with an emoji line, a photo alone, a card alone; and a plain
-    /// line for comparison.
+    /// Every kind whose rows have no bubble, or more than a bubble; and a plain line for
+    /// comparison.
     private func kinds() -> [(String, ChatMessage)] {
         var photoEmoji = message(1, text: "😂")
         photoEmoji.media = [ChatMedia(id: "cover/1", index: 0, kind: .photo, aspect: 1.5)]
@@ -40,8 +37,6 @@ import UIKit
         ]
     }
 
-    /// Each row covered in place: a cover over everything the row showed, and nothing of the
-    /// message left in it.
     @Test func everyKindCoversInPlace() throws {
         let fonts = ChatFonts(category: .large)
         for (name, message) in kinds() {
@@ -60,9 +55,8 @@ import UIKit
         }
     }
 
-    /// The screen: a long chat (its rows measured off the main thread), each kind hidden and shown
-    /// on this visit; Hide on one, then Hide Again on the rest: each row is covered when the call
-    /// returns, before any measure comes back.
+    /// In a long chat, whose rows are measured off the main thread: each row is covered when the
+    /// call returns, before any measure comes back.
     @Test func hideAndHideAgainCoverEveryKindAtOnce() async throws {
         let kinds = kinds()
         var history = (0..<250).map { message(100 + $0, text: "Line \($0)") }
@@ -84,7 +78,7 @@ import UIKit
             controller.indexByMessage[id].map { controller.rows[$0].cover != nil } ?? false
         }
         func waitFor(_ done: () -> Bool) async {
-            // A poll inside a bounded wait (docs/testing.md, 30 s for Plain's own pipelines).
+            // A poll inside a bounded wait (docs/testing.md).
             let deadline = ContinuousClock.now + .seconds(30)
             while !done(), ContinuousClock.now < deadline {
                 await Task.yield()
@@ -99,11 +93,9 @@ import UIKit
         controller.measure(controller.shownMessages(), width: controller.columnWidth)
         await waitFor { ids.allSatisfy { !coveredNow($0) } }
         #expect(ids.allSatisfy { !coveredNow($0) }, "shown messages uncover")
-        // Hide on the first (emoji only): covered when the call returns.
         let first = try #require(controller.shownMessages().first { $0.id == ids[0] })
         controller.hide(first)
         #expect(coveredNow(ids[0]), "Hide left the emoji-only message readable")
-        // Hide Again on the rest: each covered when the call returns.
         controller.endHiddenVisit("again")
         for (name, kind) in kinds.dropFirst() {
             #expect(coveredNow(kind.id), "Hide Again left \(name) uncovered")

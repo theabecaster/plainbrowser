@@ -81,7 +81,7 @@ func TestPersonLang(t *testing.T) {
 }
 
 // A report from an app in Spanish gets the limits and the "fixed" line in
-// Spanish (lead, 2026-12-16); one in English, in English.
+// Spanish; one in English, in English.
 func TestReportLinesInSpanish(t *testing.T) {
 	fx := newTeamFixture(t)
 	p := fx.fs.person()

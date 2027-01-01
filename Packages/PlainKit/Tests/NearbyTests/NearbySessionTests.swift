@@ -4,7 +4,6 @@ import MessagesCore
 @testable import Nearby
 import Testing
 
-/// People Nearby's session against a scripted radio and server (docs/research/nearby.md).
 @MainActor
 @Suite struct NearbySessionTests {
     final class Clock { var t: TimeInterval = 1000 }
@@ -18,7 +17,6 @@ import Testing
         return NearbySession(transport: radio, directory: server, me: { me }, now: { clock.t }, runsTimer: false)
     }
 
-    /// Lets the session's tasks run.
     func settle() async {
         for _ in 0..<20 { await Task.yield() }
         try? await Task.sleep(for: .milliseconds(20))
@@ -40,7 +38,6 @@ import Testing
         radio.emit(.radio(.ready))
         #expect(s.phase == .looking)
         #expect(radio.calls.first == .start)
-        // Advertised only once the server holds the id, and never a handle.
         let published = await server.published
         #expect(published.count == 1)
         guard case .advertise(let name?)? = radio.calls.last(where: { if case .advertise = $0 { true } else { false } }) else {
@@ -54,7 +51,6 @@ import Testing
         #expect(radio.calls.last == .stop)
         #expect(s.phase == .idle)
         #expect(await server.ended == [published[0]])
-        // Closed: the clock does nothing.
         let calls = radio.calls.count
         await step(60, s)
         #expect(radio.calls.count == calls)
@@ -107,12 +103,10 @@ import Testing
         await step(1, s)
         #expect(s.people.map(\.handle) == ["ana", "ben"])
         #expect(s.people.first { $0.handle == "ana" }?.name == "Ana Ruiz")
-        // The same tokens are not asked again.
         let asks = await server.resolved.count
         radio.emit(.heard(broadcast: ana))
         await step(1, s)
         #expect(await server.resolved.count == asks)
-        // The order stays as first heard while they keep being heard.
         let order = s.people.map(\.handle)
         radio.emit(.heard(broadcast: ben))
         await step(1, s)
@@ -237,7 +231,7 @@ import Testing
         radio.emit(.heard(broadcast: ana))
         await step(1, s)
         #expect(s.people.map(\.handle) == ["ana"])
-        // Her token no longer names her at the server (a block, or a recording replayed later).
+        // A block, or a recording replayed later.
         await server.hide("ana-id")
         for _ in 0..<Int((FixedChoices.nearbyNamingLife + FixedChoices.nearbyForget) / 5) + 2 {
             radio.emit(.heard(broadcast: ana))
@@ -255,7 +249,6 @@ import Testing
         #expect(await server.published.count == 1)
         await server.setPublishFailure(.offline)
         await step(FixedChoices.nearbyTokenRotation, s)
-        // Failed rotations are paced, never one a second.
         for _ in 0..<30 { await step(1, s) }
         // The first publish, then one try every 10 s: 1240, 1250, 1260, 1270.
         #expect(await server.publishAttempts <= 5)
@@ -264,7 +257,6 @@ import Testing
         #expect(radio.calls.last { if case .advertise = $0 { true } else { false } } == .advertise(nil))
         #expect(s.phase == .failed(.offline))
         #expect(await server.ended.count == 1)
-        // Back online: a fresh token, advertised again.
         await server.setPublishFailure(nil)
         await step(FixedChoices.nearbyRetryInterval, s)
         #expect(s.phase == .looking)
@@ -297,7 +289,7 @@ import Testing
         #expect(!radio.calls.contains { if case .advertise(_?) = $0 { true } else { false } })
     }
 
-    // MARK: Never "Looking…" forever (the owner's test, 2026-12-07)
+    // MARK: Never "Looking…" forever
 
     @Test func nobodyFoundSaysSoAfterAWhileAndClearsWhenSomeoneComes() async {
         let ana = await server.add(name: "Ana", handle: "ana")
@@ -314,7 +306,6 @@ import Testing
         await step(1, s)
         #expect(s.people.count == 1)
         #expect(!s.isQuiet)
-        // She leaves: quiet again only after another while.
         await step(FixedChoices.nearbyForget + 1, s)
         #expect(s.people.isEmpty)
         #expect(!s.isQuiet)
@@ -338,11 +329,9 @@ import Testing
         #expect(s.phase == .denied)
         #expect(s.people.map(\.handle) == ["ana"])
         #expect(s.people.first?.via == .network)
-        // The server can't open her card for anyone: no name until her phone is heard.
         #expect(s.people.first?.name == "")
         let lastPublished = await server.published.last
         #expect(await server.aroundAsked.allSatisfy { $0 == lastPublished })
-        // She closes the view: gone within seconds.
         await server.setSameNetwork("ana-id", false)
         for _ in 0..<Int(FixedChoices.nearbyAroundForget) + 3 { await step(1, s) }
         #expect(s.people.isEmpty)
@@ -363,7 +352,7 @@ import Testing
         #expect(s.people.count == 1)
         #expect(s.people.first?.name == "Ana Ruiz")
         #expect(s.people.first?.via == [.radio, .network])
-        // The radio goes (Wi-Fi off would end both; Local Network turned off ends the radio only).
+        // Wi-Fi off would end both; Local Network turned off ends the radio only.
         radio.emit(.radio(.unauthorized))
         #expect(s.people.first?.via == .network)
     }

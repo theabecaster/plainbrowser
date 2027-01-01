@@ -5,9 +5,7 @@ import Messages
 import PerfSignposts
 import SwiftUI
 
-/// One site's claim (docs/research/site-claim-design.md §4.2): the record to add, each part with
-/// its copy, Send to Someone, and one line that says where it stands. Laid out as a package's
-/// detail (`PackageDetailView`), under Site Comments' header.
+/// One site's claim, laid out as a package's detail (`PackageDetailView`).
 struct SiteClaimView: View {
     /// The view's own: the list it was pushed from is drawn anew with every look, and makes
     /// another model each time.
@@ -17,7 +15,6 @@ struct SiteClaimView: View {
     @State private var asksStop = false
     @State private var copied: String?
     @State private var anchor = PassportShareAnchor()
-    /// This window is the active one.
     @State private var isFront = false
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dismiss) private var dismiss
@@ -43,7 +40,6 @@ struct SiteClaimView: View {
             }
             .crossfadesUnderReduceMotion(structure)
             .task { await model.open() }
-            // On screen and in front: the only time the app looks for the record.
             .task(id: watchKey) { if isFront { await model.watch() } }
             .readsSceneFront($isFront)
             .onDisappear { model.closed() }
@@ -67,8 +63,7 @@ struct SiteClaimView: View {
         return SiteClaimWording.line(status, host: model.host)
     }
 
-    /// A filled button's label, as Site Comments' Try Again: white by day, the paper's deep tone
-    /// on the night's pale accent.
+    /// A filled button's label: white by day, the paper's deep tone on the night's pale accent.
     private var onAccent: Color { colorScheme == .dark ? Color(uiColor: Palette.background) : .white }
 
     private var structure: String { "\(line ?? "") \(String(describing: model.refusal)) \(copied ?? "")" }
@@ -93,7 +88,6 @@ struct SiteClaimView: View {
             Group {
                 Section {
                     statusRow(status)
-                        // One sentence and its button: nothing to divide.
                         .listRowSeparator(claim.state == .ended ? .hidden : .automatic)
                     if case .taken(let value?) = status { copyRow(SiteClaimWording.value, value, id: "other") }
                     if claim.state == .ended {
@@ -156,7 +150,6 @@ struct SiteClaimView: View {
         .animation(reduceMotion ? nil : Motion.content, value: status)
     }
 
-    /// Where it stands: a quiet spinner while Plain looks, the accent's check once it is found.
     private func statusRow(_ status: SiteClaimStatus) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: Spacing.m) {
             ZStack {
@@ -181,7 +174,6 @@ struct SiteClaimView: View {
         .accessibilityIdentifier("siteClaim.status")
     }
 
-    /// One part of the record, as a package's code: what it is, itself, and Copy.
     private func copyRow(_ label: String, _ value: String, id: String) -> some View {
         HStack {
             VStack(alignment: .leading, spacing: 2) {
@@ -218,7 +210,6 @@ struct SiteClaimView: View {
     }
 }
 
-/// Passport > Sites: this account's claims, each with its line while something is left to do.
 struct SitesView: View {
     let claims: SiteClaims
     let onDone: () -> Void

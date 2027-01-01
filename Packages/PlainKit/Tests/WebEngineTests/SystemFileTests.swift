@@ -6,8 +6,7 @@ import UIKit
 import WebKit
 @testable import WebEngine
 
-/// Calendar files, contact cards and 3D models from pages go to the system's sheet for them, the
-/// way Wallet passes go to Wallet (docs/decisions.md, "Calendar, contact and AR files").
+/// As Wallet passes go to Wallet (docs/decisions.md, "Calendar, contact and AR files").
 @Suite(.serialized) @MainActor
 struct SystemFileTests {
     nonisolated static let event = Data("""
@@ -25,7 +24,7 @@ struct SystemFileTests {
     nonisolated static let twoEvents = Data(String(decoding: event, as: UTF8.self)
         .replacingOccurrences(of: "END:VEVENT\r\n", with: "END:VEVENT\r\nBEGIN:VEVENT\r\nDTSTART:20261211T170000Z\r\nEND:VEVENT\r\n").utf8)
     nonisolated static let card = Data("BEGIN:VCARD\r\nVERSION:3.0\r\nN:Lovelace;Ada;;;\r\nFN:Ada Lovelace\r\nTEL;TYPE=CELL:+1 415 555 0132\r\nEND:VCARD\r\n".utf8)
-    /// A one-cube USD scene zipped as a `.usdz` (`usdzip`, Xcode's tools).
+    /// Made with `usdzip` (Xcode's tools).
     nonisolated static let model = Data(base64Encoded: """
         UEsDBAoAAAAAADUEiV1R1EXosAAAALAAAAAJABkAY3ViZS51c2RhhhkVAAAAAAAAAAAAAAAAAAAAAAAAAAAAACN1c2RhIDEuMAoo\
         CiAgICBkZWZhdWx0UHJpbSA9ICJDdWJlIgogICAgbWV0ZXJzUGVyVW5pdCA9IDEKICAgIHVwQXhpcyA9ICJZIgopCgpkZWYgQ3Vi\
@@ -41,7 +40,7 @@ struct SystemFileTests {
         #expect(SystemFileRules.kind(mimeType: "text/calendar; charset=utf-8", filename: nil, url: url) == .calendar)
         #expect(SystemFileRules.kind(mimeType: "text/vcard", filename: nil, url: url) == .contact)
         #expect(SystemFileRules.kind(mimeType: "model/vnd.usdz+zip", filename: nil, url: url) == .arModel)
-        // Plain text and octet-stream: the name decides, the file's name before the address's.
+        // The file's name before the address's.
         #expect(SystemFileRules.kind(mimeType: "text/plain", filename: "Invite.ICS", url: url) == .calendar)
         #expect(SystemFileRules.kind(mimeType: "application/octet-stream", filename: nil, url: URL(string: "https://a.example/ada.vcf?x=1")!) == .contact)
         #expect(SystemFileRules.kind(mimeType: nil, filename: nil, url: URL(string: "https://a.example/chair.usdz")!) == .arModel)
@@ -51,7 +50,6 @@ struct SystemFileTests {
         #expect(SystemFileRules.kind(mimeType: "text/plain", filename: nil, url: url) == nil)
     }
 
-    /// A name the server sent is one safe name, whatever it holds.
     @Test func aServersNameIsOneSafeName() {
         for raw in ["../../x.ics", "/tmp/evil.ics", "a\nb.ics", "..", "a\u{0}b.vcf"] {
             let name = SystemFileRules.filename(raw, kind: .calendar, mimeType: "text/calendar")
@@ -59,13 +57,12 @@ struct SystemFileTests {
             #expect(!name.unicodeScalars.contains { CharacterSet.controlCharacters.contains($0) }, "\(raw)")
             #expect((name as NSString).lastPathComponent == name)
         }
-        // A long name is cut by bytes, between characters, leaving room for the extension.
+        // Cut by bytes, between characters, leaving room for the extension.
         let long = SystemFileRules.filename(String(repeating: "日", count: 90) + ".ics", kind: .calendar, mimeType: nil)
         #expect(long.utf8.count <= 205)
         #expect(long.hasSuffix(".ics"))
     }
 
-    /// `../../x.ics` from the server is saved inside Downloads, never beside it.
     @Test func aTraversingNameStaysInItsFolder() async throws {
         let harness = try await Self.harness()
         defer { harness.cleanUp() }
@@ -92,14 +89,12 @@ struct SystemFileTests {
         let zip = Data([0x50, 0x4B, 0x03, 0x04] + [UInt8](repeating: 0, count: 22) + [5, 0, 0, 0] + Array("a.txt".utf8))
         #expect(!SystemFileRules.isModel(header: zip, isReality: false))
         #expect(SystemFileRules.isModel(header: zip, isReality: true))
-        // A scene with a long name is read whole.
         let name = Array("a-valid-model-with-a-long-scene-name.usdc".utf8)
         let long = Data([0x50, 0x4B, 0x03, 0x04] + [UInt8](repeating: 0, count: 22) + [UInt8(name.count), 0, 0, 0] + name)
         #expect(SystemFileRules.isModel(header: long.prefix(SystemFileRules.modelHeaderBytes), isReality: false))
     }
 
-    /// The frameworks load on the first file and are reached through the runtime, never linked:
-    /// the names used are theirs.
+    /// The frameworks are reached through the runtime, never linked.
     @Test func calendarAndContactsLoadOnAskAndAnswerThroughTheRuntime() async throws {
         #expect(await CalendarKit.load())
         #expect(await ContactsKit.load())
@@ -112,7 +107,6 @@ struct SystemFileTests {
         let event = try #require(sheet.value(forKey: "event") as? NSObject)
         #expect(event.value(forKey: "title") as? String == "Plain launch")
         #expect(event.value(forKey: "startDate") as? Date == draft.start)
-        // A repeat and an alert reach the event too.
         var weekly = draft
         weekly.recurrence = .init(frequency: .weekly, interval: 2, end: .count(4), weekdays: [2, 4])
         weekly.alarmOffsets = [-600]
@@ -168,7 +162,6 @@ struct SystemFileTests {
         #expect(harness.pool.downloads.downloads.isEmpty)
     }
 
-    /// A model stays on disk while AR Quick Look shows it, and goes when it closes.
     @Test func aModelStaysUntilQuickLookCloses() async throws {
         let harness = try await Self.harness()
         defer { harness.cleanUp() }
@@ -187,7 +180,7 @@ struct SystemFileTests {
         try await waitUntil("model deleted") { !FileManager.default.fileExists(atPath: file.path) }
     }
 
-    /// What the sheet can't show whole (two events) is saved as a download, as any file.
+    /// A file with two events.
     @Test func whatTheSheetCannotTakeIsSavedAsADownload() async throws {
         let harness = try await Self.harness()
         defer { harness.cleanUp() }
@@ -201,7 +194,6 @@ struct SystemFileTests {
         #expect(harness.pool.downloads.downloads.contains { $0 === download })
     }
 
-    /// A page's own blob of a calendar file (made in the page) goes to its sheet too.
     @Test func aBlobCalendarFileGoesToItsSheet() async throws {
         let harness = try await Self.harness()
         defer { harness.cleanUp() }
@@ -214,7 +206,7 @@ struct SystemFileTests {
         #expect(Self.files(in: harness, "Downloads").isEmpty)
     }
 
-    /// No sheet can show (the window is going): the file is saved as a download.
+    /// The window is going.
     @Test func noSheetSavesTheFile() async throws {
         let harness = try await Self.harness()
         defer { harness.cleanUp() }

@@ -118,9 +118,9 @@ type secretErr struct{ s string }
 
 func (e secretErr) Error() string { return e.s }
 
-// Operations 9.4: a request with a sentinel token, id, body, path and
-// address logs none of them; the line has the route template, status,
-// duration, request id and error code.
+// A sentinel token, id, body, path and address are never logged; the line has
+// the route template, status, duration, request id and error code (operations
+// 9.4).
 func TestRequestLogCarriesNoRequestData(t *testing.T) {
 	const sentinel = "SENTINEL0123"
 	var buf bytes.Buffer

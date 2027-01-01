@@ -88,9 +88,9 @@ func (e *env) noPush() {
 	}
 }
 
-// Wire §13 and the notifications spec §5: the payload and headers of an
-// alert and of a passive update, the sound gate at its boundary, a read
-// past the reserved seq, and a clock that went back.
+// Wire §13: the payload and headers of an alert and of a passive update, the
+// sound gate at its boundary, a read past the reserved seq, and a clock that
+// went back.
 func TestPushMessagesRow(t *testing.T) {
 	e := newDeviceEnv(t)
 	e.gateOff()
@@ -204,9 +204,9 @@ func mustJSON(v any) string {
 	return string(raw)
 }
 
-// Notifications spec §11: a retry is silent and passive, whether APNs's
-// answer was lost or the worker died after APNs accepted; two workers
-// never send one job twice; a gone token is forgotten.
+// A retry is silent and passive, whether APNs's answer was lost or the worker
+// died after APNs accepted; two workers never send one job twice; a gone token
+// is forgotten.
 func TestPushRetriesAndWorkers(t *testing.T) {
 	e := newDeviceEnv(t)
 	e.gateOff()
@@ -495,8 +495,7 @@ func TestPushPrecedence(t *testing.T) {
 	}
 }
 
-// Notifications spec §5 "Clearing and unsend" and the visible hold:
-// filtered pushes go only to devices that registered filtering.
+// Filtered pushes go only to devices that registered filtering.
 func TestPushClearUnsendAndVisible(t *testing.T) {
 	e := newDeviceEnv(t)
 	e.gateOff()
@@ -719,10 +718,10 @@ func TestPushTokenBelongsToOneDeviceAndEnvironment(t *testing.T) {
 	}
 }
 
-// Regression: bulk busy-group coalescing updates unclaimed jobs across multiple
-// devices while leaving an already-claimed job untouched (inserting a replacement
-// job instead); and concurrent HandleAck / setMute committing while claimPush is
-// blocked on a push_rows lock are observed before claiming or reserving sound.
+// Bulk busy-group coalescing updates unclaimed jobs across multiple devices
+// while leaving an already-claimed job untouched (inserting a replacement job
+// instead); and a HandleAck or setMute committed while claimPush is blocked on
+// a push_rows lock is seen before claiming or reserving sound.
 func TestPushBulkCoalesceAndLockWaitRevalidation(t *testing.T) {
 	t.Run("BulkCoalesceWithClaimed", func(t *testing.T) {
 		e := newDeviceEnv(t)

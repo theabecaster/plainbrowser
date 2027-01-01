@@ -2,11 +2,9 @@
 import UIKit
 import UIKit.UIGestureRecognizerSubclass
 
-/// Sees a finger come down on the history and the last one lift, whether or not the touch becomes
-/// a drag, a tap, a swipe or a menu. UIKit's own drag begins only some way into the move; until it
-/// does, the conversation knows nothing of the finger, and a message coming in moved the history
-/// under it (Codex review on 32adceb57). It never recognizes, never cancels or delays a touch, and
-/// no other gesture stops it seeing the lift.
+/// Sees a finger come down on the history and the last one lift, whatever the touch becomes.
+/// UIKit's drag begins only some way into the move; until then an incoming message would move the
+/// history under the finger. It never recognizes, and never cancels or delays a touch.
 final class ChatTouchWatch: UIGestureRecognizer {
     var onDown: (() -> Void)?
     var onUp: (() -> Void)?
@@ -31,7 +29,6 @@ final class ChatTouchWatch: UIGestureRecognizer {
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) { lifted(touches, event) }
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { lifted(touches, event) }
 
-    /// The last finger is off: the watch is done with this touch.
     private func lifted(_ touches: Set<UITouch>, _ event: UIEvent) {
         let left = event.touches(for: self)?.filter { !touches.contains($0) && $0.phase != .ended && $0.phase != .cancelled }
         guard left?.isEmpty ?? true else { return }

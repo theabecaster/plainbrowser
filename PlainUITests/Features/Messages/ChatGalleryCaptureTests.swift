@@ -1,9 +1,6 @@
 import XCTest
 
-/// Captures of a chat's gallery in Info (docs/research/chat-gallery-design.md §12, A to F): Info
-/// at its first height (a group), Media scrolled with the tabs under the bar, Links, Files, a
-/// tile's menu, and a Hide Media chat's cover. Debug builds only; it skips itself unless
-/// `PLAIN_CAPTURE=1` reaches the runner. Run it through
+/// Debug builds only; it skips itself unless `PLAIN_CAPTURE=1` reaches the runner. Run it through
 /// `scripts/matrix.sh --quick -only-testing:PlainUITests/ChatGalleryCaptureTests`.
 @MainActor
 final class ChatGalleryCaptureTests: XCTestCase {
@@ -16,7 +13,7 @@ final class ChatGalleryCaptureTests: XCTestCase {
         let app = launchInInfo("gallery")
         pause(2.5)
         shot("gallery-a-info")
-        // B: up the sheet and down the list, the tabs pinned under the bar.
+        // The tabs pinned under the bar.
         let list = app.descendants(matching: .any)["chat.info.list"].firstMatch
         list.swipeUp(velocity: .slow)
         pause(0.8)
@@ -34,7 +31,7 @@ final class ChatGalleryCaptureTests: XCTestCase {
         let tile = app.descendants(matching: .any).matching(identifier: "chat.gallery.tile").allElementsBoundByIndex.first { $0.isHittable }
         XCTAssertNotNil(tile, "a tile on screen to hold")
         tile?.press(forDuration: 0.8)
-        // The still is the menu: a capture of anything else fails (review code-9).
+        // The still is the menu: a capture of anything else fails.
         XCTAssertTrue(app.buttons["chat.gallery.showInChat"].firstMatch.waitFor(timeout: 5), "the hold menu shows")
         pause(0.6)
         shot("gallery-e-menu")
@@ -51,8 +48,7 @@ final class ChatGalleryCaptureTests: XCTestCase {
         app.terminate()
     }
 
-    /// One message shown in the chat (a tap on its cover): in Info only its items are listed, with
-    /// Show All above them (lead, 2026-12-10: the unlock is per message).
+    /// By a tap on its cover: in Info only its items are listed, with Show All above them.
     func testCapture4OneShown() throws {
         let app = XCUIApplication.introSeen()
         app.launchArguments += [
@@ -70,7 +66,6 @@ final class ChatGalleryCaptureTests: XCTestCase {
         let composer = app.descendants(matching: .any)["chat.composer.field"].firstMatch
         let floor = composer.exists && !composer.frame.isEmpty ? composer.frame.minY : area.maxY
         let onScreen = covers.allElementsBoundByIndex.filter { $0.exists && !$0.frame.isEmpty && area.intersects($0.frame) && $0.frame.midY < floor }
-        // The precondition the captures show (review code-11): one cover tapped, and it shows.
         let before = covers.count
         let cover = try XCTUnwrap(onScreen.max(by: { $0.frame.minY < $1.frame.minY }), "a cover on screen to show")
         // XCUITest taps an element at its accessibility activation point, which ChatMessageCell sets to the bubble; the cover's element spans the whole row and a touch on the row's empty half does nothing.
@@ -91,10 +86,9 @@ final class ChatGalleryCaptureTests: XCTestCase {
         app.terminate()
     }
 
-    /// A DM's Info, the empty tabs (Sam's chat has no links or files).
+    /// Sam's chat has no links or files.
     func testCapture3DirectMessage() throws {
-        // Info open at launch: a tap on the side pane's header missed on the Duo's inner screen
-        // (captures-6), as `launchInInfo` says.
+        // Info open at launch, as `launchInInfo` says.
         let app = launchInInfo("media", conversation: 1)
         pause(2)
         shot("gallery-g-dm")
@@ -104,9 +98,6 @@ final class ChatGalleryCaptureTests: XCTestCase {
         app.terminate()
     }
 
-    /// Delete for Me (delete-for-me-menus lane): someone's message's menu, the chat after it
-    /// went, the user's own just-sent message's menu (Undo Send and Delete for Me), a tile's menu
-    /// in Info and the gallery after the tile went.
     func testCapture5DeleteForMe() throws {
         let app = XCUIApplication.introSeen()
         app.launchArguments += ["-PlainMessagesDesign", "media", "-PlainMessagesOpen", "conversation:0", "-PlainFixturePhotos"]
@@ -163,8 +154,7 @@ final class ChatGalleryCaptureTests: XCTestCase {
 
     // MARK: Pieces
 
-    /// Info open at launch (`info:0`): the side pane's header is not always hittable on the
-    /// Duo's inner screen, where a tap on it left Info closed (2026-12-10).
+    /// `info:0`: the side pane's header is not always hittable on the Duo's inner screen.
     private func launchInInfo(_ scenario: String, conversation: Int = 0) -> XCUIApplication {
         let app = XCUIApplication.introSeen()
         app.launchArguments += ["-PlainMessagesDesign", scenario, "-PlainMessagesOpen", "info:\(conversation)", "-PlainFixturePhotos"]
@@ -195,8 +185,7 @@ final class ChatGalleryCaptureTests: XCTestCase {
 
     private func shot(_ name: String) { attachEveryScreen(name) }
 
-    /// A long press at `point` inside `element`'s frame, in the window's coordinates (as
-    /// `tapAtFrame`), so it lands on the Duo's inner screen too.
+    /// In the window's coordinates, so it lands on the Duo's inner screen too.
     private func pressAtFrame(_ app: XCUIApplication, _ element: XCUIElement, at point: CGPoint) {
         let window = app.windows.firstMatch
         let frame = element.frame
@@ -206,9 +195,8 @@ final class ChatGalleryCaptureTests: XCTestCase {
             .press(forDuration: 0.9)
     }
 
-    /// A tap at the middle of `element`'s frame, in the window's coordinates: the window and the
-    /// elements share axes on every screen, where an element's own tap missed on the Duo's inner
-    /// screen (its app frame is in the screen's portrait axes).
+    /// In the window's coordinates: an element's own tap misses on the Duo's inner screen, whose
+    /// app frame is in the screen's portrait axes.
     private func tapAtFrame(_ app: XCUIApplication, _ element: XCUIElement) {
         let window = app.windows.firstMatch
         let frame = element.frame

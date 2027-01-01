@@ -116,8 +116,8 @@ func (s *Service) HandleCommit(w http.ResponseWriter, r *http.Request) error {
 			if !errors.Is(err, pgx.ErrNoRows) {
 				return err
 			}
-			// The answers below carry commits: only a current member gets
-			// them. For anyone else the conversation does not exist.
+			// The answers below carry commits: only a current member gets them.
+			// For anyone else the conversation does not exist.
 			var isMember bool
 			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM conversation_members WHERE conversation_id = $1 AND account_id = $2)`,
 				conv, sess.Account).Scan(&isMember); err != nil {
@@ -224,10 +224,10 @@ func (s *Service) HandleCommit(w http.ResponseWriter, r *http.Request) error {
 				return err
 			}
 		}
-		// A new DM is a request for the other member from its creation, unless it accepted the
-		// creator before (wire §8): a phone that reads the DM before its first message then
-		// lists it as one, and never as an accepted conversation it can't take back
-		// (add-friends-redesign §3.2). The first message is the request's one allowed message.
+		// A new DM is a request for the other member from its creation, unless
+		// it accepted the creator before (wire §8): a phone that reads the DM
+		// before its first message must never list it as an accepted
+		// conversation.
 		if k.Kind == protocol.KindDM && k.Op == protocol.OpCreate && c == nil {
 			for _, m := range k.Members {
 				if m.Account == sess.Account {
@@ -266,9 +266,8 @@ func (s *Service) HandleCommit(w http.ResponseWriter, r *http.Request) error {
 		}
 		c.Version, c.Hash, c.LastSeq = k.NewVersion, hash[:], out.Seq
 		// A group request its member deletes (a leave while still a request)
-		// is counted against the account that asked: after dmRequestMax, that
-		// account cannot add it to a group again (checkAdds; review round 2,
-		// as M17 did for DMs).
+		// counts against the account that asked: after dmRequestMax, that
+		// account cannot add it to a group again (checkAdds).
 		if k.Kind == protocol.KindGroup && k.Op == protocol.OpLeave {
 			if err := countDecline(ctx, tx, conv, sess.Account); err != nil {
 				return err
@@ -343,8 +342,7 @@ func (s *Service) HandleCommit(w http.ResponseWriter, r *http.Request) error {
 				return err
 			}
 		}
-		// A commit row for every device of every account in the old or new
-		// member list, so a removed member learns of its removal.
+		// The old member list too, so a removed member learns of its removal.
 		rows, err := tx.Query(ctx, `SELECT device_id FROM device_queues WHERE account_id = ANY($1)`, all)
 		if err != nil {
 			return err
@@ -358,9 +356,9 @@ func (s *Service) HandleCommit(w http.ResponseWriter, r *http.Request) error {
 			Body: map[string]any{"commit": req.Commit, "sig": req.Sig}}); err != nil {
 			return err
 		}
-		// A new request's one notification (request_push.go): after lock 5 on the recipients'
-		// queues, as a bundle's is, and in id order, so two transactions take the recipients'
-		// request locks in one order.
+		// A new request's one notification (request_push.go): after lock 5 on
+		// the recipients' queues, and in id order, so two transactions take the
+		// recipients' request locks in one order.
 		var asked []ids.ID
 		for a := range requests {
 			asked = append(asked, a)
@@ -385,10 +383,10 @@ func (s *Service) HandleCommit(w http.ResponseWriter, r *http.Request) error {
 			out.BundleSeq = &bseq
 		}
 		if len(removedAccounts) > 0 {
-			// Plan §13.5 "The start's fence": after every wire lock (guard,
-			// conversation, identities, prekeys, device_queues), lock affected
-			// countdowns rows in ascending key order so removed members'
-			// membership change serializes with any start fence.
+			// After every wire lock (guard, conversation, identities, prekeys,
+			// device_queues), the affected countdowns rows in ascending key
+			// order, so removed members' membership change serializes with any
+			// start fence.
 			if err := lockTargetCountdownsForConversationAccounts(ctx, tx, conv, removedAccounts); err != nil {
 				return err
 			}
@@ -576,8 +574,8 @@ func (s *Service) HandleCommits(w http.ResponseWriter, r *http.Request) error {
 	var permitted *int64
 	var commits []SeqCommit
 	err = db.Tx(ctx, s.Pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
-		// Members read the chain; so does an account a commit removed, up
-		// to the commit that removed it (it got that commit's row).
+		// Members read the chain; so does an account a commit removed, up to
+		// that commit.
 		err := tx.QueryRow(ctx, `SELECT CASE WHEN EXISTS (
 				SELECT 1 FROM conversation_members m WHERE m.conversation_id = c.id AND m.account_id = $2)
 			THEN c.membership_version

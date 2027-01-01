@@ -1,12 +1,10 @@
 import XCTest
 
-/// Features switched off for Plain (docs/research/permissions-states.md): a site's request says
-/// why in one toast, once per site; Save Image says why; the error page says cellular data is off
-/// for Plain; Site Settings shows "Off in Settings"; a summary on its way ends in one line when the
-/// model goes away. What iOS reports comes from the simulator's own privacy settings where it can
-/// (`xcrun simctl privacy <udid> revoke …`), and otherwise from Debug's `-PlainSystemAccess`
-/// (the simulator has no camera and no cellular). Local pages can't reach WebKit's own prompts
-/// (they need a secure page), so the remembered answers Site Settings lists are seeded.
+/// Features switched off for Plain: what iOS reports comes from the simulator's own privacy
+/// settings where it can (`xcrun simctl privacy <udid> revoke …`), and otherwise from Debug's
+/// `-PlainSystemAccess` (the simulator has no camera and no cellular). Local pages can't reach
+/// WebKit's own prompts (they need a secure page), so the remembered answers Site Settings lists
+/// are seeded.
 @MainActor
 final class SystemAccessTests: XCTestCase {
     private var server: TestServer!
@@ -37,8 +35,7 @@ final class SystemAccessTests: XCTestCase {
 
     private var site: String { "http://localhost:\(server.port)" }
 
-    /// The site asks for the location while it is off for Plain: one toast with Settings, and not
-    /// again on the site's next page.
+    /// One toast with Settings, and not again on the site's next page.
     func testLocationOffSaysSoOncePerSite() throws {
         let app = try launch(["-PlainSystemAccess", "location=denied"])
         go(app, to: "/location", heading: "Location denied")
@@ -52,9 +49,8 @@ final class SystemAccessTests: XCTestCase {
         XCTAssertFalse(toast.waitFor(timeout: 2), "no nag on the next page")
     }
 
-    /// An iframe already loaded when location goes off for Plain (Settings, while Plain was away;
-    /// here `-PlainSystemAccessOnReturn`) is watched at once: its request says why in the toast,
-    /// without a reload.
+    /// Switched off in Settings while Plain was away (here `-PlainSystemAccessOnReturn`): an iframe
+    /// already loaded is watched at once, without a reload.
     func testFrameLoadedBeforeLocationWentOffSaysSo() throws {
         let app = try launch(["-PlainSystemAccessOnReturn", "location=denied"])
         go(app, to: "/framed-location", heading: "Framed Location")
@@ -71,7 +67,7 @@ final class SystemAccessTests: XCTestCase {
         if dontAllow.waitFor(timeout: 3) { dontAllow.tap() }
     }
 
-    /// Camera and microphone both off: one line names both.
+    /// One line names both.
     func testCameraAndMicrophoneOff() throws {
         let app = try launch(["-PlainSystemAccess", "camera=denied,microphone=denied"])
         go(app, to: "/camera", heading: "Camera denied")
@@ -80,7 +76,7 @@ final class SystemAccessTests: XCTestCase {
         shot("c1-camera-off")
     }
 
-    /// Screen Time: the line explains, and has no button (Plain's page in Settings can't change it).
+    /// Plain's page in Settings can't change it.
     func testScreenTimeRestrictionHasNoButton() throws {
         let app = try launch(["-PlainSystemAccess", "camera=restricted,microphone=restricted"])
         go(app, to: "/camera", heading: "Camera denied")
@@ -102,9 +98,8 @@ final class SystemAccessTests: XCTestCase {
         XCTAssertFalse(app.otherElements["toast"].waitFor(timeout: 2))
     }
 
-    /// Cellular data off for Plain with no Wi-Fi: the error page says so, with Open Settings and
-    /// Reload. (`-PlainSystemAccess cellular=denied` counts any connection failure as the
-    /// network's, as the phone reports it offline.)
+    /// With no Wi-Fi. `-PlainSystemAccess cellular=denied` counts any connection failure as the
+    /// network's, as the phone reports it offline.
     func testCellularOffErrorPage() throws {
         let app = try launch(["-PlainSystemAccess", "cellular=denied"])
         let field = app.textFields["searchField"]
@@ -116,9 +111,8 @@ final class SystemAccessTests: XCTestCase {
         shot("n1-cellular-off")
     }
 
-    /// Site Settings lists what the site asked for, with what iOS allows: the camera it was
-    /// allowed is "Off in Settings" while the camera is off for Plain; the location it was refused
-    /// is "Not Allowed".
+    /// The camera the site was allowed is "Off in Settings" while the camera is off for Plain; the
+    /// location it was refused is "Not Allowed".
     func testSiteSettingsShowOffInSettings() throws {
         // The server's port is known only once it runs: start it before the seed argument.
         server = try TestServer()
@@ -143,8 +137,7 @@ final class SystemAccessTests: XCTestCase {
         shot("s1-site-settings")
     }
 
-    /// Clear History and Data forgets the remembered answers at once: the page still on screen
-    /// lists none in Site Settings, without a reload.
+    /// The page still on screen lists none, without a reload.
     func testClearHistoryForgetsSiteSettingsAnswersAtOnce() throws {
         server = try TestServer()
         try server.start()
@@ -165,8 +158,8 @@ final class SystemAccessTests: XCTestCase {
         XCTAssertTrue(settings.waitFor(timeout: 3))
         settings.tap()
         let clear = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Clear History and Data'"))
-        // The row sits low in Settings, past the fold since Music joined it; a list makes rows
-        // only as they come on screen (as DownloadsTests).
+        // The row sits low in Settings, past the fold; a list makes rows only as they come on
+        // screen.
         for _ in 0..<6 where !clear.firstMatch.waitFor(timeout: 1) {
             app.otherElements["settingsSheet"].exists ? app.otherElements["settingsSheet"].swipeUp() : app.swipeUp()
         }
@@ -203,10 +196,9 @@ final class SystemAccessTests: XCTestCase {
         }
     }
 
-    /// Save Image while Photos is off for Plain (`-PlainSystemAccess photos=denied`; on the device,
-    /// Settings > Plain > Photos > None). The simulator's synthesized long press doesn't always open
-    /// WebKit's link menu: then the test skips, and the line itself is covered by
-    /// `SystemAccessTests.photos` in BrowserCoreTests.
+    /// `-PlainSystemAccess photos=denied`; on the device, Settings > Plain > Photos > None. The
+    /// simulator's synthesized long press doesn't always open WebKit's link menu: then the test
+    /// skips, and the line itself is covered by `SystemAccessTests.photos` in BrowserCoreTests.
     func testSaveImageWithPhotosOff() throws {
         // The link's live preview keeps the app from idling for about a minute, and XCUITest waits
         // for idle before the press ends and again before the tap: more than the default two.
@@ -223,8 +215,8 @@ final class SystemAccessTests: XCTestCase {
         shot("p1-photos-off")
     }
 
-    /// The model goes away while Plain is in the background with a summary on its way: on the way
-    /// back the summary ends in one line, and Browse for Me is gone from the search field.
+    /// In the background, with a summary on its way: on the way back the summary ends in one line,
+    /// and Browse for Me is gone from the search field.
     func testSummaryEndsWhenTheModelGoesAway() throws {
         let app = try launch(["-PlainTestSummaries", "-PlainAIGoesAwayInBackground"])
         let field = app.textFields["searchField"]

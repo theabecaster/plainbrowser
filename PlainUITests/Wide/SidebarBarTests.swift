@@ -1,14 +1,8 @@
 import PerfSignposts
 import XCTest
 
-/// The skinny bar and the full sidebar (owner, 2026-12-01; docs/decisions.md, "The skinny bar and
-/// the full sidebar"): with Tab Layout Left or Right the top bar keeps Back, Forward, the pill and
-/// the sidebar's toggle on the sidebar's side; New Tab, the mode, All Tabs and More live in the
-/// sidebar; with the sidebar hidden its edge goes through the page's history first and shows the
-/// sidebar where that way is empty (owner: "Go back").
-///
-/// They need a regular-width window: the Duo's inner screen unfolded (`scripts/duo-fold.sh <sim>
-/// Open`) or an iPad. Elsewhere they skip.
+/// docs/decisions.md, "The skinny bar and the full sidebar". They need a regular-width window: the
+/// Duo's inner screen unfolded (`scripts/duo-fold.sh <sim> Open`) or an iPad. Elsewhere they skip.
 @MainActor
 final class SidebarBarTests: XCTestCase {
     private var server: TestServer!
@@ -45,8 +39,7 @@ final class SidebarBarTests: XCTestCase {
         app.buttons["addressPill"].label == "Private Address"
     }
 
-    /// The bar holds Back, Forward, the pill and the toggle; Tabs' place is the toggle, on the
-    /// sidebar's side; New Tab and More are gone. The toggle hides and shows the sidebar, the page
+    /// In Tabs' place; New Tab and More are gone. The toggle hides and shows the sidebar, the page
     /// taking the width back, and says what a tap does.
     func testTheSkinnyBarHasTheToggleOnTheSidebarsSide() throws {
         for layout in ["left", "right"] {
@@ -81,8 +74,7 @@ final class SidebarBarTests: XCTestCase {
         }
     }
 
-    /// Every function the bar gave up has its place in the sidebar: New Tab (header), All Tabs
-    /// (the switcher), More (the page sheet) and the Private switch.
+    /// New Tab (header), All Tabs (the switcher), More (the page sheet) and the Private switch.
     func testTheSidebarHoldsWhatLeftTheBar() throws {
         let app = try launch("left")
         app.go(to: server.address("/a"), heading: "Page A")
@@ -105,8 +97,8 @@ final class SidebarBarTests: XCTestCase {
         app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.85)).tap()
         wait("the sheet closed") { !app.otherElements["pageSheet"].exists }
 
-        // Private: into private (a new private tab, field up), then back to page B, which stayed.
-        // A toggle button for VoiceOver (`.toggleButton`): XCUITest types it a switch.
+        // Into private (a new private tab, field up), then back to page B, which stayed. A toggle
+        // button for VoiceOver (`.toggleButton`): XCUITest types it a switch.
         let privateSwitch = app.descendants(matching: .any)["sideTabs.private"].firstMatch
         XCTAssertFalse(privateSwitch.isSelected)
         privateSwitch.tap()
@@ -117,16 +109,14 @@ final class SidebarBarTests: XCTestCase {
         privateSwitch.tap()
         wait("regular again, on B") { !self.isPrivate(app) && app.webViews.staticTexts["Page B"].exists }
         wait("the regular rows") { self.rows(app).count == 2 }
-        // And into private again: the private page seen last, not a new tab.
+        // The private page seen last, not a new tab.
         privateSwitch.tap()
         wait("private on C") { self.isPrivate(app) && app.webViews.staticTexts["Page C"].exists }
         XCTAssertFalse(app.textFields["searchField"].exists && app.textFields["searchField"].hasKeyboardFocus)
     }
 
-    /// Perf A/B (`PLAIN_PERF=1` only): with Left, the toggle hiding and showing the sidebar, a tab
-    /// switch from its rows, and a scroll, with the sidebar's spring and the scroll steps as
-    /// signposts and the app's hitches. The same steps run on origin/dev (the tabs button toggles
-    /// the sidebar there too).
+    /// A/B (`PLAIN_PERF=1` only): with Left, the toggle, a tab switch from its rows, and a scroll,
+    /// with the sidebar's spring and the scroll steps as signposts and the app's hitches.
     func testSidebarPerf() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_PERF"] == "1", "perf runs on request only")
         if server == nil {
@@ -161,9 +151,8 @@ final class SidebarBarTests: XCTestCase {
         }
     }
 
-    /// History first (owner, 2026-12-01: "Go back"): with the sidebar hidden its edge goes back
-    /// (Left) or forward (Right) while the page has history that way, exactly as without the
-    /// sidebar; only once that way is empty does the same swipe show the sidebar.
+    /// With the sidebar hidden its edge goes back (Left) or forward (Right) while the page has
+    /// history that way; only once that way is empty does the same swipe show the sidebar.
     func testTheEdgeGoesThroughHistoryBeforeItShowsTheSidebar() throws {
         for layout in ["left", "right"] {
             let app = try launch(layout)
@@ -198,7 +187,6 @@ final class SidebarBarTests: XCTestCase {
                 app.buttons[fromLeft ? "back" : "forward"].tap()
                 XCTAssertTrue(app.webViews.staticTexts[target].waitFor(timeout: 5))
             }
-            // Nothing more that way: the same swipe shows the sidebar.
             swipe()
             wait("\(layout): no history left, the swipe showed the sidebar") { sidebar.exists && sidebar.frame.width > 40 }
             XCTAssertTrue(app.webViews.staticTexts[target].exists, "\(layout): still on \(target)")
@@ -206,8 +194,7 @@ final class SidebarBarTests: XCTestCase {
         }
     }
 
-    /// The swipe in from the sidebar's edge shows it while hidden, on either side; a swipe on it
-    /// toward its edge hides it again.
+    /// On either side; a swipe on it toward its edge hides it again.
     func testTheEdgeSwipeShowsTheHiddenSidebar() throws {
         for layout in ["left", "right"] {
             let app = try launch(layout)
@@ -225,7 +212,6 @@ final class SidebarBarTests: XCTestCase {
             edge.press(forDuration: 0.05, thenDragTo: inward, withVelocity: .default, thenHoldForDuration: 0.1)
             wait("\(layout): the edge swipe showed it") { sidebar.exists && sidebar.frame.width > 40 }
             XCTAssertTrue(app.webViews.staticTexts["Page A"].exists, "\(layout): still on page A")
-            // A swipe on it toward its edge hides it.
             let start = sidebar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
             start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: fromLeft ? -200 : 200, dy: 0)),
                         withVelocity: .fast, thenHoldForDuration: 0)
@@ -234,9 +220,8 @@ final class SidebarBarTests: XCTestCase {
         }
     }
 
-    /// Right-to-left (Left's sidebar on the screen's right, mirrored): the swipe in from the
-    /// sidebar's own edge shows it while hidden and its page has no history that way, a swipe on
-    /// it toward that edge hides it, and the footer's All Tabs and More still work from there.
+    /// Left's sidebar is on the screen's right, mirrored: the swipe in from its own edge shows it
+    /// while its page has no history that way, and a swipe on it toward that edge hides it.
     func testTheEdgeSwipeAndTheFooterInRightToLeft() throws {
         let app = try launch("left", SidePaneDividerTests.rightToLeft)
         app.go(to: server.address("/a"), heading: "Page A")
@@ -261,16 +246,15 @@ final class SidebarBarTests: XCTestCase {
         XCTAssertTrue(app.otherElements["pageSheet"].waitFor(timeout: 4), "the page sheet")
         window.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.85)).tap()
         wait("the sheet closed") { !app.otherElements["pageSheet"].exists }
-        // A swipe on it toward its edge (rightward) hides it.
+        // Rightward.
         let start = sidebar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 200, dy: 0)), withVelocity: .fast, thenHoldForDuration: 0)
         wait("the swipe hid it") { !sidebar.exists }
     }
 
-    /// Portrait (the Duo's inner screen upright: Expanded is a drawer over the bar, with a scrim;
-    /// an iPad's portrait docks it): the edge swipe shows the hidden sidebar, and each footer
-    /// action closes a drawer first, back to the rail, before the switcher, the page sheet or the
-    /// private tab.
+    /// On the Duo's inner screen upright Expanded is a drawer over the bar, with a scrim; an iPad's
+    /// portrait docks it. Each footer action closes a drawer first, back to the rail, before the
+    /// switcher, the page sheet or the private tab.
     func testTheEdgeSwipeAndTheDrawerFooterInPortrait() throws {
         try skipIfDuoRotation()
         let app = try launch("left")
@@ -304,7 +288,7 @@ final class SidebarBarTests: XCTestCase {
         expand()
         // A drawer covers the bar (its Back button); a docked sidebar has the bar beside it.
         let isDrawer = sidebar.frame.maxX > app.buttons["back"].frame.minX + 1
-        // All Tabs: a drawer closes to the rail first, then the switcher.
+        // A drawer closes to the rail first, then the switcher.
         app.buttons["sideTabs.allTabs"].tap()
         XCTAssertTrue(app.buttons["galleryRegular"].waitFor(timeout: 4), "the switcher")
         app.buttons["galleryDone"].tap()
@@ -326,11 +310,8 @@ final class SidebarBarTests: XCTestCase {
         if isDrawer { wait("Private closed the drawer") { sidebar.frame.width < 100 } }
     }
 
-    /// The top area hugs its row in portrait (owner, 2026-12-02: "in portrait side tabs mode the
-    /// address bar is too tall make it way shorter elegant to fit its content only"): from the
-    /// screen's top edge to the page, no taller than Safari's in the same pose (Duo inner upright
-    /// 84 pt, iPad Pro portrait 86 pt, measured in the simulator), and the band ends right under
-    /// the row (the row's 4 pt gap), after a rotation and launched upright.
+    /// From the screen's top edge to the page, no taller than Safari's in the same pose, and the
+    /// band ends right under the row (the row's 4 pt gap), after a rotation and launched upright.
     func testThePortraitTopAreaHugsItsRow() throws {
         try skipIfDuoRotation()
         let start = XCUIDevice.shared.orientation

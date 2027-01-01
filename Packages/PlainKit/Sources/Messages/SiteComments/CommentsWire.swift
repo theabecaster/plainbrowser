@@ -1,10 +1,8 @@
 import BrowserCore
 import Foundation
 
-// Site Comments on the wire (docs/research/site-comments.md, section 11; docs/messages-api.md,
-// "Site Comments"). Plain values, decoded off the main thread.
+// Site Comments on the wire (docs/messages-api.md, "Site Comments").
 
-/// One comment or reply as the server answers it.
 public struct Comment: Hashable, Sendable {
     public let id: UUID
     /// The author's account; nil for a deleted parent ("Deleted comment").
@@ -20,11 +18,9 @@ public struct Comment: Hashable, Sendable {
     public var likeCount: Int
     public var replyCount: Int
     public var isDeleted: Bool
-    /// The friends this comment mentions, as the server stored them (comment mentions,
-    /// docs/research/comment-mentions-design.md §1.1). Nil when the answer had no `mentions`
-    /// member (the feature off, an older server): no card may go for it.
+    /// Nil when the answer had no `mentions` member (the feature off, an older server): no card may
+    /// go for it.
     public var mentions: [CommentMention]?
-    /// The site's owner hid it: it is listed under "Hidden by" the site, not in the thread.
     public var isHidden: Bool
 
     public init(
@@ -47,9 +43,8 @@ public struct Comment: Hashable, Sendable {
     }
 }
 
-/// One stored mention of a comment (design §1.1): the friend's account, their current handle,
-/// where the words `@handle` sit in the body (UTF-16 units), and the name the writer's phone knew
-/// at Post. A missing name shows the handle.
+/// One stored mention: the friend's account and current handle, where the words `@handle` sit in
+/// the body (UTF-16 units), and the name the writer's phone knew at Post.
 public struct CommentMention: Hashable, Sendable {
     /// Lowercase.
     public var accountID: String
@@ -70,9 +65,8 @@ public struct CommentMention: Hashable, Sendable {
     public var range: NSRange { NSRange(location: start, length: length) }
 }
 
-/// One mention a post sends (design §1.1, "On the wire"): the friend's account, the range of
-/// their `@handle` in the body as sent (UTF-16 units), and their name when it passes the name
-/// rules (`CommentMentionRules.sendableName`); never the handle as a name.
+/// One mention a post sends: the friend's account, the range of their `@handle` in the body as sent
+/// (UTF-16 units), and their name when it passes the name rules; never the handle as a name.
 public struct CommentMentionOut: Hashable, Sendable {
     public var accountID: String
     public var start: Int
@@ -87,24 +81,21 @@ public struct CommentMentionOut: Hashable, Sendable {
     }
 }
 
-/// A thread's switch, from a read's `mode`.
 public enum CommentsMode: String, Sendable {
     case open
     /// One comment per account every 10 minutes on this host.
     case slow
     /// The owner switched this host off.
     case off
-    /// The site's owner asked for Site Comments off: the server's list, never a copy on the phone.
+    /// The site's owner asked for Site Comments off.
     case optedOut = "opted_out"
     /// The list shows; nobody posts, replies or likes.
     case readOnly = "read_only"
     case globalOff = "global_off"
 
-    /// There is no thread to show.
     public var isOff: Bool { self == .off || self == .optedOut || self == .globalOff }
 }
 
-/// A read's answer.
 public struct CommentsReadAnswer: Sendable {
     public var mode: CommentsMode
     /// Newest first.
@@ -113,14 +104,11 @@ public struct CommentsReadAnswer: Sendable {
     public var next: String?
     /// The first page only: older top-level comments as (author tag, comment id), newest first.
     public var index: [CommentIndexEntry]
-    /// The thread's answer said `"mentions": true`: the server stores mentions now, so the field
-    /// may offer them (design §1.1). False with the feature off or from an older server.
+    /// The server stores mentions now, so the field may offer them.
     public var mentionsOn = false
-    /// The first page only: this server takes site claims. False from a server without them, and
-    /// then nothing offers one.
+    /// The first page only: this server takes site claims.
     public var hasSiteTools = false
-    /// The first page only: the site's owner can hide comments here (site claims, docs/research/
-    /// site-claim-design.md §3.4). Never who.
+    /// The first page only: the site's owner can hide comments here.
     public var isClaimed = false
     /// The first page only: how many comments the owner hid.
     public var hiddenCount = 0
@@ -134,10 +122,8 @@ public struct CommentHiddenEntry: Sendable {
     public var parent: Comment?
 }
 
-/// What a site's owner does to one comment.
 public enum CommentOwnerAct: String, Sendable { case hide, pin }
 
-/// `one`'s answer: the comment, its parent for a reply, and the thread's mentions mark (`"mentions": true`; an older server's answer has none).
 public struct CommentsOneAnswer: Sendable {
     public var comment: Comment
     public var parent: Comment?
@@ -150,7 +136,6 @@ public struct CommentIndexEntry: Hashable, Sendable {
     public let id: UUID
 }
 
-/// Why a Site Comments call gave no answer.
 public enum CommentsError: Error, Hashable, Sendable {
     /// No network, or the server did not answer.
     case offline
@@ -168,8 +153,8 @@ public enum CommentsError: Error, Hashable, Sendable {
     case limited(seconds: Int)
 }
 
-/// One comment that shows this account's name (design §1.4a): its site, who wrote it (the
-/// public handle) and when. Never the words, a page or a name.
+/// One comment that shows this account's name: its site, who wrote it (the public handle) and when.
+/// Never the words or the page.
 public struct CommentNameRow: Identifiable, Equatable, Hashable, Sendable {
     public var commentID: UUID
     public var host: String
@@ -185,8 +170,7 @@ public struct CommentNameRow: Identifiable, Equatable, Hashable, Sendable {
     }
 }
 
-/// A page of Your Name in Comments: its rows, the next page's cursor, and (first page only) how
-/// many there are in all.
+/// A page of Your Name in Comments. The total comes on the first page only.
 public struct CommentNamesPage: Equatable, Sendable {
     public var rows: [CommentNameRow]
     public var cursor: String?
@@ -230,7 +214,7 @@ enum CommentsWire {
         let handle: String?
     }
 
-    /// One element of a list, or nil when it does not decode: one broken mention never costs the
+    /// One element of a list, or nil when it does not decode, so one broken mention never costs the
     /// comment.
     struct Lossy<T: Decodable>: Decodable {
         let value: T?
@@ -272,8 +256,7 @@ enum CommentsWire {
     }
 
     /// The stored mentions a reader can use: an account id, a range inside the body; at most
-    /// `FixedChoices.commentMentionsPerComment`, one per account, none overlapping. Anything
-    /// else is left out alone and its words show plain.
+    /// `FixedChoices.commentMentionsPerComment`, one per account, none overlapping.
     static func mentions(_ wire: [WireMention], body: String) -> [CommentMention] {
         let units = body.utf16.count
         var out = [CommentMention]()
@@ -353,7 +336,6 @@ enum CommentsWire {
         let retry_after_s: Int?
     }
 
-    /// A post's `mentions` member (design §1.1): `name` only when there is one.
     static func json(_ mentions: [CommentMentionOut]) -> [[String: Any]] {
         mentions.map { m in
             var o: [String: Any] = ["account_id": m.accountID.lowercased(), "s": m.start, "l": m.length]
@@ -362,7 +344,7 @@ enum CommentsWire {
         }
     }
 
-    /// The index's records: base64url without padding, 20 bytes each (tag, then id).
+    /// Base64url without padding, 20 bytes each (tag, then id).
     static func index(_ text: String?) -> [CommentIndexEntry] {
         guard let text, let data = base64URL(text), data.count % 20 == 0 else { return [] }
         let bytes = [UInt8](data)
@@ -380,7 +362,6 @@ enum CommentsWire {
         return Data(base64Encoded: s)
     }
 
-    /// The error a refused request names (docs/research/site-comments.md, section 11).
     static func error(status: Int, body: Data) -> CommentsError {
         let failure = try? JSONDecoder().decode(Failure.self, from: body)
         switch failure?.error {

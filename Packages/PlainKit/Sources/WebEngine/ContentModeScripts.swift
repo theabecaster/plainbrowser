@@ -1,22 +1,17 @@
 import Foundation
 
-/// The page scripts behind a desktop/mobile switch. They run only when a switch is due (a fold
-/// or unfold that changed the wanted mode), in Plain's own content world, never on every page.
+/// The page scripts behind a desktop/mobile switch. They run only when a switch is due, in Plain's
+/// own content world.
 nonisolated enum ContentModeScripts {
     /// Asks the page whether a reload would lose anything, which mode its document was really
     /// loaded in (a page from the back-forward cache keeps its own), and where it is scrolled to.
-    /// Takes `topInset`: how far below the page's own top edge to look, in CSS pixels. That edge is already
-    /// under what the browser's bar covers.
+    /// `topInset`: how far below the page's own top edge to look, in CSS pixels.
     ///
-    /// - Typed input: a text field, text area, select, checkbox or radio whose value differs from
-    ///   what the page served, in the document, its open shadow roots or a same-origin frame, or a
-    ///   page in `designMode`. Edits this can't compare (an editable area left after typing, a
-    ///   closed shadow root, a cross-origin frame) are caught by every frame reporting its first
-    ///   `input` event (`UserScripts.subframePressSource`); a cross-origin frame with the focus
-    ///   counts as editing.
-    /// - The anchor: the element under the top edge of the visible page, by id when it or an
-    ///   ancestor has one, else by its child-index path from `body`, with how far into it the
-    ///   edge was; plus the scroll fraction as a fallback.
+    /// Typed input is a control whose value differs from what the page served, in the document, its
+    /// open shadow roots or a same-origin frame, or a page in `designMode`. Edits this can't
+    /// compare (an editable area left after typing, a closed shadow root, a cross-origin frame) are
+    /// caught by every frame reporting its first `input` event (`UserScripts.subframePressSource`);
+    /// a cross-origin frame with the focus counts as editing.
     static let probe = """
         const textTypes = ['', 'text', 'search', 'email', 'url', 'tel', 'password', 'number', 'date',
           'datetime-local', 'month', 'week', 'time'];
@@ -82,9 +77,9 @@ nonisolated enum ContentModeScripts {
         """
 
     /// Where the reader is: the element under the top edge of the visible page (not a sticky or
-    /// fixed header), by id when it or an ancestor has one, else by its child-index path from
-    /// `body`, with how far into it the edge was; plus the scroll fraction as a fallback. Defines
-    /// `anchor`, `scroller` and `range`; takes `topInset`.
+    /// fixed header), by id, else by its child-index path from `body`, with how far into it the
+    /// edge was; plus the scroll fraction as a fallback. Defines `anchor`, `scroller` and `range`;
+    /// takes `topInset`.
     static let placeSource = """
         const edge = Math.max(0, topInset) + 1;
         // The first element under the edge that scrolls with the page: a sticky or fixed header
@@ -124,10 +119,9 @@ nonisolated enum ContentModeScripts {
         const range = scroller.scrollHeight - innerHeight;
         """
 
-    /// Where the reader is, read when a pane starts to change size (before the fold reflows the
-    /// page), so a switch afterwards puts back the place the reader saw, not the reflowed one.
-    ///
-    /// Then holds the line there through the change (`holdLine`), unless `holds` is false.
+    /// Read when a pane starts to change size, before the page reflows, so a switch afterwards puts
+    /// back the place the reader saw. Then holds the line there through the change (`holdLine`),
+    /// unless `holds` is false.
     static let place = """
         \(placeSource)
         const answer = { anchor, fraction: range > 0 ? scrollY / range : 0, scrolled: scrollY > 0,
@@ -137,9 +131,9 @@ nonisolated enum ContentModeScripts {
         return answer;
         """
 
-    /// A line of text on the page, known by the letter it starts with: `findLine` gives the first whole one below the
-    /// page's top edge (or the part of a picture there), `lineTop` where one is now. `holdLine` and
-    /// `WebViewPool.keepReadingPlace` keep the same line. `findLine` needs `placeSource`.
+    /// A line of text on the page, known by the letter it starts with: `findLine` gives the first
+    /// whole one below the page's top edge (or the part of a picture there), `lineTop` where one is
+    /// now. `findLine` needs `placeSource`.
     static let lineSource = """
         // Where a letter's line is; null once the letter is gone or not shown.
         const letterTop = (node, offset) => {
@@ -195,12 +189,11 @@ nonisolated enum ContentModeScripts {
     /// Keeps the line the reader is on at its distance under the bar while the page is laid out for
     /// its new size (docs/decisions.md, "The line stays under the bar through a fold").
     ///
-    /// The line is the first whole one below the page's top edge, known by the letter it starts
-    /// with; where a picture fills the top of the page, the part of the picture at the edge. The
-    /// page scrolls in the frame of the new layout and before each frame after it is drawn, until
-    /// 0.25 s after the last resize, so the page draws no frame with the line elsewhere and WebKit's
-    /// own later move is answered in the frame it comes in. Never past 1.5 s after the
-    /// last new width. A touch, a wheel, a key or the page's own scroll for its new size ends it at once.
+    /// The page scrolls in the frame of the new layout and before each frame after it is drawn,
+    /// until 0.25 s after the last resize, so WebKit's own later move is answered in the frame it
+    /// comes in. Never past 1.5 s after the last new width. A touch, a wheel, a key or the page's
+    /// own scroll ends it at once.
+    ///
     /// Left alone: a page at its top, zoomed in, being typed in, that snaps its own scrolling, or
     /// that will not go where it is put. A change that starts where the last one left the page
     /// keeps the last one's letter, so there and back ends where the reading was.
@@ -288,11 +281,11 @@ nonisolated enum ContentModeScripts {
         }
         """
 
-    /// Answers two frames on, when WebKit's own move of a reloaded page has run (as `restore` waits).
+    /// Answers two frames on, when WebKit's own move of a reloaded page has run.
     static let twoFrames = "await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));"
 
-    /// Where to scroll for the place `placeSource` found: defines `goal` and `frames`; takes `topInset`,
-    /// `anchor` and `fraction`.
+    /// Where to scroll for the place `placeSource` found: defines `goal` and `frames`; takes
+    /// `topInset`, `anchor` and `fraction`.
     static let aimSource = """
         const scroller = document.scrollingElement || document.documentElement;
         const edge = Math.max(0, topInset) + 1;
@@ -314,11 +307,10 @@ nonisolated enum ContentModeScripts {
         const frames = () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
         """
 
-    /// Puts the page back where `probe` found it: the anchor's element under the top edge when
-    /// it is still there with the same text, else the same scroll fraction. Takes `topInset`,
-    /// `anchor` and `fraction` as `probe` returned them. Waits two frames, so WebKit's own
-    /// restore of the reloaded page has run and the result is painted before the picture over
-    /// the page fades.
+    /// Puts the page back where `probe` found it: the anchor's element under the top edge when it
+    /// still has the same text, else the same scroll fraction. Waits two frames, so WebKit's own
+    /// restore of the reloaded page has run and the result is painted before the picture over the
+    /// page fades.
     static let restore = """
         \(aimSource)
         let reader = false;

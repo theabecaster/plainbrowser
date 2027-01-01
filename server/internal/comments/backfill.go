@@ -13,12 +13,10 @@ import (
 )
 
 // BackfillDecisions is the moderation decisions' backfill (`plain-server
-// notices backfill` and the daily expire_mod_events job): every target
-// modevents.FindTargets reads is decided again in its own transaction,
-// under the locks the live paths take: a ban under its account's row, a
-// comment under its moves' locks (moveGuarded). So it is safe beside unban,
-// ban, the comment moves and Delete Account, at any time, and a second run
-// changes nothing.
+// notices backfill` and the daily expire_mod_events job). Every target
+// modevents.FindTargets reads is decided again in its own transaction, under
+// the locks the live paths take, so it is safe beside them at any time, and a
+// second run changes nothing.
 func BackfillDecisions(ctx context.Context, pool interface {
 	db.Beginner
 	db.Querier
@@ -74,8 +72,8 @@ func BackfillDecisions(ctx context.Context, pool interface {
 		}
 		total.Add(k)
 	}
-	// A decision whose comment is gone, under the account's guard (as an
-	// answer to it takes it), its row seen absent there.
+	// A decision whose comment is gone, under the account's guard, its row seen
+	// absent there.
 	for _, id := range t.Alone {
 		var k modevents.Counts
 		if err := db.Tx(ctx, pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
@@ -88,9 +86,9 @@ func BackfillDecisions(ctx context.Context, pool interface {
 			if err != nil {
 				return err
 			}
-			// The account's row first (FOR SHARE, as a report takes it):
-			// one Delete Account removed meanwhile took its decisions with
-			// it, and gets no guard back (review 112-2).
+			// The account's row first (FOR SHARE, as a report takes it): one
+			// Delete Account removed meanwhile took its decisions with it, and
+			// gets no guard back.
 			var one int
 			err = tx.QueryRow(ctx, `SELECT 1 FROM accounts WHERE id = $1 FOR SHARE`, account).Scan(&one)
 			if errors.Is(err, pgx.ErrNoRows) {

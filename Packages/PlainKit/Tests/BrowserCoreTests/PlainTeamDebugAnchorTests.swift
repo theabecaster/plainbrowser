@@ -2,9 +2,8 @@
 @testable import BrowserCore
 import Testing
 
-/// Debug's anchor for the end-to-end run (`-PlainTeamAnchor dev:<id>:<key>`,
-/// build/plain-team-e2e/plan.md): taken for its server only, refused when malformed, and the
-/// shipped source names only production's account (`PlainTeamAnchorTests`).
+/// Debug's anchor for the end-to-end run (`-PlainTeamAnchor dev:<id>:<key>`): taken for its server
+/// only; the shipped source names only production's account (`PlainTeamAnchorTests`).
 struct PlainTeamDebugAnchorTests {
     private let id = "0E5D5A0B-6F3B-4C55-9C1F-3A2B1C0D9E8F"
 

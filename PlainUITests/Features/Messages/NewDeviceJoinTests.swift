@@ -1,16 +1,14 @@
 import XCTest
 
-/// Use Another Device (docs/research/key-recovery-design.md §2, §4), on the scripted Passport
-/// (`-PlainPassport <scene>`) and the made-up Messages list (`-PlainMessagesDesign <scenario>`):
-/// the new device's card, its code, the scan landing; the old device's row and its question.
+/// On the scripted Passport (`-PlainPassport <scene>`) and the made-up Messages list
+/// (`-PlainMessagesDesign <scenario>`).
 @MainActor
 final class NewDeviceJoinTests: XCTestCase {
     override func setUp() {
         continueAfterFailure = false
     }
 
-    /// A scan can work: Use Another Device is the main button, Start Fresh the plain one; the code
-    /// opens with one line; Cancel closes it and the card is as it was.
+    /// A scan can work: Use Another Device is the main button, Start Fresh the plain one.
     func testUseAnotherDeviceShowsTheCodeAndCancelReturns() throws {
         let app = launchPassport("setup-join")
         let use = app.buttons["passportUseAnotherDevice"].firstMatch
@@ -26,7 +24,7 @@ final class NewDeviceJoinTests: XCTestCase {
         app.terminate()
     }
 
-    /// No device can scan: Start Fresh is the main button, and nothing offers a scan.
+    /// Nothing offers a scan.
     func testWithNoDeviceToScanStartFreshLeads() throws {
         let app = launchPassport("setup-missing")
         XCTAssertTrue(app.buttons["passportStartFresh"].firstMatch.waitFor(timeout: 10))
@@ -34,15 +32,14 @@ final class NewDeviceJoinTests: XCTestCase {
         app.terminate()
     }
 
-    /// The other device has an older Plain: the code's line says to update it.
+    /// It has an older Plain.
     func testTheCodeAsksToUpdateTheOtherDevice() throws {
         let app = launchPassport("join-code-update")
         XCTAssertTrue(app.staticTexts[L("Update Plain on your other device, then tap Scan Code there.")].firstMatch.waitFor(timeout: 10))
         app.terminate()
     }
 
-    /// The scan lands: "Bringing your messages" (no Cancel), then the sheet closes and the card
-    /// is gone.
+    /// "Bringing your messages" (no Cancel), then the sheet closes and the card is gone.
     func testTheScanLandsAndMessagesIsReady() throws {
         let app = launchPassport("join-lands")
         // The code is one accessibility element (its picture, spoken as one label), not an image.
@@ -57,7 +54,7 @@ final class NewDeviceJoinTests: XCTestCase {
         app.terminate()
     }
 
-    /// Too many devices: Try Again, and Start Fresh under it, which asks first (never a dead end).
+    /// Try Again, and Start Fresh under it, which asks first: never a dead end.
     func testTooManyDevicesStillOffersStartFresh() throws {
         let app = launchPassport("setup-many")
         XCTAssertTrue(app.buttons["passportSetupTryAgain"].firstMatch.waitFor(timeout: 10))
@@ -70,7 +67,6 @@ final class NewDeviceJoinTests: XCTestCase {
         app.terminate()
     }
 
-    /// Offline: the line says so and the buttons wait.
     func testOfflineSaysSoAndTheButtonsWait() throws {
         let app = launchPassport("setup-offline")
         XCTAssertTrue(app.staticTexts[L("You're offline.")].firstMatch.waitFor(timeout: 10))
@@ -78,8 +74,7 @@ final class NewDeviceJoinTests: XCTestCase {
         app.terminate()
     }
 
-    /// The old device: the Scan Code row opens the scanner; the new device's code (read by the
-    /// scanner's fixture) closes it and opens the question.
+    /// The new device's code is read by the scanner's fixture.
     func testTheScanRowOpensTheScannerAndTheQuestion() throws {
         let app = launchPassport("join-row", extra: ["-PlainScanFixture", Self.sampleCode])
         let row = app.buttons["passportJoinScan"].firstMatch
@@ -90,7 +85,6 @@ final class NewDeviceJoinTests: XCTestCase {
         app.terminate()
     }
 
-    /// The old device's question: Allow sends, says it is set up, and closes.
     func testAllowSendsAndCloses() throws {
         let app = launchPassport("join-allow", extra: ["-PlainJoinSkipAuth"])
         XCTAssertTrue(app.staticTexts[L("Let another iPhone in?")].firstMatch.waitFor(timeout: 10), "no question")
@@ -103,8 +97,8 @@ final class NewDeviceJoinTests: XCTestCase {
         app.terminate()
     }
 
-    /// An expired code says where the new one is and offers Scan Again: the question closes, the
-    /// scanner opens and reads the new code (the fixture), and the question is back.
+    /// The question closes, the scanner opens and reads the new code (the fixture), and the
+    /// question is back.
     func testAnExpiredCodeScansAgain() throws {
         let app = launchPassport("join-refused", extra: ["-PlainScanFixture", Self.sampleCode])
         XCTAssertTrue(app.staticTexts[L("This code has expired.")].firstMatch.waitFor(timeout: 10))
@@ -115,8 +109,8 @@ final class NewDeviceJoinTests: XCTestCase {
         app.terminate()
     }
 
-    /// The new phone closed its code: the line says how to get a new one there, and Scan Again
-    /// opens the scanner, which reads it (the fixture).
+    /// The new phone closed its code: the line says how to get a new one there, and the scanner
+    /// reads it (the fixture).
     func testAClosedCodeScansAgain() throws {
         let app = launchPassport("join-stopped", extra: ["-PlainScanFixture", Self.sampleCode])
         XCTAssertTrue(app.staticTexts[L("Your iPhone closed its code.")].firstMatch.waitFor(timeout: 10))
@@ -127,7 +121,6 @@ final class NewDeviceJoinTests: XCTestCase {
         app.terminate()
     }
 
-    /// Done closes a refusal and opens nothing.
     func testDoneClosesARefusal() throws {
         let app = launchPassport("join-unfinished")
         XCTAssertTrue(app.staticTexts[L("Your iPhone couldn't finish.")].firstMatch.waitFor(timeout: 10))
@@ -139,7 +132,7 @@ final class NewDeviceJoinTests: XCTestCase {
         app.terminate()
     }
 
-    /// A check the network failed: Try Again checks the same code again, and the question comes.
+    /// The same code, after a check the network failed.
     func testANetworkFailureTriesAgain() throws {
         let app = launchPassport("join-failed")
         XCTAssertTrue(app.staticTexts[L("Couldn't check this code.")].firstMatch.waitFor(timeout: 10))
@@ -148,7 +141,6 @@ final class NewDeviceJoinTests: XCTestCase {
         app.terminate()
     }
 
-    /// The way on is elsewhere (the account is full): the line says where, and OK closes it.
     func testAFullAccountSaysWhereAndOKCloses() throws {
         let app = launchPassport("join-full")
         XCTAssertTrue(app.staticTexts[L("Messages is on too many devices.")].firstMatch.waitFor(timeout: 10))
@@ -158,8 +150,7 @@ final class NewDeviceJoinTests: XCTestCase {
         app.terminate()
     }
 
-    /// No word from the new phone before the wait ran out: the line says where to look, and OK
-    /// closes it (no code to scan again).
+    /// No word from the new phone before the wait ran out: there is no code to scan again.
     func testAnUnconfirmedJoinSaysWhereAndOKCloses() throws {
         let app = launchPassport("join-unconfirmed")
         XCTAssertTrue(app.staticTexts[L("Your iPhone may still be setting up.")].firstMatch.waitFor(timeout: 10))
@@ -170,7 +161,7 @@ final class NewDeviceJoinTests: XCTestCase {
         app.terminate()
     }
 
-    /// The Messages list of a phone a scan can reach: Use Another Device, and Start Fresh under it.
+    /// On a phone a scan can reach.
     func testTheListOffersUseAnotherDevice() throws {
         let app = XCUIApplication.introSeen()
         app.launchArguments += ["-PlainMessagesDesign", "setup-join", "-PlainMessagesOpen", "list", "-PlainPassport", "setup-list"]
@@ -193,10 +184,9 @@ final class NewDeviceJoinTests: XCTestCase {
         return app
     }
 
-    /// Taps a button of the sheet that opened with the launch. The sheet takes no touches until
-    /// its slide in has ended, which is later than its text shows: a tap then is lost (check-9,
-    /// Try Again, 2026-12-10). So the button's frame must hold still first, and a tap that left
-    /// `shown` on screen with the button still there is made once more, as a person would.
+    /// The sheet takes no touches until its slide in has ended, which is later than its text shows.
+    /// So the button's frame must hold still first, and a tap that left `shown` on screen with the
+    /// button still there is made once more, as a person would.
     private func tapInTheSheet(_ button: XCUIElement, shown: XCUIElement) {
         XCTAssertTrue(button.waitForStableFrame(timeout: 5, interval: 0.25), "the sheet never settled")
         button.tap()
@@ -209,9 +199,8 @@ final class NewDeviceJoinTests: XCTestCase {
     }
 }
 
-/// The screens of Use Another Device for the matrix and the frame strips (`PLAIN_CAPTURE=1`):
-/// `scripts/matrix.sh --quick --rows se,17,max,duo-outer,duo-inner,ipad-mini,17-dark,17-ax3
-/// -only-testing:PlainUITests/NewDeviceJoinCaptureTests`.
+/// For the matrix and the frame strips (`PLAIN_CAPTURE=1`):
+/// `scripts/matrix.sh --quick --rows se,17,max,duo-outer,duo-inner,ipad-mini,17-dark,17-ax3 -only-testing:PlainUITests/NewDeviceJoinCaptureTests`.
 @MainActor
 final class NewDeviceJoinCaptureTests: XCTestCase {
     override func setUp() async throws {
@@ -298,9 +287,7 @@ final class NewDeviceJoinCaptureTests: XCTestCase {
         app.terminate()
     }
 
-    /// Frame strips (lane motion rule): the code appearing, the scan landing (Bringing your
-    /// messages, then the code and the card going), and Allow's sending to done. At a tenth of
-    /// the speed.
+    /// The code appearing, the scan landing, and Allow's sending to done. At a tenth of the speed.
     func testCapture6Strips() throws {
         var app = launch("setup-join", extra: ["-PlainAnimationSpeed", "0.1"])
         pause(4)
@@ -308,7 +295,6 @@ final class NewDeviceJoinCaptureTests: XCTestCase {
         for frame in 0..<10 { shot(String(format: "jn-strip-code-%02d", frame), every: 0.25) }
         app.terminate()
 
-        // The scan landing (Bringing your messages), then the key set up: the sheet and the card go.
         app = launch("join-lands", extra: ["-PlainAnimationSpeed", "0.1"])
         XCTAssertTrue(app.descendants(matching: .any)["joinCode"].firstMatch.waitForExistence(timeout: 10), "no code")
         pause(3)
@@ -334,9 +320,8 @@ final class NewDeviceJoinCaptureTests: XCTestCase {
         return app
     }
 
-    /// Beside the page (a wide window) launch opens the address field's search: its handle
-    /// (bottom pill) or Cancel (top bar) closes it, else Command-period (IPadCaptureTests).
-    /// Closes the address field's search if it opened. The Duo opened reports its buttons
+    /// Beside the page (a wide window) launch opens the address field's search: its handle (bottom
+    /// pill) or Cancel (top bar) closes it, else Command-period. The Duo opened reports its buttons
     /// not hittable in a rotated window, so a button is tapped where it is drawn; a few tries.
     private func closeSearch(_ app: XCUIApplication) {
         let close = app.buttons["search.close"].firstMatch, cancel = app.buttons["search.cancel"].firstMatch

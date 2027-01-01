@@ -1,9 +1,8 @@
 import Foundation
 
-/// The words of one dictation, across its pauses. The recogniser's results replace each other while
-/// someone speaks; after a pause it can start over with only the new words (reported on iOS 17 and
-/// 18), or run on with all of them. Either way the words said before the pause stay. In doubt they
-/// stay too: a word shown twice can be deleted, one that is gone was spoken for nothing.
+/// After a pause the recogniser can start over with only the new words, or run on with all of them.
+/// Either way the words said before the pause stay, in doubt too: a word shown twice can be
+/// deleted, one that is gone was spoken for nothing.
 public nonisolated struct DictationTranscript: Sendable, Equatable {
     /// What the recognisers before this one heard: nothing changes it.
     private var kept = ""

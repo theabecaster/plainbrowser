@@ -1,9 +1,8 @@
-// Package aireports is POST /v1/ai-reports: a person reports a summary
-// that Summarize Page or Browse for Me wrote on their phone (App Store
-// 1.2 and Play's rule for generated content; docs/privacy.md, "Reporting a
-// summary"). The report is anonymous: no session is read, no account or
-// device id is sent, and the caller's address is kept only as the keyed
-// hash of the rate limit, for one day.
+// Package aireports is POST /v1/ai-reports: a person reports a summary that
+// Summarize Page or Browse for Me wrote on their phone (docs/privacy.md,
+// "Reporting a summary"). The report is anonymous: no session is read, no
+// account or device id is sent, and the caller's address is kept only as the
+// keyed hash of the rate limit, for one day.
 package aireports
 
 import (
@@ -38,8 +37,8 @@ const (
 	Retention  = 90 * 24 * time.Hour
 )
 
-// The rate limits: per source address (its keyed hash, never the address)
-// and for everyone together. The global cap shows as "ai_reports_cap".
+// Per source address (its keyed hash, never the address) and for everyone
+// together, which shows as "ai_reports_cap".
 var (
 	limAddress = ratelimit.Rule{Bucket: "ai_reports_addr", Limit: 10, Window: 24 * time.Hour}
 	limAll     = ratelimit.Rule{Bucket: "ai_reports_all", Limit: 500, Window: 24 * time.Hour}
@@ -55,8 +54,7 @@ type Service struct {
 	// OwnerPush queues the owner's "New report" push after a report is
 	// stored. A failure never fails the report.
 	OwnerPush func(ctx context.Context) error
-	// ReportStored is called after a report is stored (the alert job's
-	// wake). It must not block. Nil: nothing.
+	// ReportStored is called after a report is stored. It must not block.
 	ReportStored func()
 }
 
@@ -130,11 +128,9 @@ func printable(s string, max int) bool {
 	return true
 }
 
-// SanitizeURL applies the URL rule: http or https only; user info, query
-// and fragment removed; scheme and host lowercased; over URLMax bytes it
-// is cut to the scheme and host (with its port). ok is false for any
-// other scheme, an opaque URL, a host with anything but letters, digits,
-// '.', '-' and an address literal's ':' '[' ']', or one that does not parse.
+// SanitizeURL applies the URL rule: http or https only; user info, query and
+// fragment removed; scheme and host lowercased; over URLMax bytes it is cut to
+// the scheme and host (with its port).
 func SanitizeURL(s string) (string, bool) {
 	u, err := url.Parse(s)
 	if err != nil || u.Opaque != "" || u.Host == "" {
@@ -144,8 +140,8 @@ func SanitizeURL(s string) (string, bool) {
 	if scheme != "http" && scheme != "https" {
 		return "", false
 	}
-	// Letters, digits, '.', '-', and for an address literal ':' '[' ']': never a percent
-	// escape, a zone or a byte outside ASCII, so the device and the server write it alike.
+	// Never a percent escape, a zone or a byte outside ASCII, so the device and
+	// the server write it alike.
 	for i := 0; i < len(u.Host); i++ {
 		c := u.Host[i] | 0x20
 		if !(c >= 'a' && c <= 'z' || u.Host[i] >= '0' && u.Host[i] <= '9' || strings.IndexByte(".-:[]", u.Host[i]) >= 0) {
@@ -196,8 +192,7 @@ func (r *Report) Check(feature string) bool {
 	return false
 }
 
-// Handle is POST /v1/ai-reports. It reads no session: signed in or not,
-// the request is the same. A report id sent again is answered 200 and
+// Handle is POST /v1/ai-reports. A report id sent again is answered 200 and
 // changes nothing.
 func (s *Service) Handle(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
@@ -210,8 +205,8 @@ func (s *Service) Handle(w http.ResponseWriter, r *http.Request) error {
 	if !ok || httpx.DecodeJSON(raw, &req) != nil || !req.Check(feature) {
 		return httpx.ErrMalformed
 	}
-	// One transaction: the row first, so a report id already stored (or being stored by a
-	// concurrent copy, which the unique key makes this one wait for) answers 200 and counts
+	// The row first, so a report id already stored (or being stored by a
+	// concurrent copy, which the unique key makes this one wait for) counts
 	// nothing; then the limits, whose refusal rolls the row back.
 	now := s.Clock.Now()
 	stored := false
@@ -251,8 +246,8 @@ func (s *Service) Handle(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// CapCheck reports "ai_reports_cap" while today's reports from everyone
-// have reached the daily cap, so the owner sees reports being refused.
+// CapCheck reports "ai_reports_cap" while today's reports from everyone have
+// reached the daily cap.
 func (s *Service) CapCheck() func(ctx context.Context) []string {
 	return func(ctx context.Context) []string {
 		n, err := ratelimit.Current(ctx, s.Pool, s.Clock.Now(), limAll, allKey)

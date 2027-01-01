@@ -3,7 +3,6 @@ import Foundation
 @testable import Storage
 import Testing
 
-/// Favorites: add, look up, rename, move, remove, and the address bar's favorite matches.
 struct FavoritesScenarios {
     func favorites() async throws {
         let run = try ScenarioRun("Favorites")

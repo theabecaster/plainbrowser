@@ -4,8 +4,7 @@ import Foundation
 import Testing
 @testable import FeatureUI
 
-/// The intro's setup pages (docs/decisions.md, "The intro ends in setup"): where Skip and Not
-/// Now lead, what the default page may claim, and where an intro cut short goes on.
+/// docs/decisions.md, "The intro ends in setup".
 @Suite @MainActor struct IntroSetupPagesTests {
     private func freshDefaults() -> UserDefaults {
         let name = "IntroSetupPagesTests-\(UUID().uuidString)"
@@ -26,7 +25,6 @@ import Testing
         return model
     }
 
-    /// On the default page, with the calls to Settings counted.
     private final class Settings { var opened = 0 }
     private func onDefaultPage(_ model: IntroModel) -> Settings {
         let settings = Settings()
@@ -44,7 +42,6 @@ import Testing
         #expect(model.rings(for: .messages) == [.defaultBrowser, .messages])
     }
 
-    /// Skip leaves the tour from any of its pages, for the first setup page there is.
     @Test func skipLeavesTheTourForTheSetup() {
         for taps in 0..<4 {
             let model = intro()
@@ -67,7 +64,7 @@ import Testing
         #expect(ended == false, "nothing to set up: the intro ends")
     }
 
-    /// Killed on a setup page with none left to show at the next launch: the intro ends as it starts.
+    /// As when Plain was killed on a setup page.
     @Test func resumingWithNothingLeftEnds() {
         let model = intro(defaultPage: false, account: false, resume: .defaultBrowser)
         var ended: Bool?
@@ -77,7 +74,7 @@ import Testing
         #expect(model.step == nil, "no page is drawn on the way")
     }
 
-    /// Not Now is "not this one, go on", on each page; an account is never needed.
+    /// An account is never needed.
     @Test func notNowGoesOnAndNeverStops() {
         let model = intro()
         var ended: Bool?
@@ -90,7 +87,6 @@ import Testing
         #expect(ended == false)
     }
 
-    /// Only the system's yes makes the page say Plain is the default.
     @Test func onlyTheSystemsYesIsDone() throws {
         for (answer, page) in [
             (DefaultBrowserStatus.TripAnswer.isDefault, IntroModel.DefaultPage.done), (.notDefault, .asking), (.unknown, .unknown),
@@ -104,13 +100,12 @@ import Testing
             #expect(model.defaultPage == page)
             #expect(model.step == .defaultBrowser, "the page never leaves by itself")
             model.defaultMainTapped()
-            // Not the default: the button asks again. Else it goes on.
+            // Not the default: the button asks again.
             #expect(settings.opened == (answer == .notDefault ? 2 : 1))
             #expect(model.step == (answer == .notDefault ? .defaultBrowser : .messages))
         }
     }
 
-    /// Plain Dev's rehearsal shows the answered page and touches neither Settings nor a stored value.
     @Test func theRehearsalNeedsNoSettings() {
         let defaults = freshDefaults()
         let model = intro(rehearses: true, defaults: defaults)
@@ -122,7 +117,7 @@ import Testing
         #expect(DefaultBrowserStatus.cached(defaults: defaults) == nil)
     }
 
-    /// Only Plain Dev's own id rehearses: an App Store, TestFlight or wrongly signed build never does.
+    /// Never an App Store, TestFlight or wrongly signed build.
     @Test func onlyPlainDevRehearses() {
         #expect(WebBrowserEntitlement.isRehearsal(bundleID: "dev.abrahamgonzalez.plainbrowser.dev"))
         for id in ["dev.abrahamgonzalez.plainbrowser", "dev.abrahamgonzalez.plainbrowser.beta", "com.example.dev", "", nil] {
@@ -135,14 +130,14 @@ import Testing
         #expect(!DefaultBrowserPrompts.showsSettingsRow(arguments: [], defaults: freshDefaults(), entitled: false))
     }
 
-    /// A late answer changes nothing: the page was left, or it belongs to an earlier trip.
+    /// The page was left, or the answer belongs to an earlier trip.
     @Test func aLateAnswerDrawsNothing() throws {
         let defaults = freshDefaults()
         let model = intro(defaults: defaults)
         _ = onDefaultPage(model)
         model.defaultMainTapped()
         let first = try #require(model.defaultTrip)
-        // The first trip's answer was kept, and not drawn yet, as the button was tapped again.
+        // The first trip's answer is kept but not drawn yet as the button is tapped again.
         defaults.removeObject(forKey: DefaultBrowserStatus.askOnReturnKey)
         model.defaultMainTapped()
         model.returnedFromSettings(.isDefault, trip: first)
@@ -154,7 +149,7 @@ import Testing
         #expect(model.defaultPage != .done)
     }
 
-    /// During a trip only its own answer counts: an older read's yes proves nothing about it.
+    /// An older read's yes proves nothing about the trip.
     @Test func anotherReadNeverAnswersATrip() throws {
         let model = intro()
         _ = onDefaultPage(model)
@@ -165,7 +160,7 @@ import Testing
         #expect(model.defaultPage == .asking)
     }
 
-    /// Killed in Settings: the trip is spent, not given back, and the next launch gets its answer.
+    /// The trip is spent, not given back, and the next launch gets its answer.
     @Test func aTripPlainWasKilledInIsSpentAndAnsweredAtTheNextLaunch() throws {
         let defaults = freshDefaults()
         let trip = DefaultBrowserStatus.beginIntroTrip(defaults: defaults)
@@ -178,7 +173,7 @@ import Testing
         #expect(model.defaultPage == .unknown)
     }
 
-    /// Two taps before Settings fails to open: the page still asks, and the trip cost nothing.
+    /// The page still asks, and the trip cost nothing.
     @Test func aDoubleTapWhenSettingsDoesNotOpen() {
         let defaults = freshDefaults()
         let model = intro(defaults: defaults)
@@ -193,7 +188,7 @@ import Testing
         #expect(defaults.integer(forKey: DefaultBrowserStatus.introTripsKey) == 0)
     }
 
-    /// Another window's read, asked for after this page's trip began, proves it here too.
+    /// When it was asked for after this page's trip began.
     @Test func anotherWindowsYesAfterTheTripIsShown() {
         for unknownFirst in [false, true] {
             let defaults = freshDefaults()
@@ -211,7 +206,6 @@ import Testing
         }
     }
 
-    /// Not Now during a trip: the system is not asked about it later.
     @Test func notNowDuringATripForgetsTheAsk() {
         let defaults = freshDefaults()
         let model = intro(defaults: defaults)
@@ -222,7 +216,7 @@ import Testing
         #expect(defaults.object(forKey: DefaultBrowserStatus.askOnReturnKey) == nil)
     }
 
-    /// While the form hides its own Not Now, the account page's top row has one.
+    /// While the form hides its own.
     @Test func theAccountPageAlwaysHasAWayOn() {
         let model = intro(defaultPage: false)
         model.start()
@@ -234,7 +228,7 @@ import Testing
         #expect(model.showsTopNotNow)
     }
 
-    /// An update intro whose only page leaves before it shows ends; its window never stays, empty.
+    /// Its window never stays, empty.
     @Test func anUpdateIntroWithNoPageLeftEnds() async {
         let controller = IntroViewController(update: .setup, slides: [.defaultBrowser])
         var exits = 0
@@ -250,7 +244,7 @@ import Testing
         #expect(exits == 1)
     }
 
-    /// Settings did not open: the page still asks, and the trip cost nothing.
+    /// The page still asks, and the trip cost nothing.
     @Test func settingsThatDidNotOpenLeaveThePageAsking() {
         let defaults = freshDefaults()
         let model = intro(defaults: defaults)
@@ -262,7 +256,7 @@ import Testing
         #expect(defaults.integer(forKey: DefaultBrowserStatus.introTripsKey) == 0)
     }
 
-    /// The read after the splash says yes: the page leaves the intro, or says so if it is up.
+    /// The page leaves the intro, or says so if it is up.
     @Test func alreadyTheDefault() {
         let early = intro()
         early.start()
@@ -276,13 +270,13 @@ import Testing
         up.defaultFoundProven()
         #expect(up.step == .defaultBrowser)
         #expect(up.defaultPage == .done)
-        // Behind the account page it stays: the rings there keep their count.
+        // The rings on the account page keep their count.
         up.defaultMainTapped()
         up.dropDefaultBrowserStep()
         #expect(up.rings(for: .messages).count == 2)
     }
 
-    /// VoiceOver's escape does what Not Now does, and Next once done.
+    /// And Next's once done.
     @Test func escapeIsThePagesOwnWayOn() {
         let model = intro()
         _ = onDefaultPage(model)
@@ -313,9 +307,8 @@ import Testing
         #expect(defaults.string(forKey: IntroGate.resumeStepKey) == nil)
     }
 
-    /// The Duo's inner screen on its side: the safe area keeps 84 pt clear at the right for the
-    /// clock. The words' column runs to the page's margin all the same, as the art's does at the
-    /// left, and only the row with Skip keeps the clock's room.
+    /// On its side, the safe area keeps 84 pt clear at the right for the clock. The words' column
+    /// runs to the page's margin all the same; only the row with Skip keeps the clock's room.
     @Test func besideTheFoldOnlySkipKeepsClearOfTheClock() {
         let duo = CGRect(x: 0, y: 0, width: 951, height: 669)
         let words = IntroLayout.words(507.5...843, bounds: duo, hasFold: true)
@@ -326,7 +319,7 @@ import Testing
         #expect(even.span == 507.5...927 && even.rowInset == 0)
     }
 
-    /// iPads have no fold: their column and Skip stay where they are, whatever the safe area.
+    /// Whatever the safe area.
     @Test func withoutAFoldTheWordsStayWhereTheyAre() {
         for width in [1133.0, 1376] {
             let pad = CGRect(x: 0, y: 0, width: width, height: 1032)

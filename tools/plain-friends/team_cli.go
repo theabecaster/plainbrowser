@@ -595,18 +595,15 @@ func (t *Team) cmdNewDevice(o *cliOut) error {
 	return nil
 }
 
-// chatReadPolicy is the "Updated" date of the privacy policy version that
-// holds the owner's reading-log sentences, as YYYY-MM-DD. Reading is always on
-// (lead ruling 2026-12-15: no switch); this is data the tests hold to the
-// published policy. When the owner's
-// sentences land in docs/privacy.md and server/internal/web/privacy.md, set
-// it to that policy's date in the same commit; the sentences must carry
-// chatReadMarker (TestChatReadPolicyFollowsThePublishedPolicy holds the
-// three together). A var only so tests can set it.
+// chatReadPolicy is the "Updated" date of the privacy policy version that holds
+// the owner's reading-log sentences, as YYYY-MM-DD. When those sentences change
+// in docs/privacy.md and server/internal/web/privacy.md, set it to that
+// policy's date in the same commit; the sentences must carry chatReadMarker
+// (TestChatReadPolicyFollowsThePublishedPolicy holds the three together). A var
+// only so tests can set it.
 var chatReadPolicy = "2026-12-31"
 
-// chatReadMarker is a phrase the owner's reading-log sentences carry (approved
-// 2026-12-11: "... go encrypted to Plain Team, kept 30 days for him."). If the
+// chatReadMarker is a phrase the owner's reading-log sentences carry. If the
 // wording changes, change the marker with chatReadPolicy.
 const chatReadMarker = "kept 30 days for him"
 
@@ -655,9 +652,9 @@ func teamConfigFromEnv(path string, getenv func(string) string) (TeamConfig, err
 		return cfg, err
 	}
 	cfg.Mail = MailConfig{Key: getenv("PLAIN_TEAM_MAIL_KEY"), To: getenv("PLAIN_TEAM_MAIL_TO"), Daily: atoiOr(getenv("PLAIN_TEAM_MAIL_DAILY"), 2)}
-	// No off switch (lead ruling 2026-12-15): production needs its provider
-	// and key (the model defaults by provider), and refuses to start without
-	// them; the dev bot may run without (its questions get the phone's answers).
+	// No off switch: production needs its provider and key (the model defaults
+	// by provider), and refuses to start without them; the dev bot may run
+	// without (its questions get the phone's answers).
 	if !assist.IsDevEnv(getenv("PLAIN_TEAM_ENV")) {
 		for _, k := range []string{"PLAIN_TEAM_AI_PROVIDER", "PLAIN_TEAM_AI_KEY"} {
 			need(k)
@@ -750,8 +747,8 @@ func runTeam(path string, getenv func(string) string, stderr io.Writer) int {
 }
 
 // warmUp runs the assistant's warm-up before the bot reads its event stream, so
-// the first question after a start does not pay for cold connections (lead,
-// batch 9): at most assist.WarmUpLimit, and never a reason to stop the start.
+// the first question after a start does not pay for cold connections: at most
+// assist.WarmUpLimit, and never a reason to stop the start.
 func warmUp(ctx context.Context, ai Assistant, logger *log.Logger) {
 	w, ok := ai.(AssistWarmer)
 	if !ok || ai == nil {
@@ -809,14 +806,12 @@ func teamExit(err error, signaled bool, t *Team, logger *log.Logger) int {
 	return 0
 }
 
-// cmdPublicKey is plain-team public-key [--json]: Plain Team's PUBLIC
-// account key, the one the app pins as its anchor
-// (FixedChoices.plainTeam(for:)), derived from PLAIN_TEAM_ACCOUNT_KEY_SEED
-// exactly as the bot signs with it (State.accountKey), base64url without
-// padding (protocol §4), with PLAIN_TEAM_ACCOUNT_ID when it is set. It needs
-// no database and no network, and never prints the seed or anything
-// derived from it but the public key. Exit 2 when the seed is missing or
-// not 32 bytes.
+// cmdPublicKey is plain-team public-key [--json]: Plain Team's PUBLIC account
+// key, the one the app pins as its anchor (FixedChoices.plainTeam(for:)),
+// derived from PLAIN_TEAM_ACCOUNT_KEY_SEED exactly as the bot signs with it
+// (State.accountKey), base64url without padding (protocol §4), with
+// PLAIN_TEAM_ACCOUNT_ID when it is set. It needs no database and no network,
+// and never prints the seed. Exit 2 when the seed is missing or not 32 bytes.
 func cmdPublicKey(asJSON bool, getenv func(string) string, stdout, stderr io.Writer) int {
 	seed, err := parseSeed("PLAIN_TEAM_ACCOUNT_KEY_SEED", strings.TrimSpace(getenv("PLAIN_TEAM_ACCOUNT_KEY_SEED")))
 	if err != nil {

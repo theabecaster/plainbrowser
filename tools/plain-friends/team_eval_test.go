@@ -180,7 +180,7 @@ func TestTeamEvalTraceAndGrade(t *testing.T) {
 	}
 
 	// Local answers and the off-topic line carry no ai key.
-	ask(t, fx, p, "are you a bot?", `{"run":"r1"}`) // a fixed line (thanks goes to the AI since 2026-12-17)
+	ask(t, fx, p, "are you a bot?", `{"run":"r1"}`) // a fixed line
 	ans.reply = assist.Reply{Kind: "offTopic", Text: "A poem."}
 	ask(t, fx, p, "write a poem about cats", "")
 	for _, r := range outboxRows(t, fx) {
@@ -258,10 +258,9 @@ func (s *syncBuffer) String() string {
 	return s.b.String()
 }
 
-// A question the bot drops leaves a line with its reason, and an eval
-// question its trace (lead, batch 5: four questions of smoke 3 got no answer
-// and left no line): one past its deadline when it arrives, and one no worker
-// took before its deadline.
+// A question the bot drops leaves a line with its reason, and an eval question
+// its trace: one past its deadline when it arrives, and one no worker took
+// before its deadline.
 func TestADroppedQuestionLeavesALine(t *testing.T) {
 	fx := newTeamFixture(t)
 	p := fx.fs.person()
@@ -306,7 +305,7 @@ func TestADroppedQuestionLeavesALine(t *testing.T) {
 	if fx.count(`SELECT count(*) FROM questions`) != 0 {
 		t.Fatal("an expired question stayed")
 	}
-	// A question the assistant answers with nothing says where it stopped (batch 7).
+	// A question the assistant answers with nothing says where it stopped.
 	down := ask(t, fx, p, "where are my favorites", `{"run":"r1","fault":"provider_down"}`)
 	if out := logs.String(); !strings.Contains(out, "team_q "+down+": no answer sent: provider") {
 		t.Errorf("no stop line for %s in:\n%s", down, out)
@@ -314,9 +313,8 @@ func TestADroppedQuestionLeavesALine(t *testing.T) {
 }
 
 // Every trace the assistant writes is a body the protocol reads (§9: whole
-// numbers only): moderation scores in parts per 10,000, never fractions (dev,
-// 2026-12-16: fractional scores made every trace "malformed" for the eval
-// client). A trace that is not a valid body still goes, as its stage alone.
+// numbers only): moderation scores in parts per 10,000, never fractions. A
+// trace that is not a valid body still goes, as its stage alone.
 func TestEveryTraceIsAValidBody(t *testing.T) {
 	full := assist.Trace{Run: "r1", Stage: "sent", Reason: "", Sent: true, Answer: &assist.TraceReply{Kind: "answer", Text: "It's in Settings."},
 		Raw: &assist.TraceReply{Kind: "answer", Text: "It's in Settings."}, Articles: []string{"a"}, Places: []string{"settings"}, Lang: "es",

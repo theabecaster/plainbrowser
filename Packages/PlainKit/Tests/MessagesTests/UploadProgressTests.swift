@@ -5,8 +5,8 @@ import MessagesCore
 import Synchronization
 import Testing
 
-/// The bar under a photo or a video on its way (media-send-feel, owner 2026-12-22): one number
-/// from Send to the server's answer, that only grows.
+/// The bar under a photo or a video on its way: one number from Send to the server's answer, that
+/// only grows.
 @Suite(.serialized) struct UploadProgressTests {
     private static let steps: [UploadProgress.Step] = [
         .preparing(0), .preparing(0.5), .preparing(1), .sealing, .uploading(0), .uploading(0.5), .uploading(1), .done,
@@ -24,7 +24,6 @@ import Testing
         for (index, kind) in kinds.enumerated() { all += Self.steps.map { way.fraction(item: index, kind: kind, $0) } }
         for (a, b) in zip(all, all.dropFirst()) { #expect(b >= a - 1e-9) }
         #expect(abs((all.last ?? 0) - FixedChoices.messagesUploadedShare) < 1e-9, "the server's answer is the last step")
-        // The large video has most of the bar, and a tiny photo still moves it.
         #expect(way.fraction(item: 0, kind: .video, .done) > 0.7)
         #expect(way.fraction(item: 2, kind: .photo, .done) - way.fraction(item: 2, kind: .photo, .preparing(0)) > 0.02)
     }
@@ -47,7 +46,7 @@ import Testing
         func stream(for request: URLRequest) async throws -> (HTTPURLResponse, AsyncThrowingStream<Data, any Error>) {
             try await base.stream(for: request)
         }
-        func upload(_ request: URLRequest, fromFile file: URL, progress: @escaping @Sendable (Double) -> Void) async throws -> HTTPURLResponse {
+        func upload(_ request: URLRequest, fromFile file: URL, silence: TimeInterval?, progress: @escaping @Sendable (Double) -> Void) async throws -> HTTPURLResponse {
             puts += 1
             let first = puts == 1
             for step in 1...10 {
@@ -61,9 +60,9 @@ import Testing
             return try await base.data(for: request).1
         }
         func download(
-            _ request: URLRequest, limit: Int, to destination: URL, progress: @escaping @Sendable (Double) -> Void
+            _ request: URLRequest, limit: Int, to destination: URL, resuming: Bool, progress: @escaping @Sendable (Double) -> Void
         ) async throws -> HTTPURLResponse {
-            try await base.download(request, limit: limit, to: destination, progress: progress)
+            try await base.download(request, limit: limit, to: destination, resuming: resuming, progress: progress)
         }
     }
 
@@ -72,7 +71,8 @@ import Testing
         let clock = TestClock()
         let sleep: @Sendable (TimeInterval) async -> Void = { seconds in
             clock.advance(seconds)
-            // The engine's waits pass on the test clock; a real moment keeps its loops from spinning.
+            // The engine's waits pass on the test clock; a real moment keeps its loops from
+            // spinning.
             try? await Task.sleep(for: .milliseconds(5))
         }
         let ana = await TestDevice.make(transport: Drops(server), baseURL: Pair.base, secret: "x", sleep: sleep, now: { clock.now })
@@ -107,7 +107,6 @@ import Testing
         }
         try await eventually("the upload's end is told") { shown.withLock { $0.last == .some(nil) } }
         let way = shown.withLock { $0 }
-        // It ends (nil) with the message's answer, never before.
         #expect(!way.dropLast().contains(nil), "never emptied while the message is on its way")
         let values = way.compactMap { $0 }
         for (a, b) in zip(values, values.dropFirst()) { #expect(b > a, "only forward") }
@@ -117,8 +116,8 @@ import Testing
         await ben.engine.setActive(false)
     }
 
-    /// Every item up, the message itself not: the message says so, so its bar stands near its end
-    /// after a relaunch or a Retry too, when this run saw nothing of the upload (review A4).
+    /// So its bar stands near its end after a relaunch or a Retry too, when this run saw nothing of
+    /// the upload.
     @Test func aMessageSaysThatItsItemsAreUp() async throws {
         let pair = try await Pair.make()
         let picks = MediaTests.Picks()
@@ -141,8 +140,7 @@ import Testing
         await pair.stop()
     }
 
-    /// The progress ends (nil) only once the message itself says how it ended. Before that the
-    /// list would show a message on its way whose progress is gone.
+    /// Before that the list would show a message on its way whose progress is gone.
     @Test func theProgressEndsOnlyAfterTheMessageSaysSo() async throws {
         let pair = try await Pair.make()
         let picks = MediaTests.Picks()

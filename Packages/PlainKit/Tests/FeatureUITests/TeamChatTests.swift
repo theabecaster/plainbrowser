@@ -4,8 +4,7 @@ import MessagesCore
 import Testing
 @testable import FeatureUI
 
-/// Plain Team's help chat (docs/research/team-friend-design.md §2.4, §4.5, §9, §10.5): every state
-/// the chat can be in, against a transport that records what would leave the phone.
+/// Against a transport that records what would leave the phone.
 @MainActor
 @Suite(.serialized) struct TeamChatTests {
     @MainActor
@@ -17,10 +16,10 @@ import Testing
         var refusedIDs: Set<String> = []
         var sentIDs: [String] = []
         var onAnswer: (@MainActor (TeamAnswer) -> Void)?
-        /// The account's AI choice as Plain Team keeps it (team-ai-consent): an ask hears it, and a
-        /// choice sent is kept. "yes" by default, as for a person who already talked to Plain Team.
+        /// An ask hears it, and a choice sent is kept. "yes" by default, as for a person who
+        /// already talked to Plain Team.
         var accountChoice = "yes"
-        /// Every `team_consent` sent, apart from `sent` (which holds the rest, in order).
+        /// Apart from `sent`, which holds the rest in order.
         var consents: [[String: Any]] = []
         var failSends = false
         var blocked = false
@@ -30,12 +29,12 @@ import Testing
         /// `provider` for the AI.
         var offline: Bool?
         func isOffline() -> Bool { offline ?? (provider == nil) }
-        /// Every report reads as still on its way (the test decides its fate once it has seen it).
+        /// The test decides its fate once it has seen it.
         var holdsAll = false
         /// Ids the outbox never got (the app ended between choosing one and queuing it).
         var unknownIDs: Set<String> = []
 
-        /// The key's read waits until `releaseTrust()` (a slow server).
+        /// As on a slow server.
         var holdsTrust = false
         private(set) var trustWaiters: [CheckedContinuation<Void, Never>] = []
 
@@ -133,7 +132,7 @@ import Testing
 
     nonisolated static func data() -> Data? { try? JSONEncoder().encode(help) }
 
-    /// The person allowed Plain's AI on the card (team-ai-consent): the chat these tests start with.
+    /// The chat these tests start with.
     static let allowed = TeamConsent(provider: TeamChat.autoProvider, yes: true, cardVersion: FixedChoices.teamConsentCardVersion, epoch: 1)
 
     func make(_ recorder: Recorder) async -> TeamChat { await make(recorder, consent: Self.allowed) }
@@ -147,8 +146,7 @@ import Testing
         return chat
     }
 
-    /// Waits until `condition` holds, and fails naming `what` when it never does. The deadline
-    /// (30 s) guards against a hang; a pass returns as soon as the condition holds.
+    /// The deadline (30 s) guards against a hang.
     func until(_ what: String, sourceLocation: SourceLocation = #_sourceLocation, _ condition: () -> Bool) async {
         let deadline = ContinuousClock.now + .seconds(30)
         while !condition() {
@@ -161,11 +159,11 @@ import Testing
         }
     }
 
-    /// The chat's last entry is an answer (not the question just asked).
+    /// Not the question just asked.
     func answered(_ chat: TeamChat) -> Bool { chat.said.last?.role == .assistant }
 
-    /// With no AI to answer (no offer here), the phone gives no help answer of its own: the
-    /// unavailable line with Send to the Team, and nothing leaves (owner, 2026-12-17).
+    /// The phone gives no help answer of its own: the unavailable line with Send to the Team, and
+    /// nothing leaves.
     @Test func withNoAIAQuestionGetsTheUnavailableLineAndTheCard() async {
         let recorder = Recorder()
         let chat = await make(recorder)
@@ -180,8 +178,8 @@ import Testing
         #expect(chat.label == "Answers with AI")
     }
 
-    /// The unavailable and blocked lines are status lines, not answers: no caption under them
-    /// (owner, 2026-12-17). The bot's own unavailable line too; an AI answer keeps "AI".
+    /// They are status lines, not answers: no caption under them, nor under the bot's own
+    /// unavailable line; an AI answer keeps "AI".
     @Test func statusLinesHaveNoCaptionAndAIAnswersKeepTheirs() async {
         let me = ChatPerson(id: UUID(), name: "Me", handle: "me")
         let recorder = Recorder()
@@ -245,7 +243,7 @@ import Testing
         chat.sendReport(entry: card.id, subject: "Blank page", words: "It goes blank on every site.")
         await until("the card says sent") { chat.entries.first { $0.id == card.id }?.reportState == .sent }
         #expect(recorder.kinds() == ["team_report"])
-        // Its outbox id is one the sealer takes (time-ordered): a random UUID never left the phone.
+        // Its outbox id is time-ordered, as the sealer needs: a random UUID never leaves the phone.
         #expect(ID16(uuidString: recorder.sentIDs[0]).flatMap(Identifiers.clientIDTimestamp) != nil, "a time-ordered client id")
         let body = recorder.sent[0]
         #expect(body["subject"] as? String == "Blank page")
@@ -258,9 +256,8 @@ import Testing
         #expect(recorder.sent.count == 1)
     }
 
-    /// A Send to Abe that does not go says so on its card and can be tried again; never a silent
-    /// Ready (dry pass 2, 2026-12-16: the card sat at Ready, nothing said). Both ways it can fail:
-    /// the phone could not queue it, or the server refused it.
+    /// The card says so and can be tried again, never a silent Ready, whether the phone could not
+    /// queue it or the server refused it.
     @Test func aReportThatDoesNotGoSaysSoAndCanBeTriedAgain() async {
         let recorder = Recorder()
         let chat = await make(recorder)
@@ -292,8 +289,7 @@ import Testing
         #expect(mark()?.reportFailed == true, "a refused send says so too")
     }
 
-    /// A subject made from the words follows the words when only they are edited: it is never
-    /// shown as the person's own, and keeps nothing they removed (Codex, 2026-12-16).
+    /// It is never shown as the person's own, and keeps nothing they removed.
     @Test func aMadeSubjectFollowsEditedWords() async {
         let recorder = Recorder()
         let chat = await make(recorder)
@@ -307,9 +303,8 @@ import Testing
         #expect(chat.entries.first { $0.id == card.id }?.report?.showsSubject == false)
     }
 
-    /// Blocked, Plain Team is as offline (lead, 2026-12-16): with the AI offered, a question gets
-    /// the blocked line and nothing is sent (no consent word, no question, no log), and
-    /// "tell Abe" offers no Send to Abe.
+    /// Even with the AI offered, a question gets the blocked line and nothing is sent, and "tell
+    /// Abe" offers no Send to Abe.
     @Test func aBlockedPlainTeamGetsNothing() async {
         let recorder = Recorder()
         recorder.provider = "openai"
@@ -326,8 +321,7 @@ import Testing
         #expect(recorder.sent.isEmpty, "nothing sent while blocked")
     }
 
-    /// An offer of Send to Abe shown before a block says the blocked line once the block lands,
-    /// with no card; unblocked, the offer is back as it was.
+    /// With no card; unblocked, the offer is back as it was.
     @Test func aBlockLandingOnAnOfferSaysHowToSendIt() async {
         let recorder = Recorder()
         let chat = await make(recorder)
@@ -345,8 +339,8 @@ import Testing
         #expect(shown()?.text == card.text)
     }
 
-    /// The report card shows the message once, as its quote: a subject made from the words is
-    /// their cut first words, so it is not shown over them; one the person wrote is.
+    /// A subject made from the words is their cut first words, so it is not shown over them; one
+    /// the person wrote is.
     @Test func theReportCardShowsTheMessageOnce() {
         let made = TeamReportDraft(subject: TeamReportDraft.subject(from: "Tell Abe the E2E 1319 report needs a reply"),
                                    words: "Tell Abe the E2E 1319 report needs a reply")
@@ -369,8 +363,7 @@ import Testing
         let chat = await make(recorder)
         chat.ask("the page goes blank when I rotate")
         await until("the answer") { answered(chat) }
-        // Nothing goes to the AI while the key is not the shipped one, and no Send to the Team
-        // is offered (lead, 2026-12-16: nothing that cannot work is offered).
+        // While the key is not the shipped one: nothing that cannot work is offered.
         #expect(chat.entries.last?.report == nil)
         #expect(chat.entries.last?.text == HelpLine.cantReach.fallback)
         #expect(recorder.sent.isEmpty)
@@ -549,8 +542,7 @@ import Testing
         #expect(chat.entries.contains { $0.text == HelpLine.tooMany.fallback })
     }
 
-    /// No card to accept (owner, 2026-12-17): every question goes to the AI as `auto`, with no
-    /// consent word, and the AI's answer shows.
+    /// As `auto`, with no consent word.
     @Test func everyQuestionGoesToTheAIWithNoConsentWord() async {
         let recorder = Recorder()
         recorder.provider = "openai"
@@ -576,7 +568,7 @@ import Testing
         #expect(recorder.kinds() == ["team_q", "team_q"])
     }
 
-    /// A consent an older build recorded keeps its epoch on the questions; no word is sent.
+    /// No word is sent.
     @Test func anOlderConsentsEpochGoesWithTheQuestions() async {
         let recorder = Recorder()
         recorder.provider = "openai"
@@ -591,8 +583,8 @@ import Testing
         #expect(recorder.sent[0]["epoch"] as? Int == 5 && recorder.sent[0]["provider"] as? String == "auto")
     }
 
-    /// The AI does not answer in time: the unavailable line with Send to the Team, never a help
-    /// answer of the phone's own; the late answer is dropped.
+    /// The unavailable line with Send to the Team, never a help answer of the phone's own; the late
+    /// answer is dropped.
     @Test func aLateAIAnswerFallsBackToTheUnavailableLineAndIsThenDropped() async {
         let recorder = Recorder()
         recorder.provider = "openai"
@@ -628,8 +620,8 @@ import Testing
         #expect(chat.entries.allSatisfy { $0.owed != true })
     }
 
-    /// An older build's log: its consent cards leave the chat, and every question left owed (one
-    /// mid-wait, one held by an open card) is answered at the next open.
+    /// Its consent cards leave the chat, and every question left owed (one mid-wait, one held by an
+    /// open card) is answered at the next open.
     @Test func anOlderLogsCardsLeaveAndItsOwedQuestionsAreAnswered() async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: "team-\(UUID().uuidString)", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -821,9 +813,8 @@ import Testing
         #expect(TeamDeviceFacts.deviceClass(width: 744, isPad: true) == "tablet")
     }
 
-    // MARK: Device details on request (docs/research/team-assistant-next.md §2)
+    // MARK: Device details on request
 
-    /// A chat whose person said yes to cloud answers, on an iPhone 17 Pro.
     func makeWithAI(_ recorder: Recorder) async -> TeamChat {
         recorder.provider = "openai"
         let chat = TeamChat(
@@ -836,7 +827,7 @@ import Testing
         return chat
     }
 
-    /// A question, and Plain Team's device ask for it: the card's entry.
+    /// Plain Team's device ask for `question`: the card's entry.
     func deviceAsk(_ chat: TeamChat, _ recorder: Recorder, question: String = "can I save my credit card") async -> TeamEntry? {
         chat.ask(question)
         await until("the question sent") { recorder.kinds() == ["team_q"] }
@@ -884,7 +875,7 @@ import Testing
         #expect(chat.entries.first { $0.id == entry.id }?.device?.choice == .shared)
         await until("the details sent") { recorder.kinds() == ["team_q", "team_device"] }
         let body = recorder.sent[1]
-        // The card's rows and nothing else: the kind of device is not a row (policy, 2026-12-15).
+        // The card's rows and nothing else: the kind of device is not a row.
         #expect(Set(body.keys) == ["t", "v", "in_reply_to", "version", "build", "ios", "model", "lang"])
         #expect(body["in_reply_to"] as? String == card.questionID)
         // Read back, the body is the card's details exactly, so its rows are the rows shown.
@@ -946,6 +937,6 @@ import Testing
 }
 
 extension TeamChat {
-    /// The chat without the AI card's folded line, which every allowed chat shows once.
+    /// The folded line shows once in every allowed chat.
     var said: [TeamEntry] { entries.filter { $0.aiCard?.answer == nil } }
 }

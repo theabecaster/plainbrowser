@@ -4,15 +4,12 @@ import DesignSystem
 import SwiftUI
 
 // The intro's layouts for windows regular both ways (`IntroLayout.Mode`): the Duo's inner screen
-// and iPads. The phone's layout (`StepView.phoneBody`) is untouched; these arrange the same parts
-// (the same type, sheets, demos, buttons and entrances) for the room. See docs/decisions.md,
-// "Intro on wide screens".
+// and iPads. They arrange the phone's parts for the room. See docs/decisions.md, "Intro on wide
+// screens".
 
 extension StepView {
-    /// One column (the inner screen upright, iPads upright, the accessibility text sizes): the
-    /// phone's window and mark, then the step and its buttons as one group in the middle of the
-    /// room under them, instead of the content hanging from the window and the button pinned to
-    /// the bottom with empty paper between.
+    /// One column: the phone's window and mark, then the step and its buttons as one group in the
+    /// middle of the room.
     var regularBody: some View {
         VStack(spacing: 0) {
             topRow
@@ -22,8 +19,6 @@ extension StepView {
                 .frame(height: max(0, IntroLayout.reserve(step, safeHeight: model.spreadHeight)))
             mark
             if step == .messages {
-                // The sign-in is on the page: it all scrolls, so the open field stays above the
-                // keyboard.
                 MessagesScrollPage { scroll, height, room in
                     VStack(spacing: 0) {
                         Spacer(minLength: 16)
@@ -62,12 +57,11 @@ extension StepView {
         .onAppear(perform: refocusAfterLayoutChange)
     }
 
-    /// The one-column group: the words, the picture, its notes and (when it all fits) the buttons.
     private func stack(buttonsInside: Bool, scroll: ScrollViewProxy? = nil, room: CGFloat = 0) -> some View {
         VStack(spacing: 0) {
             heading
-            // With a field open the conversation steps aside for it.
-            // At the accessibility sizes the default page's example leaves, as on the phone.
+            // With a field open the conversation steps aside; at the accessibility sizes the default page's
+            // example does.
             if !(step == .messages && model.messagesEngaged), !(step == .defaultBrowser && typeSize.isAccessibilitySize) {
                 IntroStepPicture(step: step, model: model)
                     .padding(.top, step == .promise ? 0 : 22)
@@ -81,15 +75,10 @@ extension StepView {
         .frame(maxWidth: .infinity)
     }
 
-    /// Two columns (the inner screen in landscape, iPads in landscape), read like a book's
-    /// spread: the art leads (the dawn window, the mark and the step's picture), then the headline,
-    /// its line and the buttons, at the foot of the trailing column under the thumb. The spread
-    /// keeps the phone's margins and stops at `FixedChoices.introWideMaxHeight`, centered. The
-    /// top row runs across it on one center line: the rings on the window's sky, the music's glyph
-    /// and Skip on the paper over the words, Skip's word on the spread's trailing edge. The
-    /// headline and the picture share the center line of the room under the window. Placed from
-    /// the view's coordinates, left to right whatever the language (the view controller swaps the
-    /// spans for right to left; `IntroRules.columns` meets them on the Duo's crease).
+    /// Two columns: the art leads, then the headline, its line and the buttons at the foot of the
+    /// trailing column. The headline and the picture share the center line of the room under the
+    /// window. Placed from the view's coordinates, left to right whatever the language: the view
+    /// controller swaps the spans for right to left.
     func wideBody(words: ClosedRange<CGFloat>, picture: ClosedRange<CGFloat>) -> some View {
         WideColumns(
             words: words.lowerBound - model.safeMinX, wordsWidth: words.upperBound - words.lowerBound,
@@ -108,8 +97,8 @@ extension StepView {
         .onAppear(perform: refocusAfterLayoutChange)
     }
 
-    /// Rebuilt by a fold, an unfold or a rotation on this step: VoiceOver's element is gone, so
-    /// its focus goes to the step's headline once the new arrangement is on screen.
+    /// VoiceOver's element is gone after a rebuild, so its focus goes to the headline once the new
+    /// arrangement is on screen.
     private func refocusAfterLayoutChange() {
         guard rebuiltByLayoutChange, UIAccessibility.isVoiceOverRunning else { return }
         Task { @MainActor in
@@ -122,9 +111,8 @@ extension StepView {
         IntroLayout.rowTop(step, safeHeight: model.spreadHeight, wide: true)
     }
 
-    /// The top row's trailing half: the music's glyph and Skip, ink on the paper over the words.
-    /// Skip's word ends on the column's edge (its tap area reaches past it), as the window's edge
-    /// ends the art on the other side.
+    /// The music's glyph and Skip, ink on the paper over the words. Skip's word ends on the column's
+    /// edge.
     private var wordsRow: some View {
         HStack(spacing: 0) {
             Spacer(minLength: 0)
@@ -143,8 +131,7 @@ extension StepView {
         .accessibilitySortPriority(4)
     }
 
-    /// The top row's leading half: the rings (or "Setup", "New in Plain"), white on the window's sky, inset
-    /// from its edge as on the phone.
+    /// The rings (or "Setup", "New in Plain"), white on the window's sky.
     private var pictureRow: some View {
         HStack(spacing: 0) {
             topRowLeading
@@ -162,8 +149,7 @@ extension StepView {
             wordsRow
             Color.clear
                 .frame(height: max(0, IntroLayout.wideRoomTop(step, safeHeight: model.spreadHeight) - wideRowTop - IntroLayout.topRow))
-            // The headline on the room's center line, level with the picture; the buttons at the
-            // foot. Where they can't both fit, the words scroll above the buttons.
+            // Where the headline and the buttons can't both fit, the words scroll above the buttons.
             if step == .messages {
                 // The sign-in is on the page: it all scrolls, so the open field stays above the
                 // keyboard.
@@ -209,11 +195,9 @@ extension StepView {
             mark
             switch step {
             case .promise:
-                // The tall window and the mark (the view controller's) are the picture.
                 Spacer(minLength: 0)
             case .blocking:
-                // The mock page takes the room it is given (it clips, at least 220 pt); a window
-                // too short for that scrolls.
+                // The mock page clips, down to 220 pt; a window too short for that scrolls.
                 ViewThatFits(in: .vertical) {
                     IntroStepPicture(step: step, model: model)
                         .padding(.vertical, 20)
@@ -245,15 +229,13 @@ extension StepView {
         }
     }
 
-    /// The default-browser step's mark, standing on the window's sill (its promise-step twin is
-    /// the view controller's, which moves).
+    /// The default-browser step's mark. The promise step's is the view controller's, which moves.
     @ViewBuilder private var mark: some View {
         if step == .defaultBrowser {
             DefaultBrowserMark(model: model)
         }
     }
 
-    /// The step's headline and the line under it.
     @ViewBuilder private var heading: some View {
         Group {
             switch step {
@@ -304,7 +286,6 @@ extension StepView {
         .accessibilitySortPriority(3)
     }
 
-    /// What the step says under its picture (or under its headline, beside the picture).
     @ViewBuilder private var notes: some View {
         Group {
             switch step {
@@ -319,14 +300,11 @@ extension StepView {
                 EmptyView()
             }
         }
-        // The default page's line comes after its example, as on the phone.
         .accessibilitySortPriority(step == .defaultBrowser ? 1.5 : 3)
     }
 
-    /// The buttons, no wider than `FixedChoices.introButtonMaxWidth`, last for VoiceOver.
     private var actions: some View { actions(scroll: nil, room: 0) }
 
-    /// The same, with the Messages step's sign-in told the page it scrolls in.
     @ViewBuilder private func actions(scroll: ScrollViewProxy?, room: CGFloat) -> some View {
         Group {
             if step == .messages {
@@ -342,8 +320,8 @@ extension StepView {
     }
 }
 
-/// The step's picture in the regular layouts: the feature sheets, the icon tiles or the demo.
-/// The promise step's picture is the window and the mark (the view controller's).
+/// The step's picture in the regular layouts. The promise step's is the window and the mark (the
+/// view controller's).
 struct IntroStepPicture: View {
     let step: IntroModel.Step
     @Bindable var model: IntroModel
@@ -361,19 +339,16 @@ struct IntroStepPicture: View {
                 .entrance(2)
         case .browseForMe:
             BrowseForMeDemo(model: model)
-                // As on the phone: it grows with the text up to the largest standard size.
                 .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                 .entrance(2)
         case .messages:
             if model.messagesFlow?.stage == .notifications {
-                // The Turn On card: what a friend's message will look like.
                 NotificationPreviewBanner()
             } else {
                 MessagesConversation()
                     .entrance(3)
             }
         case .defaultBrowser:
-            // Shown, not told: a link from another app opening in Plain, already blocked.
             LinkHandoffDemo()
                 .entrance(3)
         case .packages:
@@ -383,7 +358,6 @@ struct IntroStepPicture: View {
     }
 }
 
-/// The inside step's sheets, one per feature (the phone's rows).
 private struct IntroFeatureRows: View {
     let canUnfold: Bool
 
@@ -407,7 +381,6 @@ private struct IntroFeatureRows: View {
     }
 }
 
-/// The icon step's tiles (the phone's grid).
 private struct IntroIconGrid: View {
     @Bindable var model: IntroModel
     @ScaledMetric(relativeTo: .body) private var tile: CGFloat = 92
@@ -427,10 +400,9 @@ private struct IntroIconGrid: View {
     }
 }
 
-/// The wide layout's words column: the words centered in the room, the buttons at its foot.
-/// The words rise only as far as they must to keep `IntroLayout.wideButtonGap` over the buttons.
-/// Its ideal height is the two stacked, so a `ViewThatFits` falls back to scrolling where they
-/// don't fit.
+/// The words centered in the room, the buttons at its foot. The words rise only as far as they
+/// must to keep `IntroLayout.wideButtonGap`. Its ideal height is the two stacked, so a
+/// `ViewThatFits` falls back to scrolling.
 private struct CenteredAboveFoot: Layout {
     static let gap = IntroLayout.wideButtonGap
     /// In a scroll view (which proposes no height): at least this tall, so the foot sits at the
@@ -462,7 +434,6 @@ private struct CenteredAboveFoot: Layout {
     }
 }
 
-/// Places the two columns at their spans (in the safe area's coordinates), left to right.
 private struct WideColumns<Words: View, Picture: View>: View {
     let words: CGFloat
     let wordsWidth: CGFloat
@@ -501,9 +472,8 @@ private struct WideColumns<Words: View, Picture: View>: View {
         .environment(\.layoutDirection, .leftToRight)
     }
 }
-/// The Messages step's page in the regular layouts: a scroll view that hands its content the
-/// proxy (to keep the open field above the keyboard), its own height (to fill it while it fits)
-/// and its visible height over the keyboard (`PassportSignInForm.room`).
+/// A scroll view that hands its content the proxy, its own height and its visible height over the
+/// keyboard (`PassportSignInForm.room`).
 private struct MessagesScrollPage<Content: View>: View {
     @ViewBuilder var content: (ScrollViewProxy, CGFloat, CGFloat) -> Content
     @State private var room: CGFloat = 0
@@ -512,7 +482,6 @@ private struct MessagesScrollPage<Content: View>: View {
         GeometryReader { proxy in
             ScrollViewReader { scroll in
                 ScrollView {
-                    // The room over the keyboard, where the scroll view says it.
                     content(scroll, room > 0 ? min(room, proxy.size.height) : proxy.size.height, room)
                 }
                 .scrollBounceBehavior(.basedOnSize)
@@ -524,8 +493,8 @@ private struct MessagesScrollPage<Content: View>: View {
     }
 }
 
-/// The spread's height. On the Messages step the keyboard may take some of it (the room under it
-/// shrinks and the page scrolls); every other step keeps its height whatever happens.
+/// On the Messages step the keyboard may take some of the height; every other step keeps it
+/// whatever happens.
 private struct SpreadHeight: ViewModifier {
     let height: CGFloat
     let keyboardShrinks: Bool

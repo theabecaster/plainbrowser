@@ -2,11 +2,10 @@
 // PLAIN_BLOCKED_WORDS value that replaces it in production, the checks every
 // list passes, and the filter that matches it (filter.go). It is a leaf (no
 // database, no HTTP), so config.Load checks the list with the matcher's own
-// folding before a start touches the database
-// (docs/research/private-tuning-design.md §2).
+// folding before a start touches the database.
 //
-// Nothing here prints or returns an entry: errors name a line number, a
-// count or a limit, and a list is identified by its hash.
+// Nothing here prints or returns an entry: errors name a line number, a count
+// or a limit, and a list is identified by its hash.
 package wordlist
 
 import (
@@ -26,7 +25,7 @@ import (
 // Var is the variable that holds production's list.
 const Var = "PLAIN_BLOCKED_WORDS"
 
-// The limits of a list (design §2). A value past one is refused, never cut.
+// The limits of a list. A value past one is refused, never cut.
 const (
 	MaxEncoded    = 64 << 10  // bytes of the variable's value
 	MaxDecoded    = 256 << 10 // bytes of the list once gunzipped

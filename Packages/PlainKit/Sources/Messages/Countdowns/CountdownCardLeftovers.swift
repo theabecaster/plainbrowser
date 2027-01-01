@@ -1,13 +1,12 @@
 import Foundation
 import PlainShared
 
-/// The sweep of the countdown card files' leftover temp copies (`CountdownCardFiles`). Here, not
-/// in PlainShared: it reads file dates (a required-reason API), and the widget, which links
-/// PlainShared, has no reason to (privacy manifest).
+/// Sweeps the countdown card files' leftover temp copies. Not in PlainShared: it reads file dates
+/// (a required-reason API), and the widget, which links PlainShared, has no reason to (privacy
+/// manifest).
 public enum CountdownCardLeftovers {
-    /// Removes our temp files older than `age` in `folder` and in its subfolders down to `depth`
-    /// levels (1: the thumbnails' account folders). Only names `isTempName` accepts: nothing else
-    /// is touched. Off the main thread.
+    /// Removes temp files (`isTempName` only) older than `age` seconds in `folder` and its
+    /// subfolders down to `depth` levels. Off the main thread.
     public static func remove(in folder: URL, depth: Int = 0, olderThan age: TimeInterval, now: Date = Date()) {
         let fm = FileManager.default
         let keys: [URLResourceKey] = [.contentModificationDateKey, .isDirectoryKey]
@@ -28,8 +27,7 @@ public enum CountdownCardLeftovers {
         sweep(folder, depth: depth)
     }
 
-    /// The App Group's countdown files: the records' folder (the container) and the thumbnails'.
-    /// Plain sweeps both at launch and at each countdown pass.
+    /// The App Group's records folder (the container) and the thumbnails'.
     public static func remove(olderThan age: TimeInterval = 120, now: Date = Date()) {
         guard let records = CountdownActivityRecords.fileURL else { return }
         remove(in: records.deletingLastPathComponent(), olderThan: age, now: now)

@@ -4,10 +4,8 @@ import MessagesCore
 import PlainSQLite
 import Testing
 
-/// The outbox takes only items it can send: a client id that is not time-ordered (UUIDv7) is
-/// refused before anything is written, because the sealer refuses it at every try (`bad_item`).
-/// A Plain Team report once came with a random UUID and never left the phone (dry pass 2,
-/// 2026-12-16).
+/// A client id that is not time-ordered (UUIDv7) is refused before anything is written, because the
+/// sealer refuses it at every try (`bad_item`).
 struct OutboxClientIDTests {
     private let content = OutboxContent(body: Data(#"{"t":"later","seq":1}"#.utf8), envelopeClass: EnvelopeClass.control.rawValue, audience: .members)
 

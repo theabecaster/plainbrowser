@@ -4,11 +4,10 @@ import MessagesCore
 import PlainSQLite
 import Synchronization
 
-// Writes the disk refused (full, an I/O error, a lock held too long) and that may not be lost:
-// drafts, receipts and the announcement of a new name or photo. Each is kept in memory by the
-// write that failed; one retry for all of them tries again, waiting longer each time
-// (`FixedChoices.messagesOwedWriteBackoff`). A write that lands costs nothing here. Holds of
-// a friend's key wait here too (`TrustCache.kept`), a person's checks and Accepts never.
+// Writes the disk refused that may not be lost: drafts, receipts and the announcement of a new name
+// or photo. Each is kept in memory by the write that failed; one retry for all of them waits longer
+// each time (`FixedChoices.messagesOwedWriteBackoff`). Holds of a friend's key wait here too
+// (`TrustCache.kept`), a person's checks and Accepts never.
 extension MessagesEngine {
     struct UnsavedDraft: Sendable {
         var text: String
@@ -17,7 +16,7 @@ extension MessagesEngine {
         var write: Int
     }
 
-    /// Asks for a retry of everything owed; one waits at a time.
+    /// For everything owed; one waits at a time.
     func retryOwedWritesLater() {
         guard let s = scope, s.owedWritesRetry == nil else { return }
         let key = s.key, sleep = config.sleep
@@ -38,7 +37,6 @@ extension MessagesEngine {
         }
     }
 
-    /// At a connect: what an earlier run or a refused retry left owed.
     func retryOwedWritesIfAny() {
         guard let s = scope, owesWrites(s) else { return }
         retryOwedWritesLater()
@@ -63,30 +61,32 @@ extension MessagesEngine {
         }
     }
 
-    /// No queue batch publishes the list after this flush: the unread counts it moved show now.
+    /// No queue batch publishes the list after this: the unread counts it moved show now, before
+    /// the read position is sent.
     private func retryReceipts() async {
         let read = !pendingRead.isEmpty
-        await flushReceipts()
-        if read, pendingRead.isEmpty { await publishAll() }
+        guard await storeReceipts() else { return }
+        if read { await publishAll() }
+        await sendReadPositionsNow()
+        wakeOutbox()
     }
 
     private func endOwedWritesPass() {
         guard let s = scope, s.owedWritesRetry == nil else { return }
-        // Something still waits for work under way (an announcement): looked at once more.
+        // Something still waits for work under way (an announcement).
         if owesWrites(s) { retryOwedWritesLater() } else { s.owedWriteTries = 0 }
     }
 
     // MARK: Drafts
 
-    /// A send, a delete or a notification reply took the conversation's draft: none written up to
-    /// `write` comes back.
+    /// Something took the conversation's draft: none written up to `write` comes back.
     func dropUnsavedDraft(conversationID: String, through write: Int) {
         guard let s = scope, let newest = s.newestDraftWrite[conversationID], newest <= write else { return }
         s.newestDraftWrite[conversationID] = nil
         s.unsavedDrafts[conversationID] = nil
     }
 
-    /// A write that takes a conversation's draft starts (`by` 1) or ends (-1): a retry of the draft
+    /// Starts (`by` 1) or ends (-1) a write that takes a conversation's draft: a retry of the draft
     /// landing just after it would bring the draft back.
     func holdDraftRetry(_ conversationID: String, by change: Int) {
         guard let s = scope else { return }
@@ -104,7 +104,7 @@ extension MessagesEngine {
             guard s.unsavedDrafts[conversation]?.write == draft.write, s.draftsTaken[conversation] == nil else { continue }
             let now = nowMs, newest = s.newestDraftWrite
             let done = await store.attempt("messages.draftAgain") { db -> Bool in
-                // A newer one given since this was asked for, which may be stored already.
+                // A newer one may be stored already.
                 guard newest[conversation] == draft.write,
                       try db.int("SELECT 1 FROM conversation WHERE server_id = ? AND state != ?", [conversation, StoredConversationState.deleted.rawValue]) != nil
                 else { return false }
@@ -122,7 +122,6 @@ extension MessagesEngine {
         if stored { await publishAll() }
     }
 
-    /// Makes `text` the conversation's draft; none for no text.
     nonisolated static func writeDraft(_ text: String, mentions: [MentionRange], conversationID: String, nowMs: UInt64, in db: Database) throws {
         guard let id = try db.int("SELECT id FROM conversation WHERE server_id = ?", [conversationID]) else { return }
         if text.isEmpty {
@@ -139,8 +138,7 @@ extension MessagesEngine {
     }
 }
 
-/// The newest write of each kind of thing, readable inside a write: a retry that lands after a
-/// newer one leaves it alone.
+/// Readable inside a write: a retry that lands after a newer one leaves it alone.
 final class NewestWrites<Key: Hashable & Sendable>: Sendable {
     private let writes = Mutex<[Key: Int]>([:])
 

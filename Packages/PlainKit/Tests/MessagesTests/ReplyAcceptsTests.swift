@@ -4,20 +4,15 @@ import MessagesCore
 import PlainSQLite
 import Testing
 
-/// Replying in a DM request accepts it (api §8), whatever the reply carries (OQ-55, lead
-/// 2026-12-08: fix it, never keep the quirk). The DM is a request for Ben from its creation, and
-/// Ana's first message is in it; Ben's reply, a text, a link card with its picture, photos, a
-/// video or a file, ends the request on his phone and on the server, reaches Ana whole, and Ana
-/// stops waiting.
+/// Replying in a DM request accepts it (api §8), whatever the reply carries.
 @Suite(.serialized) struct ReplyAcceptsTests {
     private let media = MediaTests()
 
     enum Reply: String, CaseIterable, Sendable { case text, card, photo, video, file }
 
-    /// A request for Ben, with Ana's one message in it. The DM is a request for Ben from its
-    /// creation (the server's rule), before Ana's message lands: Ben's phone holds "hi" before he
-    /// replies, or his reply may take the first seq and Ana rightly reads it first (test Mac 2
-    /// under load, 2026-12-17: ["hello back", "hi"]).
+    /// A request for Ben from the DM's creation (the server's rule), before Ana's message lands:
+    /// Ben's phone holds "hi" before he replies, or his reply may take the first seq and Ana
+    /// rightly reads it first.
     private func request() async throws -> Pair {
         let pair = try await Pair.make(requests: true)
         _ = await pair.ana.send("hi", in: pair.conversation)
@@ -31,7 +26,6 @@ import Testing
         return (try? await store?.read { db in try db.int("SELECT state FROM conversation WHERE server_id = ?", [conversation]) }) ?? nil
     }
 
-    /// Sends `reply` from Ben; returns the line Ana should see.
     private func send(_ reply: Reply, _ pair: Pair, _ picks: MediaTests.Picks) async throws -> String {
         let ben = pair.ben, conversation = pair.conversation
         switch reply {
@@ -65,7 +59,7 @@ import Testing
         let picks = MediaTests.Picks()
         #expect(await state(pair.ben, pair.conversation) == StoredConversationState.request.rawValue)
         let line = try await send(reply, pair, picks)
-        // At once on Ben's phone, in the transaction that stores the reply.
+        // In the transaction that stores the reply.
         #expect(await state(pair.ben, pair.conversation) == StoredConversationState.active.rawValue)
         try await eventually("Ana gets the reply", seconds: 30) { await pair.ana.texts(in: pair.conversation) == ["hi", line] }
         try await eventually("no longer a request for Ben") {
@@ -74,17 +68,15 @@ import Testing
         try await eventually("Ana no longer waits") {
             await pair.ana.probe.conversations.first { $0.id == pair.conversation }?.isWaitingForAccept == false
         }
-        // Nothing of Ben's waits or failed.
         let store = try #require(await pair.ben.engine.store)
         try await eventually("Ben's outbox is empty") { ((try? await store.read { db in try db.int("SELECT count(*) FROM outbox WHERE kind = 0") }) ?? nil) == 0 }
         if reply == .card {
-            // The picture went too: the request was accepted before it was reserved.
+            // The request was accepted before the picture was reserved.
             #expect(await pair.server.reservedKinds.contains("card_image"))
         }
         await pair.stop()
     }
 
-    /// A profile photo is not a reply: it never accepts a request this account was asked in.
     @Test func aProfilePhotoUploadNeverAccepts() async throws {
         let pair = try await request()
         let picks = MediaTests.Picks()

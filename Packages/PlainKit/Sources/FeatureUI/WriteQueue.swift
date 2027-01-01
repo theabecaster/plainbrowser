@@ -1,6 +1,5 @@
 /// Runs async writes one after another, in the order they were started, without making the caller
-/// wait. A screen's edits (a reorder, then a rename) must reach the store in the order the user
-/// made them.
+/// wait, so a screen's edits reach the store in the order the user made them.
 final class WriteQueue {
     private var last: Task<Void, Never>?
 
@@ -32,7 +31,6 @@ final class WriteQueue {
         return try await task.value
     }
 
-    /// Returns when every write started so far has finished.
     func drain() async {
         await last?.value
     }

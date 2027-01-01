@@ -45,7 +45,6 @@ func (s *Service) flagMeta(q Question, lang string, req Request, cats []string) 
 	return m
 }
 
-// flagged is o with a flag and its metadata.
 func (s *Service) flagged(o Outcome, flag string, q Question, lang string, req Request, cats []string) Outcome {
 	o.Flag, o.Meta = flag, s.flagMeta(q, lang, req, cats)
 	return o

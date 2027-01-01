@@ -4,8 +4,7 @@ import os
 import Testing
 @testable import FeatureUI
 
-/// When Plain asks the system whether it is the default browser, and what the answer does to the
-/// offers. The system call is injected; `.serialized` because the ask is one at a time per process.
+/// The system call is injected; `.serialized` because the ask is one at a time per process.
 @Suite(.serialized) struct DefaultBrowserStatusTests {
     private func freshDefaults() -> UserDefaults {
         let name = "DefaultBrowserStatusTests-\(UUID().uuidString)"
@@ -16,7 +15,6 @@ import Testing
 
     private let start = Date(timeIntervalSinceReferenceDate: 800_000_000)
 
-    /// Counts the system calls and gives the answers in order.
     private nonisolated final class FakeSystem: Sendable {
         private let state: OSAllocatedUnfairLock<(answers: [DefaultBrowserStatus.Reading], calls: Int)>
         init(_ answers: [DefaultBrowserStatus.Reading]) { state = OSAllocatedUnfairLock(initialState: (answers, 0)) }
@@ -55,8 +53,7 @@ import Testing
         #expect(!DefaultBrowserPrompts.asksSystem(arguments: [], entitled: false))
     }
 
-    /// "Is the default" ends the later asks and drops the intro's offer. Plain goes on watching for
-    /// another browser, but not while the answer is fresh.
+    /// Plain goes on watching for another browser, but not while the answer is fresh.
     @Test func beingTheDefaultRetiresTheCard() async {
         let defaults = freshDefaults()
         let system = FakeSystem([.isDefault])
@@ -67,7 +64,7 @@ import Testing
         #expect(!DefaultBrowserStatus.isDue(defaults: defaults))
     }
 
-    /// Back from Settings after Set as Default Browser: asked at once, even with a fresh answer.
+    /// Even with a fresh answer.
     @Test func asksOnTheReturnFromSettings() async {
         let defaults = freshDefaults()
         let start = start
@@ -75,7 +72,6 @@ import Testing
         #expect(!DefaultBrowserStatus.isDue(now: start.addingTimeInterval(60), defaults: defaults))
         DefaultBrowserStatus.markAskOnReturn(now: start.addingTimeInterval(30), defaults: defaults)
         #expect(DefaultBrowserStatus.isDue(now: start.addingTimeInterval(60), defaults: defaults))
-        // An answer read before Settings opened doesn't count as the one on the return.
         DefaultBrowserStatus.record(.notDefault, now: start.addingTimeInterval(40), askedAt: start.addingTimeInterval(20), defaults: defaults)
         #expect(DefaultBrowserStatus.isDue(now: start.addingTimeInterval(60), defaults: defaults))
         let system = FakeSystem([.isDefault])
@@ -85,8 +81,8 @@ import Testing
         #expect(defaults.object(forKey: DefaultBrowserStatus.askOnReturnKey) == nil)
     }
 
-    /// Rate-limited: the last answer stands (with none, no card: Plain may well be the default),
-    /// and Plain waits for the system's retry date, even for the return from Settings.
+    /// The last answer stands (with none, no card: Plain may well be the default), and Plain waits
+    /// for the system's retry date, even for the return from Settings.
     @Test func rateLimitKeepsTheLastAnswerAndWaits() async {
         let defaults = freshDefaults()
         let start = start
@@ -104,7 +100,7 @@ import Testing
         #expect(defaults.object(forKey: DefaultBrowserStatus.retryAtKey) == nil)
     }
 
-    /// No retry date, or another failure: a fixed wait, and the cached answer is kept.
+    /// A fixed wait, and the cached answer is kept.
     @Test func otherFailuresWaitTheFallback() {
         let defaults = freshDefaults()
         DefaultBrowserStatus.record(.notDefault, now: start, defaults: defaults)
@@ -117,8 +113,7 @@ import Testing
         #expect(!DefaultBrowserStatus.isDue(now: later.addingTimeInterval(60), defaults: defaults))
     }
 
-    /// TestFlight, 2026-12-07: the card showed on a phone where Plain already was the default.
-    /// A read that failed with no answer before it shows no card for the days a link may still prove it.
+    /// No card for the days a link may still prove Plain is the default.
     @Test func aFailedReadWithNoAnswerShowsNoCard() async {
         let defaults = freshDefaults()
         let start = Date.now
@@ -131,9 +126,9 @@ import Testing
         #expect(DefaultBrowserPrompts.laterAsk(arguments: [], defaults: defaults, entitled: true) == .shows)
     }
 
-    /// A stale "not the default" (Plain picked in Settings without the card) is asked again after
-    /// the recheck interval, but the scheduled asks stop at `defaultBrowserScheduledAnswers` a
-    /// year, so the return from Settings always has the system's remaining answers.
+    /// Plain may have been picked in Settings without the card. The scheduled asks stop at
+    /// `defaultBrowserScheduledAnswers` a year, so the return from Settings always has the system's
+    /// remaining answers.
     @Test func aStaleAnswerIsAskedAgainWithinTheYearsBudget() async {
         let defaults = freshDefaults()
         let start = start
@@ -142,23 +137,21 @@ import Testing
         let month = start.addingTimeInterval(30 * 24 * 60 * 60)
         #expect(DefaultBrowserStatus.isDue(now: month, defaults: defaults), "a 30-day-old answer is asked again")
         #expect(await DefaultBrowserStatus.refreshIfDue(asking: true, now: { month }, defaults: defaults, read: system.read))
-        // Two answers this year: the next month's recheck waits, the return from Settings doesn't.
         let twoMonths = month.addingTimeInterval(FixedChoices.defaultBrowserRecheckInterval)
         #expect(!DefaultBrowserStatus.isDue(now: twoMonths, defaults: defaults))
         DefaultBrowserStatus.markAskOnReturn(now: twoMonths, defaults: defaults)
         #expect(DefaultBrowserStatus.isDue(now: twoMonths, defaults: defaults))
         let back = twoMonths.addingTimeInterval(60)
         #expect(await DefaultBrowserStatus.refreshIfDue(asking: true, now: { back }, defaults: defaults, read: system.read))
-        // Answers count for a year: just under a year on, three still do; once the first two
-        // leave, one is left and the recheck asks again.
+        // Answers count for a year: just under a year on, three still do; once the first two leave,
+        // the recheck asks again.
         let day = TimeInterval(24 * 60 * 60)
         #expect(!DefaultBrowserStatus.isDue(now: start.addingTimeInterval(DefaultBrowserStatus.budgetSpan - day), defaults: defaults))
         #expect(DefaultBrowserStatus.isDue(now: month.addingTimeInterval(DefaultBrowserStatus.budgetSpan + day), defaults: defaults))
         #expect(system.calls == 3)
     }
 
-    /// iOS sends another app's web links only to the default browser: one arriving retires the
-    /// card and records "is the default" without a system call. Plain's own links, a Mac, a
+    /// iOS sends another app's web links only to the default browser. Plain's own links, a Mac, a
     /// build without the entitlement and an isolated test run don't count.
     @Test func aWebLinkFromAnotherAppRetiresTheCard() {
         let defaults = freshDefaults()
@@ -180,8 +173,8 @@ import Testing
         #expect(!DefaultBrowserStatus.recordLinkFromAnotherApp([web], arguments: [], defaults: defaults, entitled: true, onMac: false))
     }
 
-    /// An answer kept by a build from before the count (only its date) counts against the budget,
-    /// so an upgrade never spends the answers the return from Settings needs.
+    /// An older build kept only its date. It counts against the budget, so an upgrade never spends
+    /// the answers the return from Settings needs.
     @Test func anAnswerFromBeforeTheCountCounts() {
         let defaults = freshDefaults()
         DefaultBrowserStatus.record(.notDefault, now: start, defaults: defaults)
@@ -191,8 +184,7 @@ import Testing
         #expect(!DefaultBrowserStatus.isDue(now: start.addingTimeInterval(60 + FixedChoices.defaultBrowserRecheckInterval), defaults: defaults))
     }
 
-    /// A web link that proves "is the default" while the system is being asked wins over the
-    /// system's older "not the default".
+    /// It comes while the system is being asked.
     @Test func aLinkDuringTheAskWins() async {
         nonisolated(unsafe) let defaults = freshDefaults()
         let start = start
@@ -207,7 +199,7 @@ import Testing
         #expect(DefaultBrowserPrompts.offersIntroStep(arguments: [], defaults: defaults, entitled: true) == false)
     }
 
-    /// The link retires the card even in the forced test run, which is how the UI test proves it.
+    /// Which is how the UI test proves it.
     @Test func aWebLinkRetiresTheForcedCard() {
         let defaults = freshDefaults()
         let forced = ["-PlainInMemoryStore", "-PlainForceDefaultBrowserPrompts"]
@@ -219,8 +211,8 @@ import Testing
 
     // MARK: The intro's trips to Settings
 
-    /// Two trips are asked about, for good; the third has no ask to spend. Trying again before the
-    /// answer to a trip is in is the same trip.
+    /// For good; the third has no ask to spend. Trying again before the answer to a trip is in is
+    /// the same trip.
     @Test func theIntroAsksAboutTwoTrips() async {
         let defaults = freshDefaults()
         let start = start
@@ -239,7 +231,7 @@ import Testing
         #expect(system.calls == 2)
     }
 
-    /// Someone who used Plain before the page existed may have spent answers: one of the four stays.
+    /// Someone who used Plain before the page existed may have spent answers.
     @Test func theIntroKeepsOneOfTheYearsAnswers() {
         let start = start
         for (spent, asks) in [(2, true), (3, false)] {
@@ -250,7 +242,6 @@ import Testing
         }
     }
 
-    /// Trying again while the system answers the first trip is a second one: the limit holds.
     @Test func aRetryDuringTheAskCounts() async {
         nonisolated(unsafe) let defaults = freshDefaults()
         let start = start
@@ -268,7 +259,7 @@ import Testing
         #expect(defaults.object(forKey: DefaultBrowserStatus.askOnReturnKey) != nil)
     }
 
-    /// Trying again while a trip is awaited, and Settings not opening that time, loses nothing.
+    /// Settings did not open that time.
     @Test func aFailedRetryKeepsTheTrip() async {
         let defaults = freshDefaults()
         let start = start
@@ -282,7 +273,7 @@ import Testing
             to: again, asking: true, now: { start.addingTimeInterval(20) }, defaults: defaults, read: system.read) == .isDefault)
     }
 
-    /// Another window goes to Settings while this trip is awaited: an older yes is not its answer.
+    /// An older yes is not this trip's answer.
     @Test func anotherWindowsTripIsNoAnswer() async {
         let defaults = freshDefaults()
         let start = start
@@ -295,7 +286,6 @@ import Testing
         #expect(system.calls == 0)
     }
 
-    /// No answer is not a no: the page claims nothing.
     @Test func aRefusedAskIsUnknown() async {
         for reading in [DefaultBrowserStatus.Reading.rateLimited(retry: nil), .unavailable] {
             let defaults = freshDefaults()
@@ -306,8 +296,7 @@ import Testing
         }
     }
 
-    /// The browser under an update intro asks on the same return: one system call, and the page
-    /// still gets its answer.
+    /// One system call, and the page still gets its answer.
     @Test func theAnswerIsSharedWithWhoeverAsksFirst() async {
         nonisolated(unsafe) let defaults = freshDefaults()
         let system = FakeSystem([.isDefault])
@@ -321,8 +310,7 @@ import Testing
         }
         async let browser = DefaultBrowserStatus.refreshIfDue(asking: true, defaults: defaults, read: slow)
         for await _ in reading { break }
-        // The page asks while the browser's read is still going. Two signals: a second read would
-        // fail the count below, not hang the test.
+        // Two signals: a second read would fail the count below, not hang the test.
         async let page = DefaultBrowserStatus.answer(to: trip, asking: true, defaults: defaults, read: slow)
         Task {
             goOn.signal()

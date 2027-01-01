@@ -5,13 +5,10 @@ import Foundation
 import Testing
 import UIKit
 
-/// The load bar's moves are Core Animation animations on the bar's fill, drawn by the render
-/// server, and a new load ends them at once. As SwiftUI `Animation`s UIKit stepped them on the
-/// main thread (its in-process animator), and one of them never reported its end: XCUITest then
-/// waited the full 60 s after a Back or a link opened in a new tab (GestureTests, ShellTests,
-/// 1 in about 22 runs under load). `-PlainIdleProbe` caught the open animation state each time,
-/// started by `ProgressBar.move(to:)` (ci-green-2, 2026-12-15). The in-process animator runs only
-/// in a window scene, which package tests do not have, so this pins the kind of animation.
+/// The load bar's moves must be Core Animation animations, drawn by the render server. SwiftUI
+/// `Animation`s are stepped on the main thread by UIKit's in-process animator, where one can fail
+/// to report its end: XCUITest then waits the full 60 s. That animator runs only in a window scene,
+/// which package tests do not have, so this pins the kind of animation.
 @MainActor
 @Suite(.serialized) struct ProgressBarIdleTests {
     private func bar() -> (ProgressBar, UIWindow) {
@@ -24,12 +21,10 @@ import UIKit
         return (bar, window)
     }
 
-    /// The fill: the bar's one subview.
     private func fill(_ bar: ProgressBar) throws -> CALayer {
         try #require(bar.subviews.first?.layer)
     }
 
-    /// No blue inside private: the bar takes Coal's colors with the private look, and leaves them with it.
     @Test func thePrivateLookTurnsTheBarNeutral() throws {
         let (bar, window) = bar()
         defer { withExtendedLifetime(window) {} }
@@ -73,7 +68,7 @@ import UIKit
         try #require(UIView.areAnimationsEnabled)
         let (bar, window) = bar()
         defer { withExtendedLifetime(window) {} }
-        // Shown at once by the first report: nothing moves before the finish.
+        // The first report shows it at once.
         bar.setProgress(0.1)
         let layer = try fill(bar)
         try #require(layer.animationKeys()?.isEmpty ?? true)
@@ -85,8 +80,7 @@ import UIKit
         #expect(layer.affineTransform().tx == 0, "the fill's model value is the full bar")
     }
 
-    /// A bar button's fade between shown and hidden: a Core Animation spring too, for the same
-    /// reason (the idle probe caught it open after a link opened a new tab, ci-green-2).
+    /// For the same reason.
     @Test func aButtonsFadeIsACoreAnimationSpring() throws {
         try #require(UIView.areAnimationsEnabled)
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 100))

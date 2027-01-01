@@ -2,7 +2,6 @@ import Foundation
 import Testing
 @testable import TabGalleryUI
 
-/// The strip's and the sidebar's short titles.
 @MainActor
 struct CompactTitleTests {
     func item(_ title: String, _ url: String) -> TabGalleryItem {

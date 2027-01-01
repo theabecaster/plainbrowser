@@ -1,8 +1,6 @@
 import Foundation
 
-/// The values a scenario hands to the API. Kept as a pass-through so the scenarios read as they
-/// were recorded in step 0; the exactness check they once fed (witnesses for bindings
-/// `sqlite3_expanded_sql` can hide) retired with the transcript goldens.
+/// The values a scenario hands to the API: a pass-through.
 final class ScenarioInputs {
     func real(_ value: Double) -> Double { value }
     func text(_ value: String) -> String { value }

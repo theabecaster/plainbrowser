@@ -4,9 +4,7 @@ import Foundation
 import Testing
 import UIKit
 
-/// A menu opened while someone else's countdown runs (bug audit M11): at zero its countdown
-/// section is built again, so I'm In, Late and Can't leave the open menu instead of staying as
-/// taps that do nothing; the rest of the menu stays as it was.
+/// At zero the open menu's countdown section is built again, so I'm In, Late and Can't leave it.
 @MainActor
 struct CountdownMenuZeroTests {
     @Test func theAnswersLeaveTheMenuAtZero() throws {

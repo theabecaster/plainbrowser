@@ -1,15 +1,15 @@
 package main
 
-// Mail to the owner (§9.3) through Resend's HTTP API
-// (https://resend.com/docs/api-reference/emails/send-email): plain text,
-// from team@plainbrowser.com to PLAIN_TEAM_MAIL_TO, one Idempotency-Key per
-// mail (Resend keeps it 24 hours).
+// Mail to the owner through Resend's HTTP API
+// (https://resend.com/docs/api-reference/emails/send-email): plain text, from
+// team@plainbrowser.com to PLAIN_TEAM_MAIL_TO, one Idempotency-Key per mail
+// (Resend keeps it 24 hours).
 //
 // One allocator for the bot's share of the account's daily mail
-// (PLAIN_TEAM_MAIL_DAILY, default 2): the day's first reports go at once
-// (all but one of the share), the rest, Monday's roll-up and anything that
-// could not be mailed go in one digest at 14:00 UTC. Sending, attempts and
-// their limits: team_mailsend.go. The mail never names Abe: it is to him.
+// (PLAIN_TEAM_MAIL_DAILY, default 2): the day's first reports go at once (all
+// but one of the share), the rest, Monday's roll-up and anything that could not
+// be mailed go in one digest at 14:00 UTC. Sending, attempts and their limits:
+// team_mailsend.go.
 
 import (
 	"bytes"

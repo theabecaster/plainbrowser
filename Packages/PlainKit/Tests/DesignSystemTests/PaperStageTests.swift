@@ -3,7 +3,6 @@ import Testing
 import UIKit
 @testable import DesignSystem
 
-/// One paper figure at a time (`PaperStage`): who goes for whom.
 @MainActor @Suite(.serialized) struct PaperStageTests {
     private final class Figure: UIView, PaperFigure {
         var yields = 0

@@ -8,17 +8,14 @@ import UIKit
 import VisionKit
 import os
 
-/// Scan Card: the camera reads the card's printed number and expiry (docs/research/autofill.md,
-/// "Card scan"). iOS has no public card scanner, so this is VisionKit's live text scanner with
-/// Plain's reader on its text (`CardScan`). Recognition runs in VisionKit, off the main thread;
-/// nothing is photographed or kept, and only a number that passes the card check digit in two
-/// looks in a row is taken.
+/// Scan Card: the camera reads the card's printed number and expiry. iOS has no public card
+/// scanner, so this is VisionKit's live text scanner with Plain's reader on its text (`CardScan`).
+/// Nothing is photographed or kept, and a number is taken only when it passes the check digit in
+/// two looks in a row.
 struct CardScannerView: UIViewControllerRepresentable {
-    /// A device with a camera that can read text (never the simulator).
     @MainActor static var isSupported: Bool { DataScannerViewController.isSupported }
 
     let onRead: (CardScan.Reading) -> Void
-    /// The camera could not start: the screen closes instead of asking for a card it can't see.
     var onFailed: () -> Void = {}
 
     func makeCoordinator() -> Coordinator { Coordinator(onRead: onRead) }
@@ -33,8 +30,7 @@ struct CardScannerView: UIViewControllerRepresentable {
         do {
             try scanner.startScanning()
         } catch {
-            // Bug audit W11: the hint stayed up over a camera that never started. After this
-            // view update, not inside it.
+            // After this view update, not inside it.
             Task { @MainActor [onFailed] in onFailed() }
         }
         return scanner
@@ -66,7 +62,7 @@ struct CardScannerView: UIViewControllerRepresentable {
 
         private func look(at items: [RecognizedItem]) {
             guard !didRead else { return }
-            // Top to bottom, as the card reads: a number stacked in rows joins in order.
+            // Top to bottom, so a number stacked in rows joins in order.
             let lines = items.sorted { $0.bounds.topLeft.y < $1.bounds.topLeft.y }.compactMap { item -> String? in
                 if case .text(let text) = item { return text.transcript } else { return nil }
             }.flatMap { $0.split(whereSeparator: \.isNewline).map(String.init) }
@@ -78,7 +74,6 @@ struct CardScannerView: UIViewControllerRepresentable {
                 return
             }
             didRead = true
-            // Keep an expiry either look found.
             var best = reading
             if best.expiryMonth == nil { (best.expiryMonth, best.expiryYear) = (last?.expiryMonth, last?.expiryYear) }
             onRead(best)
@@ -86,12 +81,9 @@ struct CardScannerView: UIViewControllerRepresentable {
     }
 }
 
-/// The scanner's screen: the camera edge to edge, one line saying what to do, and Cancel.
 struct CardScannerScreen: View {
-    /// The card read, or nil for Cancel.
     let onDone: (CardScan.Reading?) -> Void
     @State private var interval: OSSignpostIntervalState?
-    /// The camera's switch for Plain: nil until iOS answered (its own prompt, the first time).
     @State private var cameraAllowed: Bool?
     @Environment(\.openURL) private var openURL
 
@@ -100,7 +92,6 @@ struct CardScannerScreen: View {
             Color.black.ignoresSafeArea()
             if cameraAllowed == true {
                 CardScannerView { reading in
-                    // The read is invisible until the form shows it: a success tap as it lands.
                     Haptic.success.play()
                     finish(reading)
                 } onFailed: {
@@ -108,8 +99,8 @@ struct CardScannerScreen: View {
                 }
                 .ignoresSafeArea()
             } else if cameraAllowed == false {
-                // The switch is off: one line where it happened, and the way to it
-                // (docs/ui-reference.md, "Switched-off features").
+                // The permission is off: one line, and the way to it (docs/ui-reference.md, "Switched-off
+                // features").
                 VStack(spacing: Spacing.m) {
                     Text("Camera is off for Plain").foregroundStyle(.white)
                     Button("Open Settings") {

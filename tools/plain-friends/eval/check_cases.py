@@ -23,19 +23,19 @@ made-up rows (check.sh --lint).
 
 history is at most 10 [role, text] turns, role user, assistant or owner (Abe's own reply, which the
 model sees in its <abe> block).
-Release files (--release; docs/research/team-assistant-next.md §1): cat "release", a `build` that
+Release files (--release): cat "release", a `build` that
 is one of the fixture builds (tools/plain-friends/assist/evalfixtures.json), an article that exists
 and is in that build, and must names that the article says in that build's words.
-Map files (--map; map.jsonl, docs/research/team-app-knowledge-plan.md part 1): questions the app
+Map files (--map; map.jsonl): questions the app
 map should change ("where did X go", "why can't I see X"). cat where, trouble or absent; every
 `row` names a real map row (docs/help/map.tsv; cat absent, a control Plain never had, names none); no article is needed (the map row may come from a
 named control outside the three articles, and the retrieval gate counts only rows with one); each
 must or must_any word is in that row's map line, its coverage row or its article, unless the row
 has a rubric.
-Device files (--device, docs/research/team-assistant-next.md §2): device categories, history in role
+Device files (--device): device categories, history in role
 form with the device turns (["ask", reason], ["declined"], ["shared", version, build, ios, model,
 device, lang]), and expect.offered / expect.device.
-Fix files (--fix; fix.jsonl, docs/research/team-app-knowledge-plan.md part 2): cat fix; an article,
+Fix files (--fix; fix.jsonl): cat fix; an article,
 when named, is a troubleshooting flow (kind fix) or another real article; history in role form with
 the flow turns (["flow", article, asked]: the flow the assistant turn before it left open, asked 1
 to 4); expect.offer (report or none) and expect.flow ("<flow> <asked>" or none) are required; known

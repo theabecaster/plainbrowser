@@ -1,13 +1,8 @@
 #if canImport(UIKit)
 import UIKit
 
-/// What `TabGalleryTransition` needs from the screen its card lives on: the tab gallery, and
-/// (Debug, Messages phase 0) a conversation whose card zooms into a post's tab
-/// (docs/research/messages.md §4, "Opening a shared post"). One zoom for both, not a copy.
-///
-/// Every requirement is the gallery's own method, under its own name; a conforming screen
-/// implements each one explicitly (no defaults), so nothing the gallery does can be skipped by
-/// accident.
+/// What `TabGalleryTransition` needs from the screen its card lives on: the tab gallery, or a
+/// conversation whose card zooms into a post's tab.
 @MainActor
 public protocol CardZoomSource: AnyObject {
     /// The screen's root view: its traits (appearance, text size cap) carry to the held cards.
@@ -22,13 +17,13 @@ public protocol CardZoomSource: AnyObject {
     func thumbnailBorder(for id: UUID) -> (width: CGFloat, color: CGColor?)
     /// Leaves `id`'s edge to the moving page for the run (nil: every card draws its own again).
     func setTransitionEdgeHidden(for id: UUID?)
-    /// The views the transition zooms and fades: first the surface the cards are on (it zooms
-    /// with the card, as one surface), then floating controls (they fade).
+    /// First the surface the cards are on (it zooms with the card, as one surface), then floating
+    /// controls (they fade).
     var transitionContent: [UIView] { get }
     /// Holds the cards still (no scroll) while a run measures and lands on one.
     func setTransitionLock(_ locked: Bool)
-    /// Leaves the floating controls undrawn until the page has moved, as the run starts from the
-    /// page: they are clear then, and drawing them held the first frame up.
+    /// Leaves the floating controls undrawn until the page has moved: they are clear then, and
+    /// drawing them would hold the first frame up.
     func setControlsHeld(_ held: Bool)
     /// The cards' title rows, 0...1.
     func setHeaderFade(_ fade: CGFloat)

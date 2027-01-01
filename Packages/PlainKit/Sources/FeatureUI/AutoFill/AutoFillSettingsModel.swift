@@ -6,19 +6,13 @@ import Observation
 import PerfSignposts
 import Storage
 
-/// Settings > AutoFill: the saved addresses and cards (docs/decisions.md, "AutoFill"). Every read
-/// and write is the store's, off the main thread; the model keeps what the list shows.
 @MainActor @Observable
 public final class AutoFillSettingsModel {
     public private(set) var addresses: [AutoFillAddress] = []
     public private(set) var cards: [PaymentCardSummary] = []
-    /// The device has a passcode, so cards can be kept.
     public private(set) var canKeepCards = true
     public private(set) var isLoaded = false
-    /// One line under the list when a save or a delete failed.
     public var errorMessage: String?
-    /// A name to start the first address with (the user's Passport name), so the form is not
-    /// empty where Plain already knows something.
     public var suggestedName: String?
     private let store: any AutoFillStoring
     /// Runs after every change, so the suggestion bar and the save offers see it.
@@ -28,24 +22,21 @@ public final class AutoFillSettingsModel {
         self.store = store
     }
 
-    /// The Settings row's value.
     public var summary: String {
         isLoaded ? AutoFillRules.settingsValue(addresses: addresses.count, cards: cards.count) : ""
     }
 
     public func load() async {
         canKeepCards = await store.canKeepCards()
-        // The no-passcode line belongs to that state only: once a passcode is back it goes.
         if canKeepCards, errorMessage == AutoFillRules.noPasscodeLine { errorMessage = nil }
         let readAddresses = try? await store.addresses()
         let readCards = try? await store.cards()
         addresses = readAddresses ?? addresses
         cards = readCards ?? cards
-        // A failed read is not an empty list (bug audit W11): the list says so, and the Settings
-        // row shows no count until a read works.
+        // A failed read is not an empty list: the list says so, and the Settings row shows no count.
         guard readAddresses != nil, readCards != nil else {
             if errorMessage == nil { errorMessage = Self.loadFailedLine }
-            // What was read before may be out of date: no count until a read works again.
+            // What was read before may be out of date.
             isLoaded = false
             return
         }
@@ -76,7 +67,6 @@ public final class AutoFillSettingsModel {
         await saving { await self.change("card") { try await self.store.save(card) } }
     }
 
-    /// Runs one save at a time; one asked for while another runs is refused (false).
     private func saving(_ work: () async -> Bool) async -> Bool {
         guard !isSaving else { return false }
         isSaving = true

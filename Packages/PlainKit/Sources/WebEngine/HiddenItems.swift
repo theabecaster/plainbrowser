@@ -4,15 +4,15 @@ import Foundation
 import UIKit
 import WebKit
 
-/// The items hidden per site (Hide Distracting Items), answered from memory: every page's start
-/// script is built from `choices`, so the shell keeps a launch copy and writes behind it.
+/// The items hidden per site, answered from memory: every page's start script is built from
+/// `choices`, so the shell keeps a launch copy and writes behind it.
 public protocol HiddenItemsStore: AnyObject {
     var choices: HiddenItemsChoices { get }
-    /// Replaces `site`'s items; an empty list shows them all again.
+    /// An empty list shows them all again.
     func setItems(_ selectors: [String], forSite site: String)
 }
 
-/// Hidden items kept in memory: tests and previews.
+/// For tests and previews.
 public final class InMemoryHiddenItemsStore: HiddenItemsStore {
     public private(set) var choices = HiddenItemsChoices()
 
@@ -23,9 +23,8 @@ public final class InMemoryHiddenItemsStore: HiddenItemsStore {
     }
 }
 
-/// A private session's hidden items over the regular ones: the regular sites read through, the
-/// session's own lists kept in memory and dropped with it (an explicit empty list shows a site's
-/// regular items in private tabs only). Nothing a private tab hides or shows is saved.
+/// A private session's hidden items over the regular ones: reads fall through, the session's own
+/// lists stay in memory (an explicit empty list shows a site's regular items in private tabs only).
 final class LayeredHiddenItemsStore: HiddenItemsStore {
     private let base: any HiddenItemsStore
     private var own: [String: [String]] = [:]
@@ -46,16 +45,16 @@ final class LayeredHiddenItemsStore: HiddenItemsStore {
     }
 }
 
-/// How picking looks and moves, from the shell's design values (the engine doesn't see
-/// DesignSystem): the outline's color and the dissolve.
+/// How picking looks and moves, from the shell's design values: the engine doesn't see
+/// DesignSystem.
 public struct HiddenItemsLook: Sendable {
     public var accent: UIColor
-    /// How long an item takes to go (seconds).
+    /// Seconds.
     public var dissolve: TimeInterval
     public var scale: CGFloat
     /// CSS px.
     public var blur: CGFloat
-    /// Reduce Motion: the item only fades.
+    /// The item only fades.
     public var reduceMotion: Bool
 
     public init(accent: UIColor, dissolve: TimeInterval, scale: CGFloat, blur: CGFloat, reduceMotion: Bool) {
@@ -69,44 +68,40 @@ public struct HiddenItemsLook: Sendable {
 
 /// What one tap in pick mode did.
 public enum HiddenItemPick: Sendable, Equatable {
-    /// An item went: its selector, and whether the page's scroll lock went with it.
+    /// `unlocksScroll`: the page's scroll lock went with the item.
     case hidden(selector: String, unlocksScroll: Bool)
-    /// The tap was on something Plain won't hide (the page itself, most of the screen, an item
-    /// with no selector that would find it again).
+    /// The tap was on something Plain won't hide: the page itself, most of the screen, an item with
+    /// no selector that would find it again.
     case refused
 }
 
 /// Hide Distracting Items' page side (docs/decisions.md, "Hide Distracting Items"). Two scripts,
 /// both in the engine's content world:
 ///
-/// - `userScript(choices:)`, at every main-frame document start: the sites' selectors as one JSON
-///   string; for the page's own site it adds one `<style>` (`display:none !important`) before the
-///   page draws, so a hidden item never flashes. Once the document is parsed it drops any rule
-///   that finds the page itself (its body, its main column or an open modal, or an ancestor): a
-///   selector that matched an ad yesterday never takes the article today. A page that removes the
-///   style gets it back. Sites without items pay one parse and one lookup.
-/// - `pickerSource`, added only when the user starts picking: the outline under the finger, the
-///   tap that hides with a dissolve, and the selector built for it.
+/// - `userScript(choices:)`, at every main-frame document start: for the page's own site it adds
+///   one `<style>` before the page draws, so a hidden item never flashes. Once the document is
+///   parsed it drops any rule that finds the page itself (its body, its main column, an open modal,
+///   or an ancestor): a selector that matched an ad yesterday never takes the article today.
+/// - `pickerSource`, added only when the user starts picking.
 enum HiddenItems {
-    /// The first line of the start script, so the pool can tell it from the others.
+    /// So the pool can tell the script from the others.
     static let marker = "// Plain hidden items"
 
     static func isHiddenItemsScript(_ script: WKUserScript) -> Bool {
         script.source.hasPrefix(marker)
     }
 
-    /// The start script for one kind of tab.
     static func userScript(choices: HiddenItemsChoices) -> WKUserScript {
         WKUserScript(source: source(choices: choices), injectionTime: .atDocumentStart, forMainFrameOnly: true, in: UserScripts.world)
     }
 
-    /// The sites' selectors as a JS string literal holding JSON (`JSON.parse` is the fastest way
-    /// in for data).
+    /// A JS string literal holding JSON (`JSON.parse` is the fastest way in for data).
     static func literal(_ sites: [String: [String]]) -> String {
         let data = (try? JSONSerialization.data(withJSONObject: sites, options: [.sortedKeys])) ?? Data("{}".utf8)
         let json = String(decoding: data, as: UTF8.self)
         let encoded = (try? JSONSerialization.data(withJSONObject: [json], options: [])) ?? Data("[\"{}\"]".utf8)
-        // `["…"]` → `"…"`: JSON's string escaping is valid JS, and U+2028/9 are legal in JS strings since ES2019.
+        // `["…"]` → `"…"`: JSON's string escaping is valid JS, and U+2028/9 are legal in JS strings
+        // since ES2019.
         return String(String(decoding: encoded, as: UTF8.self).dropFirst().dropLast())
     }
 
@@ -127,7 +122,7 @@ enum HiddenItems {
     }
 
     /// The live part every page gets: the style, the rules, the guard. `engine.set(list, animate)`
-    /// replaces the site's list (the pool calls it when the list changes under an open page).
+    /// replaces the site's list under an open page.
     static let coreSource = """
         const maxShare = \(FixedChoices.hiddenItemMaxViewportShare);
         const unlockMark = '\(HiddenItemsChoices.unlockScroll)';
@@ -320,14 +315,13 @@ enum HiddenItems {
         };
         """
 
-    /// Tells an open page its site's list now (Show Hidden Items, or a change made in another
-    /// window or tab). `fade`: the items coming back fade in over that long (ms).
+    /// Tells an open page its site's list now. `fade`: the items coming back fade in over that long
+    /// (ms).
     static func setSource(_ selectors: [String], fade: Int?) -> String {
         let list = (try? JSONSerialization.data(withJSONObject: selectors)).map { String(decoding: $0, as: UTF8.self) } ?? "[]"
         return "globalThis.__plainHidden ? globalThis.__plainHidden.set(\(list), \(fade != nil), \(fade ?? 0)) : null"
     }
 
-    /// Options for one pick session (`HiddenItemsLook`, with Plain's fixed choices).
     static func optionsJSON(_ look: HiddenItemsLook) -> String {
         var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
         look.accent.getRed(&red, green: &green, blue: &blue, alpha: &alpha)
@@ -340,8 +334,8 @@ enum HiddenItems {
             """
     }
 
-    /// Starts picking on the page (`callAsyncJavaScript` body). Defines the picker once per
-    /// document; the start script's engine is made here too for a page that loaded without it.
+    /// Defines the picker once per document (a `callAsyncJavaScript` body); the start script's
+    /// engine is made here too for a page that loaded without it.
     static func beginBody(_ look: HiddenItemsLook) -> String {
         """
         if (!globalThis.__plainHidden) {
@@ -366,16 +360,16 @@ enum HiddenItems {
         return await picker.next();
         """
 
-    /// Ends picking: `keep` leaves what was hidden hidden; otherwise it all comes back. Answers
-    /// what was hidden this session and is kept: `{selector, unlock}` each.
+    /// `keep` leaves what was hidden hidden; otherwise it all comes back. Answers what is kept:
+    /// `{selector, unlock}` each.
     static func endSource(keep: Bool) -> String {
         "globalThis.__plainHidden && globalThis.__plainHidden.picker ? globalThis.__plainHidden.picker.end(\(keep)) : []"
     }
 
     /// The picker. Its listeners sit on the window in the capture phase and stop the page's own
-    /// handling of a press (never the scrolling: no touch's default is prevented), so a tap on a
-    /// link or a button hides it instead of acting. Frames take no touches while it runs, so a
-    /// tap on an embedded ad reaches it and the frame itself is the item.
+    /// handling of a press (never the scrolling), so a tap on a link hides it instead of acting.
+    /// Frames take no touches while it runs, so a tap on an embedded ad reaches it and the frame
+    /// itself is the item.
     static let pickerSource = """
         const engine = globalThis.__plainHidden;
         const P = engine.picker = {

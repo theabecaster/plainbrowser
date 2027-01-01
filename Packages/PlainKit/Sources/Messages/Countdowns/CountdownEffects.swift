@@ -1,31 +1,24 @@
 import MessagesCore
 import PlainShared
 
-// Pure countdown effects decision core (docs/research/chat-timer-plan.md §13.3, §13.4, §13.6,
-// §13.7; ported line-for-line from Packages/PlainKit/Tests/CountdownModelTests/Model/
-// Derived.swift, Effects.swift, Reducer.swift, Rules.swift).
-//
-// Zero I/O, zero clocks read, zero UIKit/ActivityKit/UserNotifications imports, zero global state.
-// Every function is a pure transformation of its input snapshots.
+// Pure countdown effects decision core: no I/O, no clock read, no system framework, no global
+// state. It is a line-for-line port of the executable model in Tests/CountdownModelTests/Model; the
+// rule names ("13.4#7") are the model's.
 
-/// Pure decision core for countdown reminders, delivered rows, Live Activities, and App Group
-/// records (plan §13.3, §13.4, §13.6, §13.7).
+/// Decides reminders, delivered rows, Live Activities, and App Group records.
 public enum CountdownEffects {
-    // MARK: Reminder Identifiers (§13.3; lead ruling 2026-12-13 #6)
+    // MARK: Reminder Identifiers
 
-    /// Common prefix for all countdown reminder identifiers (`countdown.<accountTag>.<key>` and
-    /// legacy `countdown.<key>`).
+    /// Also the prefix of the legacy form, `countdown.<key>`.
     public static let reminderIDPrefix = "countdown."
 
-    /// Builds the account-scoped reminder identifier `countdown.<accountTag>.<key>` so two accounts
-    /// on one phone never collide (§13.3, lead ruling 2026-12-13 #6).
+    /// Scoped by account, so two accounts on one phone never collide.
     public static func reminderID(accountTag: String, key: String) -> String {
         "\(reminderIDPrefix)\(accountTag).\(key)"
     }
 
-    /// Parses either `countdown.<accountTag>.<key>` or the legacy 2-part `countdown.<key>`
-    /// identifier so launch and sign-out can recognise and clean up legacy reminders
-    /// (§13.3, lead ruling 2026-12-13 #6). Returns `nil` for non-countdown or malformed IDs.
+    /// Also parses the legacy `countdown.<key>`, so launch and sign-out can clean it up. `nil` for
+    /// anything else.
     public static func parseReminderID(_ id: String) -> ParsedCountdownReminderID? {
         guard id.hasPrefix(reminderIDPrefix) else { return nil }
         let rest = id.dropFirst(reminderIDPrefix.count)
@@ -48,15 +41,13 @@ public enum CountdownEffects {
 
     // MARK: Clock & Rendering Helpers (`Derived.swift`, `Reducer.swift`, `Effects.swift`)
 
-    /// Plain's server-to-wall offset in ms: server now as Plain uses it minus the wall clock, or
-    /// `nil` before the first server sample this boot (ports `Derived.serverMinusWall`, §13.4, G2).
+    /// `nil` before the first server sample this boot.
     static func serverMinusWallMs(_ ctx: CountdownPhoneContext) -> Int64? {
         guard let n = ctx.serverNowMs else { return nil }
         return Int64(clamping: n) &- Int64(clamping: ctx.wallNowMs)
     }
 
-    /// The `staleDate` Plain writes for a server-time end: the end converted to this phone's wall
-    /// clock in ms, or `nil` without a clock sample (ports `Derived.staleWallFor`, §13.4, §13.9).
+    /// The end on this phone's wall clock, or `nil` without a clock sample.
     static func staleWallMs(_ ctx: CountdownPhoneContext, endServerMs: UInt64) -> UInt64? {
         guard let offset = serverMinusWallMs(ctx) else { return nil }
         let (wall, overflow) = Int64(clamping: endServerMs).subtractingReportingOverflow(offset)
@@ -64,15 +55,13 @@ public enum CountdownEffects {
         return wall > 0 ? UInt64(wall) : 0
     }
 
-    /// ActivityKit timestamp in Unix seconds for Plain's end of a card: `card.content.stamp` +
-    /// 10 years, reading no clock (§13.4 Writers).
+    /// The timestamp for Plain's end of a card: its stamp plus 10 years, reading no clock.
     static func endStampSeconds(for card: CountdownCardSnapshot, _ cfg: CountdownEffectsConfig = .default) -> Int64 {
         let (sum, overflow) = card.content.stamp.addingReportingOverflow(cfg.endStampOffsetSeconds)
         return overflow ? Int64.max : sum
     }
 
-    /// The pending request's fire moment as Plain reads it in its own server time (ms), or `nil`
-    /// without a clock sample (ports `Derived.fireView`, §13.3).
+    /// The pending request's fire moment in server time (ms), or `nil` without a clock sample.
     static func fireViewServerMs(_ req: CountdownRequestSnapshot, _ ctx: CountdownPhoneContext) -> UInt64? {
         guard let offset = serverMinusWallMs(ctx) else { return nil }
         let (server, overflow) = Int64(clamping: req.fireWallMs).addingReportingOverflow(offset)
@@ -80,54 +69,49 @@ public enum CountdownEffects {
         return server > 0 ? UInt64(server) : 0
     }
 
-    /// True when the pending request's fire moment is at or past now, within the due window (2 s),
-    /// or explicitly marked `dueOpen` (ports `Derived.due`, §13.3 step 1).
+    /// The fire moment is past or within the due window (2 s), or the request is marked `dueOpen`.
     static func isDue(_ req: CountdownRequestSnapshot, _ ctx: CountdownPhoneContext, _ cfg: CountdownEffectsConfig) -> Bool {
         guard let fv = fireViewServerMs(req, ctx), let n = ctx.serverNowMs else { return false }
         if req.dueOpen || fv <= n { return true }
         return fv - n <= cfg.dueWindowMs
     }
 
-    /// True when iOS holds a pending request and no removal has been submitted for it
-    /// (ports `Reducer.pending`, §13.3).
+    /// iOS holds a request, and no removal has been submitted for it.
     static func isPending(_ input: CountdownKeyInput) -> Bool {
         input.pendingRequest != nil && !input.inFlightNotifications.hasRemovalInFlight
     }
 
-    /// True when a delivered reminder row belongs to the current account (or legacy untagged) and
-    /// not to another signed-in account.
+    /// Untagged legacy rows count as this account's.
     static func hasOwnDeliveredRow(_ input: CountdownKeyInput, _ ctx: CountdownPhoneContext) -> Bool {
         guard let row = input.deliveredRow else { return false }
         return !isForeignAccount(row.accountTag, ctx)
     }
 
-    /// Read-back evidence that the reminder fired: a delivered row belonging to this account (or
-    /// legacy), or a recorded fire moment already at or past server now (ports `Reducer.firedEvidence`,
-    /// §13.3 step 1).
+    /// Evidence that the reminder rang: this account's delivered row, or a recorded fire moment
+    /// already past.
     static func firedEvidence(_ input: CountdownKeyInput, _ ctx: CountdownPhoneContext) -> Bool {
         if hasOwnDeliveredRow(input, ctx) { return true }
         guard let n = ctx.serverNowMs, let fire = input.local.remFireServerMs else { return false }
         return fire <= n
     }
 
-    /// True when the pending request was added for an end earlier than the stored fold's end (a +5
-    /// stored since) and the countdown is not known to have ended yet (ports `Reducer.earlyFor`,
-    /// §13.3 step 4).
+    /// The request was added for an earlier end than the fold's (a +5 since), and the countdown is
+    /// not known to have ended.
     static func earlyFor(_ req: CountdownRequestSnapshot, _ fold: CountdownFoldSnapshot?, _ ctx: CountdownPhoneContext) -> Bool {
         guard let f = fold, f.held else { return false }
         return req.endServerMs < f.endServerMs && (ctx.serverNowMs.map { $0 < f.endServerMs } ?? true)
     }
 
-    /// True when a removal submitted now would take a pending request or an in-flight add with no
-    /// removal already queued after them (ports `Effects.removalWouldTake`, §13.9).
+    /// A removal submitted now would take a pending request, or an add in flight with no removal
+    /// queued after it.
     static func removalWouldTake(_ input: CountdownKeyInput) -> Bool {
         guard input.pendingRequest != nil || input.inFlightNotifications.hasAddInFlight else { return false }
         if input.inFlightNotifications.lastCallIsRemoval { return false }
         return true
     }
 
-    /// True when an add is on its way to iOS with no removal queued after it; `unredactedOnly`
-    /// restricts to an add carrying message words (ports `Effects.addComing`, §13.9).
+    /// An add is on its way with no removal queued after it; `unredactedOnly`: one that carries
+    /// message words.
     static func addComing(_ input: CountdownKeyInput, unredactedOnly: Bool = false) -> Bool {
         guard !input.inFlightNotifications.lastCallIsRemoval else { return false }
         return unredactedOnly
@@ -135,9 +119,8 @@ public enum CountdownEffects {
             : input.inFlightNotifications.hasAddInFlight
     }
 
-    /// Reminder body text for a countdown: the sender's own reads "You: " so it never reads as a
-    /// message from themselves, group recipients see the sender's name, and redacted replaces the
-    /// message words with "Countdown" (§4.2, §13.3, §14.8 R17).
+    /// The sender's own reads "You: ", so it never reads as a message from themselves; a group's
+    /// names the sender.
     static func reminderBody(_ fold: CountdownFoldSnapshot, redacted: Bool, neutral: Bool = false) -> String {
         // Show Previews Never: the neutral word only, no name of anyone.
         if neutral { return CountdownWords.countdown }
@@ -146,8 +129,7 @@ public enum CountdownEffects {
         return fold.isGroup ? fold.senderName + ": " + words : words
     }
 
-    /// Reminder subtitle text: the sender's names who is in unless redacted; recipients read "Now"
-    /// (§4.2, §13.3, `SenderPhone`).
+    /// The sender's names who is in, unless redacted; recipients read "Now".
     static func reminderSubtitle(_ fold: CountdownFoldSnapshot, redacted: Bool) -> String {
         if fold.isMine && !redacted {
             return CountdownWords.senderNow(names: fold.goingNames)
@@ -160,16 +142,14 @@ public enum CountdownEffects {
         !ctx.showPreviewsAlways && !ctx.showPreviewsWhenUnlocked
     }
 
-    /// A reminder carries no words for a hidden message, and none under Show Previews Never
-    /// (owner's rule, 2026-12-15: under Never nothing of the message is written).
+    /// No words for a hidden message, and none under Show Previews Never.
     static func reminderRedacted(_ fold: CountdownFoldSnapshot, _ ctx: CountdownPhoneContext) -> Bool {
         fold.isHidden || previewsNever(ctx)
     }
 
-    /// Computes the App Group record for one held countdown (ports `Derived.computeRecord`, §13.4,
-    /// §14.8 R17, G9). The words and the sender's face follow Show Previews, as a notification's
-    /// preview does: Always, shown; When Unlocked, written and marked to show only while the phone
-    /// is unlocked (`CountdownCardFace.sensitive`); Never, none. A hidden message never has them.
+    /// The App Group record for one held countdown. The words and the sender's face follow Show
+    /// Previews: Always, shown; When Unlocked, written and marked to show only while unlocked
+    /// (`CountdownCardFace.sensitive`); Never, none. A hidden message never has them.
     static func computeRecord(_ fold: CountdownFoldSnapshot, _ ctx: CountdownPhoneContext, rev: Int) -> CountdownRecordContent {
         let showWords = !fold.isHidden && (ctx.showPreviewsAlways || ctx.showPreviewsWhenUnlocked)
         let words: CountdownWordsVisibility = showWords ? .full : .redacted
@@ -203,7 +183,7 @@ public enum CountdownEffects {
         return record
     }
 
-    /// The record without its words and face (Show Previews Never, with no fold to compute from).
+    /// For Show Previews Never, with no fold to compute from.
     static func redacted(_ record: CountdownRecordContent) -> CountdownRecordContent {
         var r = record
         r.words = .redacted
@@ -216,7 +196,7 @@ public enum CountdownEffects {
     }
 
     /// The record this key's card should read: its own fold's, or, while its pushed card waits for
-    /// its server to move it to the replacing countdown, that countdown's (with its end).
+    /// its server to move it, the replacing countdown's.
     static func recordContent(_ input: CountdownKeyInput, _ ctx: CountdownPhoneContext, rev: Int) -> CountdownRecordContent? {
         if let shown = input.recordFold {
             var r = withEnd(computeRecord(shown, ctx, rev: rev), shown)
@@ -226,11 +206,9 @@ public enum CountdownEffects {
         return input.fold.map { withEnd(computeRecord($0, ctx, rev: rev), $0) }
     }
 
-    /// A record the notification extension wrote that Plain has not been able to read yet: no
-    /// fold for it, no stop (chat left or deleted, sender blocked, a stop of the key), not over,
-    /// and no full read of the queue since Plain first saw it (`recordSeenLc`). Its
-    /// push-to-start card can come before the message, so it is kept, not deleted; once a full
-    /// read passes it with no fold, or any stop, it goes at once (lead, 2026-12-16).
+    /// A record the notification extension wrote that Plain has not been able to read yet: no fold,
+    /// no stop, not over, and no full read of the queue since Plain first saw it (`recordSeenLc`).
+    /// Its push-to-start card can come before the message, so it is kept until then.
     static func keepsUnreadRecord(_ input: CountdownKeyInput, _ ctx: CountdownPhoneContext) -> Bool {
         guard let record = input.record, record.fromExtension, input.fold == nil, input.recordFold == nil,
               belongsToSignedInAccount(record.accountTag, ctx), ctx.signOutOpenForAccountTag == nil,
@@ -242,8 +220,7 @@ public enum CountdownEffects {
         return true
     }
 
-    /// The record with its end and sender (for the deletion at the next run once it is over, and
-    /// the extension's replace), from the fold it shows; written with every record Plain writes.
+    /// Adds the end and sender the later deletion needs; written with every record Plain writes.
     static func withEnd(_ record: CountdownRecordContent, _ fold: CountdownFoldSnapshot) -> CountdownRecordContent {
         var r = record
         r.overServerMs = CountdownRecordContent.overServerMs(endServerMs: fold.endServerMs)
@@ -252,21 +229,18 @@ public enum CountdownEffects {
         return r
     }
 
-    /// True when the stored App Group record matches the newly computed record ignoring `rev`
-    /// (ports `Derived.recordMatches`, §13.4). Default `offsetToleranceMs` is 0 (exact model
-    /// equality); `cardStep` passes `cfg.dueWindowMs` per §13.4's 2 s redraw rule.
+    /// Ignores `rev`. `offsetToleranceMs`: 0 for exact equality; `cardStep` passes
+    /// `cfg.dueWindowMs`.
     static func recordMatches(
         _ input: CountdownKeyInput, _ ctx: CountdownPhoneContext, offsetToleranceMs: Int64 = 0
     ) -> Bool {
         guard let r = input.record, let desired = recordContent(input, ctx, rev: r.rev) else { return false }
-        // Not its end (`overServerMs`, not drawn): a change of end alone writes nothing; the
-        // extension moves it at each +5, and any write for another reason carries the fold's.
+        // Not its end (`overServerMs`, not drawn): a change of end alone writes nothing.
         return r.matchesIgnoringRev(desired, offsetToleranceMs: offsetToleranceMs)
     }
 
-    /// What a card's view draws right now: `nil` (generic) when locked or without a record, else
-    /// the stored record with `buttons` forced off once `wallNowMs >= staleWallMs` (ports
-    /// `Derived.render` and `Derived.renderCard`, §13.4, §13.9).
+    /// What a card's view draws now: `nil` (generic) when locked or without a record, else the
+    /// record with `buttons` off once `wallNowMs >= staleWallMs`.
     public static func renderCard(
         record: CountdownRecordContent?, unlocked: Bool, wallNowMs: UInt64, staleWallMs: UInt64?
     ) -> CountdownRecordContent? {
@@ -275,8 +249,6 @@ public enum CountdownEffects {
         return r
     }
 
-    /// True when `card` already draws what `renderCard` produces now (ports the draw comparison
-    /// in `Effects.effectWork(.redraw)` and `Effects.cardStep` against `Derived.renderCard`, §13.4).
     static func cardDrawsCurrentRecord(
         _ card: CountdownCardSnapshot, _ input: CountdownKeyInput, _ ctx: CountdownPhoneContext
     ) -> Bool {
@@ -294,8 +266,7 @@ public enum CountdownEffects {
 
     // MARK: Predicates (§13.6, `Derived.swift`, `Reducer.swift` sender rules)
 
-    /// True when an account is signed in and no sign-out intent is open for it (ports
-    /// `Derived.signedInR`, §13.6).
+    /// An account is signed in and no sign-out intent is open for it.
     static func signedIn(_ ctx: CountdownPhoneContext) -> Bool {
         guard let tag = ctx.signedInAccountTag, !tag.isEmpty,
               !CountdownAccountEffectsStore.isWildcardSignOutTag(tag)
@@ -303,10 +274,8 @@ public enum CountdownEffects {
         return ctx.signOutOpenForAccountTag != tag
     }
 
-    /// True when an artifact tagged with `artifactAccountTag` (card, pending reminder, delivered
-    /// row, or App Group record) is targeted for removal by `signOutTag`. For the fail-closed
-    /// wildcard `*` (recorded when the signing-out account's tag could not be computed), every
-    /// artifact that does not belong to `signedInAccountTag` matches (L2 r2 F4a / #5).
+    /// Whether an artifact goes with `signOutTag`. The wildcard `*`, recorded when the signing-out
+    /// account's tag could not be computed, matches everything not `signedInAccountTag`'s.
     public static func matchesSignOutTarget(
         artifactAccountTag: String?,
         signOutTag: String,
@@ -322,24 +291,21 @@ public enum CountdownEffects {
         return normalizedArtifact == signOutTag || normalizedArtifact == nil
     }
 
-    /// Running on this phone: held, state `.running`, sampled clock, and `serverNow < end` (ports
-    /// `Derived.running`, §13.6, G2).
+    /// Held, `.running`, with a sampled clock and `serverNow < end`.
     static func running(_ fold: CountdownFoldSnapshot?, _ ctx: CountdownPhoneContext) -> Bool {
         guard let f = fold, f.held, f.state == .running, let n = ctx.serverNowMs else { return false }
         return n < f.endServerMs
     }
 
-    /// Not known to have ended: held, state `.running`, and either unsampled or `serverNow < end`
-    /// (ports `Derived.notEnded`, §13.6, G2).
+    /// As `running`, but an unsampled clock counts as not ended.
     static func notEnded(_ fold: CountdownFoldSnapshot?, _ ctx: CountdownPhoneContext) -> Bool {
         guard let f = fold, f.held, f.state == .running else { return false }
         guard let n = ctx.serverNowMs else { return true }
         return n < f.endServerMs
     }
 
-    /// Signed in, held, running state, not blocked/deleted/void/history-incomplete, current member,
-    /// and (for sender's own countdown) sender never left (ports `Derived.answerable` &
-    /// `Reducer.senderWants`, §13.6, P16, R40).
+    /// Signed in, held, running, not blocked, deleted, void or history-incomplete, a current
+    /// member, and the sender never left.
     static func answerable(_ fold: CountdownFoldSnapshot?, _ ctx: CountdownPhoneContext) -> Bool {
         guard signedIn(ctx), let f = fold else { return false }
         return f.held
@@ -352,12 +318,10 @@ public enum CountdownEffects {
             && !(f.isMine && f.senderLeft)
     }
 
-    /// Effective answer derived exclusively via `CountdownOrder` (§13.2).
     static func resolvedEffectiveAnswer(_ fold: CountdownFoldSnapshot) -> CountdownAnswer? {
         CountdownOrder.effective(actions: fold.orderState.actions, fold: fold.orderState.fold).answer.countdownAnswer
     }
 
-    /// Selection derived exclusively via `CountdownOrder` (§13.7).
     static func resolvedSelectionAnswer(
         _ fold: CountdownFoldSnapshot,
         _ ctx: CountdownPhoneContext
@@ -372,7 +336,6 @@ public enum CountdownEffects {
         ).answer.countdownAnswer
     }
 
-    /// Lift predicate derived exclusively via `CountdownOrder.lifted` (G11).
     static func resolvedLifted(_ fold: CountdownFoldSnapshot) -> Bool {
         CountdownOrder.lifted(
             cutLc: fold.orderState.cutLc,
@@ -381,31 +344,28 @@ public enum CountdownEffects {
         )
     }
 
-    /// `Answerable` and not suppressed by a leave/block cut without a lift (ports
-    /// `Derived.eligible`, §13.6, G11).
+    /// `answerable`, and not suppressed by a leave or block cut without a lift.
     static func eligible(_ fold: CountdownFoldSnapshot?, _ ctx: CountdownPhoneContext) -> Bool {
         guard let f = fold else { return false }
         return answerable(f, ctx) && resolvedLifted(f)
     }
 
-    /// Effective answer is In or Late, or sender's own countdown, with no local stop holding
-    /// (ports `Derived.asked`, §13.6).
+    /// The answer is In or Late, or it is the sender's own countdown, with no local stop.
     static func asked(_ fold: CountdownFoldSnapshot?, _ local: CountdownLocalState) -> Bool {
         guard let f = fold, !CountdownOrder.stopActive(local: local) else { return false }
         if f.isMine { return true }
         return resolvedEffectiveAnswer(f)?.asksForReminder ?? false
     }
 
-    /// `Eligible` and `Asked`; a sender's provisional (unaccepted) countdown never wants a reminder
-    /// (ports `Derived.wants` & `Reducer.senderWants`, §13.6).
+    /// `eligible` and `asked`; a sender's unaccepted countdown never wants a reminder.
     static func wants(_ fold: CountdownFoldSnapshot?, _ local: CountdownLocalState, _ ctx: CountdownPhoneContext) -> Bool {
         guard let f = fold else { return false }
         if f.isMine && f.provisional { return false }
         return eligible(f, ctx) && asked(f, local)
     }
 
-    /// `Wants`, notifications authorized, clock sampled (G2), reminder not consumed, running with
-    /// at least `minLeadReminderMs` left (ports `Derived.armable`, §13.6).
+    /// `wants`, notifications authorized, clock sampled, reminder not consumed, and at least
+    /// `minLeadReminderMs` left.
     static func armable(
         _ input: CountdownKeyInput, _ ctx: CountdownPhoneContext, _ cfg: CountdownEffectsConfig
     ) -> Bool {
@@ -418,13 +378,12 @@ public enum CountdownEffects {
         return n < f.endServerMs && f.endServerMs - n >= cfg.minLeadReminderMs
     }
 
-    /// True when a seen card of this countdown vanished without Plain's end in the current boot
-    /// session only (ports `Derived.gone`, §13.4 rows 11–12, lead ruling 2026-12-13 #3).
+    /// A seen card vanished without Plain's end, in the current boot session only.
     static func gone(_ local: CountdownLocalState, _ ctx: CountdownPhoneContext) -> Bool {
         local.goneBoot == ctx.bootSession
     }
 
-    /// True before `end + settleAfterMs`, or while unsampled (ports `Derived.beforeSettle`, §13.6).
+    /// Before `end + settleAfterMs`, or unsampled.
     static func beforeSettle(
         _ fold: CountdownFoldSnapshot?, _ ctx: CountdownPhoneContext, _ cfg: CountdownEffectsConfig
     ) -> Bool {
@@ -433,10 +392,9 @@ public enum CountdownEffects {
         return n < saturatingAdd(f.endServerMs, cfg.settleAfterMs)
     }
 
-    /// Keeps a live card (local or pushed): `Eligible`, effective answer not Can't, no stop mark,
-    /// `Asked` or pushed in an unmuted chat, not gone this boot, and before settle (or before
-    /// provisional end for an unaccepted sender card) (ports `Derived.cardKept` &
-    /// `Reducer.senderCardWork`, §13.6).
+    /// Whether a live card stays: `eligible`, not Can't, no stop, `asked` or pushed in an unmuted
+    /// chat, not gone this boot, and before settle (an unaccepted sender card: before its
+    /// provisional end).
     static func cardKept(
         _ input: CountdownKeyInput, pushed: Bool, _ ctx: CountdownPhoneContext, _ cfg: CountdownEffectsConfig
     ) -> Bool {
@@ -454,35 +412,30 @@ public enum CountdownEffects {
         return beforeSettle(f, ctx, cfg)
     }
 
-    /// Live cards of this countdown belonging to the signed-in account (ports `Derived.cardsOfR`,
-    /// §13.4).
     static func cardsForSignedInAccount(_ input: CountdownKeyInput, _ ctx: CountdownPhoneContext) -> [CountdownCardSnapshot] {
         guard let tag = ctx.signedInAccountTag, !tag.isEmpty else { return [] }
         return input.liveCards.filter { $0.key == input.key && $0.accountTag == tag }
     }
 
-    /// True when the signed-in account has left this countdown's conversation, known from either
-    /// the conversation-level `conversationLeft` input (valid for unheld keys too) or the fold's
-    /// membership / `senderLeft` flags (§13.4 row 8left, lead ruling 2026-12-13).
+    /// From the conversation-level `conversationLeft` (valid without a fold too) or the fold's own
+    /// membership.
     static func conversationLeft(_ input: CountdownKeyInput) -> Bool {
         if input.conversationLeft { return true }
         guard let f = input.fold else { return false }
         return !f.member || (f.isMine && f.senderLeft)
     }
 
-    /// True when `!held` yet durable facts already prove this countdown's artifacts must end at
-    /// once via Row 7 (`13.4#7`, model `Derived.answerable` `!f.deleted && !blocked`) without
-    /// waiting for a queue drain under Row 8: the conversation was deleted or the sender is
-    /// blocked.
+    /// Not held, yet durable facts already say its artifacts must end at once: the conversation was
+    /// deleted or the sender is blocked. No wait for a queue read.
     static func isFoldGoneStop(_ input: CountdownKeyInput) -> Bool {
         guard input.fold?.held != true else { return false }
         return input.conversationDeleted || input.senderBlocked
     }
 
-    /// Plain may start a local card: `CardKept(pushed: false)`, sampled clock (G2), running with at
-    /// least `minLeadCardMs` left, foreground, Live Activities enabled, not refused since last
-    /// foreground, no card of this countdown live, and fewer than `maxActivities` cards live on the
-    /// phone (ports `Derived.cardStartable`, §13.6).
+    /// Plain may start a local card: it would be kept, the clock is sampled, at least
+    /// `minLeadCardMs` are left, Plain is in front, Live Activities are on and not refused since
+    /// the last foreground, this countdown has no live card, and fewer than `maxActivities` are
+    /// live.
     static func cardStartable(
         _ input: CountdownKeyInput, totalLiveCards: Int, _ ctx: CountdownPhoneContext, _ cfg: CountdownEffectsConfig
     ) -> Bool {
@@ -502,14 +455,10 @@ public enum CountdownEffects {
     }
 
     /// The card a replaced countdown `a` hands to `b`, the sender's countdown that replaced it
-    /// (directly, or through others replaced in turn), so the same Live Activity changes in place
-    /// to `b` (owner, 2026-12-15: "it's not a new activity at that point just update the one we
-    /// had running with the new values"), or nil when the card ends as before. Both held, `b`
-    /// running with no card of its own, neither stopped, left, deleted or blocked, and `b` keeping
-    /// a card of that origin. A pushed card goes first: Plain keeps it and the server moves it
-    /// (its channel goes to `b` and one update names `b`), or ends it where it cannot (then `b`'s
-    /// own pushed card comes, and this one is no longer handed). Else a verified local card, which
-    /// Plain moves itself (`cardRetarget`).
+    /// (directly or through others), so the same Live Activity changes in place; nil when the card
+    /// ends as usual. Both held, `b` running with no card of its own, neither stopped, left,
+    /// deleted or blocked. A pushed card goes first: the server moves it, or ends it where it
+    /// cannot. Else a verified local card, which Plain moves (`cardRetarget`).
     static func handoff(
         from a: CountdownKeyInput, to b: CountdownKeyInput, _ ctx: CountdownPhoneContext, _ cfg: CountdownEffectsConfig
     ) -> CountdownCardSnapshot? {
@@ -531,11 +480,9 @@ public enum CountdownEffects {
         return card
     }
 
-    /// A countdown that its sender's next one in the chat may take the card of: replaced while it
-    /// ran, or past zero (its card shows Now until settle; TestFlight b84: the owner saw a second
-    /// card when the next one came 76 s after zero). Never one still running, one unsent, nor one
-    /// cancelled: its card ends at the cancel (on the phone and by the server's end push), so the
-    /// server never hands it on and neither does Plain.
+    /// A countdown whose card its sender's next one in the chat may take: replaced while it ran, or
+    /// past zero. Never one still running, unsent, or cancelled: a cancel ends the card, on the
+    /// phone and by the server's push.
     static func superseded(_ f: CountdownFoldSnapshot, _ ctx: CountdownPhoneContext) -> Bool {
         switch f.state {
         case .replaced: return true
@@ -548,12 +495,8 @@ public enum CountdownEffects {
 
     // MARK: Single-Key Decision Site (`Effects.swift`)
 
-    /// What this countdown's effects should be right now, from durable facts and the clock only
-    /// (ports `Effects.desired`, §13.3, §13.4, §13.6, plus lead rulings #1–#4).
-    ///
-    /// Never ends a pushed card for a time mismatch against the fold (model L8, lead ruling #1).
-    /// Includes the explicit outside-the-model rule `edit.deliveredRowGoes` for edited message
-    /// words on a delivered reminder row (lead ruling #2).
+    /// What this countdown's effects should be right now, from durable facts and the clock only.
+    /// Never ends a pushed card because its time differs from the fold's.
     static func desired(
         _ input: CountdownKeyInput,
         _ ctx: CountdownPhoneContext,
@@ -568,7 +511,7 @@ public enum CountdownEffects {
         let w = !input.conversationDeleted && !input.senderBlocked && wants(f, input.local, ctx)
         var d = CountdownDesired()
 
-        // The reminder (§13.3): priority order matches `Effects.desired` line-for-line.
+        // The reminder. The order is the priority.
         let signOutOpenHere = ctx.signedInAccountTag != nil && ctx.signOutOpenForAccountTag == ctx.signedInAccountTag
         let pendingWrongAccount = input.pendingRequest.map { !belongsToSignedInAccount($0.accountTag, ctx) } ?? false
         let ownDeliveredRow = input.deliveredRow.map { belongsToSignedInAccount($0.accountTag, ctx) } ?? false
@@ -605,7 +548,6 @@ public enum CountdownEffects {
         }
         d.add = why == nil && inReminderBudget && input.local.rem == .none && armable(input, ctx, cfg)
 
-        // The delivered row (§13.3 "Delivered rows", `Effects.desired`).
         if let row = input.deliveredRow {
             let deliveredEnd: UInt64? = row.endServerMs > 0 ? row.endServerMs : input.local.deliveredEndServerMs
             let extendedPastDelivered = deliveredEnd.flatMap { end in f.map { $0.endServerMs > end } } ?? false
@@ -620,15 +562,14 @@ public enum CountdownEffects {
                         || extendedPastDelivered {
                 d.rowGoesRule = CountdownEffectsRule.rowRemoved
             } else if let f, row.words == .full, !row.body.isEmpty, row.body != reminderBody(f, redacted: false) {
-                // Outside the executable model (lead ruling 2026-12-13 #2): remove a delivered
-                // reminder row when the countdown message's words were edited.
+                // Not in the model: a delivered row goes when the message's words were edited.
                 d.rowGoesRule = CountdownEffectsRule.editDeliveredRowGoes
             }
         }
 
         guard cards else { return d }
 
-        // Cards (§13.4 step 3, in its exact priority order; L8: never ends a pushed card for its time).
+        // Cards, in priority order.
         var endedIDs = Set<String>()
         func appendEnd(_ id: String, _ rule: String) {
             if endedIDs.insert(id).inserted {
@@ -636,14 +577,13 @@ public enum CountdownEffects {
             }
         }
 
-        // Row 8a: missing/wrong account, signed out, or stop active on this countdown.
+        // Row 8a: missing or wrong account, signed out, or a stop on this countdown.
         for c in input.liveCards where !belongsToSignedInAccount(c.accountTag, ctx) || (c.key == input.key && CountdownOrder.stopActive(local: input.local)) {
             appendEnd(c.id, CountdownEffectsRule.cardWrongAccountOrStop)
         }
 
-        // Row 8left (lead ruling 2026-12-13): a card (pushed or local, stray or not) for a
-        // conversation the signed-in account has left ends at the first pass with no wait for a
-        // read or check, winning over row 8's keep-until-read and over row 7.
+        // Row 8left: a card of a chat this account left ends at once, before row 8's
+        // keep-until-read and row 7.
         if conversationLeft(input) {
             for c in input.liveCards where belongsToSignedInAccount(c.accountTag, ctx) {
                 appendEnd(c.id, CountdownEffectsRule.cardConversationLeft)
@@ -652,10 +592,9 @@ public enum CountdownEffects {
 
         let foldGoneStop = isFoldGoneStop(input)
 
-        // Row 8: an unmatched pushed card is kept until a queue read that began after Plain first
-        // saw it has reached the head (`fullReadLc >= seenLc`; model `Effects.swift:208`).
-        // Deleted conversations and blocked senders belong to Row 7 (`13.4#7`) and never wait for
-        // a drain.
+        // Row 8: an unmatched pushed card stays until a queue read that began after Plain first saw
+        // it has reached the head. Deleted conversations and blocked senders are row 7 and never
+        // wait.
         for c in input.liveCards where c.isPushed && !held && !foldGoneStop {
             if ctx.fullReadLc >= (input.local.seenLcByCardID[c.id] ?? Int64.max) {
                 appendEnd(c.id, CountdownEffectsRule.cardUnmatchedEnded)
@@ -669,23 +608,21 @@ public enum CountdownEffects {
         }
         let local = mine.filter { !$0.isPushed }.sorted { $0.id < $1.id }
 
-        // Row 3: local card under a pushed one. Row 14: duplicate pushed card (model order by id).
+        // Row 3: a local card under a pushed one. Row 14: a duplicate pushed card.
         if !pushed.isEmpty, let l = local.first {
             appendEnd(l.id, CountdownEffectsRule.cardLocalUnderPushed)
         }
         if pushed.count > 1 {
             appendEnd(pushed[1].id, CountdownEffectsRule.cardSecondPushed)
         }
-        // One local card per countdown: end any extra a start storm left behind.
+        // One local card per countdown.
         if pushed.isEmpty, local.count > 1 {
             for extra in local.dropFirst() {
                 appendEnd(extra.id, CountdownEffectsRule.cardSecondLocal)
             }
         }
 
-        // Row 7: CardKept fails (unmatched pushed cards belong to row 8; held cards, deleted or
-        // blocked unheld pushed cards, and all local cards need CardKept, matching
-        // `Derived.answerable` and `Properties.swift`).
+        // Row 7: the card is not kept. Unmatched pushed cards belong to row 8.
         if !mine.isEmpty {
             let keptPushed = (held || foldGoneStop) ? cardKept(input, pushed: true, ctx, cfg) : true
             let keptLocal = cardKept(input, pushed: false, ctx, cfg)
@@ -694,22 +631,20 @@ public enum CountdownEffects {
             }
         }
 
-        // Past zero, and the sender's next countdown in this chat has its own card now: this
-        // one's card ends at once, not at settle (TestFlight b84). Only once that card
-        // is there, so a next countdown that cannot have one leaves this card as it was.
+        // Past zero, and the sender's next countdown here has its own card now: this one ends at
+        // once, not at settle. Only once that card is there, so a next countdown that cannot have
+        // one leaves this card as it was.
         if input.successorHasCard, let f, f.replacedByKey != nil, superseded(f, ctx) {
             for c in mine where c.id != input.handoffCardID {
                 appendEnd(c.id, CountdownEffectsRule.cardSuperseded)
             }
         }
 
-        // Unverified local cards (§13.4 Stamps).
         for c in local where !input.local.verifiedCardIDs.contains(c.id) {
             appendEnd(c.id, CountdownEffectsRule.cardUnverifiedEnded)
         }
 
-        // A replaced countdown's local card moves here; a pushed one waits for its server's update
-        // (this countdown's record is written first, so the moved card shows it at once).
+        // A replaced countdown's local card moves here; a pushed one waits for its server's update.
         if mine.isEmpty, let inherited = input.inheritedCard, !inherited.isPushed {
             d.retarget = inherited
         }
@@ -718,8 +653,8 @@ public enum CountdownEffects {
         return d
     }
 
-    /// One diff for every trigger: compares `desired` with what the system holds and returns the
-    /// next unit of work (ports `Effects.effectWork`, §13.3, §13.4, §13.7, §13.9).
+    /// Compares `desired` with what the system holds and returns the next unit of work, for every
+    /// trigger.
     static func effectWork(
         _ input: CountdownKeyInput,
         _ ctx: CountdownPhoneContext,
@@ -746,8 +681,7 @@ public enum CountdownEffects {
             return stopStep(input, reach: reach)
         case .first, .pass:
             if let a = owedAtOnce(input, ctx, cfg, reach: .pending) { return .now(a) }
-            // Sign-out's open intent (§13.3 Sign-out; L2 r2 F4a): removals (including legacy 2-part
-            // IDs and fail-closed wildcard cleanups), then cards.
+            // Sign-out's open intent: removals (legacy ids included) first, then cards.
             if let signOutTag = ctx.signOutOpenForAccountTag, !signOutTag.isEmpty,
                CountdownAccountEffectsStore.isWildcardSignOutTag(signOutTag)
                 || ctx.signedInAccountTag == nil
@@ -791,7 +725,7 @@ public enum CountdownEffects {
         }
     }
 
-    /// Removals owed at once without acquiring the effect lock (ports `Effects.owedAtOnce`, §13.9).
+    /// Removals owed at once, without the effect lock.
     static func owedAtOnce(
         _ input: CountdownKeyInput,
         _ ctx: CountdownPhoneContext,
@@ -807,8 +741,8 @@ public enum CountdownEffects {
                 let row = input.deliveredRow != nil && (why.removesRow || d.rowGoesRule != nil)
                 if req || row { return CountdownAtOnce(key: input.key, why: why, request: req, row: row) }
             } else if atOnce, held, why != .consumed || !input.addCallbackPending {
-                // A request pending under consumed while an add's callback awaits its second check
-                // is left to that post-add check.
+                // A request pending under consumed while an add awaits its second check is left to
+                // that check.
                 return CountdownAtOnce(key: input.key, why: why, request: true, row: why.removesRow && input.deliveredRow != nil)
             }
         }
@@ -826,8 +760,8 @@ public enum CountdownEffects {
         return nil
     }
 
-    /// A local stop's open intents: its removal, then its card ends (ports `Effects.stopStep`,
-    /// §13.7). With `.owned` (lock deadline), removes without the lock including an in-flight add.
+    /// A local stop's open intents: its removal, then its card ends. `.owned` (lock deadline) also
+    /// removes an add in flight.
     static func stopStep(_ input: CountdownKeyInput, reach: CountdownReach = .pending) -> CountdownWork? {
         if input.local.stopRemoveOpen {
             if reach == .owned {
@@ -849,8 +783,6 @@ public enum CountdownEffects {
         return nil
     }
 
-    /// Reminder work for the serial pass: delivered row removal, add, removal, budget eviction, and
-    /// replace / late-grace replace (ports `Effects.reminderStep`, §13.3 steps 2–4).
     static func reminderStep(
         _ input: CountdownKeyInput,
         _ desired: CountdownDesired,
@@ -868,7 +800,6 @@ public enum CountdownEffects {
             )
         }
         guard let req = input.pendingRequest, isPending(input) else {
-            // Nothing pending: arm for the end with the words as they are now (§13.3 step 3).
             if desired.add, inReminderBudget, let n = ctx.serverNowMs, let f = input.fold, let accountTag = ctx.signedInAccountTag {
                 let payload = makeReminderPayload(
                     fold: f, accountTag: accountTag, fireServerMs: f.endServerMs, serverNowMs: n,
@@ -882,7 +813,7 @@ public enum CountdownEffects {
         case .none(let why, _):
             return remove(why, id: req.id)
         case .unknown(let redacted):
-            // No sample (G2): no replace and no budget eviction; unredacted hidden words still go.
+            // No clock sample: no replace and no budget eviction; unredacted hidden words still go.
             return redacted && !req.redacted ? remove(.hiddenDue, id: req.id) : nil
         case .ring(let redacted, let late):
             let dueNow = isDue(req, ctx, cfg)
@@ -893,8 +824,8 @@ public enum CountdownEffects {
             let graceEnd = saturatingAdd(f.endServerMs, cfg.lateReminderGraceMs)
             let nextStepMs: UInt64 = max(1, cfg.lateGraceStepMs)
             if late {
-                // Late grace (§13.3 step 4): ring once at the next moment within grace, else remove
-                // as consumed. Checked before budget eviction so past-grace consumes properly.
+                // Late: ring once at the next moment within the grace, else remove as consumed.
+                // Checked before budget eviction, so it is consumed properly.
                 if fv > n {
                     if saturatingAdd(n, nextStepMs) >= graceEnd {
                         return remove(.pastGrace, id: req.id)
@@ -925,8 +856,7 @@ public enum CountdownEffects {
                     rule: CountdownEffectsRule.budgetEvicted
                 )
             }
-            // Before the end: replace when fire time moved beyond tolerance or words/names changed;
-            // a due request is left untouched unless it would ring early.
+            // Before the end: a due request is left untouched unless it would ring early.
             let payload = makeReminderPayload(
                 fold: f, accountTag: accountTag, fireServerMs: f.endServerMs, serverNowMs: n,
                 redacted: redacted, neutral: previewsNever(ctx), minIntervalMs: cfg.dueWindowMs
@@ -948,9 +878,6 @@ public enum CountdownEffects {
         }
     }
 
-    /// Live Activity work for the serial pass: ends, record write/delete, local start, local
-    /// retime, redraw, and staleDate drift update (ports `Effects.cardStep` and
-    /// `Reducer.appStep(.update)`, §13.4 steps 3–7, L8).
     static func cardStep(
         _ input: CountdownKeyInput,
         _ desired: CountdownDesired,
@@ -965,21 +892,19 @@ public enum CountdownEffects {
            let content = recordContent(input, ctx, rev: (input.record?.rev ?? 0) + 1) {
             return .writeRecord(key: input.key, content: content)
         }
-        // Delete own record once no card is live (`Effects.swift:362`), and always delete a
-        // leftover foreign-account record immediately even while an own unmatched pushed card
-        // waits for a drain (`Properties.swift:245-250` `signedOutClean`, G12).
+        // Delete the record once no card is live, and another account's leftover at once, even
+        // while an unmatched pushed card of this account waits.
         if !desired.needRecord, let existing = input.record,
            mine.isEmpty || !belongsToSignedInAccount(existing.accountTag, ctx),
            !keepsUnreadRecord(input, ctx) {
             return .deleteRecord(key: input.key)
         }
-        // The replaced countdown's card changes in place to this one (its record is written first).
+        // This countdown's record is written first, so the moved card shows it at once.
         if let c = desired.retarget, input.fold != nil {
             return .begin(.cardRetarget(key: input.key, fromKey: c.key, cardID: c.id), rule: CountdownEffectsRule.cardRetarget)
         }
-        // A record kept with no fold to compute from (an unmatched pushed card waiting for a
-        // drain, a store read that failed) loses its words and face once Show Previews is Never,
-        // and its card is redrawn without them.
+        // A record kept with no fold to compute from loses its words and face once Show Previews is
+        // Never.
         if !desired.needRecord, let existing = input.record, existing.words == .full,
            !ctx.showPreviewsAlways, !ctx.showPreviewsWhenUnlocked {
             var redacted = Self.redacted(existing)
@@ -1000,7 +925,7 @@ public enum CountdownEffects {
                 rule: CountdownEffectsRule.cardStart
             )
         }
-        // Row 5: retime local cards only — never rewrite a pushed card's `e` or `z` (model L8).
+        // Row 5: retime local cards only; never rewrite a pushed card's `e` or `z`.
         if let f = input.fold {
             let n = ctx.serverNowMs
             for c in mine where !c.isPushed {
@@ -1017,7 +942,6 @@ public enum CountdownEffects {
                 }
             }
         }
-        // Row 4: redraw cards whose drawn state differs from the current record or that await launch redraw.
         for c in mine where !cardDrawsCurrentRecord(c, input, ctx) || input.redrawPendingCardIDs.contains(c.id) {
             let stale = staleWallMs(ctx, endServerMs: c.content.endServerMs) ?? c.staleWallMs ?? c.content.endServerMs
             let stamp = c.isPushed ? c.appliedStamp : c.content.stamp
@@ -1026,7 +950,7 @@ public enum CountdownEffects {
                 rule: CountdownEffectsRule.cardRedraw
             )
         }
-        // Stale date follows Plain's server-to-wall offset (clock jump or new sample, §13.9).
+        // The stale date follows Plain's server-to-wall offset (a clock jump or a new sample).
         for c in mine where !c.content.zero {
             if let s = staleWallMs(ctx, endServerMs: c.content.endServerMs) {
                 let diff = c.staleWallMs.map { s >= $0 ? s - $0 : $0 - s } ?? UInt64.max
@@ -1044,11 +968,9 @@ public enum CountdownEffects {
 
     // MARK: Multi-Countdown Ranking (§13.3 step 3, §13.4 row 9, §13.6)
 
-    /// Selects the keys allowed to hold a pending reminder within `cfg.reminderBudget` (20):
-    /// due requests always rank first and keep their place, then remaining pending and armable
-    /// countdowns ranked by soonest `endServerMs` with ties broken by smaller `key`
-    /// (§13.3 step 3, `Rules.reminder` row 4). Without a clock sample (G2), all surviving pending
-    /// requests keep their place and nothing new is added.
+    /// The keys allowed a pending reminder within `cfg.reminderBudget`: due requests first, then
+    /// the soonest `endServerMs`, ties by smaller `key`. Without a clock sample every pending
+    /// request keeps its place and nothing is added.
     static func reminderBudgetAllowedKeys(
         _ inputs: [CountdownKeyInput], _ ctx: CountdownPhoneContext, _ cfg: CountdownEffectsConfig
     ) -> Set<String> {
@@ -1084,8 +1006,6 @@ public enum CountdownEffects {
             }
         }
 
-        // G2: without a clock sample, no new reminder is added and pending requests are never
-        // evicted for budget.
         if ctx.serverNowMs == nil {
             return Set(candidates.map(\.key))
         }
@@ -1100,10 +1020,8 @@ public enum CountdownEffects {
         return Set(candidates.prefix(limit).map(\.key))
     }
 
-    /// Picks the next local card to end when more than `cfg.maxActivities` (2) cards are live on
-    /// this phone: ends **local** cards only (latest `endServerMs` first, ties by greater `key`,
-    /// then greater `cardID`), and **never** ends a pushed card for room (§13.4 row 9, `Rules.card`
-    /// row 9). Returns `nil` if at or below room, or if no local card exists.
+    /// The next local card to end when more than `cfg.maxActivities` are live: latest `endServerMs`
+    /// first, ties by greater `key`, then greater `cardID`. Never a pushed card.
     static func cardRoomEviction(
         _ inputs: [CountdownKeyInput], _ ctx: CountdownPhoneContext, _ cfg: CountdownEffectsConfig
     ) -> (key: String, cardID: String, rule: String)? {
@@ -1134,8 +1052,7 @@ public enum CountdownEffects {
         return (key: victim.key, cardID: victim.cardID, rule: CountdownEffectsRule.cardRoomEvicted)
     }
 
-    /// Ranks `cardStartable` keys by soonest `endServerMs` (ties by smaller `key`), capped to the
-    /// free Live Activity slots remaining below `cfg.maxActivities` (§13.6 `CardStartable`).
+    /// Soonest `endServerMs` first (ties by smaller `key`), capped to the free Live Activity slots.
     static func cardStartOrder(
         _ inputs: [CountdownKeyInput], _ ctx: CountdownPhoneContext, _ cfg: CountdownEffectsConfig
     ) -> [String] {
@@ -1158,9 +1075,8 @@ public enum CountdownEffects {
         return startable.prefix(room).map(\.key)
     }
 
-    /// Earliest future server-time boundary in ms (strictly greater than `ctx.serverNowMs`) across
-    /// `inputs`: `end`, `end + grace`, `end + settle`, `end - minLeadReminder`, `end - minLeadCard`,
-    /// `end - dueWindow`. Returns `nil` without a clock sample (G2) or if no boundary lies ahead.
+    /// The earliest server time (ms) ahead at which some countdown's effects change; `nil` without
+    /// a clock sample or with none ahead.
     static func nextBoundaryMs(
         _ inputs: [CountdownKeyInput], _ ctx: CountdownPhoneContext, _ cfg: CountdownEffectsConfig
     ) -> UInt64? {
@@ -1190,17 +1106,15 @@ public enum CountdownEffects {
         return earliest
     }
 
-    // MARK: The Three Writers of `rem` + Read-Back Reconcile (`Reducer.swift`, `Effects.swift`, G13)
+    // MARK: The Three Writers of `rem` + Read-Back Reconcile
 
-    /// Resolves open intents (`stopRemoveOpen`, `endingCardIDs`, `stopEndOpen`, `rem`,
-    /// `startIntentCardID`) and card sightings (`seenBoot`, `seenCardIDs`, `goneBoot`,
-    /// `seenLcByCardID`) against the system's current lists, final fact first (ports
-    /// `Reducer.reconciled` and `Reducer.appStep(.reconcile)`, §13.3, §13.4 steps 1–2, G13).
+    /// Resolves open intents and card sightings against the system's current lists: the final fact
+    /// wins over an unfinished intent.
     static func reconciled(_ input: CountdownKeyInput, _ ctx: CountdownPhoneContext) -> CountdownReconcileOutput {
         var local = input.local
         var rulesHit: [String] = []
 
-        // Ignore another signed-in account's leftover notifications when reconciling this account's `rem`.
+        // Another account's leftovers never count here.
         let ownRequest = input.pendingRequest.flatMap { isForeignAccount($0.accountTag, ctx) ? nil : $0 }
         let ownRow = input.deliveredRow.flatMap { isForeignAccount($0.accountTag, ctx) ? nil : $0 }
         let ownPending = ownRequest != nil && !input.inFlightNotifications.hasRemovalInFlight
@@ -1210,10 +1124,8 @@ public enum CountdownEffects {
             local.stopRemoveOpen = false
         }
 
-        // A card Plain was ending (its own end or a stop's) that is no longer live is Plain's own
-        // end, never gone (G13: final fact wins over the unfinished intent). Ignore foreign-account
-        // cards on the same key so another account's leftover card never pollutes `seenCardIDs`,
-        // `seenLcByCardID`, or `goneBoot` (G12, L2 r1 F2).
+        // A card Plain was ending that is no longer live is Plain's own end, never "gone". Another
+        // account's cards on the same key never count.
         let liveIDs = input.liveCards
             .filter { $0.key == input.key && !isForeignAccount($0.accountTag, ctx) }
             .map(\.id)
@@ -1223,7 +1135,6 @@ public enum CountdownEffects {
         local.endingCardIDs.removeAll { !liveSet.contains($0) }
         local.stopEndOpen.removeAll { !liveSet.contains($0) }
 
-        // Reminder read-back (the third writer of `rem`, §13.3).
         let oldRem = local.rem
         var rem = local.rem
         let fired = firedEvidence(input, ctx)
@@ -1231,7 +1142,7 @@ public enum CountdownEffects {
         case .arming:
             rem = ownPending ? .armed : fired ? .consumed : .none
         case .removing(let decided):
-            // Final fact first (G13): pending request means the removal never ran; pass decides again.
+            // A pending request means the removal never ran: the pass decides again.
             rem = ownPending ? .armed : (decided || fired || local.nseMark) ? .consumed : .none
         case .armed:
             if ownRequest == nil { rem = .consumed }
@@ -1241,13 +1152,12 @@ public enum CountdownEffects {
                 local.remFireServerMs = fireViewServerMs(r, ctx) ?? r.endServerMs
                 local.remRedacted = r.redacted
             } else if ownRow != nil {
-                // Delivered row read back after Plain recorded its own removal (R1(1)); consumed (G8).
+                // Delivered row read back after Plain recorded its own removal.
                 rem = .consumed
             }
         case .consumed:
             break
         }
-        // An NSE mark consumes the reminder (§13.3, the extension's removals).
         if local.nseMark && ownRequest == nil { rem = .consumed }
         if rem != oldRem {
             local.rem = rem
@@ -1260,13 +1170,12 @@ public enum CountdownEffects {
             local.verificationEndServerMs = f.endServerMs
         }
 
-        // Delivered row gone clears row-scoped flags (`Reducer.swift` + plan §1.4).
         if ownRow == nil {
             local.rowAnsweredNothing = false
             local.chatOpened = false
         }
 
-        // Cards (§13.4 steps 1 and 2: per-boot seen list, rows 11–12).
+        // What was seen is kept per boot.
         if local.seenBoot != ctx.bootSession {
             local.seenCardIDs = []
             local.seenBoot = ctx.bootSession
@@ -1293,8 +1202,7 @@ public enum CountdownEffects {
         return CountdownReconcileOutput(local: local, changed: local != input.local, rulesHit: rulesHit)
     }
 
-    /// Writer (a) of `rem`: durable intent written before issuing a notification call
-    /// (ports `Effects.recordIntent`, §13.3, G13).
+    /// The durable intent, written before a notification call.
     static func recordIntent(
         _ local: inout CountdownLocalState, op: CountdownOpKind, fold: CountdownFoldSnapshot?
     ) {
@@ -1312,9 +1220,8 @@ public enum CountdownEffects {
         }
     }
 
-    /// Writer (b) of `rem`: records a call's read-back result. An at-once removal (`byOp == false`)
-    /// records over `.armed` only (and consumed over `.none`), leaving any open intent to its own
-    /// op (ports `Effects.recordResult`, §13.3, G13).
+    /// Records a call's read-back result. An at-once removal (`byOp == false`) records only over
+    /// `.armed` (and consumed over `.none`), leaving any open intent to its own op.
     static func recordResult(
         _ local: inout CountdownLocalState, result: CountdownCallResult, byOp: Bool
     ) {
@@ -1333,7 +1240,7 @@ public enum CountdownEffects {
             case .removing:
                 if byOp { new = consumed ? .consumed : .none }
             case .none:
-                // A removal over `.none` consumes when decided consumed or it rang (G8).
+                // Over `.none`: consumed when decided so, or when it rang.
                 if rb == .consumed || rang { new = .consumed }
             }
         }
@@ -1341,8 +1248,8 @@ public enum CountdownEffects {
         local.rem = new
     }
 
-    /// True only when both tags are present and name different accounts (legacy `nil` tags are
-    /// reconciled with the current session so upgrades clean them up safely).
+    /// True only when both tags are present and differ: an untagged legacy artifact counts as the
+    /// current account's, so upgrades clean it up.
     static func isForeignAccount(_ tag: String?, _ ctx: CountdownPhoneContext) -> Bool {
         guard let signedIn = ctx.signedInAccountTag, !signedIn.isEmpty, let tag else { return false }
         return tag != signedIn
@@ -1379,7 +1286,7 @@ public enum CountdownEffects {
             intervalSeconds: Double(intervalMs) / 1_000.0,
             redacted: redacted,
             endServerMs: fold.endServerMs,
-            // Under Show Previews Never the title is the neutral word too: no group or name.
+            // Under Show Previews Never the title is the neutral word too.
             title: neutral ? CountdownWords.countdown : fold.title,
             subtitle: reminderSubtitle(fold, redacted: redacted || neutral),
             body: reminderBody(fold, redacted: redacted || neutral, neutral: neutral),

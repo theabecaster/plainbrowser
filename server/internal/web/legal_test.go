@@ -30,8 +30,8 @@ func TestLegalCopies(t *testing.T) {
 	}
 }
 
-// The App Store's privacy policy URL and the terms the app links (guideline
-// 1.2, 5.1.1(i)): served on every web host, with no support address needed.
+// The App Store's privacy policy URL and the terms the app links (guidelines
+// 1.2 and 5.1.1(i)): served on every web host, with no support address needed.
 func TestLegalPages(t *testing.T) {
 	s, _ := site(t, nil)
 	for path, want := range map[string][]string{
@@ -88,8 +88,7 @@ func TestLegalPages(t *testing.T) {
 	}
 }
 
-// Every paragraph of the site owners' additions, as the owner approved the
-// Spanish (2026-12-24), is served.
+// Every paragraph of the site owners' additions in Spanish is served.
 func TestSpanishSiteOwnerText(t *testing.T) {
 	s, _ := site(t, nil)
 	for path, want := range map[string][]string{

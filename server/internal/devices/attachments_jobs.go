@@ -35,8 +35,6 @@ func (s *Service) gone(ctx context.Context, key string) bool {
 	return err == nil || errors.Is(err, bucket.ErrNotFound)
 }
 
-// deleteKeys deletes keys with bounded concurrency, cancelling on the first
-// non-ErrNotFound error or ctx cancellation.
 func (s *Service) deleteKeys(ctx context.Context, keys []string) error {
 	if len(keys) == 0 {
 		return nil
@@ -88,9 +86,8 @@ func (s *Service) deleteKeys(ctx context.Context, keys []string) error {
 	return ctx.Err()
 }
 
-// RunAttachments is the attachments job (operations 8.1), every 60
-// seconds. Each step is its own pass over at most 500 rows; bucket calls
-// are made outside any transaction.
+// RunAttachments is the attachments job (operations 8.1). Each step is its own
+// pass over at most 500 rows; bucket calls are made outside any transaction.
 func (s *Service) RunAttachments(ctx context.Context) error {
 	now := s.now()
 	// 1. Stale reservations: reserved, or finalizing with an attempt older
@@ -305,8 +302,8 @@ func (s *Service) RunAttachments(ctx context.Context) error {
 }
 
 // Sweep is the attachment part of the daily sweep job (operations 8.2): it
-// lists the bucket and deletes by each object's LastModified. A database
-// row can only make it keep an object, never delete one.
+// deletes by each object's LastModified. A database row can only make it keep
+// an object, never delete one.
 func (s *Service) Sweep(ctx context.Context) error {
 	now := s.now()
 	staging, err := s.Bucket.List(ctx, stagingPrefix)

@@ -43,8 +43,8 @@ type Env struct {
 	// which a script or the moderation tool reads.
 	Warn io.Writer
 	// AfterRead, when set, is called once a show command read its target
-	// ("comment": comments show; "account": account history), before its
-	// other reads: a test seam for a change that lands between them.
+	// ("comment": comments show; "account": account history), before its other
+	// reads: a test seam.
 	AfterRead func(step string)
 	// ReadOnly: the database is another one (--database): nothing is
 	// written anywhere.
@@ -60,17 +60,16 @@ type Env struct {
 	AlertEmailSet bool
 	// Claims is site claims. Nil: the claims commands refuse.
 	Claims *siteclaims.Service
-	// Operator is who decides (PLAIN_OPERATOR, default "owner"): recorded
-	// on every decision and answer (design §5 "One person").
+	// Operator is who decides (PLAIN_OPERATOR, default "owner"): recorded on
+	// every decision and answer.
 	Operator string
 	// ServerEnv is PLAIN_ENV ("dev" or "prod"), for capabilities.
 	ServerEnv string
 	// Version names the build (capabilities).
 	Version string
-	// kindTag is " --kind <kind>" on the copy of Env a reports command
-	// given --kind runs on (never set on the caller's Env): its log rows
-	// carry it, so two commands on an id two kinds share stay apart in
-	// ops_log, and commands that share an Env never see each other's.
+	// kindTag is " --kind <kind>" on the copy of Env a reports command given
+	// --kind runs on (never set on the caller's Env): its log rows carry it, so
+	// two commands on an id two kinds share stay apart in ops_log.
 	kindTag string
 	// NoBucket: no bucket is configured where the command runs
 	// (PLAIN_BUCKET_* unset); Bucket is then a memory stand-in, and a
@@ -80,12 +79,11 @@ type Env struct {
 	// Env that command runs on; nil otherwise.
 	op *opRun
 	// AfterWrite, when set, is called once a write run with --json returned,
-	// before its object is built: a test seam for a change that lands right
-	// after the write's commit.
+	// before its object is built: a test seam.
 	AfterWrite func()
-	// AfterClaim, when set, is called once a bucket write's op is claimed
-	// (an error from it is the write's refusal)
-	// (or resumed), before the write runs: a test seam.
+	// AfterClaim, when set, is called once a bucket write's op is claimed or
+	// resumed, before the write runs (an error from it is the write's refusal):
+	// a test seam.
 	AfterClaim func() error
 	// BeforeFence, when set, is called right before each fence (a test
 	// seam).
@@ -244,9 +242,9 @@ func parseArgs(args []string, strict bool) (pos []string, flags map[string]strin
 	return pos, flags, nil
 }
 
-// Run runs one command. The error, if any, is what the owner reads. It
-// works on a copy of the Env: a command's flags (--json, the --kind tag)
-// never reach another command running on the same Env at once.
+// Run runs one command. The error, if any, is what the owner reads. It works on
+// a copy of the Env, so a command's flags never reach another command running
+// on the same Env at once.
 func (e *Env) Run(ctx context.Context, args []string) error {
 	own := *e
 	e = &own
@@ -255,8 +253,6 @@ func (e *Env) Run(ctx context.Context, args []string) error {
 	if JSONWrite(args) {
 		return e.runJSON(ctx, args)
 	}
-	// With --json anywhere, no flag's value starts with "--", for every
-	// command: a switch is never taken for a value.
 	pos, flags, err := parseArgs(args, slices.Contains(args, "--json"))
 	if err != nil {
 		return err
@@ -300,8 +296,7 @@ func (e *Env) dispatch(ctx context.Context, pos []string, flags map[string]strin
 	case "status":
 		return e.status(ctx)
 	case "ban-notes":
-		// It takes no flag: one it ignored (--limit) would print what was
-		// not asked for.
+		// One it ignored (--limit) would print what was not asked for.
 		if len(pos) == 1 && len(flags) == 0 {
 			return e.banNotes(ctx)
 		}
@@ -471,7 +466,6 @@ func age(now, t time.Time) string {
 	return strconv.Itoa(int(d/(24*time.Hour))) + "d"
 }
 
-// reportRow is a stored report.
 type reportRow struct {
 	Reporter ids.ID
 	Device   ids.ID // the reporter's, which signed the report
@@ -501,9 +495,9 @@ func (e *Env) origin(r *reportRow, req *devices.Report) devices.ReportOrigin {
 }
 
 // reportKind says which kind of report an id names: "ai", "comment" or
-// "message". A client picks a report's id, so one id can name reports of
-// two kinds; then --kind must say which, and nothing is guessed. An id
-// that names none is left to the Messages lookup ("no such report").
+// "message". A client picks a report's id, so one id can name reports of two
+// kinds; then --kind must say which, and nothing is guessed. An id that names
+// none is left to the Messages lookup.
 func (e *Env) reportKind(ctx context.Context, id, want string) (string, error) {
 	if want != "" && want != "ai" && want != "comment" && want != "message" {
 		return "", errors.New("--kind is message, comment or ai")
@@ -796,15 +790,14 @@ func (e *Env) insertLog(ctx context.Context, q db.Querier, accountSQL, command s
 
 // ownLog marks the statement's transaction as this build's (plain.own_log):
 // 0031's ops_log_moved counts the previous build's comment hold, remove and
-// restore rows as changes of the comment, never this build's, whose rows
-// are written with their decision (review 76).
+// restore rows as changes of the comment, never this build's, whose rows are
+// written with their decision.
 const ownLog = `WITH own AS (SELECT set_config('plain.own_log', 'on', true)) `
 
-// reportsClose records the owner's decision. --outcome banned is refused
-// unless at least one of the report's reported accounts is banned. --rev
-// is the report's revision as read (reports show, reports list --json):
-// a close of a report that changed since is refused, so a delayed close
-// never overwrites a newer one; the same outcome again changes nothing.
+// reportsClose records the owner's decision. --outcome banned is refused unless
+// at least one of the report's reported accounts is banned. --rev is the
+// report's revision as read, so a delayed close never overwrites a newer one;
+// the same outcome again changes nothing.
 func (e *Env) reportsClose(ctx context.Context, id, kind string, flags map[string]string) error {
 	outcome, note := flags["outcome"], flags["note"]
 	if outcome != "no_action" && outcome != "banned" {
@@ -874,12 +867,11 @@ func (c closing) kind() string {
 	return modevents.ReportMessage
 }
 
-// closeReport is reports close's one transaction, in modevents' lock
-// order: the reporter's account row, the report, then the reporter's
-// entry; the log row too, so no close commits unlogged. Under the report's
-// lock: the same outcome again changes nothing (a repeat after a lost
-// answer, whatever --rev it carries); another outcome needs --rev equal to
-// the report's revision.
+// closeReport is reports close's one transaction, in modevents' lock order: the
+// reporter's account row, the report, then the reporter's entry; the log row
+// too, so no close commits unlogged. Under the report's lock: the same outcome
+// again changes nothing, whatever --rev it carries; another outcome needs --rev
+// equal to the report's revision.
 func (e *Env) closeReport(ctx context.Context, c closing, outcome, note string, rev *int) error {
 	if rev == nil {
 		return errors.New("--rev <n> is needed: the report's revision as you read it (reports show)")
@@ -914,17 +906,16 @@ func (e *Env) closeReport(ctx context.Context, c closing, outcome, note string, 
 			}
 			return err
 		}
-		// The report read before the lock is the one locked: an id whose
-		// report was purged and sent again since is another report.
+		// The report read before the lock must be the one locked: one purged
+		// and sent again under its id is another report.
 		if c.reporter != nil && (reporter == nil || *reporter != *c.reporter || received == nil || !received.Equal(c.received)) {
 			return errors.New("refused: the report changed since you read it (read it again). Nothing changed")
 		}
 		if same = state == "closed" && was != nil && *was == outcome; same {
-			// A repeat changes nothing. With the report's revision as it is
-			// now (read after the close), it also gives the reporter the
-			// entry a previous build's close (during the deploy) never
-			// wrote: a no-op when it is there. A stale --rev writes nothing
-			// at all (review 101-2); the daily backfill writes that entry.
+			// A repeat changes nothing. With the report's current revision it
+			// also gives the reporter the entry a previous build's close never
+			// wrote. A stale --rev writes nothing at all; the daily backfill
+			// writes that entry.
 			wrote := false
 			if c.reporter != nil && after == *rev {
 				var err error
@@ -967,11 +958,10 @@ func (e *Env) closeReport(ctx context.Context, c closing, outcome, note string, 
 	return nil
 }
 
-// reportsHold sets or lifts the flag the retention job skips. --rev is
-// the report's revision as read (the sweep, 2026-12-11): a report purged
-// and sent again under its id (a client picks it) has another, so a hold
-// typed for the one read never acts on it. Without it the command acts and
-// warns on stderr.
+// reportsHold sets or lifts the flag the retention job skips. --rev is the
+// report's revision as read: a report purged and sent again under its id has
+// another, so a hold never acts on it. Without it the command acts and warns on
+// stderr.
 func (e *Env) reportsHold(ctx context.Context, id, onOff string, flags map[string]string, kind string) error {
 	reason := flags["reason"]
 	if (onOff != "on" && onOff != "off") || reason == "" {
@@ -999,14 +989,12 @@ func (e *Env) reportsHold(ctx context.Context, id, onOff string, flags map[strin
 	return e.holdReport(ctx, "reports", "report_id", r.ID, onOff, reason, rev)
 }
 
-// holdReport is reports hold's one transaction: the report's row locked,
-// its revision checked against rev when given, the flag set or lifted, and
-// the log row. Lifting it lets retention delete the report 7 days after
-// the release. A report a moderation decision still rests on stays kept
-// until that hold's own date: the database keeps its release time at the
-// keep's (0031's report_kept trigger, for either build's write) and
-// remembers this release as the one to put back when the decision no
-// longer needs the report.
+// holdReport is reports hold's one transaction: the report's row locked, its
+// revision checked against rev when given, the flag set or lifted, and the log
+// row. Lifting it lets retention delete the report 7 days after the release. A
+// report a moderation decision still rests on stays kept until that hold's own
+// date: 0031's report_kept trigger remembers this release as the one to put
+// back then.
 func (e *Env) holdReport(ctx context.Context, table, idColumn string, id ids.ID, onOff, reason string, rev *int) error {
 	now := e.Clock.Now()
 	same := false
@@ -1023,7 +1011,7 @@ func (e *Env) holdReport(ctx context.Context, table, idColumn string, id ids.ID,
 		// The hold as asked already (a repeat after a lost answer, whatever
 		// --rev it carries): nothing changes. Every change of the hold moves
 		// the revision (0031), so a release replayed after a new hold is
-		// refused below (review 92-2).
+		// refused below.
 		if same = (onOff == "on" && held && was != nil && *was == reason) || (onOff == "off" && !held); same {
 			return nil
 		}
@@ -1060,8 +1048,8 @@ const (
 
 // ban is moderation 7.1.
 func (e *Env) ban(ctx context.Context, who string, flags map[string]string) error {
-	// Whatever the flag order (main checks too): a ban or an unban changes
-	// the bucket, and there is none.
+	// Whatever the flag order (main checks too): a ban or an unban changes the
+	// bucket.
 	if e.NoBucket {
 		return errors.New("ban and unban need the bucket (PLAIN_BUCKET_*). Nothing changed")
 	}
@@ -1082,10 +1070,9 @@ func (e *Env) ban(ctx context.Context, who string, flags map[string]string) erro
 	if given != 1 {
 		return errors.New("exactly one of --report <id>, --comment-report <id> and --reason account|comments is needed")
 	}
-	// Without a report, what Plain saw first-hand, as a code the notice
-	// already says ("on this account", "in comments you posted"), never
-	// words: ops_log keeps no text (docs/privacy.md, lead 2026-12-11). Any
-	// note of the operator's own stays on the operator's machine.
+	// Without a report, what Plain saw first-hand, as a code the notice already
+	// says ("on this account", "in comments you posted"), never words: ops_log
+	// keeps no text (docs/privacy.md).
 	if reason != "" && reason != "account" && reason != "comments" {
 		return errors.New("--reason is account or comments (where Plain saw it first-hand); no free text is stored. Nothing changed")
 	}
@@ -1117,7 +1104,7 @@ func (e *Env) ban(ctx context.Context, who string, flags map[string]string) erro
 		reportID = &auth.Evidence{ID: r.ID, Reporter: r.Reporter, Received: r.Received}
 	} else if commentReport != "" {
 		// The comment report is the evidence: the reported comment's author
-		// must be the account (site-comments §10).
+		// must be the account.
 		if reportID, err = e.commentReportForBan(ctx, commentReport, id); err != nil {
 			return err
 		}
@@ -1157,8 +1144,7 @@ func (e *Env) ban(ctx context.Context, who string, flags map[string]string) erro
 	}
 	var after func(context.Context, pgx.Tx, auth.BanResult) error
 	if e.op != nil {
-		// Last in the ban's transaction, on every path: the op's row when the
-		// ban wrote none, and the object's members as the transaction left them.
+		// Last in the ban's transaction, on every path.
 		after = func(ctx context.Context, tx pgx.Tx, res auth.BanResult) error {
 			result, ev := "banned", res.Event
 			if res.Result == "already banned" {
@@ -1206,16 +1192,16 @@ func (e *Env) ban(ctx context.Context, who string, flags map[string]string) erro
 	return nil
 }
 
-// unban is moderation 7.6, with the ban's decision (design §5): --rev
-// when the account has one, --mistake to retract it while nobody was told.
+// unban is moderation 7.6, with the ban's decision: --rev when the account has
+// one, --mistake to retract it while nobody was told.
 func (e *Env) unban(ctx context.Context, who string, flags map[string]string) error {
-	// Whatever the flag order (main checks too): a ban or an unban changes
-	// the bucket, and there is none.
+	// Whatever the flag order (main checks too): a ban or an unban changes the
+	// bucket.
 	if e.NoBucket {
 		return errors.New("ban and unban need the bucket (PLAIN_BUCKET_*). Nothing changed")
 	}
-	// Before anything is read or changed (review 70): unban --mistake
-	// retracts a ban nobody was told of; there is no silent unban.
+	// Before anything is read or changed: --mistake retracts a ban nobody was
+	// told of; there is no silent unban.
 	if flags["silent"] == "1" {
 		return errors.New("--silent is only for comments remove (unban --mistake retracts a ban nobody was told of)")
 	}
@@ -1239,9 +1225,7 @@ func (e *Env) unban(ctx context.Context, who string, flags map[string]string) er
 	}
 	u := auth.Unbanning{Rev: rev, Generation: gen, Mistake: flags["mistake"] == "1", By: e.operator(), Claim: e.claimHold, Fence: e.fence, Log: audit}
 	if e.op != nil {
-		// Last in the unban's transaction, on every path: the op's row when
-		// the unban wrote none, and the object's members as the transaction
-		// left them.
+		// Last in the unban's transaction, on every path.
 		u.After = func(ctx context.Context, tx pgx.Tx, res auth.UnbanResult) error {
 			result := unbanResult(res.Result)
 			if result != "unbanned" {
@@ -1316,8 +1300,7 @@ func (e *Env) inviteMint(ctx context.Context, count string) error {
 }
 
 // inviteHold is invite hold|release: the flag set and its log row, in one
-// transaction. An operator set-up verb with no person's content at stake:
-// it takes no --generation (the lead, 2026-12-11; docs/decisions.md).
+// transaction. It takes no --generation: no person's content is at stake.
 func (e *Env) inviteHold(ctx context.Context, who string, hold bool, flags map[string]string) error {
 	if err := noGeneration(flags); err != nil {
 		return err
@@ -1354,9 +1337,8 @@ func noGeneration(flags map[string]string) error {
 }
 
 // optGeneration reads --generation: the account as the operator read it
-// (account history's generation, an opaque token, review 88-2). ban and
-// unban take it; without it they act and warn on stderr (it becomes
-// required once the moderation tool passes it).
+// (account history's generation, an opaque token). Without it ban and unban act
+// and warn on stderr, until the moderation tool passes it.
 func (e *Env) optGeneration(flags map[string]string) (*string, error) {
 	v, ok := flags["generation"]
 	if !ok {
@@ -1441,8 +1423,7 @@ func (e *Env) gateOff(ctx context.Context) error {
 }
 
 // moderators is moderators add|remove: the change and its log row in one
-// transaction. An operator set-up verb with no person's content at stake:
-// it takes no --generation (the lead, 2026-12-11; docs/decisions.md).
+// transaction. It takes no --generation: no person's content is at stake.
 func (e *Env) moderators(ctx context.Context, who string, add bool, flags map[string]string) error {
 	if err := noGeneration(flags); err != nil {
 		return err
@@ -1538,8 +1519,8 @@ func (e *Env) status(ctx context.Context) error {
 	}
 	e.printf("\naccounts %d  open reports %d  held reports %d  failed attachment rows %d\n", accounts, open, held, failed)
 
-	// Countdowns tier B, the cost guard (docs/research/chat-timer-plan.md §5.5): what is live
-	// now, and the APNs requests of today and the last 7 days. Counts only, never a key.
+	// Countdowns: what is live now, and the APNs requests of today and the last
+	// 7 days. Counts only, never a key.
 	var running, live, channels, pending int
 	if err := e.Pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM countdowns WHERE state = 'running'), (SELECT count(*) FROM countdowns),
 		(SELECT count(*) FROM countdown_channels), (SELECT count(*) FROM countdown_jobs WHERE done_at IS NULL)`).
@@ -1558,8 +1539,9 @@ func (e *Env) status(ctx context.Context) error {
 	e.printf("  today: %d started, %d skipped, %d start pushes, %d channel pushes, %d channel calls; 7 days: %d APNs requests\n",
 		starts, skipped, startPushes, channelPushes, calls, weekPushes)
 
-	// Site claims (site-claim-design §5.4): counts only, never a host or an account. A host is
-	// overdue when its look is over a day late: the job is behind and leases are running out.
+	// Site claims: counts only, never a host or an account. A host is overdue
+	// when its look is over a day late: the job is behind and leases are
+	// running out.
 	var holders, unfinished, overdue int
 	if err := e.Pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM site_claims WHERE state IN ('active', 'paused')),
 		(SELECT count(*) FROM site_claims WHERE state IN ('pending', 'waiting')),
@@ -1597,9 +1579,9 @@ func (e *Env) status(ctx context.Context) error {
 			e.printf("  banned/ object without a ban: %s (run ban again)\n", id)
 		}
 		if !exists && stones > 0 {
-			// A deleted ban's object holding a tag its tombstones lack: rows
-			// the tag-only key lost before migration 0044, or a stale object
-			// of an earlier ban. Shown only; the owner settles it.
+			// A deleted ban's object holding a tag its tombstones lack: a row
+			// the older tag-only key lost, or a stale object of an earlier ban.
+			// Shown only; the owner settles it.
 			if missing, err := e.objectTagsMissing(ctx, o.Key, id); err != nil {
 				return err
 			} else if missing > 0 {
@@ -1623,10 +1605,8 @@ func (e *Env) status(ctx context.Context) error {
 		}
 	}
 	e.printf("\nbans: %d objects, %d problems\n", len(objects), problems)
-	// The decisions against the bans (design §6): a previous build or a
-	// crash can leave one without the other; notices backfill repairs both.
-	// A decision of an earlier ban (the previous build unbanned and banned
-	// again) counts as stale too (review 74), by the backfill's own rule.
+	// The decisions against the bans: a previous build or a crash can leave one
+	// without the other; notices backfill repairs both, by the same rule.
 	noEvent, stale, err := modevents.BanDecisionGaps(ctx, e.Pool)
 	if err != nil {
 		return err

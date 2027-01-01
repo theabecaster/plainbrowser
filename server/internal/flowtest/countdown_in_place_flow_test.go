@@ -5,13 +5,10 @@ import (
 	"time"
 )
 
-// The owner, 2026-12-15: "if you send a new message with a countdown and you
-// had already sent one that's still running it simply replaces it and it's
-// not a new activity at that point just update the one we had running with
-// the new values". A sender's replace hands the replaced countdown's channel
-// to the new one: the recipients' cards get one update that names the new
-// countdown ("k"), never an end and a push-to-start. The old countdown's end
-// never reaches the moved card; the new one's zero and end do.
+// A sender's replace hands the replaced countdown's channel to the new one: the
+// recipients' cards get one update that names the new countdown ("k"), never an
+// end and a push-to-start. The old countdown's end never reaches the moved
+// card; the new one's zero and end do.
 func TestCountdownReplaceUpdatesTheCardInPlace(t *testing.T) {
 	e := newDeviceEnv(t)
 	e.gateOff()
@@ -72,8 +69,9 @@ func TestCountdownReplaceUpdatesTheCardInPlace(t *testing.T) {
 		t.Fatal("the move was counted as a start")
 	}
 
-	// The old countdown's zero and settle pass: nothing of it reaches the moved card. The one
-	// redraw of the new countdown (30 s after the move, countdown-card-closed) does, naming it.
+	// The old countdown's zero and settle pass: nothing of it reaches the moved
+	// card. The one redraw of the new countdown (30 s after the move) does,
+	// naming it.
 	e.clock.Set(at2.Add(-20*time.Second + 300*time.Second + 16*time.Minute))
 	e.cdRun()
 	bc = e.chanOps("broadcast")
@@ -105,7 +103,7 @@ func TestCountdownReplaceUpdatesTheCardInPlace(t *testing.T) {
 }
 
 // A replace loop never starts cards: ten replaces in a row move the one card
-// ten times (2026-12-14: a bug started 93 activities in 20 s).
+// ten times.
 func TestCountdownReplaceLoopStartsNoCards(t *testing.T) {
 	e := newDeviceEnv(t)
 	e.gateOff()
@@ -146,10 +144,10 @@ func TestCountdownReplaceLoopStartsNoCards(t *testing.T) {
 	}
 }
 
-// Old builds (b68 to b76) ignore "k": a moved card would show the replaced
-// message with the new time, and their app would end it as replaced. So the
-// channel moves only when every phone holding the card registered
-// activity_in_place; one older phone keeps today's end + start for all.
+// Old builds ignore "k": a moved card would show the replaced message with the
+// new time, and their app would end it as replaced. So the channel moves only
+// when every phone holding the card registered activity_in_place; one older
+// phone keeps end + start for all.
 func TestCountdownReplaceFallsBackWhenAPhoneIsOlder(t *testing.T) {
 	e := newDeviceEnv(t)
 	e.gateOff()

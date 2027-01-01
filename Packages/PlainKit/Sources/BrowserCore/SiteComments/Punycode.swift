@@ -48,9 +48,9 @@ enum Punycode {
         return text
     }
 
-    /// The Punycode of `label` (without `xn--`); nil past the encoder's range (no real label gets
-    /// there). RFC 3492, section 6.3. Only for the round trip an `xn--` label must survive: a
-    /// label that decodes but is not its own encoding is a second spelling of a name.
+    /// The Punycode of `label` (without `xn--`); nil past the encoder's range. RFC 3492, section
+    /// 6.3. Only for the round trip an `xn--` label must survive: one that decodes but is not its
+    /// own encoding is a second spelling of a name.
     static func encode(_ label: String) -> String? {
         let scalars = label.unicodeScalars.map { Int($0.value) }
         var output = scalars.filter { $0 < initialN }.map { UInt8($0) }

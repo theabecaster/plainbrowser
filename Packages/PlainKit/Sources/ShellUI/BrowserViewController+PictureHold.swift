@@ -5,41 +5,34 @@ import PerfSignposts
 import UIKit
 import WebEngine
 
-/// A remembered page's picture held over its live page (the last tab after a launch, a post opened
-/// from Messages or from a proof, a sleeping tab's card: `CardFaceHold`) until the live page can take over without a blank screen between
-/// them (fix-relaunch-white; the rules: `LaunchHoldRules`). One driver for them all.
+/// A remembered page's picture held over its live page until that can take over without a blank screen between them
+/// (`LaunchHoldRules`).
 ///
-/// While it holds, the picture takes every touch and does nothing with it: under it is a page that
-/// has not painted, where a tap could follow a link nobody sees, and a drag would move nothing the
-/// person can see. To VoiceOver it is the page loading, not a page to read. Past the first moments
-/// (or once the person stopped the load) it eases back to about half strength over the page's
-/// paper, so it reads as the remembered page while the bar shows the load.
+/// While it holds, the picture takes every touch: under it is a page that has not painted, where a tap could follow
+/// a link nobody sees. Past the first moments it eases back to half strength over the page's paper, so it reads as
+/// the remembered page.
 @MainActor
 final class PictureHold {
-    /// Why the hold ended: the rules' reason, or `nil` when the tab or the picture went (another
-    /// tab, a navigation, a drag of the strip).
+    /// Nil when the tab or the picture went.
     typealias End = (LaunchHoldRules.Reason?) -> Void
 
     let cover: UIView
     private weak var tab: Tab?
     private let pool: WebViewPool
     private let shownAt: ContinuousClock.Instant
-    /// A hold with an end of its own: it lets go this long after the picture went up, in the same
-    /// turn as the page's paint is known, and never starts a load.
+    /// The hold lets go this long after the picture went up, and never starts a load.
     private let limit: Duration?
-    /// When the tab under the picture became the one on screen (a launch: when the saved session
-    /// came back); nil until then.
+    /// When the tab under the picture became the one on screen; nil until then.
     var arrivedAt: ContinuousClock.Instant?
     private var askedAt: ContinuousClock.Instant?
     private var stopsAtStart = 0
-    /// The tab's navigations when it came under the picture: one more means its load began.
+    /// One more navigation than this means the tab's load began.
     private var navigationsAtArrival = 0
-    /// The navigation whose document has painted (`WebViewPool.firstPaint`).
+    /// The navigation whose document has painted.
     private var paintedNavigation: Int?
     private var probing: Int?
-    /// When the tab's load ended with no paint seen (`LaunchHoldRules.State.loadEndedFor`).
+    /// When the tab's load ended with no paint seen.
     private var loadEndedAt: ContinuousClock.Instant?
-    /// A finger on the picture ends the hold (`LaunchHoldRules.Reason.touched`).
     private var touchWatch: PictureTouch?
     private var backing: UIView?
     private(set) var isEased = false
@@ -60,22 +53,20 @@ final class PictureHold {
         navigationsAtArrival = tab?.navigationCount ?? 0
         cover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         cover.isUserInteractionEnabled = true
-        // To VoiceOver it is the page loading, and the unpainted page beside it is not there.
+        // To VoiceOver the picture is the page loading.
         cover.accessibilityElementsHidden = false
         cover.isAccessibilityElement = true
         cover.accessibilityLabel = String(localized: "Loading")
         cover.accessibilityTraits = [.updatesFrequently]
         cover.accessibilityViewIsModal = true
-        // The picture takes every touch while it holds; a touch ends the hold once the load has
-        // begun, so the page is the person's, never frozen under a picture that waits on.
+        // A touch ends the hold once the load has begun, so the page is never frozen under a picture.
         let touch = PictureTouch { [weak self] in self?.touched() }
         cover.addGestureRecognizer(touch.recognizer)
         touchWatch = touch
     }
 
-    /// A finger came down on the picture: the next beat lets it go once the tab's load has begun
-    /// (until then the hold's own start and give-up still run: a page that never starts must not
-    /// be left blank with no Reload).
+    /// Until the tab's load has begun the hold goes on: a page that never starts must not be left blank with no
+    /// Reload.
     private var wasTouched = false
 
     private func touched() {
@@ -83,7 +74,7 @@ final class PictureHold {
         wasTouched = true
     }
 
-    /// The tab under the picture, once it is known (a launch learns it when the session is back).
+    /// A launch learns its tab when the session is back.
     func arrive(_ tab: Tab) {
         guard self.tab !== tab || arrivedAt == nil else { return }
         self.tab = tab
@@ -92,8 +83,7 @@ final class PictureHold {
         navigationsAtArrival = tab.navigationCount
     }
 
-    /// Runs the hold: a beat every 50 ms until the rules let the picture go or `isCurrent` says
-    /// the tab under it is no longer the one on screen. `end` runs once.
+    /// A beat every 50 ms until the rules let the picture go or `isCurrent` says no. `end` runs once.
     func run(isCurrent: @escaping @MainActor (Tab) -> Bool, end: @escaping End) {
         onEnd = end
         // The loop keeps the hold (a post's picture has no other owner) until it ends.
@@ -109,7 +99,6 @@ final class PictureHold {
         }
     }
 
-    /// One beat: the rules' step for the tab as it is now.
     private func beat() -> LaunchHoldRules.Reason? {
         let now = ContinuousClock.now
         let held = Self.seconds(now - shownAt)
@@ -119,8 +108,7 @@ final class PictureHold {
             if case .drop(let reason) = LaunchHoldRules.step(state) { return reason }
             return nil
         }
-        // A post frame is the page while it shows: it alone says when its embed is in or will
-        // not come, never the web view under it.
+        // A post frame alone says when its embed is in, never the web view under it.
         if tab.showsPostFrame {
             let phase = tab.postFrame?.phase
             ease(LaunchHoldRules.isEased(LaunchHoldRules.State(held: held, restoredFor: 0, hasBegun: true, isLoading: true, hasPainted: false)))
@@ -161,32 +149,28 @@ final class PictureHold {
         }
     }
 
-    /// Asks the page, once per navigation, whether it has painted.
+    /// Once per navigation.
     private func probe(_ tab: Tab, isLive: Bool) {
         let navigation = tab.navigationCount
         guard isLive, probing != navigation, paintedNavigation != navigation else { return }
         probing = navigation
         let pool = self.pool
-        // Bounded (`WebViewPool.paintProbeLimitMs`); the hold is not kept alive by it.
         Task { @MainActor [weak self, weak tab] in
             guard let tab else { return }
-            // While it loads, only the browser's own first contentful paint counts: a parsed body
-            // with a ground colour can still be unpainted (b93: a snapshot then was white). Once
-            // the load has ended, a laid-out body counts too (a page with no text or picture).
+            // While it loads, only the first contentful paint counts: a parsed body with a ground colour can still be
+            // unpainted. Once the load has ended, a laid-out body counts too.
             let painted = await pool.firstPaint(in: tab, contentfulOnly: tab.isLoading)
             guard let self, !self.ended, tab.navigationCount == navigation else { return }
             if painted {
                 self.paintedNavigation = navigation
-                // The page is there: not a touch more goes to the picture over it.
                 if self.limit != nil, let onEnd = self.onEnd, let reason = self.beat() { self.finish(reason, onEnd) }
             } else if self.probing == navigation {
-                // The document went (a commit of the next one): ask again at the next beat.
+                // The document went: ask again at the next beat.
                 self.probing = nil
             }
         }
     }
 
-    /// The page's paper under the picture, made once.
     private func makeBacking(alpha: CGFloat) -> UIView? {
         if let backing { return backing }
         guard let superview = cover.superview else { return nil }
@@ -200,22 +184,19 @@ final class PictureHold {
         return paper
     }
 
-    /// There is no picture (yet): the paper shows from the first frame, never the white of a page
-    /// that has not loaded; a picture that comes later fades in over it.
+    /// The paper shows from the first frame, never the white of a page that has not loaded.
     func paperUntilPicture() {
         _ = makeBacking(alpha: 1)
     }
 
-    /// The paper back just under the picture (a web view attached later went on top of it).
+    /// A web view attached later went on top of the paper.
     func raiseBacking() {
         guard let backing, let superview = backing.superview, cover.superview === superview else { return }
         superview.bringSubviewToFront(backing)
     }
 
-    /// The picture's strength now: half once eased.
     var pictureAlpha: CGFloat { isEased ? 0.5 : 1 }
 
-    /// The picture at full strength, or eased back over the page's paper.
     private func ease(_ eased: Bool) {
         // A hold with a limit ends instead of easing: the paper made here would outlive it.
         guard limit == nil, eased != isEased, cover.superview != nil else { return }
@@ -235,8 +216,7 @@ final class PictureHold {
         end(reason)
     }
 
-    /// Takes the paper behind an eased picture away with it (the caller fades or removes the
-    /// picture).
+    /// The caller removes the picture.
     func removeBacking(animated: Bool) {
         guard let paper = backing else { return }
         backing = nil
@@ -244,20 +224,19 @@ final class PictureHold {
         Motion.animate(Motion.quick, changes: { paper.alpha = 0 }, completion: Motion.ensured(Motion.quickSpring) { paper.removeFromSuperview() })
     }
 
-    /// Ends the hold now, as if the tab had gone (the person navigated): the caller's end runs.
+    /// As if the tab had gone: the caller's end runs.
     func endNow() {
         guard !ended, let onEnd else { return }
         finish(nil, onEnd)
     }
 
-    /// Ends the hold from outside (the picture was taken away for another reason).
+    /// The picture was taken away for another reason: the caller's end does not run.
     func cancel() {
         ended = true
         release()
         removeBacking(animated: true)
     }
 
-    /// The picture no longer holds the page: touches and VoiceOver reach the page again.
     private func release() {
         if let touchWatch { cover.removeGestureRecognizer(touchWatch.recognizer) }
         touchWatch = nil
@@ -271,7 +250,7 @@ final class PictureHold {
     }
 }
 
-/// A finger coming down on a held picture: a press with no wait, so the hold ends at the touch.
+/// A press with no wait, so the hold ends at the touch.
 @MainActor
 private final class PictureTouch: NSObject {
     let recognizer: UILongPressGestureRecognizer

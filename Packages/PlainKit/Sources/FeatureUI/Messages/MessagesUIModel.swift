@@ -3,18 +3,15 @@ import Foundation
 import MessagesCore
 
 // What the Messages interface needs from its data, and nothing else. Every screen in
-// `FeatureUI/Messages` reads and writes through `MessagesUIModel`; the real service
-// (`Messages.MessagesService`) joins through one adapter that conforms to it, and the fixtures
-// (`MessagesFixtures.swift`) conform to it for captures, UI tests and the design's own review.
+// `FeatureUI/Messages` reads and writes through `MessagesUIModel`: an adapter over
+// `Messages.MessagesService` conforms to it, and so do the fixtures (`MessagesFixtures.swift`).
 //
-// The model is observed with Observation: an implementation is `@Observable` (or forwards to one),
-// and the screens re-read inside `withObservationTracking` (`MessagesObservation`).
+// An implementation is `@Observable` (or forwards to one), and the screens re-read inside
+// `withObservationTracking` (`MessagesObservation`).
 
-/// A person in Messages: a friend, a group member, or the user.
 nonisolated public struct ChatPerson: Identifiable, Hashable, Sendable {
     public var id: UUID
     public var name: String
-    /// Without the `@`.
     public var handle: String
     /// The avatar's picture (JPEG or PNG), when the person set one; the initials stand in.
     public var avatar: Data?
@@ -26,17 +23,14 @@ nonisolated public struct ChatPerson: Identifiable, Hashable, Sendable {
         self.avatar = avatar
     }
 
-    /// "@username" under the name. Nil while no name came: the handle is then the name already
-    /// (`ShownName`), and saying it twice reads as a mistake.
+    /// "@username" under the name. Nil while no name came: the handle is then the name already.
     public var handleLine: String? {
         guard !handle.isEmpty, name != ShownName.bare(handle) else { return nil }
         return "@" + handle
     }
 }
 
-/// A conversation as the list shows it.
-/// A chat's running countdown as its list row draws it: the countdown message, its start and end
-/// on this phone's clock.
+/// A chat's running countdown as its list row draws it, on this phone's clock.
 nonisolated public struct ChatRowCountdown: Hashable, Sendable {
     public var messageID: UUID
     public var start: Date
@@ -50,8 +44,7 @@ nonisolated public struct ChatRowCountdown: Hashable, Sendable {
 
     public func isRunning(at now: Date) -> Bool { now < end }
 
-    /// The bubble's own countdown for the same span, so the row's ring and time are drawn by the
-    /// same code as the bubble's.
+    /// For the bubble's own drawing code.
     public var asChatCountdown: ChatCountdown {
         ChatCountdown(key: messageID.uuidString, phase: .running, start: start, end: end, isMine: false)
     }
@@ -75,45 +68,38 @@ nonisolated public struct ChatSummary: Identifiable, Hashable, Sendable {
     /// Nil: not muted. `.distantFuture`: always.
     public var mutedUntil: Date?
     public var isPinned: Bool
-    /// Its place among the pinned, first 0: the account's order, the same on every device. Nil
-    /// when not pinned, or when the model keeps no order (the pinned then follow the list's).
+    /// Its place among the pinned, first 0, the same on every device. Nil when not pinned, or when the
+    /// model keeps no order.
     public var pinOrder: Int?
     /// The last message is the user's and has not left yet.
     public var isWaitingToSend: Bool
     /// The last message is the user's and failed.
     public var hasFailed: Bool
-    /// The draft kept for the conversation, shown in the row in place of the preview.
+    /// Shown in the row in place of the preview.
     public var draft: String?
-    /// Nothing can be sent here (removed from the group, or it cannot be verified): the history
-    /// stays and the composer says so.
+    /// Nothing can be sent here: the history stays and the composer says so.
     public var isReadOnly = false
     /// Why, for the composer's line.
     public var readOnlyReason: ChatReadOnlyReason?
-    /// People here whose key change waits for the user's Accept: the list shows a mark, and in a
-    /// DM the composer says what sending waits for.
+    /// People here whose key change waits for the user's Accept.
     public var keyChanged: [ChatPerson] = []
-    /// A DM the user asked for that the other person has not accepted: the header says so once,
-    /// and what can't go until then waits on its bubble ("Sends when Ana accepts").
+    /// A DM the user asked for that the other person has not accepted.
     public var isWaitingForAccept = false
-    /// The people typing here now, the first to start first. Empty when nobody is. Live state:
-    /// never stored, and gone with the connection.
+    /// The people typing here now, the first to start first. Live state: never stored.
     public var typing: [ChatPerson] = []
-    /// Hide Media: every photo, video, file and link here is covered until shown
-    /// (docs/state-rules.md, "Messages: hidden messages").
+    /// Hide Media: every photo, video, file and link here is covered until shown.
     public var hidesMedia = false
-    /// The chat with Plain Team (design §2.1): never a target of Send in Plain or a share.
+    /// The chat with Plain Team: never a target of Send in Plain or a share.
     public var isHelpChat = false
-    /// Left out of the Messages list (and its search), still reachable by id: Plain Team's chat
-    /// before its trust is known or its first message came.
+    /// Left out of the Messages list and its search, still reachable by id.
     public var hidesFromList = false
 
-    /// The messages marked hidden here (Hide), loaded or not, as the store has them: what reads
-    /// a chat's messages outside the conversation (its gallery) judges them by.
+    /// The messages marked hidden here, loaded or not: what reads a chat's messages outside the
+    /// conversation judges them by.
     public var hiddenMessageIDs: Set<UUID> = []
     /// A group with an unread message that mentions the user or replies to them: the row's `@`.
     public var hasUnreadMention = false
-    /// The countdown running here, for the row's ring and time (owner, 2026-12-14: "show the
-    /// countdowns in the thread list"). The row shows it only while `end` is ahead.
+    /// The countdown running here. The row shows it only while `end` is ahead.
     public var countdown: ChatRowCountdown?
 
     public init(
@@ -150,7 +136,6 @@ nonisolated enum MessagesTextLimit {
     static let scalars = 4000
 }
 
-/// Why nothing can be sent in a conversation.
 nonisolated public enum ChatReadOnlyReason: Hashable, Sendable {
     /// The user left the group (from another of their devices).
     case left
@@ -160,7 +145,6 @@ nonisolated public enum ChatReadOnlyReason: Hashable, Sendable {
     case unverifiable
 }
 
-/// Where the user's own message stands.
 nonisolated public enum ChatDelivery: String, Hashable, Sendable {
     case sending
     /// Held until the other side accepts the request.
@@ -168,8 +152,7 @@ nonisolated public enum ChatDelivery: String, Hashable, Sendable {
     case sent, delivered, read, failed
 }
 
-/// What the data behind the interface can do. A control whose action is not there does not show
-/// (`docs/state-rules.md`: every control earns its place).
+/// What the data behind the interface can do. A control whose action is not there does not show.
 nonisolated public struct ChatCapabilities: OptionSet, Sendable {
     public let rawValue: Int
     public init(rawValue: Int) { self.rawValue = rawValue }
@@ -180,7 +163,6 @@ nonisolated public struct ChatCapabilities: OptionSet, Sendable {
     public static let all: ChatCapabilities = [.groups, .pin, .markUnread]
 }
 
-/// An action that did not happen, for one quiet line in the conversation.
 nonisolated public enum ChatFailure: Hashable, Sendable {
     /// The edit or unsend window closed.
     case tooLate
@@ -188,7 +170,6 @@ nonisolated public enum ChatFailure: Hashable, Sendable {
     case other
 }
 
-/// The message a reply quotes.
 nonisolated public struct ChatQuote: Hashable, Sendable {
     public var messageID: UUID
     public var author: String
@@ -209,12 +190,10 @@ nonisolated public struct ChatReaction: Hashable, Sendable {
     public var emoji: String
     public var count: Int
     public var isMine: Bool
-    /// Who else reacted with it, the first to react first (never the user: `isMine` says that).
-    /// Only people this account may see: nobody it blocked. Empty where it is not known (an old
-    /// fixture): the reactions' card then names only the user.
+    /// Who else reacted with it, the first to react first: never the user (`isMine`), nor anybody it
+    /// blocked. Empty where it is not known.
     public var people: [ChatPerson]
-    /// Who reacted with it, as a number that changes when they do (the conversation's rows carry
-    /// no names): the reactions' card reads the people again when it changes.
+    /// A number that changes when who reacted does, as the conversation's rows carry no names.
     public var reactorsKey: Int
 
     public init(emoji: String, count: Int, isMine: Bool, people: [ChatPerson] = [], reactorsKey: Int = 0) {
@@ -224,9 +203,28 @@ nonisolated public struct ChatReaction: Hashable, Sendable {
         self.people = people
         self.reactorsKey = reactorsKey
     }
+
+    /// `reactions` with the user's own set to `emoji` (nil: taken back): one per person, a new kind last.
+    public static func setting(mine emoji: String?, in reactions: [ChatReaction]) -> [ChatReaction] {
+        guard reactions.first(where: { $0.isMine })?.emoji != emoji else { return reactions }
+        var out = reactions.compactMap { reaction -> ChatReaction? in
+            guard reaction.isMine else { return reaction }
+            var reaction = reaction
+            reaction.count -= 1
+            reaction.isMine = false
+            return reaction.count > 0 ? reaction : nil
+        }
+        guard let emoji else { return out }
+        if let index = out.firstIndex(where: { $0.emoji == emoji }) {
+            out[index].count += 1
+            out[index].isMine = true
+        } else {
+            out.append(ChatReaction(emoji: emoji, count: 1, isMine: true))
+        }
+        return out
+    }
 }
 
-/// One photo or video of a message (`ChatMessage.media`), up to 10 per message.
 nonisolated public struct ChatMedia: Identifiable, Hashable, Sendable {
     public enum Kind: Hashable, Sendable { case photo, video }
 
@@ -242,7 +240,6 @@ nonisolated public struct ChatMedia: Identifiable, Hashable, Sendable {
         case unavailable
     }
 
-    /// The message's id and the item's place in it: stable for the bubble's life.
     public var id: String
 
     /// `id` for item `index` of `message`, spelled as the engine spells ids (lowercase).
@@ -274,7 +271,6 @@ nonisolated public struct ChatMedia: Identifiable, Hashable, Sendable {
     }
 }
 
-/// A document a message carries (`ChatMessage.file`): opened in Quick Look.
 nonisolated public struct ChatFile: Hashable, Sendable {
     public var name: String
     /// The MIME type the sender gave ("application/pdf"); the icon comes from it and the name's extension.
@@ -293,22 +289,19 @@ nonisolated public struct ChatFile: Hashable, Sendable {
     }
 }
 
-/// A photo, video or document picked in the composer, before it is sent. The picker's copy is
-/// moved into a folder the app owns first (the picker deletes its own), so `file` lives until the
-/// send has copied it.
+/// A photo, video or document picked in the composer. The copy is in a folder the app owns, so
+/// `file` lives until the send has copied it.
 nonisolated public struct ChatAttachmentDraft: Identifiable, Hashable, Sendable {
     public enum Kind: Hashable, Sendable { case photo, video, file }
 
     public var id: UUID
     public var kind: Kind
     public var file: URL
-    /// A document's name, as the other side sees it.
     public var name: String
     /// The picked item's type (`UTType` identifier), when the picker said.
     public var typeIdentifier: String?
     /// A small picture for the composer's tray and the bubble before the upload (JPEG).
     public var thumb: Data?
-    /// Width over height, for photos and videos.
     public var aspect: Double?
     public var durationSeconds: Double?
     public var byteSize: Int64
@@ -332,7 +325,6 @@ nonisolated public struct ChatAttachmentDraft: Identifiable, Hashable, Sendable 
     }
 }
 
-/// A name picked in the composer (group mentions): who, and where the name sits in the text.
 nonisolated public struct ChatComposerMention: Hashable, Sendable {
     public var person: UUID
     /// UTF-16 units of the text it was picked in.
@@ -344,16 +336,14 @@ nonisolated public struct ChatComposerMention: Hashable, Sendable {
     }
 }
 
-/// A mention in a message (group mentions, docs/research/group-mentions-design.md §3.4).
 nonisolated public struct ChatMention: Hashable, Sendable {
     public var person: UUID
     public var handle: String
     /// Where its sent words sit in `ChatMessage.text` (UTF-16 units).
     public var range: NSRange
-    /// The person's name as the bubble draws it now; nil keeps the sent words (they did not
-    /// name the person).
+    /// The person's name as the bubble draws it now; nil keeps the sent words.
     public var name: String?
-    /// The user is the one mentioned (the list's `@`); the bubble draws the name like any other mention.
+    /// The user is the one mentioned.
     public var isMe: Bool
 
     public init(person: UUID, handle: String, range: NSRange, name: String?, isMe: Bool) {
@@ -365,7 +355,6 @@ nonisolated public struct ChatMention: Hashable, Sendable {
     }
 }
 
-/// One row of a conversation's history.
 nonisolated public struct ChatMessage: Identifiable, Hashable, Sendable {
     public enum Kind: Hashable, Sendable {
         /// Text, a card, or both.
@@ -384,65 +373,54 @@ nonisolated public struct ChatMessage: Identifiable, Hashable, Sendable {
     public var sender: ChatPerson
     public var isOwn: Bool
     public var text: String
-    /// The shared post's card, built by the sender (`Messages.CardBuilder`).
     public var card: PostCard?
-    /// The card's picture on disk, when it is not in the card itself (`PostCard.imageData`).
-    /// Read and decoded off the main thread.
+    /// The card's picture on disk, when it is not in the card itself. Read and decode it off the main
+    /// thread.
     public var cardImageFile: URL?
     /// A tiny blurred stand-in for the picture, shown until the picture is decoded.
     public var cardThumb: Data?
     public var date: Date
-    /// The user's own messages only.
     public var delivery: ChatDelivery?
     /// The user's own messages only: who it has not reached yet, by name ("Not delivered to Ana").
     public var notDeliveredTo: [String] = []
-    /// A `keyChange` row's state.
     public var keyChange: ChatKeyChange?
     public var quote: ChatQuote?
     public var reactions: [ChatReaction]
     public var isEdited: Bool
-    /// Earlier texts, oldest first: "Edited" opens them, as in Messages.
+    /// Earlier texts, oldest first.
     public var editHistory: [String] = []
-    /// Photos and videos, in the order they were picked (a `media` message; its text is the caption).
+    /// In the order they were picked (a `media` message; its text is the caption).
     public var media: [ChatMedia] = []
-    /// A document (a `file` message; its text is the caption).
     public var file: ChatFile?
-    /// The user's own: every item is on the server, the message itself is not yet. Its bar stands
-    /// near its end from here, whatever this run saw of the upload (a relaunch, a Retry).
+    /// The user's own: every item is on the server, the message itself is not yet. Its bar stands near
+    /// its end, also after a relaunch or a Retry.
     public var itemsAreUp = false
     /// Whether the edit and unsend windows are still open (the service's rules, already applied).
     public var canEdit: Bool
     public var canUnsend: Bool
     /// Marked hidden on this account (Hide).
     public var isHidden = false
-    /// What the conversation shows is the cover, not the message: every field of its content is
-    /// empty (`HiddenMessages.covered`), so no view can show what is not there.
+    /// What shows is the cover: every field of the content is empty (`HiddenMessages.covered`).
     public var isCovered = false
-    /// A group: the people whose last read message this is, a face each under it (group-seen,
-    /// docs/research/group-seen.md). Never the user, never the message's author.
+    /// A group: the people whose last read message this is. Never the user, never the message's author.
     public var seenBy: [ChatPerson] = []
-    /// Plain Team's chat (docs/research/team-friend-design.md §2.1): who wrote it, the places it
-    /// opens and its card. Nil everywhere else.
+    /// Plain Team's chat: who wrote it, the places it opens and its card. Nil everywhere else.
     public var team: ChatTeamMark? {
         get { teamBox?.mark }
         set { teamBox = newValue.map(ChatTeamMarkBox.init) }
     }
-    /// The mark behind one reference: nil on every message outside Plain Team's chat, so a message
-    /// stays as small to copy and compare as before the mark came (a send at 3,000 messages walks
-    /// and compares the history several times; the mark inline cost it about 47 million
-    /// instructions, docs/perf-log.md 2026-12-16).
+    /// Behind one reference, so a message stays small: a send walks, copies and compares the whole
+    /// history several times.
     private var teamBox: ChatTeamMarkBox?
 
-    /// The countdown this message carries (docs/research/chat-timer-plan.md §4.1, §13).
     public var countdown: ChatCountdown?
     /// The people the text mentions (a group's), in order.
     public var mentions: [ChatMention] = []
-    /// A comment card that tells the user they were mentioned (comment mentions, design §2.1):
-    /// the comment, and whether Remove My Name already went through. Nil for any other card.
+    /// A comment card that tells the user they were mentioned. Nil for any other card.
     public var commentMention: ChatCommentMention?
 
-    /// The text as the bubble shows it: each mention drawn as the person's current name
-    /// (`MentionDisplay`). Copy copies this.
+    /// The text as the bubble shows it, each mention drawn as the person's current name. Copy copies
+    /// this.
     public var shownText: String {
         guard !mentions.isEmpty else { return text }
         return MentionDisplay.make(text: text, ranges: mentionRanges) { range, _ in
@@ -450,8 +428,7 @@ nonisolated public struct ChatMessage: Identifiable, Hashable, Sendable {
         }.text
     }
 
-    /// The text as shown and its mentions where they sit in it: what Edit puts in the field, so
-    /// every name is a name again (design §3.3, "Edit").
+    /// The shown text and its mentions where they sit in it: what Edit puts in the field.
     public var shownComposerText: (text: String, mentions: [ChatComposerMention]) {
         guard !mentions.isEmpty else { return (text, []) }
         let shown = MentionDisplay.make(text: text, ranges: mentionRanges) { range, _ in
@@ -463,7 +440,6 @@ nonisolated public struct ChatMessage: Identifiable, Hashable, Sendable {
         return (shown.text, picks)
     }
 
-    /// The mentions as `MessagesCore` ranges, in `text`.
     var mentionRanges: [MentionRange] {
         mentions.compactMap { m in ID16(uuidString: m.person.uuidString.lowercased()).map { MentionRange(account: $0, start: m.range.location, length: m.range.length) } }
     }
@@ -491,8 +467,7 @@ nonisolated public struct ChatMessage: Identifiable, Hashable, Sendable {
     }
 }
 
-/// A message's Plain Team mark, held by reference (`ChatMessage.team`). Immutable: a change makes a
-/// new box.
+/// A message's Plain Team mark, held by reference. Immutable: a change makes a new box.
 nonisolated final class ChatTeamMarkBox: Hashable, Sendable {
     let mark: ChatTeamMark
     init(_ mark: ChatTeamMark) { self.mark = mark }
@@ -500,33 +475,28 @@ nonisolated final class ChatTeamMarkBox: Hashable, Sendable {
     func hash(into hasher: inout Hasher) { hasher.combine(mark) }
 }
 
-/// What Plain Team's chat adds to a message (design §2.1, §6, §9.2, §10.5).
+/// What Plain Team's chat adds to a message.
 nonisolated public struct ChatTeamMark: Hashable, Sendable {
     /// The quiet line under a run: "AI" under answers the AI wrote, "Automatic" under the other
-    /// automatic answers; nil under the person's own questions and under anything Abe wrote
-    /// (owner, 2026-12-10: only those two labels; no label means Abe).
-    /// `notVerified`: a Plain Team message that would carry no label (and so read as Abe's) while
-    /// its key is not the shipped one (lead, 2026-12-16).
+    /// automatic ones; no label means Abe wrote it. `notVerified`: a message that would carry no label
+    /// while Plain Team's key is not the shipped one.
     public enum Byline: Hashable, Sendable { case automatic, ai, notVerified }
 
     public var byline: Byline?
     /// The places the answer opens (none, one, or two for the one-question form).
     public var places: [HelpPlace]
-    /// The report card under it, and where the report stands.
     public var report: TeamReportDraft?
     public var reportState: TeamEntry.ReportState?
-    /// The last Send to Abe did not go: the card says so and offers Try Again.
+    /// The last send did not go: the card says so and offers Try Again.
     public var reportFailed = false
-    /// What the report card says goes besides the words: "Plain 1.0 (…) · iOS 27.2 · …".
+    /// What goes besides the words: "Plain 1.0 (…) · iOS 27.2 · …".
     public var reportLine: String?
-    /// The device card under it (docs/research/team-assistant-next.md §2).
     public var device: TeamDeviceCard?
-    /// The card that asks whether Plain's AI may answer (team-ai-consent).
+    /// The card that asks whether Plain's AI may answer.
     public var aiCard: TeamAICard?
     /// An entry of the help log on this phone, not a message: no reply, no reactions.
     public var isLocal: Bool
-    /// A welcome's notice level (2: Abe can read this chat); once its cell was on screen, the
-    /// chat keeps its questions for him (`TeamChat.noticeShown`).
+    /// A welcome's notice level (2: Abe can read this chat; `TeamChat.noticeShown`).
     public var notice: Int?
 
     public init(byline: Byline?, places: [HelpPlace] = [], report: TeamReportDraft? = nil, reportState: TeamEntry.ReportState? = nil,
@@ -547,8 +517,8 @@ nonisolated public struct ChatTeamMark: Hashable, Sendable {
     public var hasCard: Bool { !places.isEmpty || report != nil || device != nil || aiCard != nil }
 }
 
-/// A countdown on a message, as the bubble draws it (docs/research/chat-timer-plan.md §4.1, §13):
-/// the ring and the time while it runs, "Now" from zero until settle, then the quiet record.
+/// A countdown on a message, as the bubble draws it: the ring and the time while it runs, "Now"
+/// from zero until settle, then the quiet record.
 nonisolated public struct ChatCountdown: Hashable, Sendable {
     public enum Phase: Hashable, Sendable { case running, ended, cancelled, replaced }
 
@@ -567,8 +537,7 @@ nonisolated public struct ChatCountdown: Hashable, Sendable {
 
     public var key: String
     public var phase: Phase
-    /// When it started (the countdown message's time) and ends, on this phone's clock: the ring
-    /// is the share of that span gone.
+    /// On this phone's clock.
     public var start: Date
     public var end: Date
     public var extensions: Int
@@ -579,9 +548,8 @@ nonisolated public struct ChatCountdown: Hashable, Sendable {
     public var isMine: Bool
     /// The sender's Nudge: who it would mention (empty: no Nudge).
     public var nudgeHandles: [String]
-    /// The one-time line over the answers shows on this one: the first countdown this account
-    /// can answer, until its first answer or until the chat closes (owner, 2026-12-16). Set by
-    /// the conversation for this visit, never by the store.
+    /// The one-time line over the answers shows on this one. Set by the conversation for this visit,
+    /// never by the store.
     public var intro = false
 
     public init(
@@ -599,7 +567,7 @@ nonisolated public struct ChatCountdown: Hashable, Sendable {
         self.nudgeHandles = nudgeHandles
     }
 
-    /// Still counting at `now` (the phase is read when the history was; the clock moves on).
+    /// Still counting at `now`: `phase` was read with the history, and the clock moves on.
     public func isRunning(at now: Date) -> Bool { phase == .running && now < end }
     /// From zero until settle: "Now".
     public func isNow(at now: Date) -> Bool {
@@ -607,7 +575,6 @@ nonisolated public struct ChatCountdown: Hashable, Sendable {
     }
     public var canExtend: Bool { isMine && phase == .running && extensions < 3 }
     public var canCancel: Bool { isMine && phase == .running }
-    /// The share of the span gone at `now`, 0 to 1.
     public func progress(at now: Date) -> Double {
         let span = end.timeIntervalSince(start)
         guard span > 0 else { return 1 }
@@ -615,26 +582,22 @@ nonisolated public struct ChatCountdown: Hashable, Sendable {
     }
 }
 
-/// The sender's two changes to a countdown.
 nonisolated public enum ChatCountdownChange: Hashable, Sendable {
     case extend
     case cancel
 }
 
-/// Where someone's key change stands, for its row in the conversation.
 nonisolated public struct ChatKeyChange: Hashable, Sendable {
     /// Waiting for Accept: the row offers Accept and Check Code.
     public var isPending: Bool
-    /// The same key with another set of devices ("Ana's devices changed."): only Accept settles
-    /// it, a code can't.
+    /// The same key with another set of devices: only Accept settles it, a code can't.
     public var isDevicesOnly: Bool
-    /// Taken by itself (a friend nobody on the account verified): the quiet notice, "Leo's key
-    /// changed." with Check Code. Nothing waits, so there is no Accept.
+    /// Taken by itself (a friend nobody on the account verified). Nothing waits, so there is no Accept.
     public var isQuiet: Bool
-    /// The quiet notice's second line in place of the usual reason, with no Check Code: a key
-    /// no code can settle (Plain Team's, when it is not the one the app ships).
+    /// The quiet notice's second line in place of the usual reason, for a key no code can settle: no
+    /// Check Code.
     public var reason: String?
-    /// Which change waits, for Accept: a later one is another change, and asks again.
+    /// Which change waits, for Accept: a later one asks again.
     public var changeID: String?
 
     public init(isPending: Bool, isDevicesOnly: Bool = false, isQuiet: Bool = false, reason: String? = nil, changeID: String? = nil) {
@@ -646,12 +609,11 @@ nonisolated public struct ChatKeyChange: Hashable, Sendable {
     }
 }
 
-/// A group's member, with what the user may do about them.
 nonisolated public struct ChatMember: Identifiable, Hashable, Sendable {
     public var person: ChatPerson
     public var isAdmin: Bool
     public var isMe: Bool
-    /// The user blocked them: never offered to mention (their content cannot reach the user).
+    /// The user blocked them: never offered to mention.
     public var isBlocked = false
     public var id: UUID { person.id }
 
@@ -662,9 +624,7 @@ nonisolated public struct ChatMember: Identifiable, Hashable, Sendable {
     }
 }
 
-/// Why Messages cannot reach its server, named (`messages-placement.md`, "Pending items").
-/// Where setting up Messages on this phone stands while it is not ready (review N4): a new phone
-/// waiting for its account key from iCloud Keychain says so on the list, never an empty silence.
+/// Where setting up Messages on this phone stands while it is not ready.
 nonisolated public enum ChatSetup: Hashable, Sendable {
     /// Publishing this phone's keys: a moment.
     case publishing
@@ -683,7 +643,6 @@ nonisolated public enum ChatConnection: Hashable, Sendable {
     case unreachable
 }
 
-/// How long a mute lasts (`messages.md` §5).
 nonisolated public enum ChatMute: CaseIterable, Hashable, Sendable {
     case hour, eightHours, week, always
 
@@ -697,7 +656,6 @@ nonisolated public enum ChatMute: CaseIterable, Hashable, Sendable {
     }
 }
 
-/// How a change to a group's photo ended (`MessagesUIModel.setPhoto`).
 public enum GroupPhotoResult: Hashable, Sendable {
     case changed
     /// Posted or waiting to be: the photo changes when the group has it.
@@ -706,18 +664,13 @@ public enum GroupPhotoResult: Hashable, Sendable {
     case failed(ChatFailure)
 }
 
-/// The Messages interface's data. Reads are cheap and synchronous (the implementation keeps what
-/// the screens show in memory); writes return at once and show optimistically, as the outbox
-/// does. Everything here is main-actor state: the work behind it is the implementation's.
-/// Whether a countdown may start in a chat now, and if not, why: the composer keeps its ways in
-/// and says the reason (owner, 2026-12-15: "nothing shows when I hold the send button").
+/// Whether a countdown may start in a chat now, and if not, why.
 nonisolated public enum CountdownStart: Hashable, Sendable {
     /// Countdowns are not offered here (a model without them): neither way in shows.
     case unavailable
-    /// Nothing runs here, or this account's own does: a new one replaces it (owner, 2026-12-15).
+    /// Nothing runs here, or this account's own does: a new one replaces it.
     case allowed
-    /// Someone else's countdown runs in this chat until then (one at a time, owner 2026-12-14);
-    /// `name` is theirs (empty when not known yet).
+    /// Someone else's countdown runs in this chat until then; `name` is empty when not known yet.
     case othersRunning(until: Date, name: String)
 }
 
@@ -728,22 +681,19 @@ public protocol MessagesUIModel: ChatGalleryModel {
     var conversations: [ChatSummary] { get }
     /// People a new conversation can start with.
     var friends: [ChatPerson] { get }
-    /// Plain Team, while this build's anchor is set and its key is the shipped one: New Message
-    /// always offers it, so its chat is reachable after a delete (never an Add row for it).
+    /// Plain Team, while its key is the shipped one: New Message always offers it, so its chat is
+    /// reachable after a delete.
     var plainTeamPerson: ChatPerson? { get }
-    /// The messages that mention a saved package's code, newest first (tracking-codes §8.2).
     func packageMentions(key: String) async -> [PackageMentionItem]
-    /// Plain Team's account while this build has an anchor, whatever its trust: never offered for
-    /// a group, and offered for a new chat only as `plainTeamPerson`.
+    /// Plain Team's account, whatever its trust: never offered for a group.
     var plainTeamID: UUID? { get }
     /// People this account asked who have not accepted yet: a group can still invite them.
     var requested: [ChatPerson] { get }
-    /// First messages and group adds waiting for an answer.
     var requestCount: Int { get }
     var connection: ChatConnection { get }
     /// Nil once Messages is ready on this phone.
     var setup: ChatSetup? { get }
-    /// A scan can bring this phone the key (key-recovery-design §2): Use Another Device.
+    /// A scan can bring this phone the key: Use Another Device.
     var joinAvailable: Bool { get }
     /// Another device of the account shows a code now: the Scan Code row (true: an iPad's).
     var pendingJoinIsPad: Bool? { get }
@@ -754,146 +704,125 @@ public protocol MessagesUIModel: ChatGalleryModel {
     /// The list came on screen: what its rows show that is read only for it.
     func listAppears()
     var capabilities: ChatCapabilities { get }
-    /// The last action that did not happen; the conversation says it once and clears it.
     var failure: ChatFailure? { get }
     func clearFailure()
-    /// Remove My Name from an incoming mention card's menu (comment mentions, design §1.4): true
-    /// once the server has it, and the card's `commentMention.nameRemoved` follows. `account`:
-    /// the account signed in at the tap (`removalAccount`), read before anything suspends; the
-    /// request goes only while it is still the one signed in.
+    /// Remove My Name from an incoming mention card's menu: true once the server has it. `account`: the
+    /// account signed in at the tap (`removalAccount`), read before anything suspends; the request goes
+    /// only while it is still the one signed in.
     func removeMyName(fromComment comment: UUID, as account: UUID) async -> Bool
-    /// Who reacted to `message` with what, for the reactions' card (a tap on its reactions): read
-    /// when the card opens and again when the message's reactions change, off the main thread.
-    /// The chips' order; in each, the people other than the user, the first to react first.
+    /// Who reacted to `message` with what, read off the main thread. The chips' order; in each, the
+    /// people other than the user, the first to react first.
     func reactors(of message: ChatMessage, in conversation: UUID) async -> [ChatReaction]
-    /// The account Remove My Name acts as: `me`'s, and the session's while banned, when `me` names
-    /// no account (a banned account still removes its name, design §1.4).
+    /// The account Remove My Name acts as: `me`'s, or the session's while banned, as a banned account
+    /// still removes its name.
     var removalAccount: UUID { get }
 
-    /// A conversation came on screen `screen` or left it: it is read each time it comes, and while
-    /// it shows, what arrives is read at once.
+    /// A conversation came on screen `screen` or left it: while it shows, what arrives is read at once.
     func setVisible(_ visible: Bool, conversation: UUID, screen: UUID)
-    /// Older messages exist that `messages(in:)` does not hold yet.
     func hasEarlier(in conversation: UUID) -> Bool
     /// Reads one more page of older messages; returns when they are in `messages(in:)`.
     func loadEarlier(in conversation: UUID) async
-    /// The person is back at the newest message on screen `screen`: the earlier pages read on the
-    /// way up may go, so a long conversation's every change costs one page again. Only what no
-    /// other screen on the conversation shows goes (`setLease`).
+    /// The person is back at the newest message on screen `screen`: the earlier pages may go, so every
+    /// change costs one page again. Only what no other screen on the conversation shows goes
+    /// (`setLease`).
     func dropEarlier(in conversation: UUID, screen: UUID)
-    /// Screen `screen` shows the history from each of `anchors` on (after each change it shows:
-    /// the message of its first row, and of the first row a menu holds back): the window keeps
-    /// them, and everything newer, whatever comes in.
+    /// Screen `screen` shows the history from each of `anchors` on: the window keeps them, and
+    /// everything newer, whatever comes in.
     func setLease(in conversation: UUID, screen: UUID, anchors: [UUID])
     /// Screen `screen` closed: its pages go unless another screen shows them. Safe to call twice.
     func endLease(in conversation: UUID, screen: UUID)
-    /// Whether the history `messages(in:)` returned last holds a hidden message or a hidden
-    /// quote, when the model worked it out with its read (off the main thread); nil when it did
-    /// not, and the screen looks itself.
+    /// Whether the history `messages(in:)` returned last holds a hidden message or quote; nil when the
+    /// model did not work it out, and the screen looks itself.
     func holdsHidden(in conversation: UUID) -> Bool?
 
-    /// The revision of the history `messages(in:)` returned last and, for a caller that saw
-    /// revision `since`, the ids of messages that may differ since then (rows added or gone are
-    /// the caller's to see; nil: not known, so compare every row).
+    /// The revision of the history `messages(in:)` returned last and the ids of messages that may
+    /// differ since `since` (rows added or gone are the caller's to see; nil: not known, so compare
+    /// every row).
     func messageChanges(in conversation: UUID, since: Int?) -> MessageChanges
 
-    /// The conversation's history, oldest first.
     func messages(in conversation: UUID) -> [ChatMessage]
     func members(of conversation: UUID) -> [ChatMember]
 
     func draft(in conversation: UUID) -> String
-    /// The draft's picked names (group mentions), in `draft(in:)`'s UTF-16 units.
+    /// The draft's picked names, in `draft(in:)`'s UTF-16 units.
     func draftMentions(in conversation: UUID) -> [ChatComposerMention]
     func setDraft(_ text: String, mentions: [ChatComposerMention], in conversation: UUID)
-    /// The user is writing in the conversation's field (true, on every change that leaves text
-    /// in it) or cleared it (false). Sending, and the conversation leaving the screen, end it by
-    /// themselves. The model decides what the other side is told, and when.
+    /// The user is writing in the conversation's field (call on every change that leaves text in it) or
+    /// cleared it. Sending, and the conversation leaving the screen, end it by themselves.
     func setTyping(_ typing: Bool, in conversation: UUID)
 
     /// Sends text, a card, or both. Returns the new message's id; it shows at once as `sending`.
     @discardableResult
-    /// `mentions`: the names picked in the composer, in `text`'s UTF-16 units as typed (the
-    /// service trims and cleans, keeping each on its name).
+    /// `mentions`: in `text`'s UTF-16 units as typed; the service trims and keeps each on its name.
     func send(text: String, mentions: [ChatComposerMention], card: PostCard?, replyingTo: UUID?, in conversation: UUID) -> UUID
-    /// A text or card message with a countdown of `countdown` seconds (chat-timer-plan §4.1);
-    /// with nothing typed, the text says it ("On in 10 min").
+    /// With a countdown of `countdown` seconds; with nothing typed, the text says it ("On in 10 min").
     func send(text: String, mentions: [ChatComposerMention], card: PostCard?, replyingTo: UUID?, countdown: Int, in conversation: UUID) -> UUID
-    /// Whether this account may put another countdown in this chat now, and if not, why: someone
-    /// else's runs here (one's own is replaced by the next, owner 2026-12-15). The composer's
-    /// Countdown is enabled only when it may, and otherwise says whose runs and its time left.
+    /// Someone else's running countdown blocks this account's; its own is replaced by the next.
     func countdownStart(in conversation: UUID) -> CountdownStart
-    /// An answer on someone's countdown (nil takes it back), §13.2.
+    /// An answer on someone's countdown (nil takes it back).
     func answerCountdown(_ answer: CountdownAnswer?, on message: UUID, in conversation: UUID)
-    /// The sender's +5 Min or Cancel Countdown, §13.1.
     func changeCountdown(_ change: ChatCountdownChange, on message: UUID, in conversation: UUID)
-    /// Whether this account has yet to see the one-time moment over the first countdown it can
-    /// answer (owner, 2026-12-16): once per account, also for people who answered before.
+    /// Whether this account has yet to see the one-time moment over the first countdown it can answer.
     func countdownIntroDue() async -> Bool
-    /// The moment showed and the person answered or moved on: never again on this account.
+    /// Never again on this account.
     func countdownIntroSeen()
-    /// Sends photos and videos (one message, the text as its caption) and documents (one message
-    /// each; the text goes with the first message). Returns the new messages' ids, in order; each
-    /// shows at once as `sending`, with its upload in `transfer(of:)`.
+    /// Sends photos and videos (one message, the text as its caption) and documents (one message each;
+    /// the text goes with the first message). Returns the new messages' ids, in order.
     @discardableResult
     func send(text: String, mentions: [ChatComposerMention], attachments: [ChatAttachmentDraft], replyingTo: UUID?, in conversation: UUID) -> [UUID]
     /// How far a message's upload or download has come, 0 to 1; nil when nothing moves.
     func transfer(of message: UUID) -> Double?
-    /// Loads an item that waits for a tap (a large video, a document), or tries a failed one again.
     func load(_ message: UUID, item index: Int, in conversation: UUID)
     func retry(_ message: UUID, in conversation: UUID)
     /// Removes a message that never left (Cancel on a failed or waiting one).
     func discard(_ message: UUID, in conversation: UUID)
     /// Adds the user's reaction, or takes it back when it is already theirs.
     func toggleReaction(_ emoji: String, on message: UUID, in conversation: UUID)
-    /// The quick reactions' row, adapted to the emoji the account reacts with
-    /// (`ReactionUses.quickRow`): read when a message's menu or the double tap opens, so it is
-    /// a stored value, never worked out there.
+    /// The reactions of messages whose tap the history does not hold yet, by message. A refused one is gone
+    /// from here, and the message reads as the history has it.
+    func reactionsAhead(in conversation: UUID) -> [UUID: [ChatReaction]]
+    /// The quick reactions' row, adapted to the emoji the account uses. Read as a menu opens, so it is
+    /// a stored value.
     var quickReactions: QuickReactions { get }
     /// False when the edit was refused (`failure` says why): the caller keeps the new text.
     func edit(_ message: UUID, text: String, mentions: [ChatComposerMention], in conversation: UUID) async -> Bool
     func unsend(_ message: UUID, in conversation: UUID)
-    /// Delete for Me: a message that left goes from every phone of this account, never from
-    /// anyone else's. Quotes of it read "Original message not available". `account` is the
-    /// tap's (`removalAccount`, read in the menu action's own turn): another account signed in
-    /// since deletes nothing. True when the deletion committed.
+    /// Delete for Me: a message that left goes from every phone of this account, never from anyone
+    /// else's. `account` is the tap's (`removalAccount`, read in the menu action's own turn): another
+    /// account signed in since deletes nothing. True when the deletion committed.
     func deleteForMe(_ message: UUID, in conversation: UUID, as account: UUID) async -> Bool
 
     func markRead(_ conversation: UUID)
     func markUnread(_ conversation: UUID)
     func setMute(_ mute: ChatMute?, for conversation: UUID)
     func setPinned(_ pinned: Bool, for conversation: UUID)
-    /// The pinned chats in the order the person put them (a drag, VoiceOver's Move). The account
-    /// keeps the order on every device.
+    /// The pinned chats in the order the person put them, kept on every device.
     func setPinOrder(_ conversations: [UUID])
-    /// Hide Media for a chat (docs/state-rules.md, "Messages: hidden messages").
     func setHidesMedia(_ on: Bool, for conversation: UUID)
-    /// Marks a message hidden on every device of the account, or takes the mark away.
     func setHidden(_ hidden: Bool, message: UUID, in conversation: UUID)
     func delete(_ conversation: UUID)
 
-    /// A DM with one person (the existing one when there is one) or a new group. Nil when it
-    /// could not be made; `failure` says why.
+    /// A DM with one person (the existing one when there is one) or a new group. Nil when it could not
+    /// be made; `failure` says why.
     func startConversation(with people: [UUID], name: String?) async -> UUID?
     func rename(_ conversation: UUID, to name: String)
-    /// Sets a group's photo (a square JPEG, as the profile's), or with nil removes it. Any member.
-    /// Returns once the group has the change (`changed`), when it is still on its way after a
-    /// while (`pending`: it is sent when it can be), or when nothing was sent (`failed`). Info
-    /// says which under the picture, so it is not also `failure`'s toast.
+    /// Sets a group's photo (a square JPEG), or with nil removes it. Returns once the group has it,
+    /// when it is still on its way after a while, or when nothing was sent. Info shows the outcome, so
+    /// it is not also `failure`'s toast.
     func setPhoto(_ jpeg: Data?, for conversation: UUID) async -> GroupPhotoResult
     func add(_ people: [UUID], to conversation: UUID)
     func remove(_ person: UUID, from conversation: UUID)
     func leave(_ conversation: UUID)
-    /// Accept on a key change row: `person`'s new key is trusted on every device of the
-    /// account, what they sent meanwhile shows and what waited for them goes. `change` is what
-    /// the row showed: a change that has since become another kind is not accepted under it.
+    /// Accept on a key change row: `person`'s new key is trusted on every device of the account, what
+    /// they sent meanwhile shows and what waited for them goes. `change` is what the row showed: one
+    /// that has since become another kind is not accepted.
     func acceptKeyChange(of person: UUID, change: ChatKeyChange, in conversation: UUID)
 
-    /// The card for a link in the composer: text first (`textReady`), the picture after. Nil when
-    /// the address is no link Plain shows as a card.
+    /// The card for a link in the composer: text first (`textReady`), the picture after. Nil when the
+    /// address is no link Plain shows as a card.
     func card(for url: URL, textReady: @escaping @MainActor (PostCard) -> Void) async -> PostCard?
 
-    /// Plain Team's help chat when `conversation` is the chat with Plain Team (design §2), else
-    /// nil: then it is an ordinary conversation.
+    /// Plain Team's help chat when `conversation` is the chat with Plain Team, else nil.
     func team(in conversation: UUID) -> TeamChat?
 }
 
@@ -909,7 +838,6 @@ extension ChatQuote {
         return MessagesWording.mediaLine(photos: message.media.count - videos, videos: videos)
     }
 
-    /// The quote of `message`, as a reply to it shows it.
     public init(of message: ChatMessage) {
         self.init(
             messageID: message.id, author: message.isOwn ? MessagesWording.youName : message.sender.name,
@@ -918,7 +846,7 @@ extension ChatQuote {
     }
 }
 
-/// No gallery: a model that has none (a test's) shows the tabs empty.
+/// No gallery: the tabs are empty.
 extension ChatGalleryModel {
     public func galleryPage(_ tab: ChatGalleryTab, in conversation: UUID, after cursor: ChatGalleryCursor?, includeHidden: Bool) async -> ChatGalleryPage {
         ChatGalleryPage(items: [], next: nil)
@@ -932,7 +860,7 @@ extension ChatGalleryModel {
     public func loadGalleryItem(_ item: ChatGalleryItem, in conversation: UUID) {}
 }
 
-/// A mention card's comment (comment mentions, design §1.4).
+/// A mention card's comment.
 nonisolated public struct ChatCommentMention: Hashable, Sendable {
     public var comment: UUID
     /// Remove My Name went through from this phone: the menu no longer offers it.
@@ -946,9 +874,8 @@ nonisolated public struct ChatCommentMention: Hashable, Sendable {
 
 extension MessagesUIModel {
     public var setup: ChatSetup? { nil }
-    /// A model that learns nothing: the defaults.
     public var quickReactions: QuickReactions { .defaults }
-    /// A model with no pin order (tests' counting models) moves nothing.
+    public func reactionsAhead(in conversation: UUID) -> [UUID: [ChatReaction]] { [:] }
     public func setPinOrder(_ conversations: [UUID]) {}
     public func send(text: String, mentions: [ChatComposerMention], card: PostCard?, replyingTo: UUID?, countdown: Int, in conversation: UUID) -> UUID {
         send(text: text, mentions: mentions, card: card, replyingTo: replyingTo, in: conversation)
@@ -966,11 +893,9 @@ extension MessagesUIModel {
     public var requested: [ChatPerson] { [] }
     public func team(in conversation: UUID) -> TeamChat? { nil }
 
-    /// Remove My Name from an incoming mention card's menu (`MessagesService.removeMyName`):
-    /// true once the server has it. A model without it says no.
     public func removeMyName(fromComment comment: UUID, as account: UUID) async -> Bool { false }
 
-    /// A model that cannot name them: the chips' own reactions, the user's alone named.
+    /// Cannot name them: the chips' own reactions, the user's alone named.
     public func reactors(of message: ChatMessage, in conversation: UUID) async -> [ChatReaction] { message.reactions }
 
     public var removalAccount: UUID { me.id }
@@ -985,14 +910,11 @@ extension MessagesUIModel {
 @MainActor
 public extension MessagesUIModel {
     func holdsHidden(in conversation: UUID) -> Bool? { nil }
-    /// A model without Plain Team has none.
     var plainTeamPerson: ChatPerson? { nil }
     var plainTeamID: UUID? { nil }
     func messageChanges(in conversation: UUID, since: Int?) -> MessageChanges { MessageChanges(revision: nil, changed: nil) }
 }
 
-/// Whether two arrays are the same storage: a step, where `==` walks them when they hold the
-/// same values (chat-send-scroll lane: a history that is the same array has not changed).
 /// What a model can tell of its history since a revision (`MessagesUIModel.messageChanges`).
 public nonisolated struct MessageChanges: Sendable, Equatable {
     /// The revision of what `messages(in:)` returned last; nil when the model keeps none.
@@ -1017,6 +939,8 @@ enum MessagesObservation {
         init(_ object: AnyObject) { self.object = object }
     }
 
+    /// Runs `apply` now and again after every change to what it read, until `owner` goes away. One
+    /// re-read per run loop turn, however many values changed.
     static func track(_ owner: AnyObject, _ apply: @escaping @MainActor () -> Void) {
         track(Weak(owner), apply)
     }
@@ -1033,7 +957,7 @@ enum MessagesObservation {
     }
 }
 
-/// A message that mentions a saved package (tracking-codes §8.2): its chat and when.
+/// A message that mentions a saved package.
 nonisolated public struct PackageMentionItem: Identifiable, Hashable, Sendable {
     public var conversationID: UUID
     public var messageID: UUID
@@ -1051,13 +975,11 @@ nonisolated public struct PackageMentionItem: Identifiable, Hashable, Sendable {
     }
 }
 
-/// Where a package was mentioned: none in a model with no index of its own (a test's).
 public extension MessagesUIModel {
     func packageMentions(key: String) async -> [PackageMentionItem] { [] }
 }
 
-/// The call shapes without mentions: what screens that never pick a name (Send in Plain, the
-/// share sheet's) send.
+/// The call shapes without mentions, for screens that never pick a name.
 public extension MessagesUIModel {
     @discardableResult
     func send(text: String, card: PostCard?, replyingTo: UUID?, in conversation: UUID) -> UUID {
@@ -1078,7 +1000,6 @@ public extension MessagesUIModel {
 
 #if DEBUG
 extension MessagesUIModel {
-    /// Tests with one screen a chat.
     public func setVisible(_ visible: Bool, conversation: UUID) { setVisible(visible, conversation: conversation, screen: conversation) }
 }
 #endif

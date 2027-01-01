@@ -2,14 +2,14 @@ import CoreGraphics
 import Foundation
 import simd
 
-/// The corner's paper as it bends, seen along the crease: one sheet, so one curve. The renderer's strip
-/// and Core Animation's (`SplashFoldStrips`) both take every place, height and slope from here, so there is
-/// one fold however it is drawn (docs/decisions.md, "Launch splash: one sheet of paper").
+/// The corner's paper as it bends, seen along the crease: one sheet, so one curve. The
+/// renderer's strip and Core Animation's (`SplashFoldStrips`) both take every place, height
+/// and slope from here.
 ///
-/// Lengths are the caller's (points in the splash, canvas units in the intro's mark). A piece of the
-/// paper is named by how far from the ring's centre it lies along the crease's normal while flat. From
-/// `start` on, over `length`, the paper turns by `angle` in all, and its slope changes smoothly at both
-/// ends, so there is no line where the bend begins. Past the bend it is straight.
+/// Lengths are the caller's. A piece of the paper is named by how far from the ring's centre
+/// it lies along the crease's normal while flat. From `start` on, over `length`, the paper
+/// turns by `angle` in all, its slope changing smoothly at both ends, so there is no line
+/// where the bend begins. Past the bend it is straight.
 nonisolated struct SplashFoldShape {
     /// Where a piece of paper is: along the normal, its height, and how far it has turned (radians).
     typealias Place = (along: Float, height: Float, turned: Float)
@@ -34,7 +34,6 @@ nonisolated struct SplashFoldShape {
         self.run = run
     }
 
-    /// The share of the whole turn taken `u` of the way through the bend: a smooth step.
     static func slope(_ u: Float) -> Float { u * u * (3 - 2 * u) }
 
     func place(_ paper: Float) -> Place {
@@ -60,25 +59,20 @@ nonisolated struct SplashFoldShape {
 }
 
 nonisolated extension SplashFold {
-    /// Where the paper may bend at all, in canvas units from the ring's centre along the crease's normal:
-    /// just outside the window's edge, so the window stays the still ring's, a circle that nothing moves.
-    /// Between here and the crease the ring follows the corner a little.
+    /// Where the paper may bend at all, in canvas units from the ring's centre along the crease's
+    /// normal: just outside the window's edge, so the window stays a circle that nothing moves.
     static let bendsFrom = StemGeometry.inner + 2.5
-    /// How long the bend is as the corner lifts (canvas units): nearly all of the corner, a soft leaf. It
-    /// tightens from there to a crease.
+    /// How long the bend is as the corner lifts (canvas units); it tightens from there to a crease.
     static let bendLength: CGFloat = 92
-    /// The bend's length halfway through the turn.
     static let bendHeld: CGFloat = 46
 
-    /// The corner's shape at `progress` of the turn, with `unit` lengths to a canvas unit. The bend starts
-    /// near the corner's tip, so coral shows first there, and travels to the crease; it is wide while the
-    /// paper is up and tightens as it is pressed down. Its middle is then the crease, so the corner lies
-    /// where the icon has it.
+    /// The corner's shape at `progress` of the turn, with `unit` lengths to a canvas unit. The
+    /// bend starts near the corner's tip, so coral shows first there, and travels to the crease,
+    /// which is its middle at the end.
     static func shape(_ progress: Double, unit: CGFloat) -> SplashFoldShape {
         // Seen from above, the first of the lift hardly shows, so it is given less of the time.
         let p = pow(min(max(progress, 0), 1), 0.8)
         let crease = StemGeometry.creaseDistance, tip = StemGeometry.outer
-        /// The turn's own curve already eases both ends; this only softens the joins.
         func eased(_ x: Double) -> Double { let u = min(max(x, 0), 1); return 0.55 * u + 0.45 * SplashTimeline.smooth(u) }
         let open = SplashTimeline.smooth(p / 0.55)
         let press = SplashTimeline.smooth((p - 0.45) / 0.55)
@@ -107,10 +101,9 @@ nonisolated struct SplashFoldUniforms {
     var deep: SIMD4<Float>
 }
 
-/// The corner's one shadow while it is up, drawn alike by the renderer and Core Animation.
 nonisolated extension SplashFold {
-    /// How dark it is close to the paper, and how much of that is left over the window (the dawn is far
-    /// behind the ring) and on the field.
+    /// How dark it is close to the paper, and how much of that is left over the window and on the
+    /// field.
     static let castStrength: Float = 0.34
     static let castOverWindow: Float = 0.5
     static let castOffMark: Float = 0.7
@@ -118,11 +111,11 @@ nonisolated extension SplashFold {
     /// for each unit of height (points).
     static let castReach: Float = 0.45
     static let castSoft: (rest: Float, rise: Float) = (1.6, 0.42)
-    /// How far the paper's own side goes toward the shade's color where no light reaches it: paper lets
-    /// some through, so it stays warm and pale. The underside takes all of it (`deep`).
+    /// How far the paper's own side goes toward the shade's color where no light reaches it:
+    /// paper lets some through. The underside takes all of it (`deep`).
     static let paperShade: Float = 0.62
 
-    /// The underside's color in the shade: its own free edge, darker, so it never turns gray.
+    /// Its own free edge, darker, so it never turns gray.
     static func deep(_ theme: SplashTheme) -> SplashColor {
         let c = theme.curl[theme.curl.count - 1]
         return SplashColor(r: c.r * 0.42, g: c.g * 0.42, b: c.b * 0.42)
@@ -134,19 +127,18 @@ nonisolated extension SplashFold {
     /// How much of the shadow is the resting fold's own picture: all of it as the corner lands.
     static func resting(_ progress: Double) -> Double { SplashTimeline.smooth((progress - 0.72) / 0.27) }
 
-    /// Down and right, away from the light, as the splash's other shadows fall.
+    /// Down and right, away from the light.
     static let away = SIMD2<Float>(0.35, 0.6)
 
-    /// How dark the cast shadow is at `progress`: with how much of the corner hangs over the ring, until
-    /// the resting one has taken over.
+    /// Darker with how much of the corner hangs over the ring, until the resting shadow has taken
+    /// over.
     static func cast(_ progress: Double, shape: SplashFoldShape, unit: Float) -> Float {
         let over = Float(StemGeometry.outer) * unit - (shape.upright ?? .greatestFiniteMagnitude)
         return castStrength * min(max(over / (24 * unit), 0), 1) * Float(1 - resting(progress))
     }
 
-    /// The strip's rows at `shape`, in points: the flat paper up to the bend, the bend, and straight on
-    /// past the tip. The first `rising` of them face the viewer; the rest, from the same row on, hang over
-    /// the ring, and the shadows fall between the two.
+    /// The strip's rows at `shape`, in points. The first `rising` of them face the viewer; the
+    /// rest, from the same row on, hang over the ring, and the shadows fall between the two.
     static func stripRows(_ shape: SplashFoldShape, unit: Float, margin: Float) -> (rows: [SIMD4<Float>], rising: Int) {
         let from = Float(bendsFrom) * unit - 2 * margin, tip = Float(StemGeometry.outer) * unit + 1
         let bendEnd = shape.start + shape.length
@@ -179,7 +171,6 @@ nonisolated extension SplashFold {
         }
     }
 
-    /// The fold's uniforms at `progress` of the turn.
     static func uniforms(at progress: Double, shape: SplashFoldShape, layout: SplashLayout, theme: SplashTheme) -> SplashFoldUniforms {
         let u = Float(layout.unit), n = SplashGeometry.normal, outer = Float(StemGeometry.outer) * u
         let rect = SplashFoldArt.capFrame(scale: layout.scale).offsetBy(dx: layout.markRect.minX, dy: layout.markRect.minY)

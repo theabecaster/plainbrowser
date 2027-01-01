@@ -1,10 +1,8 @@
 import XCTest
 
-/// An ordinary web link in a chat (owner, 2026-12-26: "when I open regular non social links from
-/// messages should open a new tab with that link and dismiss messages. rn it's doing something
-/// weird and opening a tab I had previously closed"). Each tap opens one new tab that loads that
-/// link, whether the message shows it as a card or as text, and never a page seen before.
-/// The local server stands in for the site.
+/// An ordinary web link in a chat: each tap opens one new tab that loads that link, whether the
+/// message shows it as a card or as text, and never a page seen before. The local server stands in
+/// for the site.
 @MainActor
 final class ChatLinksTests: XCTestCase {
     private var server: TestServer!
@@ -19,8 +17,7 @@ final class ChatLinksTests: XCTestCase {
         server?.stop()
     }
 
-    /// The page a link opened was read on, then closed: the same link tapped again opens the
-    /// link's own page in a new tab, not the page that was closed.
+    /// The page was read on, then closed: the second tap opens the link's own page in a new tab.
     func testALinkCardTappedAgainNeverBringsBackTheClosedPage() throws {
         let app = launch()
         openChat(app)
@@ -40,7 +37,7 @@ final class ChatLinksTests: XCTestCase {
         app.terminate()
     }
 
-    /// A card's tap: one new tab, on screen, and Messages out of the way.
+    /// On screen, and Messages out of the way.
     func testALinkCardOpensANewTab() throws {
         let app = launch()
         let before = tabCount(app)
@@ -55,7 +52,6 @@ final class ChatLinksTests: XCTestCase {
         app.terminate()
     }
 
-    /// The same for a link in a message's text, after a tab was closed by hand.
     func testATextLinkOpensANewTabAfterOneWasClosed() throws {
         let app = launch()
         app.pickInTabsMenu("menu.newTab")
@@ -82,8 +78,8 @@ final class ChatLinksTests: XCTestCase {
         app.terminate()
     }
 
-    /// Two quick taps are one tab; the same link later is one more. Closing it lands on the page
-    /// that was there, and Messages opened again is the same chat with its draft.
+    /// The same link later is one more tab. Closing it lands on the page that was there, and
+    /// Messages opened again is the same chat with its draft.
     func testQuickTapsOpenOneTabAndTheWayBackIsKept() throws {
         let app = launch()
         let before = tabCount(app)
@@ -120,8 +116,7 @@ final class ChatLinksTests: XCTestCase {
         app.terminate()
     }
 
-    /// With no tab of the user's (the start screen), the link's tab is the only one: no empty
-    /// tab is left beside it. A link that cannot load says so in that tab.
+    /// No empty tab is left beside it. A link that cannot load says so in that tab.
     func testALinkFromTheStartScreenIsTheOnlyTab() throws {
         let app = launch(page: false)
         openChat(app)
@@ -140,7 +135,6 @@ final class ChatLinksTests: XCTestCase {
         app.terminate()
     }
 
-    /// In a private window the link's tab is private too: the window keeps its mode.
     func testALinkFromAPrivateWindowStaysPrivate() throws {
         let app = launch()
         app.pickInTabsMenu("menu.newPrivateTab")
@@ -157,7 +151,6 @@ final class ChatLinksTests: XCTestCase {
         app.terminate()
     }
 
-    /// A link whose site hands over to an app: no empty tab stays behind.
     func testALinkThatEndsInAnAppLeavesNoTab() throws {
         let app = launch(card: "/to-app")
         let before = tabCount(app)
@@ -184,7 +177,7 @@ final class ChatLinksTests: XCTestCase {
         let chat = app.descendants(matching: .any)["chat.conversation"].firstMatch
         XCTAssertTrue(chat.waitFor(timeout: 30), "the chat")
         pause(1.5)
-        // Over the page Messages covers the bar: back to the list, then Done. Beside it, it stays.
+        // Over the page Messages covers the bar. Beside it, it stays.
         if !app.descendants(matching: .any)["sidePane"].firstMatch.exists {
             app.buttons["chat.back"].firstMatch.tap()
             let done = app.buttons["messages.done"].firstMatch
@@ -196,7 +189,7 @@ final class ChatLinksTests: XCTestCase {
         return app
     }
 
-    /// The chat with the link: on screen already, where Messages was left, or from the list.
+    /// On screen already, where Messages was left, or from the list.
     private func openChat(_ app: XCUIApplication) {
         let chat = app.descendants(matching: .any)["chat.conversation"].firstMatch
         if !(chat.exists && app.showsInWindow(chat)) {

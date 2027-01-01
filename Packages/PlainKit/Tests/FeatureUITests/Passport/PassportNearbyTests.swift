@@ -6,8 +6,6 @@ import Nearby
 import Testing
 @testable import FeatureUI
 
-/// People Nearby's API for any screen (docs/research/nearby.md, "The API"): where you stand
-/// with each person, live adds and accepts, and Add on someone who already added you accepting.
 @MainActor
 @Suite struct PassportNearbyTests {
     let service = PassportFixtureService.signedIn()
@@ -18,7 +16,6 @@ import Testing
         for _ in 0..<200 where !condition() { try? await Task.sleep(for: .milliseconds(5)) }
     }
 
-    /// People Nearby shown, with Leo heard.
     private func open() async -> (PassportNearby, PassportCoordinator, NearbySession.Person) {
         let leoID = "00000000-0000-7000-8000-000000000044"
         let leo = Friend(id: leoID, handle: "leo.m", name: "Leo")

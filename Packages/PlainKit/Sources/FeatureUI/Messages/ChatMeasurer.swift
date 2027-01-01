@@ -19,7 +19,6 @@ nonisolated struct ChatFonts: @unchecked Sendable {
     let cardCaption: UIFont
     let cardMeta: UIFont
     let reaction: UIFont
-    /// A mention's words in a bubble (group mentions): the body, semibold.
     let mention: UIFont
     let italicBody: UIFont
     let countdown: UIFont
@@ -33,10 +32,8 @@ nonisolated struct ChatFonts: @unchecked Sendable {
     let ownText: UIColor
     let theirText: UIColor
     let quietText: UIColor
-    /// A mention in someone else's bubble.
     let mentionText: UIColor
-    /// Prebuilt attribute dictionaries and fixed-line metrics: reused across every measured row
-    /// instead of allocating and bridging a new `[NSAttributedString.Key: Any]` dictionary per row.
+    /// Attributes and line metrics made once, not per row.
     let ownBodyAttrs: [NSAttributedString.Key: Any]
     let theirBodyAttrs: [NSAttributedString.Key: Any]
     let waitingBodyAttrs: [NSAttributedString.Key: Any]
@@ -123,8 +120,8 @@ nonisolated struct ChatFonts: @unchecked Sendable {
     }
 }
 
-/// Where a card's parts sit, in the card's own coordinates. The picture's place comes from the
-/// card's data, never from the picture: the card is the same before and after it lands.
+/// Where a card's parts sit, in the card's own coordinates. The picture's place comes from the card's
+/// data, so the card is the same before and after it lands.
 nonisolated struct ChatCardLayout: Hashable, Sendable {
     var size: CGSize = .zero
     var mark: CGRect = .zero
@@ -139,21 +136,19 @@ nonisolated struct ChatCardLayout: Hashable, Sendable {
     /// The picture's shapes a card allows: from a tall video (9:16) to a wide link picture.
     static let aspects: ClosedRange<Double> = 0.5625...1.91
 
-    /// A caption is a snippet: two lines, then the post itself is a tap away (owner, 2026-12-07).
     static let captionLines = 2
 
     static func authorText(_ card: PostCard) -> String {
         card.authorName ?? card.handle.map { "@\($0)" } ?? cardKind(card)
     }
 
-    /// "Instagram reel", "Reddit", or the address's host: never a bare "Link" while the address
-    /// has a host (owner, 2026-12-07; docs/research/post-previews.md).
+    /// "Instagram reel", "Reddit", or the address's host: never a bare "Link" while there is a host.
     static func cardKind(_ card: PostCard) -> String {
         card.platform == nil && card.site == nil && card.hostName == nil ? MessagesWording.webPost : card.fallbackTitle
     }
 
-    /// A post's words are its caption; a page's or a song's are its title (the headline), with
-    /// the description only when there is no title.
+    /// A post's words are its caption; a page's or a song's are its title, with the description only when
+    /// there is no title.
     static func captionText(_ card: PostCard) -> String? {
         let text = switch card.site?.key {
         case .instagram, .tiktok, .x, .threads, .facebook: card.caption ?? card.title
@@ -195,9 +190,8 @@ nonisolated struct ChatCardLayout: Hashable, Sendable {
         let markSide = ceil(fonts.cardMeta.lineHeight)
         mark = CGRect(x: Self.padding, y: y + (headerHeight - markSide) / 2, width: markSide, height: markSide)
         let platformName = Self.siteText(card)
-        // The platform's name yields to the author's at large sizes: the mark still says it.
-        // And on the fallback card whose first line already names it ("Instagram post"); one
-        // that leads with a handle ("@nba") still says where it is from.
+        // The platform's name yields to the author's at large sizes, as the mark still says it, and on a
+        // fallback card whose first line already names it.
         let namesItself = card.isFallback && Self.authorText(card) == Self.cardKind(card)
         let platformWidth = platformName.isEmpty || namesItself || fonts.category.isAccessibilityCategory
             ? 0 : ceil((platformName as NSString).size(withAttributes: fonts.cardMetaAttrs).width)
@@ -229,8 +223,7 @@ nonisolated struct ChatCardLayout: Hashable, Sendable {
         }
         if caption == nil, let text = Self.captionText(card) {
             y += Self.gap
-            // The lines' own height as the text system lays them out (the font's leading between
-            // them included: a limit of line heights alone left room for one line only).
+            // Two lines as the text system lays them out: the font's leading counts, or only one line fits.
             let limit = inner >= fonts.cardCaption.pointSize * 2
                 ? fonts.cardCaptionTwoLineHeight
                 : ChatMeasurer.height(of: "A\nA", attributes: fonts.cardCaptionAttrs, width: inner)
@@ -250,18 +243,15 @@ nonisolated struct ChatCardLayout: Hashable, Sendable {
     private static let xs: CGFloat = ChatMetrics.xs
 }
 
-/// Where a message's photos, videos or file sit, in the block's own coordinates. Measured from
-/// the message (aspects, count), never from the pictures: the block is the same before and after
-/// they land.
+/// Where a message's photos, videos or file sit, in the block's own coordinates. Measured from the
+/// message, so the block is the same before and after the pictures land.
 nonisolated struct ChatMediaLayout: Hashable, Sendable {
     enum Style: Hashable, Sendable {
-        /// One photo or video at its own shape.
         case single
         /// Two or more, as a pile of cards (Messages since iOS 17): one card shows, the rest peek.
         case stack
         /// The pile opened: every item as a tile.
         case grid
-        /// A document: its icon, name and size.
         case file
     }
 
@@ -290,15 +280,13 @@ nonisolated struct ChatMediaLayout: Hashable, Sendable {
             nameText = file.name
             detailText = MessagesWording.fileDetail(name: file.name, mimeType: file.mimeType, bytes: file.byteSize)
             let nameHeight = min(ceil(fonts.cardAuthor.lineHeight * 2), ChatMeasurer.height(of: file.name, attributes: fonts.cardAuthorAttrs, width: textWidth))
-            // The line as it shows (`ChatMediaView`): at the largest text sizes it can need two
-            // lines, so the size and its unit never truncate (design review, 17-ax3).
+            // The line as it shows: at the largest text sizes it can need two lines, so the size and its unit
+            // never truncate.
             let shownDetail = file.state == .unavailable ? MessagesWording.noLongerAvailable
                 : file.state == .remote ? "↓ " + detailText : detailText
-            // Its width on one line, with a point to spare (17-ax3 showed "↓ XLSX · 48…").
             let detailWidth = ceil((shownDetail as NSString).size(withAttributes: fonts.cardMetaAttrs).width)
             let detailLines: CGFloat = detailWidth > textWidth - 2 ? 2 : 1
-            // Two lines as the text system sets them (line height and leading): a label shows only
-            // the lines its frame holds whole, so two bare line heights showed one line.
+            // Two lines with their leading: a label shows only the lines its frame holds whole.
             let detailHeight = detailLines == 2
                 ? (textWidth >= fonts.cardMeta.pointSize * 2
                     ? fonts.fileDetailTwoLineHeight
@@ -362,14 +350,13 @@ nonisolated struct ChatMediaLayout: Hashable, Sendable {
     }
 }
 
-/// A row measured: its height and where each part sits, in the row's coordinates as a
-/// left-to-right layout places them (the cell mirrors them for right-to-left).
+/// A row measured: its height and where each part sits, in row coordinates, left to right (the cell
+/// mirrors them for right-to-left).
 nonisolated struct ChatRowLayout: @unchecked Sendable {
     var row: ChatTimeline.Row
     /// The column's width every frame below was measured for.
     var width: CGFloat = 0
     var height: CGFloat = 0
-    /// The centered line of a separator or a notice.
     var line: CGRect = .zero
     var name: CGRect?
     var avatar: CGRect?
@@ -378,8 +365,7 @@ nonisolated struct ChatRowLayout: @unchecked Sendable {
     /// Photos, videos or a file (`ChatMediaLayout`).
     var media: CGRect?
     var mediaLayout: ChatMediaLayout?
-    /// Earlier versions of an edited message, shown above it after a tap on "Edited": each
-    /// bubble and its text, oldest first.
+    /// Earlier versions of an edited message, shown above it after a tap on "Edited", oldest first.
     var edits: [(bubble: CGRect, text: CGRect, string: NSAttributedString)] = []
     var bubble: CGRect?
     var quote: CGRect?
@@ -390,21 +376,17 @@ nonisolated struct ChatRowLayout: @unchecked Sendable {
     var links: [(range: NSRange, url: URL)] = []
     /// The mentions in `attributedText` (its own units): a tap on one opens that person.
     var mentions: [(range: NSRange, mention: ChatMention)] = []
-    /// Package tracking codes in the message (tracking-codes §7.2; packages-polish): the first
-    /// `packageChipsPerMessage` are chips where they are written (the carrier, the code and the
-    /// save glyph), past them underlined like links; a tap tracks one. Every one is in the menu.
+    /// Package tracking codes in the message: the first `packageChipsPerMessage` are chips where they are
+    /// written, the rest underlined like links.
     var packageCodes: [PackageCode] = []
-    /// The strips drawn, in row coordinates: the chips in the text, or the one strip that is
-    /// the whole message (`packageOnly`).
+    /// The strips drawn: the chips in the text, or the one strip that is the whole message.
     var packageStrips: [(code: PackageCode, frame: CGRect)] = []
-    /// The message is only a tracking code: its bubble is the strip, no text bubble above it
-    /// (owner, 2026-12-19).
+    /// The message is only a tracking code: its bubble is the strip.
     var packageOnly = false
-    /// The message is only Plain Team's AI card (or its folded line): the card is its own frame,
-    /// with no bubble around it (design lead, team-ai-consent).
+    /// The message is only Plain Team's AI card (or its folded line), with no bubble around it.
     var teamCardOnly = false
-    /// A code here waits on Apple's word (`PackageAgreements`): the row is measured again once
-    /// it is known.
+    /// A code here waits on Apple's word (`PackageAgreements`): the row is measured again once it is
+    /// known.
     var packageAgreementPending = false
     var isEmojiOnly = false
     var reactions: CGRect?
@@ -412,14 +394,12 @@ nonisolated struct ChatRowLayout: @unchecked Sendable {
     var footer: CGRect?
     var footerText: String?
     var footerRetries = false
-    /// The footer's "Edited" (or "Hide Edits") opens and closes the earlier versions.
     var footerEdits = false
     /// The footer shows a send on its way after Retry: a spinner beside "Sending…".
     var footerBusy = false
-    /// The footer says something went wrong, with no action ("Not delivered to Ana").
     var footerWarns = false
-    /// The message waits for the other person to accept the request: the clock (`Glyph.waiting`)
-    /// leads the footer, alone on all but the last such message.
+    /// The message waits for the other person to accept: the clock leads the footer, alone on all but the
+    /// last such message.
     var footerWaits = false
     /// The sending bar: the picture's width, in the middle of the row `footer` keeps for it.
     var footerBar: CGRect?
@@ -431,30 +411,24 @@ nonisolated struct ChatRowLayout: @unchecked Sendable {
     /// The room the footer's clock takes before its words.
     static func footerGlyphSide(_ fonts: ChatFonts) -> CGFloat { ceil(fonts.footer.lineHeight) }
     static let footerGlyphGap = CGFloat(FixedChoices.messagesFooterGlyphGap)
-    /// The time at the row's trailing edge, pulled into view with the timestamps.
     var time: String?
     /// A key change row's parts (`ChatKeyChangeCell`).
     var keyChange: ChatKeyChangeLayout?
     /// A covered message's cover: one size for every covered message (`HiddenMessages`).
     var cover: CGRect?
-    /// A group's faces under the message (group-seen): the strip at the column's trailing edge,
-    /// each face in it (row coordinates, first to last), and "+N" past the pile.
+    /// A group's faces under the message: the strip, each face in it, and "+N" past the pile.
     var seen: CGRect?
     var seenFaces: [CGRect] = []
-    /// The strip's people, in order: the message's `seenBy`, everybody who read it, whether they
-    /// answered a countdown or not (answers are reactions: answers-as-reactions, owner 2026-12-15).
+    /// Everybody who read it, also those who answered a countdown.
     var seenPeople: [ChatPerson] = []
     var seenMore: CGRect?
     var seenMoreText: String?
-    /// Plain Team's cards inside the bubble, under its text (`TeamCardView`), in row coordinates.
+    /// Plain Team's cards inside the bubble, under its text.
     var teamCard: CGRect?
-    /// The quiet line under a run of Plain Team's messages: "AI" or "Automatic" (design §2.1).
     var byline: CGRect?
     var bylineText: String?
-    /// A countdown (chat-timer-plan §4.1): the line inside the bubble under the text (the ring
-    /// and the time, or the settled record), and under the bubble the three capsules for a
-    /// recipient who has not answered while it runs. Answers show as the message's reactions
-    /// (👍 In, ⏳ Late, 👎 Can't: answers-as-reactions, owner 2026-12-15), never as faces.
+    /// A countdown: the line inside the bubble (the ring and the time, or the settled record), and under
+    /// the bubble the three capsules for a recipient who has not answered while it runs.
     var countdownLine: CGRect?
     var countdownRing: CGRect?
     var countdownTime: CGRect?
@@ -462,14 +436,12 @@ nonisolated struct ChatRowLayout: @unchecked Sendable {
     var countdownRecord: String?
     var answers: CGRect?
     var answerCapsules: [(answer: CountdownAnswer, frame: CGRect)] = []
-    /// The one-time line over the capsules ("Ana started a countdown. Tap one to answer."), on the
-    /// first countdown this account can answer (`ChatCountdown.intro`).
+    /// The one-time line over the capsules, on the first countdown this account can answer.
     var answerIntro: CGRect?
     var answerIntroText: String?
-    /// The buttons stand in a column (too wide for a row): one width, their words from the start.
+    /// The buttons stand in a column (too wide for a row).
     var answerColumn = false
-    /// Where the row's countdown stood when it was measured: a row shown again after its
-    /// countdown moved on (settled off screen) is measured again (`ConversationViewController`).
+    /// The countdown's phase when the row was measured: shown again in a later one, it is measured again.
     var countdownPhase: ChatMeasureCache.CountdownPhase = .none
 
     var id: ChatTimeline.RowID { row.id }
@@ -477,31 +449,27 @@ nonisolated struct ChatRowLayout: @unchecked Sendable {
     /// The part a tap, a menu or the zoom is about: the card or the photos when there are, else the bubble.
     var focus: CGRect? { card ?? media ?? bubble ?? cover }
 
-    /// Everything the message itself draws (earlier versions, photos, card, bubble), as measured:
-    /// what a cover closes over and opens from.
+    /// Everything the message itself draws: what a cover closes over and opens from.
     var contentFrame: CGRect? {
-        // An emoji-only message has no bubble: its text is what shows (and what a cover closes
-        // over; without it Hide left such a message readable until the next measure).
+        // An emoji-only message has no bubble: without its text here, Hide leaves it readable until the next
+        // measure.
         let parts = [media, card, bubble, cover, isEmojiOnly ? text : nil].compactMap { $0 } + edits.map(\.bubble)
         guard let first = parts.first else { return nil }
         return parts.dropFirst().reduce(first) { $0.union($1) }
     }
 
-    /// The message this row shows, nil for a separator.
     var shownMessage: ChatMessage? {
         guard case .bubble(_, let bubble) = row else { return nil }
         return bubble.message
     }
 
-    /// A message with no line under it.
     var hasNoStatus: Bool {
         guard case .bubble(_, let bubble) = row else { return false }
         return bubble.status == nil
     }
 
-    /// Covered before its covered layout is measured (a long chat measures off the main thread):
-    /// the same place and size, the cover over all of it, nothing of the message left to draw,
-    /// decode, speak or act on. The measured covered layout then closes it to its own size.
+    /// Covered before its covered layout is measured (a long chat measures off the main thread): the same
+    /// place and size, and nothing of the message left to draw, decode, speak or act on.
     func coveredInPlace() -> ChatRowLayout {
         guard case .bubble(let id, var bubble) = row, cover == nil, let content = contentFrame else { return self }
         var covered = self
@@ -526,7 +494,6 @@ nonisolated struct ChatRowLayout: @unchecked Sendable {
         covered.isEmojiOnly = false
         covered.reactions = nil
         covered.reactionText = nil
-        // A countdown under the cover: no ring, no time, no answers (Neon review B #4).
         covered.countdownLine = nil
         covered.countdownRing = nil
         covered.countdownTime = nil
@@ -535,7 +502,6 @@ nonisolated struct ChatRowLayout: @unchecked Sendable {
         covered.answerCapsules = []
         covered.answerIntro = nil
         covered.answerIntroText = nil
-        // On its way up: nothing under the cover says so.
         covered.footerBar = nil
         covered.footerIsSendRow = false
         covered.footerSpoken = nil
@@ -552,7 +518,7 @@ nonisolated struct ChatRowLayout: @unchecked Sendable {
         return covered
     }
 
-    /// The cover's size: a one-line bubble's height at the text size in use, a fixed multiple wide.
+    /// The cover's size: a one-line bubble's height, a fixed multiple wide.
     static func coverSize(_ fonts: ChatFonts) -> CGSize {
         let insets = ChatMetrics.bubbleInsets
         let height = ceil(fonts.body.lineHeight) + insets.top + insets.bottom
@@ -560,16 +526,13 @@ nonisolated struct ChatRowLayout: @unchecked Sendable {
     }
 }
 
-/// The rows a conversation measured last, for its next measure (`ChatMeasurer.measure(_:cache:)`):
-/// a message coming in measures that message, not the history again (chat-send-scroll lane,
-/// 2026-12-10). A row's layout depends only on its key; the cache is for one column width, text
-/// size and kind of conversation, and starts over when one of them changes. It holds the last
-/// measure's rows only, so it never outgrows the history on screen. A value: the off-main measure
-/// takes a copy and hands the new one back with its rows.
+/// The rows a conversation measured last, so a message coming in measures only that message. A row's
+/// layout depends only on its key; the cache is for one column width, text size and kind of
+/// conversation, and starts over when one changes. A value: the off-main measure takes a copy and hands
+/// the new one back.
 nonisolated struct ChatMeasureCache: @unchecked Sendable {
-    /// Where a row's countdown stands when it is measured: its layout changes with it (the
-    /// answers' capsules only while it runs, "Now" until settle, then the record) while its
-    /// message does not. Not the time itself: a tick within one phase measures nothing.
+    /// Where a row's countdown stands when it is measured: its layout changes with it while its message
+    /// does not. Not the time itself: a tick within one phase measures nothing.
     enum CountdownPhase: UInt8, Hashable {
         case none, running, now, settled
 
@@ -609,20 +572,16 @@ nonisolated struct ChatMeasureCache: @unchecked Sendable {
     fileprivate(set) var width: CGFloat = 0
     fileprivate(set) var category: UIContentSizeCategory?
     fileprivate(set) var isGroup = false
-    /// Primary store keyed by the 17-byte `RowID` instead of hashing every `ChatMessage` (its
-    /// strings, arrays, cards, and media) three times per arrival. `Entry.matches` still checks
-    /// full `ChatTimeline.Row` equality (which short-circuits in O(1) on unchanged Swift CoW
-    /// strings/arrays). `overflow` handles duplicate `RowID`s if a caller ever passes them.
+    /// Keyed by `RowID`, as hashing whole messages is slow; `Entry.matches` still checks full row equality.
+    /// `overflow` handles duplicate ids.
     fileprivate(set) var byID: [ChatTimeline.RowID: Entry] = [:]
     fileprivate(set) var overflow: [Key: ChatRowLayout] = [:]
 
-    /// Forgets the layouts measured before Apple's word on a weak package code
-    /// (`packageAgreementPending`): measured again, they take the answer that came since.
+    /// Forgets the layouts measured before Apple's word on a weak package code.
     mutating func dropPackageAgreementPending() {
         byID = byID.filter { !$0.value.layout.packageAgreementPending }
         overflow = overflow.filter { !$0.value.packageAgreementPending }
     }
-    /// The rows the last measure had to measure (tests: what a change costs).
     fileprivate(set) var misses = 0
 
     init() {}
@@ -636,8 +595,8 @@ nonisolated struct ChatMeasureCache: @unchecked Sendable {
     var count: Int { byID.count + overflow.count }
 }
 
-/// Measures rows off the main thread (`messages.md` §8). TextKit's string measuring is safe on
-/// any thread; nothing here touches a view.
+/// Measures rows off the main thread: TextKit's string measuring is safe on any thread, and nothing
+/// here touches a view.
 nonisolated enum ChatMeasurer {
     static func height(of text: String, font: UIFont, width: CGFloat) -> CGFloat {
         height(of: text, attributes: [.font: font], width: width)
@@ -658,8 +617,7 @@ nonisolated enum ChatMeasurer {
     }
 
 
-    /// The links in `text` (web addresses only): the same detector mentions are checked with
-    /// (`MessageMentions.links`), so a mention and a link never disagree about an address.
+    /// The web addresses in `text`: the detector mentions are checked with, so the two never disagree.
     static func links(in text: String) -> [(range: NSRange, url: URL)] {
         MessageMentions.links(in: text).map { ($0.range, $0.url) }
     }
@@ -688,9 +646,7 @@ nonisolated enum ChatMeasurer {
         }
     }
 
-    /// The same, measuring only the rows `cache` does not hold from the last time (a message that
-    /// came in, one whose reactions or footer changed): what a conversation's change costs no
-    /// longer grows with its history. `cache` then holds these rows.
+    /// The same, measuring only the rows `cache` does not hold. `cache` then holds these rows.
     static func measure(
         _ rows: [ChatTimeline.Row], width: CGFloat, isGroup: Bool, fonts: ChatFonts, expanded: Set<UUID> = [], editsShown: Set<UUID> = [],
         cache: inout ChatMeasureCache, now: Date = Date()
@@ -772,10 +728,9 @@ nonisolated enum ChatMeasurer {
         return layouts
     }
 
-    /// Measures a tail slice of rows starting after an already-measured prefix, reusing `cache`
-    /// without rebuilding it (a send's own tail on the main thread). When `updateCache` is true
-    /// (no off-main measure shares `cache`), newly measured rows are stored in place so the
-    /// whole-window measure that follows hits them.
+    /// Measures rows after an already-measured prefix (a send's own tail, on the main thread).
+    /// `updateCache`: store them for the whole-window measure that follows; only when no off-main measure
+    /// shares `cache`.
     static func measureTail(
         _ rows: ArraySlice<ChatTimeline.Row>, startsAtFirstRow: Bool, afterBubble: Bool, width: CGFloat, isGroup: Bool, fonts: ChatFonts,
         expanded: Set<UUID> = [], editsShown: Set<UUID> = [], cache: inout ChatMeasureCache, updateCache: Bool
@@ -830,8 +785,8 @@ nonisolated enum ChatMeasurer {
         return layouts
     }
 
-    /// One row. Its layout depends on nothing else than these (`ChatMeasureCache.Key`) and its
-    /// countdown's phase at the clock's time.
+    /// Depends on nothing but these (`ChatMeasureCache.Key`) and its countdown's phase: the cache relies on
+    /// it.
     private static func measure(
         _ row: ChatTimeline.Row, isFirst: Bool, afterBubble: Bool, width: CGFloat, isGroup: Bool, fonts: ChatFonts,
         expanded: Bool, editsShown: Bool, now: Date = Date()
@@ -881,14 +836,11 @@ nonisolated enum ChatMeasurer {
             layout.name = CGRect(x: leading + insets.left, y: y, width: maxBubble - insets.left, height: height)
             y += height + 2
         }
-        // A covered message: its cover alone, the same size whatever it holds (its copy holds
-        // nothing: `HiddenMessages.covered`).
         if message.isCovered {
             let size = ChatRowLayout.coverSize(fonts)
             layout.cover = place(CGSize(width: min(size.width, maxBubble), height: size.height), at: y)
             y += size.height
         }
-        // Earlier versions above the message, oldest first, quieter (as Messages shows them).
         if editsShown, !message.isCovered, message.isEdited, !message.editHistory.isEmpty {
             let maxText = maxBubble - insets.left - insets.right
             let editAttrs = own ? fonts.ownBodyAttrs : fonts.theirBodyAttrs
@@ -917,17 +869,15 @@ nonisolated enum ChatMeasurer {
         }
 
         let isWaiting = message.kind == .waiting
-        // A group's mentions drawn as the people's current names (design §3.4), with every span
-        // moved into the shown text by one transformation (`MentionDisplay`).
+        // Mentions drawn as the people's current names, with every span moved into the shown text by one
+        // transformation.
         let shown: MentionDisplay? = isWaiting || message.mentions.isEmpty || message.kind != .message ? nil
             : MentionDisplay.make(text: message.text, ranges: message.mentionRanges) { range, _ in
                 message.mentions.first { $0.range.location == range.start }?.name
             }
         let text = isWaiting ? MessagesWording.waitingForMessage : shown?.text ?? message.text
-        // Plain Team's AI card has no words of its own: its bubble is the card (team-ai-consent).
         words: if !text.isEmpty || message.quote != nil || message.team?.hasCard == true {
             if layout.card != nil || layout.media != nil { y += 3 }
-            // A Plain Team answer with a card is a bubble with its card, whatever its words.
             let emojiOnly = !isWaiting && message.quote == nil && message.countdown == nil && shown == nil && message.team?.hasCard != true
                 && ChatMetrics.isEmojiOnly(text)
             layout.isEmojiOnly = emojiOnly
@@ -942,15 +892,12 @@ nonisolated enum ChatMeasurer {
             let shownMentions: [MentionDisplay.Span]
             var foundCodes: [PackageCode] = []
             if !isWaiting, !emojiOnly {
-                // An automatic answer is plain text: nothing in it is tappable, whatever the
-                // server's checks let through (assistant guardrails, point A). Abe's words keep
-                // their links.
-                // Not verified (Plain Team's key not the shipped one): nothing in it is tappable either.
+                // Nothing in an automatic answer is tappable, whatever the server's checks let through; nor in a message
+                // whose Plain Team key is not the shipped one. Abe's words keep their links.
                 let automatic = message.team?.byline != nil
                 foundLinks = automatic ? [] : shown?.links ?? links(in: text)
                 shownMentions = shown?.mentions ?? []
-                // Not in a message on its way (it is recognized once it has left), nor in an
-                // automatic answer (§7.1).
+                // Not in a message on its way (it is recognized once it has left), nor in an automatic answer.
                 if !automatic, message.kind == .message, message.delivery != .sending, message.delivery != .failed {
                     // Not inside a link or a mention's name: those keep their own tap.
                     let taken = foundLinks.map(\.range) + shownMentions.map(\.range)
@@ -960,8 +907,7 @@ nonisolated enum ChatMeasurer {
                 foundLinks = []
                 shownMentions = []
             }
-            // A message that is only a code (whitespace aside): the strip alone is the message,
-            // in place of its bubble (packages-polish, owner 2026-12-19).
+            // Only a code (whitespace aside): the strip alone is the message.
             if message.quote == nil, message.countdown == nil, message.team == nil, layout.card == nil, layout.media == nil,
                shownMentions.isEmpty, let only = PackageCodes.codeOnly(text, codes: foundCodes) {
                 let height = ChatRowLayout.packageStripHeight(fonts)
@@ -984,21 +930,19 @@ nonisolated enum ChatMeasurer {
                 for link in foundLinks {
                     mutable.addAttribute(.underlineStyle, value: NSUnderlineStyle.single.rawValue, range: link.range)
                 }
-                // A code past the chips is underlined as a link is (Apple's look), never colored.
+                // A code past the chips is underlined, never colored.
                 for code in foundCodes.dropFirst(FixedChoices.packageChipsPerMessage) {
                     mutable.addAttribute(.underlineStyle, value: NSUnderlineStyle.single.rawValue, range: code.range)
                 }
                 for span in shownMentions {
                     guard let mention = message.mentions.first(where: { $0.person.uuidString.lowercased() == span.account.uuidString }) else { continue }
-                    // Semibold always; the accent on someone else's bubble (it fails contrast
-                    // on the own bubble's ink). No wash, also when it is the user.
+                    // The accent only on someone else's bubble: it fails contrast on the own bubble's ink.
                     mutable.addAttribute(.font, value: fonts.mention, range: span.range)
                     if !own { mutable.addAttribute(.foregroundColor, value: fonts.mentionText, range: span.range) }
                     var tapped = mention
                     tapped.range = span.range
                     layout.mentions.append((span.range, tapped))
                 }
-                // The codes become chips where they are written; what follows them moves up.
                 var codes = foundCodes
                 chips = Self.packageChips(
                     in: mutable, codes: &codes, links: &layout.links, mentions: &layout.mentions, baseAttrs: baseAttrs, fonts: fonts,
@@ -1037,19 +981,15 @@ nonisolated enum ChatMeasurer {
                 }
                 // A bubble is never narrower than it is tall at one line: a pill, not a dot.
                 contentWidth = max(contentWidth, fonts.bodyMinWidth)
-                // A countdown's line under the words (chat-timer-plan §4.1): the bubble fits it.
                 let countdown = message.countdown.map { Self.countdownLine($0, fonts: fonts, maxWidth: maxText, now: now) }
                 if let countdown { contentWidth = max(contentWidth, countdown.size.width) }
                 textSize.width = min(textSize.width, contentWidth)
-                // Plain Team's cards are part of the bubble (design §6.3): the bubble takes the
-                // full width and grows by the cards, so the answer and its card arrive as one.
-                // A folded AI card alone is as wide as its quiet line (team-ai-consent).
+                // The bubble takes the full width and grows by the cards; a folded AI card alone is as wide as its line.
                 let cardWidth = message.team.flatMap { TeamCardMetrics.foldedAIWidth($0, maxWidth: maxText, fonts: fonts) } ?? maxText
                 let teamCards = message.team.map { TeamCardMetrics.height($0, width: cardWidth, fonts: fonts) } ?? 0
                 if teamCards > 0 { contentWidth = max(cardWidth, fonts.bodyMinWidth) }
                 if teamCards > 0, text.isEmpty, message.quote == nil, countdown == nil, let mark = message.team, mark.aiCard != nil,
                    mark.places.isEmpty, mark.report == nil, mark.device == nil {
-                    // Only the AI card: the card is the message, one frame, no bubble around it.
                     let frame = place(CGSize(width: cardWidth, height: teamCards), at: y)
                     layout.bubble = frame
                     layout.teamCard = frame
@@ -1102,19 +1042,17 @@ nonisolated enum ChatMeasurer {
         if !chips.isEmpty, let focus = layout.bubble ?? layout.text ?? layout.media ?? layout.card {
             let text = chips.map { $0.count > 1 ? "\($0.emoji) \($0.count)" : $0.emoji }.joined(separator: "  ")
             let size = (text as NSString).size(withAttributes: fonts.reactionAttrs)
-            // Never wider than the column (the accessibility sizes, many chips): the chips wrap
-            // inside it and the pill grows taller (Codex on answers-as-reactions, 2026-12-16).
-            // Someone else's in a group starts past the sender's face: the column, not the screen.
+            // Never wider than the column: the chips wrap and the pill grows taller. Someone else's in a group
+            // starts past the sender's face.
             let widest = max(0, width - margin - (own ? margin : leading) - 16)
             let pill = ceil(size.width) <= widest
                 ? CGSize(width: ceil(size.width) + 16, height: ceil(size.height) + 8)
                 : CGSize(width: widest + 16, height: height(of: text, attributes: fonts.reactionAttrs, width: widest) + 8)
-            // On the bubble's lower edge, toward the middle of the conversation. Wider than the
-            // bubble, it grows inwards: never past the bubble's outer edge (answers-as-reactions).
+            // Toward the middle of the conversation; wider than the bubble, it grows inwards, never past the
+            // bubble's outer edge.
             var x = own ? max(margin, focus.minX - 6) : min(width - margin - pill.width, focus.maxX - pill.width + 6)
             if own { x = max(margin, min(x, focus.maxX - pill.width)) } else { x = max(leading, min(width - margin - pill.width, max(x, focus.minX))) }
-            // A countdown's line at the bubble's foot (the ring and the time, "Now", the record)
-            // stays free: the chip starts at least 4 pt under its glyphs.
+            // A countdown's line at the bubble's foot stays free: the chip starts at least 4 pt under its glyphs.
             var top = y - 8
             if let line = layout.countdownLine { top = max(top, line.maxY + 4) }
             layout.reactions = CGRect(x: x, y: top, width: pill.width, height: pill.height)
@@ -1144,37 +1082,32 @@ nonisolated enum ChatMeasurer {
             footerParts.append(MessagesWording.tryAgain)
             layout.footerRetries = true
         case .refused:
-            // In the failed red, as any send that did not go; no action in it.
             footerParts.append(MessagesWording.notSent)
             layout.footerWarns = true
         case .retrying:
             footerParts.append(MessagesWording.sendingAgain)
             layout.footerBusy = true
         case .delivery(let delivery):
-            // A message on its way says nothing: the bubble is there. It says so only when it waits.
             if delivery == .sending { break }
             footerParts.append(MessagesWording.delivery(delivery))
         case .notDelivered(let names):
             footerParts.append(MessagesWording.notDelivered(to: names))
-            // The way to the row whose Accept lets it through, wherever it is (review N6).
+            // The way to the row whose Accept lets it through.
             footerParts.append(MessagesWording.review)
             layout.footerWarns = true
         case .waitingForAccept(let name, let showsLine):
-            // Calm: the clock and, once, the words. It goes by itself at the accept.
             let line = MessagesWording.sendsWhenAccepted(by: name)
             layout.footerWaits = true
-            // The clock alone still says it to VoiceOver.
             if showsLine { footerParts.append(line) } else { layout.footerSpoken = (footerParts + [line]).joined(separator: " · ") }
         case .waitingTurn:
             footerParts.append(MessagesWording.waitingToSend)
         case .keptRow where !footerParts.isEmpty, .receiving(loads: false) where !footerParts.isEmpty:
-            // "Edited" stands in it.
             break
         case .uploading, .keptRow, .receiving:
             let uploads = bubble.status == .uploading
             if uploads { layout.footerSpoken = (footerParts + [MessagesWording.sending]).joined(separator: " · ") }
-            // The row "Delivered" takes over, as tall: nothing moves when it does. An edited
-            // caption's word comes back with it.
+            // The row "Delivered" takes over, as tall: nothing moves when it does. An edited caption's word comes
+            // back with it.
             footerParts = []
             layout.footerEdits = false
             layout.footerIsSendRow = true
@@ -1191,7 +1124,6 @@ nonisolated enum ChatMeasurer {
         if !footerParts.isEmpty || layout.footerWaits {
             let text = footerParts.joined(separator: " · ")
             let size = text.isEmpty ? CGSize(width: 0, height: fonts.footerStrong.lineHeight) : (text as NSString).size(withAttributes: fonts.footerStrongAttrs)
-            // The clock's room, before the words.
             let glyph = layout.footerWaits ? ChatRowLayout.footerGlyphSide(fonts) + (text.isEmpty ? 0 : ChatRowLayout.footerGlyphGap) : 0
             let room = width - leading - margin - glyph
             // Too long for one line (large text): it wraps. An action is never cut.
@@ -1203,11 +1135,8 @@ nonisolated enum ChatMeasurer {
             layout.footerText = text.isEmpty ? nil : text
             y = frame.maxY
         }
-        // A group's faces: the people who read up to here, in a strip of their own under
-        // everything else, at the trailing edge whoever wrote it (Instagram's and Messenger's
-        // place, docs/research/group-seen.md).
-        // Everybody who read it, a countdown's answerers too: an answer is a reaction on the
-        // bubble, never a face, so nobody shows twice (answers-as-reactions).
+        // In a strip of their own under everything else, at the trailing edge whoever wrote it. Countdown
+        // answerers too: an answer is a reaction, never a face.
         let seenPeople = message.seenBy
         if !seenPeople.isEmpty {
             let strip = Self.seenStrip(seenPeople, top: y + 3, fonts: fonts, width: width, margin: margin)
@@ -1243,7 +1172,7 @@ nonisolated enum ChatMeasurer {
     }
 }
 
-/// A group's seen strip, measured (`ChatMeasurer.seenStrip`): in row coordinates.
+/// A group's seen strip, in row coordinates.
 nonisolated struct ChatSeenStrip: Hashable {
     var strip: CGRect
     var faces: [CGRect]
@@ -1253,8 +1182,7 @@ nonisolated struct ChatSeenStrip: Hashable {
 }
 
 nonisolated extension ChatMeasurer {
-    /// The faces of `people` in a strip at the column's trailing edge from `top`: up to four, then
-    /// "+N". Grows with the text: never smaller than a line of the footer (ui-motion §2.2).
+    /// The faces of `people` in a strip at the column's trailing edge from `top`: up to four, then "+N".
     static func seenStrip(_ people: [ChatPerson], top: CGFloat, fonts: ChatFonts, width: CGFloat, margin: CGFloat) -> ChatSeenStrip {
         let side = max(CGFloat(FixedChoices.messagesSeenFaceSide), ceil(fonts.footerStrong.lineHeight))
         let step = side - (side * CGFloat(FixedChoices.messagesSeenFaceOverlap)).rounded()
@@ -1280,15 +1208,13 @@ nonisolated extension ChatMeasurer {
     }
 }
 
-// MARK: Countdowns (chat-timer-plan §4.1)
+// MARK: Countdowns
 
 nonisolated extension ChatRowLayout {
     /// Between the words and the countdown's line, and between the ring and the time.
     static let countdownGap: CGFloat = 6
     static let countdownRingGap: CGFloat = 6
-    /// The answer buttons (countdown-answers-clear, owner 2026-12-16): at least 38 pt tall, their
-    /// target 44 (`ChatMessageCell`); 8 pt between them and over them; 14 pt inside each end; 5 pt
-    /// between the emoji and the word.
+    /// The answer buttons: at least 38 pt tall with a 44 pt target (`ChatMessageCell`).
     static let capsuleHeight: CGFloat = 38
     static let capsuleGap: CGFloat = 8
     static let capsuleInset: CGFloat = 14
@@ -1301,8 +1227,8 @@ nonisolated extension ChatMeasurer {
         fonts.countdown
     }
 
-    /// The line's size: the ring and the widest time it will show (fixed, so ticking never
-    /// re-lays the bubble); or, settled, the record.
+    /// The ring and the widest time it will show, so ticking never re-lays the bubble; or, settled, the
+    /// record.
     static func countdownLine(_ c: ChatCountdown, fonts: ChatFonts, maxWidth: CGFloat, now: Date = Date()) -> (size: CGSize, ring: CGFloat, record: String?) {
         let font = fonts.countdown
         let ring = fonts.countdownRing
@@ -1318,20 +1244,17 @@ nonisolated extension ChatMeasurer {
         return (CGSize(width: min(maxWidth, ceil(size.width)), height: ceil(size.height)), ring, record)
     }
 
-    /// The three capsules under the bubble, on the message's side, for a recipient who has not
-    /// answered while it runs. Everything else an answer says is the message's reactions
-    /// (answers-as-reactions). Returns the new `y`.
+    /// The three capsules under the bubble, for a recipient who has not answered while it runs. Returns the
+    /// new `y`.
     static func answersRow(
         _ c: ChatCountdown, into layout: inout ChatRowLayout, below bubble: CGRect, y: CGFloat, own: Bool, isGroup: Bool = true, fonts: ChatFonts,
         width: CGFloat, margin: CGFloat, sender: String = "", now: Date = Date()
     ) -> CGFloat {
         var top = y + ChatRowLayout.capsuleGap
         guard !c.isMine, c.myAnswer == nil, c.isRunning(at: now) else { return y }
-        // Measured from where the row starts: past a group's avatar there is less (Neon B #13).
+        // Measured from where the row starts: past a group's avatar there is less.
         let room = own ? bubble.maxX - margin : width - margin - bubble.minX
         let originLeading = own ? nil : bubble.minX
-        // The first time only: who started it and that the buttons are to be tapped, one line in
-        // the footer's ink over them (two at large sizes), on the message's side.
         if c.intro {
             let text = CountdownWording.intro(sender: sender)
             let natural = ceil((text as NSString).size(withAttributes: fonts.answerIntroAttrs).width)
@@ -1350,10 +1273,8 @@ nonisolated extension ChatMeasurer {
             x += w + ChatRowLayout.capsuleGap
         }
         let total = x - ChatRowLayout.capsuleGap
-        // Too wide (the accessibility sizes): they wrap under each other rather than truncate.
         var rows = 1
         if total > room {
-            // A column: one width for all three, the widest's (within the room), so they line up.
             rows = frames.count
             let column = min(frames.map(\.1.width).max() ?? 0, room)
             frames = frames.enumerated().map { i, f in
@@ -1370,8 +1291,7 @@ nonisolated extension ChatMeasurer {
         return maxY
     }
 
-    /// An answer button's width: its emoji and word at the text size, a gap between them, and room
-    /// on both sides (`ChatMessageCell` draws them the same way).
+    /// Drawn with the same numbers by `ChatMessageCell`.
     static func capsuleWidth(_ answer: CountdownAnswer, fonts: ChatFonts) -> CGFloat {
         let emoji = ceil((CountdownWording.emoji(answer) as NSString).size(withAttributes: fonts.answerAttrs).width)
         let word = ceil((CountdownWording.capsule(answer) as NSString).size(withAttributes: fonts.answerAttrs).width)

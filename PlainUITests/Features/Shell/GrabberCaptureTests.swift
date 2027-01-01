@@ -1,9 +1,8 @@
 import XCTest
 
-/// The phone bar's grabber inside the pill over the grounds a page gives the bar (lead,
-/// 2026-12-11): a white page, a dark one, a mid-grey one and a busy, photo-like one, on the
-/// regular bar and the private one; and Start with another tab. The matrix rows give light and dark appearance. Skips itself unless
-/// `PLAIN_CAPTURE=1` reaches the runner. Run it through
+/// Over the grounds a page gives the bar: white, dark, mid-grey and busy, on the regular bar and
+/// the private one; and Start with another tab. Skips itself unless `PLAIN_CAPTURE=1` reaches the
+/// runner. Run it through
 /// `scripts/matrix.sh --rows 17,se,17-dark,se-dark -only-testing:PlainUITests/GrabberCaptureTests`.
 @MainActor
 final class GrabberCaptureTests: XCTestCase {
@@ -38,8 +37,7 @@ final class GrabberCaptureTests: XCTestCase {
         }
     }
 
-    /// Start with another tab (lead, 2026-12-11): the grabber in Start's pill. More's hold is the
-    /// tabs menu there.
+    /// The grabber is in Start's pill. More's hold is the tabs menu there.
     func testCaptureStartWithTabs() throws {
         let app = XCUIApplication.isolated()
         app.launchArguments += ["-PlainInMemoryStore", "-PlainUITestNoMenuDrag"]

@@ -1,12 +1,10 @@
 import XCTest
 
-/// Captures of the typing bubble on made-up data (`-PlainMessagesDesign typing`): the list's rows,
-/// and a DM and a group whose bubbles play through their states (there at the open, a message
-/// taking its place, arriving, a second person joining, leaving). It skips itself unless
-/// `PLAIN_CAPTURE=1` reaches the runner. The walks run at a quarter speed
-/// (`-PlainAnimationSpeed 0.25`) and mark `/tmp/plain-typing-walk.flag` while they play, for a
-/// screen recording on the test Mac: its frames are the strips.
-///
+/// On made-up data (`-PlainMessagesDesign typing`): the list's rows, and a DM and a group whose
+/// bubbles play through their states. It skips itself unless `PLAIN_CAPTURE=1` reaches the runner.
+/// The walks run at a quarter speed (`-PlainAnimationSpeed 0.25`) and mark
+/// `/tmp/plain-typing-walk.flag` while they play, for a screen recording on the test Mac: its
+/// frames are the strips.
 /// The walks ask the app nothing: the bubble's dots are a loop, and a query would wait for it.
 @MainActor
 final class MessagesTypingCaptureTests: XCTestCase {
@@ -17,7 +15,7 @@ final class MessagesTypingCaptureTests: XCTestCase {
         continueAfterFailure = true
     }
 
-    /// The list: a pinned person, a row and a group say who is typing.
+    /// A pinned person, a row and a group say who is typing.
     func testCapture1List() throws {
         let app = launch(["-PlainMessagesOpen", "list"])
         XCTAssertTrue(app.descendants(matching: .any)["messages.list"].firstMatch.waitFor(timeout: 30), "Messages opens on its list")
@@ -26,7 +24,7 @@ final class MessagesTypingCaptureTests: XCTestCase {
         app.terminate()
     }
 
-    /// Ana's DM: the bubble is there, her message takes its place, it arrives again, it leaves.
+    /// Ana's bubble is there, her message takes its place, it arrives again, it leaves.
     func testCapture2DirectMessage() throws {
         walk("dm", conversation: 0, seconds: 16)
     }

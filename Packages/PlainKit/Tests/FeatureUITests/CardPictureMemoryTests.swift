@@ -5,9 +5,8 @@ import Testing
 import UIKit
 @testable import FeatureUI
 
-/// A memory warning empties a conversation's card pictures, but nothing on screen changes: the
-/// cards that show keep their picture (and the zoom finds it), and one scrolled back to loads as any
-/// card does: its stand-in at once, its picture after the usual decode.
+/// The cards that show keep their picture (and the zoom finds it), and one scrolled back to shows
+/// its stand-in at once, its picture after the usual decode.
 @MainActor @Suite(.serialized) struct CardPictureMemoryTests: ChatGalleryTestSupport {
     @Test func aWarningKeepsTheCardsOnScreenAndTheRestComeBack() async throws {
         let conversation = MessagesFixtureModel.Conversation.runClub
@@ -27,7 +26,7 @@ import UIKit
         controller.view.layoutIfNeeded()
         try await untilEachTurn("the rows") { controller.rowCount >= messages.count }
 
-        // Up to the oldest card, then back down to the newest: both ends are decoded.
+        // Both ends are decoded.
         let oldest = messages[0].id
         scroll(controller, to: 0)
         try await untilEachTurn("the oldest card's picture") { controller.postPicture(for: oldest) != nil }
@@ -58,8 +57,7 @@ import UIKit
         print("CARD-PICTURE-BACK \(ContinuousClock.now - start)")
     }
 
-    /// A stand-in decoded before shows in the same call, not an empty place until the picture is
-    /// decoded again.
+    /// In the same call, not an empty place until the picture is decoded again.
     @Test func aDecodedStandInShowsAtOnce() async throws {
         let message = Self.cards(1)[0]
         let pictures = ChatPictures()
@@ -78,7 +76,6 @@ import UIKit
         try await untilEachTurn("the picture") { pictures.cached(message.id) != nil && cell.cardView.pictureView.image === pictures.cached(message.id) }
     }
 
-    /// The pictures the cards on screen show, by message.
     private static func shown(_ controller: ConversationViewController) -> [UUID: UIImage] {
         var shown: [UUID: UIImage] = [:]
         for case let cell as ChatMessageCell in controller.collectionView.visibleCells {

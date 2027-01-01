@@ -1,10 +1,9 @@
 import XCTest
 
-/// The post viewer on real posts (docs/research/post-viewing.md): a card's tap opens its post
-/// over the chat, the platform's player runs after a real tap, "Open as Tab" hands the same page
-/// to a tab with no load, and Close (or a swipe down) returns to the card. The frames of each
-/// step are kept as a strip. It needs the network and skips itself unless `PLAIN_CAPTURE=1`
-/// reaches the runner. Run it through
+/// On real posts: a card's tap opens its post over the chat, the platform's player runs after a
+/// real tap, "Open as Tab" hands the same page to a tab with no load, and Close (or a swipe down)
+/// returns to the card. It needs the network and skips itself unless `PLAIN_CAPTURE=1` reaches the
+/// runner. Run it through
 /// `scripts/matrix.sh --rows 17,se,17-dark,se-dark -only-testing:PlainUITests/PostViewerCaptureTests`.
 @MainActor
 final class PostViewerCaptureTests: XCTestCase {
@@ -13,7 +12,7 @@ final class PostViewerCaptureTests: XCTestCase {
         continueAfterFailure = true
     }
 
-    /// The strip: open, play, Open as Tab with no reload. An Instagram reel, in the post frame.
+    /// An Instagram reel, in the post frame: the tab opens with no reload.
     func testCapture1ReelOpenPlayOpenAsTab() throws {
         let app = launch("https://www.instagram.com/reel/DDmBy_zRria/")
         let viewer = openCard(in: app, strip: "strip-reel")
@@ -34,8 +33,7 @@ final class PostViewerCaptureTests: XCTestCase {
         app.terminate()
     }
 
-    /// The strip: open, Close; the same card again within the minute shows at once; a swipe down
-    /// closes it too.
+    /// The same card again within the minute shows at once; a swipe down closes it too.
     func testCapture2OpenCloseReopenSwipe() throws {
         let app = launch("https://www.instagram.com/p/BJBGjUSDf2T/")
         let conversation = app.descendants(matching: .any)["chat.conversation"].firstMatch
@@ -70,7 +68,7 @@ final class PostViewerCaptureTests: XCTestCase {
         app.terminate()
     }
 
-    /// A page (YouTube's own mobile page): it plays in the viewer, and Open as Tab keeps it.
+    /// YouTube's own mobile page: it plays in the viewer.
     func testCapture3YouTubePageOpenAsTab() throws {
         let app = launch("https://www.youtube.com/watch?v=dQw4w9WgXcQ")
         let viewer = openCard(in: app, strip: "strip-youtube")
@@ -87,7 +85,6 @@ final class PostViewerCaptureTests: XCTestCase {
         app.terminate()
     }
 
-    /// The viewer's menu: Share and Copy Link.
     func testCapture4Menu() throws {
         let app = launch("https://www.instagram.com/p/BJBGjUSDf2T/")
         _ = openCard(in: app, strip: nil)
@@ -102,7 +99,7 @@ final class PostViewerCaptureTests: XCTestCase {
         app.terminate()
     }
 
-    /// Every platform of the audit: what its post looks like in the viewer, signed out.
+    /// What each platform's post looks like in the viewer, signed out.
     func testCapture5Platforms() throws {
         // Eight real posts, about 25 s each.
         executionTimeAllowance = 600
@@ -148,7 +145,7 @@ final class PostViewerCaptureTests: XCTestCase {
         return app
     }
 
-    /// Taps the card and reports whether iOS handed it to another app.
+    /// Taps the card: whether iOS handed it to another app.
     private func leavesForApp(_ app: XCUIApplication) -> Bool {
         XCTAssertTrue(app.descendants(matching: .any)["chat.conversation"].firstMatch.waitFor(timeout: 30))
         pause(2)
@@ -167,7 +164,7 @@ final class PostViewerCaptureTests: XCTestCase {
     }
 
     /// Beside a side pane the launch's new tab keeps its address field focused, and its search
-    /// sheet covers the pane: a tap on the card only closed the field (dev, 2026-12-10).
+    /// sheet covers the pane: a tap on the card only closes the field.
     private func closeSearchField(_ app: XCUIApplication) {
         guard app.keyboards.firstMatch.exists else { return }
         app.closeSearchSheet()
@@ -179,8 +176,7 @@ final class PostViewerCaptureTests: XCTestCase {
         app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Ivy Tran")).firstMatch
     }
 
-    /// Taps the card and waits for the viewer. With `strip`, keeps the frames before the tap and
-    /// mid-zoom.
+    /// With `strip`, keeps the frames before the tap and mid-zoom.
     private func openCard(in app: XCUIApplication, strip: String?) -> XCUIElement {
         let conversation = app.descendants(matching: .any)["chat.conversation"].firstMatch
         XCTAssertTrue(conversation.waitFor(timeout: 30))
@@ -201,7 +197,7 @@ final class PostViewerCaptureTests: XCTestCase {
         return viewer
     }
 
-    /// Open as Tab: the viewer goes, a tab shows the page, and nothing loaded on the way.
+    /// The viewer goes, a tab shows the page, and nothing loaded on the way.
     private func promote(in app: XCUIApplication, viewer: XCUIElement) {
         app.buttons["postViewer.openAsTab"].firstMatch.tap()
         let promoted = app.descendants(matching: .any)["postViewer.promoted"].firstMatch
@@ -210,7 +206,7 @@ final class PostViewerCaptureTests: XCTestCase {
         XCTAssertFalse(viewer.exists, "the viewer is gone")
     }
 
-    /// The tap-to-ready time the app measured (`postViewer.ready`: the page's load ended, or the
+    /// From the tap, as the app measured it (`postViewer.ready`: the page's load ended, or the
     /// embed shows the post), written to the log as `POSTVIEWER_READY <name> <how> <ms>`.
     private func logReady(_ name: String, in app: XCUIApplication) {
         let ready = app.descendants(matching: .any)["postViewer.ready"].firstMatch

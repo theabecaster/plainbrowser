@@ -2,8 +2,7 @@ import Foundation
 @testable import BrowserCore
 import Testing
 
-/// Messages, easy to find (owner, 2026-12-07; docs/state-rules.md, "Messages button"): the bar's
-/// own Messages button, and the unread count it shows.
+/// docs/state-rules.md, "Messages button".
 @Suite struct MessagesEntryRulesTests {
     static func page(private isPrivate: Bool = false) -> ChromeState {
         var state = ControlRulesTests.page(isPrivate: isPrivate)
@@ -19,9 +18,7 @@ import Testing
 
     static let three = MessagesUnread(3)
 
-    /// The bar's Messages button (owner, 2026-12-07: "add the messages button to the side bar and
-    /// equivalent in other screens"): wherever the app has Messages, in every bar and resting
-    /// state, private tabs too.
+    /// Wherever the app has Messages: every bar and resting state, private tabs too.
     @Test func theBarHasMessagesEverywhere() {
         #expect(ControlRules(Self.page()).messagesButton == .shown)
         #expect(ControlRules(Self.start()).messagesButton == .shown, "the start screen too")
@@ -43,8 +40,6 @@ import Testing
         #expect(ControlRules(vertical).messagesButton == .shown)
     }
 
-    /// The other ways in are gone: the pill's glyph, More's dot, the page sheet's chip (the
-    /// shell), the start screen's shortcut.
     @Test func theOtherWaysInAreGone() {
         #expect(ControlRules(Self.page()).pillMessages(Self.three) == .hidden)
         #expect(!ControlRules(Self.page()).moreShowsUnread(Self.three))
@@ -57,7 +52,6 @@ import Testing
         #expect(ControlRules(state).messagesButton == .hidden)
     }
 
-    /// Selected while Messages is on screen: the side pane's section, or its full-screen surface.
     @Test func theButtonIsSelectedWhileMessagesIsOnScreen() {
         var pane = Self.page()
         pane.usesTopBar = true
@@ -73,7 +67,7 @@ import Testing
     }
 
     /// Messages filling the window beside the Duo's vertical bar rests the page's buttons: one that
-    /// works is dim in its place, a dim one stays dim, a hidden one hidden. Messages stays on.
+    /// works is dim in its place, a dim one stays dim, a hidden one hidden.
     @Test func thePagesButtonsRestBesideMessages() {
         var state = Self.page()
         state.usesVerticalBar = true
@@ -96,8 +90,8 @@ import Testing
         #expect(rules.messagesButtonSelected)
     }
 
-    /// Unfolded, Messages is the side pane's, at Full Width too: the top bar's buttons work. On a
-    /// phone the surface hides the bar, so nothing rests there either.
+    /// Unfolded, Messages is the side pane's and the top bar's buttons work. On a phone the surface
+    /// hides the bar.
     @Test func onlyTheVerticalBarRestsForMessages() {
         var open = Self.page()
         open.usesTopBar = true
@@ -111,7 +105,6 @@ import Testing
         #expect(!ControlRules(phone).barRestsForMessages)
     }
 
-    /// The start screen's shortcuts, without Messages: the bar's button is there.
     @Test func theStartScreenHasNoMessagesShortcut() {
         var state = Self.start()
         #expect(ControlRules(state).startShortcuts == [.privateTab])
@@ -122,8 +115,7 @@ import Testing
         #expect(ControlRules(Self.start(private: true)).startShortcuts == [.regularTab])
     }
 
-    /// A narrow phone's bar (the SE, the mini) has no Forward: Back, the pill, Messages, Tabs and
-    /// More fill it. Elsewhere Forward keeps its place.
+    /// A narrow phone's bar (the SE, the mini) has no Forward.
     @Test func forwardLeavesANarrowPhonesBar() {
         var narrow = Self.page()
         narrow.isNarrowWindow = true

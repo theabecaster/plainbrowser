@@ -23,11 +23,11 @@ extension ImportFailure {
     }
 }
 
-/// One browser profile's history in the files picked: Safari exports one file per profile.
+/// Safari exports one history file per profile.
 public struct HistorySource: Sendable, Equatable, Identifiable {
     public var id: Int
-    /// The other browser's profile, from the file's name; nil for its default profile (or a file
-    /// with no name to go by).
+    /// From the file's name; nil for the other browser's default profile (or a file with no name to
+    /// go by).
     public var name: String?
     public var pages: [ImportedPage]
 
@@ -55,8 +55,8 @@ public struct ImportContents: Sendable, Equatable {
         favorites.isEmpty && readingList.isEmpty && historySources.allSatisfy(\.pages.isEmpty)
     }
 
-    /// The history to import when nobody picks: the file of the profile named like Plain's
-    /// window profile, else the other browser's default profile, else the first.
+    /// The file of the profile named like Plain's window profile, else the other browser's default
+    /// profile, else the first.
     public func defaultHistorySource(profileName: String?) -> HistorySource.ID? {
         guard !historySources.isEmpty else { return nil }
         if let profileName,
@@ -98,9 +98,7 @@ public struct ImportResult: Sendable, Equatable {
     public var added: Int { favorites + historyPages + readingList }
 }
 
-/// Builds `ImportContents` from items arriving one by one (the system's import stream, which
-/// delivers another browser's data as objects rather than files), with the same rules as the
-/// files: web pages only, a year of history, titles cleaned, a record cap.
+/// For items arriving one by one (the system's import stream), with the same rules as the files.
 public nonisolated struct ImportCollector: Sendable {
     private var favorites: [ImportedFavorite] = []
     private var readingList: [ImportedReadingItem] = []
@@ -130,8 +128,8 @@ public nonisolated struct ImportCollector: Sendable {
         readingList.append(ImportedReadingItem(url: url, title: ImportText.title(title), addedAt: added, readAt: lastVisit))
     }
 
-    /// A history page with its latest visit and count. Redirect hops (`redirectsOnward`) and
-    /// pages whose only visit failed are left out, as in Safari's file.
+    /// Redirect hops (`redirectsOnward`) and pages whose only visit failed are left out, as in
+    /// Safari's file.
     public mutating func addVisit(url: URL, title: String?, date: Date, count: Int, loaded: Bool, redirectsOnward: Bool) {
         records += 1
         guard !redirectsOnward, loaded || count > 1, let url = ImportURL.page(url.absoluteString),
@@ -154,8 +152,8 @@ public nonisolated struct ImportCollector: Sendable {
 }
 
 #if DEBUG
-/// UI tests' stand-in for a picked file (`-PlainImportFixture`): a synthetic Safari-style
-/// bookmarks file and history file, never anyone's real data.
+/// UI tests' stand-in for a picked file (`-PlainImportFixture`): synthetic, never anyone's real
+/// data.
 public nonisolated enum ImportFixture {
     /// One moment per launch, so picking the fixture twice is the same export twice.
     public static let exported = Date()

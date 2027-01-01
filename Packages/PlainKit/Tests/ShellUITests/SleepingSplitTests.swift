@@ -6,8 +6,7 @@ import UIKit
 import WebKit
 @testable import WebEngine
 
-/// A split whose two pages were asleep (both web views released: memory ran low, or neither was
-/// shown since the launch) comes back with both pages, whichever way it comes on screen.
+/// Both web views are released: memory ran low, or neither was shown since the launch.
 @MainActor
 @Suite(.serialized, .ownMessages, .timeLimit(.minutes(5))) struct SleepingSplitTests {
     private typealias World = SwitcherNoPaneTests.World
@@ -89,9 +88,7 @@ import WebKit
         report("\(way) shownBefore=\(shownBefore) asked \(server.paths)")
     }
 
-    /// The split's card opened while neither page answers yet: each half keeps its card's face, as a
-    /// single tab does (`CardFaceHoldTests`), also as the other half takes the focus, until its own
-    /// page has drawn. Until 2026-12-24 both panes were blank from the zoom's end on.
+    /// As a single tab does (`CardFaceHoldTests`), also as the other half takes the focus.
     @Test func eachHalfKeepsItsFaceUntilItsPageDraws() async throws {
         let server = try await HeldPageServer()
         defer { server.stop() }
@@ -147,7 +144,6 @@ import WebKit
         #expect(browser.tabsUI.cardFaces.isEmpty)
     }
 
-    /// Another tab takes the screen: both faces go at once.
     @Test func bothFacesGoWithTheSplit() async throws {
         let server = try await HeldPageServer()
         defer { server.stop() }

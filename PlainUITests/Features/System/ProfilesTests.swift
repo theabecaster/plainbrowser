@@ -1,10 +1,7 @@
 import XCTest
 
-/// Profiles end to end (docs/decisions.md, "Profiles, no tab groups"): New Profile from the
-/// gallery, a profile's own logins (a cookie set in Personal is not in Work), switching lists
-/// from the switcher, rename, delete after one confirmation, and a profile back after a relaunch.
-/// Every launch is isolated: the profiles' website data stores are throwaway ones the test run
-/// records and removes.
+/// docs/decisions.md, "Profiles, no tab groups". Every launch is isolated: the profiles' website
+/// data stores are throwaway ones the test run records and removes.
 @MainActor
 final class ProfilesTests: XCTestCase {
     private var server: TestServer!
@@ -36,7 +33,7 @@ final class ProfilesTests: XCTestCase {
         action.tap()
     }
 
-    /// Types `name` into the profile name alert and confirms with `button`.
+    /// Into the profile name alert; confirms with `button`.
     private func name(_ app: XCUIApplication, _ name: String, confirm button: String) {
         let alert = app.alerts.firstMatch
         XCTAssertTrue(alert.waitFor(timeout: 3))
@@ -117,8 +114,7 @@ final class ProfilesTests: XCTestCase {
         app.waitForPage("Signed In", timeout: 25)
     }
 
-    /// Screenshots of every profile state for design review; runs only with `PLAIN_CAPTURE=1`
-    /// (see CaptureTests).
+    /// For design review; runs only with `PLAIN_CAPTURE=1` (see CaptureTests).
     func testCaptureProfiles() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         // Capture: the pauses pace the shots.
@@ -174,7 +170,7 @@ final class ProfilesTests: XCTestCase {
         add(attachment)
     }
 
-    /// The app under test's link scheme: `open?url=` is the way a link from another app arrives.
+    /// `open?url=` is the way a link from another app arrives.
     private static let scheme: String = {
         guard let scheme = Bundle(for: ProfilesTests.self).object(forInfoDictionaryKey: "PlainLinkScheme") as? String,
               scheme.hasPrefix("plainbrowser") else { preconditionFailure("PlainUITests/Info.plist has no PlainLinkScheme") }
@@ -190,14 +186,12 @@ final class ProfilesTests: XCTestCase {
             .matching(NSPredicate(format: "label CONTAINS %@", title)).firstMatch
     }
 
-    /// F14 of the tab model: the window's profile changes only by an explicit pick in the switcher
-    /// (a card or New Tab in a profile's list). Closing the last card of another profile's list
-    /// keeps the switcher on that list, with its empty state and its own Reopen, which brings the
-    /// card back there without moving the window (owner, 2026-12-01). Outside the switcher ⌘Z
-    /// never brings that close here; a link from another app opens in the window's profile; the
-    /// card reopened from Work's list and opened is the pick. (D9's card menu is
-    /// not checked here: a card's long press holds XCUITest's idle wait for a minute on the iPad;
-    /// `ProfileStoreTests` and `TabSplitTests` cover the store's refusal.)
+    /// The pick is a card or New Tab in a profile's list in the switcher. Closing the last card of
+    /// another profile's list keeps the switcher on that list, with its empty state and its own
+    /// Reopen, which brings the card back there without moving the window. Outside the switcher ⌘Z
+    /// never brings that close here; a link from another app opens in the window's profile. The
+    /// card's own menu is not checked here: a card's long press holds XCUITest's idle wait for a
+    /// minute on the iPad; `ProfileStoreTests` and `TabSplitTests` cover the store's refusal.
     func testTheWindowsProfileChangesOnlyByAnExplicitPick() throws {
         let app = try launch()
         app.submit(server.address("/a"))

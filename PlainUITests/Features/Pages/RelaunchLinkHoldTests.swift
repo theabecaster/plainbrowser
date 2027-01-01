@@ -1,11 +1,8 @@
 import XCTest
 
-/// A link's long press opens its menu on a launch that restores the tabs, as on the first launch.
-/// B's taught swipe up test missed it on every relaunch (2026-12-11), while two other lanes saw
-/// synthesized long presses open no menu under load the same morning: one hold per launch, no
-/// retry, and the time each took, so a run says which it was. The cause was the launch: the app
-/// was ended in the foreground, so it opened to search over the page and the sheet took the hold.
-/// Each launch now leaves the foreground before it ends, as a person's app does.
+/// On a launch that restores the tabs, as on the first launch: one hold per launch, no retry, and
+/// the time each took. Each launch leaves the foreground before it ends, as a person's app does: an
+/// app ended in the foreground opens to search over the page, and the sheet takes the hold.
 @MainActor
 final class RelaunchLinkHoldTests: XCTestCase {
     func testALinkHoldAfterARelaunchOpensItsMenu() throws {

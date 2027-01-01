@@ -1,8 +1,6 @@
 import Foundation
 
-/// Comment mentions (docs/research/comment-mentions-design.md §5, "Signposts"). The field's
-/// signposts (`suggest`, `pick`, `leaveOutPage`) and the tap's (`open`) are the UI's; the engine's are the
-/// deliveries, the removal and the take-back.
+/// Comment mentions.
 extension Signposts {
     /// The strip above the comment field: from the keystroke that opened it to its first frame
     /// at rest (interval, with how many friends show).
@@ -19,8 +17,7 @@ extension Signposts {
     public static let commentsMentionLeaveOutPage: StaticString = "comments.mention.leaveOutPage"
     /// Remove My Name: the menu tap until the server's answer (interval).
     public static let commentsMentionRemove: StaticString = "comments.mention.remove"
-    /// Your Name in Comments (Passport, design §1.4a): the list opened, until its first rows
-    /// (interval).
+    /// Your Name in Comments (Passport): the list opened, until its first rows (interval).
     public static let commentsNamesList: StaticString = "comments.names.list"
     /// Your Name in Comments: the next page (its last rows on screen, or Try Again) until its
     /// answer, failures included (interval).

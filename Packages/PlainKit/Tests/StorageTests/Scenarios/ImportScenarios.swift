@@ -5,8 +5,6 @@ import PlainSQLite
 import Synchronization
 import Testing
 
-/// Import from another browser: favorites (duplicates, the cap), the reading list, and history
-/// (counted rows, re-imports, merges with local visits).
 @Suite struct ImportScenarios {
     func importing() async throws {
         let run = try ScenarioRun("Import")
@@ -30,8 +28,8 @@ import Testing
             ])
         }
         let page = i.url("https://hist.example/page")
-        // One new page per import call here: a batch's new pages get their ids in Set order, so
-        // multi-page imports are asserted by identity below (`aMultiPageImportMapsEveryPage`).
+        // One new page per import call: a batch's new pages get their ids in Set order.
+        // `aMultiPageImportMapsEveryPage` covers several.
         try await run.step("importHistory(counted page)") {
             try await db.importHistory([ImportedPage(url: page, title: i.text("Imported"), date: i.date(Fixed.date(100)), count: i.value(5))])
         }
@@ -60,10 +58,7 @@ import Testing
         try run.finish()
     }
 
-    /// Several new pages over several batches. Row ids follow Set order, so instead of a
-    /// transcript each page is checked by its natural key (the URL): one place per page with the
-    /// right count, date and title, one visit row per page, distinct ids and search orders, the
-    /// FTS indexes consistent, and every page found by search.
+    /// Row ids follow Set order, so each page is checked by its natural key (the URL).
     @Test func aMultiPageImportMapsEveryPage() async throws {
         let db = try AppDatabase.inMemory()
         let count = FixedChoices.importBatchSize + 3

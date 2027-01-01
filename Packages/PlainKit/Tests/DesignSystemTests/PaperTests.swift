@@ -3,9 +3,7 @@
 import UIKit
 import XCTest
 
-/// The Paper background on a real view (iOS simulator): Core Animation gets the tile as a pattern
-/// color and nothing that forces an offscreen pass, the tiles stay small, and Increase Contrast
-/// drops the texture.
+/// Nothing may force an offscreen pass.
 @MainActor
 final class PaperTests: XCTestCase {
     private func waitForTile(_ traits: UITraitCollection, private isPrivate: Bool = false) async throws {
@@ -29,8 +27,6 @@ final class PaperTests: XCTestCase {
 
         let layer = view.layer
         XCTAssertNotNil(layer.backgroundColor?.pattern, "the tile is the layer's background color")
-        // No drawn contents, mask, shadow, rasterizing or extra layers: nothing that costs an
-        // offscreen pass or a full-size bitmap.
         XCTAssertNil(layer.contents)
         XCTAssertNil(layer.mask)
         XCTAssertFalse(layer.shouldRasterize)
@@ -54,8 +50,7 @@ final class PaperTests: XCTestCase {
         XCTAssertEqual(color, Palette.background.resolvedColor(with: traits))
     }
 
-    /// Private's ground: Coal's tile where it is drawn dark, flat in the light step and under
-    /// Increase Contrast, and always the palette's own colors.
+    /// Flat in the light step and under Increase Contrast.
     func testPrivatePaperIsCoal() async throws {
         let dark = UITraitCollection { $0.userInterfaceStyle = .dark; $0.displayScale = 3 }
         try await waitForTile(dark, private: true)
@@ -72,8 +67,7 @@ final class PaperTests: XCTestCase {
         XCTAssertTrue(view.backgroundColor === Paper.privateBackground, "a refresh keeps a private view private")
     }
 
-    /// A refresh (a tile arriving, Reduce Transparency changing) gives Paper views the new color
-    /// and leaves a view alone once something else set its color.
+    /// A view something else gave a color is left alone.
     func testARefreshKeepsAViewSetToClear() {
         let paper = UIView(), cleared = UIView()
         Paper.apply(to: paper)

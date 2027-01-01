@@ -1,9 +1,7 @@
 import XCTest
 
-/// The update intro (docs/research/update-intro.md) and the intro's Messages step
-/// (messages-placement.md §7), with screenshots of each state for the lead to read.
-/// `-PlainShowUpdateIntro` makes it due whatever the keys say; the splash must play, since an
-/// update intro comes in only as a launch splash ends.
+/// messages-placement.md §7. `-PlainShowUpdateIntro` makes it due whatever the keys say; the splash
+/// must play, since an update intro comes in only as a launch splash ends.
 @MainActor
 final class UpdateIntroTests: XCTestCase {
     override func setUp() {
@@ -17,8 +15,8 @@ final class UpdateIntroTests: XCTestCase {
         return app
     }
 
-    /// Whether `button` is drawn as a person sees it: its fill against the paper just above it,
-    /// the same in two shots in a row. Light or dark, the button's fill is far from the paper.
+    /// As a person sees it: its fill against the paper just above it, the same in two shots in a
+    /// row.
     private func waitUntilDrawn(_ button: XCUIElement, in app: XCUIApplication, timeout: TimeInterval = 5) -> Bool {
         let window = app.windows.firstMatch
         let deadline = Date().addingTimeInterval(timeout)
@@ -39,7 +37,7 @@ final class UpdateIntroTests: XCTestCase {
         return false
     }
 
-    /// Every screen (the Duo's open state shows on its inner screen, not the main one).
+    /// The Duo's open state shows on its inner screen, not the main one.
     private func shot(_ name: String) {
         let screens = XCUIScreen.screens
         for screen in screens {
@@ -66,8 +64,8 @@ final class UpdateIntroTests: XCTestCase {
         XCTAssertFalse(app.staticTexts["updateIntroNewInPlain"].exists, "the update intro is still up", file: file, line: line)
     }
 
-    /// The Packages slide's Done, once a person could see it: the slide's parts arrive one after
-    /// another (`Entrance`), and an undrawn button takes no touch.
+    /// The slide's parts arrive one after another (`Entrance`), and an undrawn button takes no
+    /// touch.
     private func tapDone(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
         let done = app.buttons["updateIntroDone"]
         XCTAssertTrue(done.waitFor(timeout: 5), "no Done on the slide", file: file, line: line)
@@ -76,10 +74,8 @@ final class UpdateIntroTests: XCTestCase {
         done.tap()
     }
 
-    /// Packages' intro (after Messages', shown here with its fixture): one informational slide
-    /// with "New in Plain", no Skip and no buttons of its own; its demo plays (the glyph fills in,
-    /// the saved package rises in), and Done ends in the focused search, keyboard up. Two shots
-    /// apart prove the demo moves.
+    /// One informational slide with "New in Plain", no Skip and no buttons of its own; Done ends in
+    /// the focused search. Two shots apart prove the demo moves.
     func testPackagesDoneEndsInTheSearch() {
         let app = launchUpdate(["-PlainUpdateIntroFixture", "packages"])
         XCTAssertTrue(app.staticTexts["updateIntroNewInPlain"].waitFor(timeout: 10), "the update intro did not show")
@@ -97,7 +93,7 @@ final class UpdateIntroTests: XCTestCase {
         shot("update-closed-\(tag)")
     }
 
-    /// One slide: "New in Plain", no Skip; Not Now ends in the focused search, keyboard up.
+    /// One slide: "New in Plain", no Skip.
     func testMessagesNotNowEndsInTheSearch() {
         let app = launchUpdate()
         XCTAssertTrue(app.staticTexts["updateIntroNewInPlain"].waitFor(timeout: 10), "the update intro did not show")
@@ -112,18 +108,16 @@ final class UpdateIntroTests: XCTestCase {
         shot("update-closed-\(tag)")
     }
 
-    /// Continue with Apple starts the sign-in and the step stays. An isolated run talks to the
-    /// dev server, so what follows the tap depends on it: the server answers and the system's
-    /// Apple sheet comes up over the step (the button busy under it), or it is out of reach and
-    /// the step says Messages can't be reached. Either way the step and its Not Now stay.
+    /// The step stays. An isolated run talks to the dev server, so what follows the tap depends on
+    /// it: the server answers and the system's Apple sheet comes up over the step, or it is out of
+    /// reach and the step says Messages can't be reached. Either way the step and its Not Now stay.
     func testContinueWithAppleStartsTheSignIn() {
         let app = launchUpdate()
         let apple = app.buttons["introMessagesApple"]
         XCTAssertTrue(apple.waitFor(timeout: 10))
-        // The step's parts arrive one after another, each after a short delay (`Entrance`): the
-        // button exists, and its frame already stands still, while it is not drawn yet. Undrawn
-        // (opacity 0), UIKit gives it no touch, so a tap then starts nothing (probed 2026-12-16:
-        // a tap lands from the first visible frame on). Tap once a person could see it.
+        // The step's parts arrive one after another (`Entrance`): the button exists, and its frame
+        // already stands still, while it is not drawn yet. Undrawn (opacity 0), UIKit gives it no
+        // touch, so the tap waits until a person could see it.
         XCTAssertTrue(apple.waitForStableFrame(), "Continue with Apple came to rest")
         XCTAssertTrue(waitUntilDrawn(apple, in: app), "Continue with Apple was drawn")
         apple.tap()
@@ -146,8 +140,7 @@ final class UpdateIntroTests: XCTestCase {
         app.terminate()
     }
 
-    /// Two slides (a fixture): the rings and Skip on the first, Next to the second, no Skip on
-    /// the last; its own Not Now ends it.
+    /// No Skip on the last; its own Not Now ends it.
     func testTwoSlideFixture() {
         let app = launchUpdate(["-PlainUpdateIntroFixture", "two"])
         XCTAssertTrue(app.staticTexts["updateIntroNewInPlain"].waitFor(timeout: 10))
@@ -163,7 +156,6 @@ final class UpdateIntroTests: XCTestCase {
         assertSearchFieldFocused(app)
     }
 
-    /// One informational slide: Done closes it.
     func testOneSlideFixtureDone() {
         let app = launchUpdate(["-PlainUpdateIntroFixture", "one"])
         let done = app.buttons["updateIntroDone"]
@@ -174,7 +166,7 @@ final class UpdateIntroTests: XCTestCase {
         assertSearchFieldFocused(app)
     }
 
-    /// The build before: a page left open (no splash, so no update intro).
+    /// As the build before leaves it: no splash, so no update intro.
     private func leaveAPage(_ server: TestServer, _ arguments: [String]) {
         let app = XCUIApplication.isolated()
         app.launchArguments += arguments + ["-PlainResetStore"]
@@ -189,8 +181,7 @@ final class UpdateIntroTests: XCTestCase {
         app.terminate()
     }
 
-    /// A double tap on the last tab's page during the splash: the splash keeps the first, the
-    /// second reaches the page and starts nothing, so the intro still comes in over the page.
+    /// The splash keeps the first tap, the second reaches the page and starts nothing.
     func testADoubleTapOnThePageDuringTheSplashStillShowsIt() throws {
         let server = try startTestServer()
         let arguments = ["-PlainTestStore", "-PlainIntroSeen", "YES", "-PlainShowUpdateIntro"]
@@ -207,10 +198,9 @@ final class UpdateIntroTests: XCTestCase {
         XCTAssertFalse(app.keyboards.firstMatch.exists, "a keyboard over the last tab")
     }
 
-    /// The first cold launch after an update shows it even when the launch reopens the last tab
-    /// (owner, 2026-12-07): the page waits behind it, and closing it returns to the page as it
-    /// was, the bar resting with no keyboard. The real keys and check decide
-    /// (`-PlainRespectUpdateIntroSeen`), so a later launch never shows it again.
+    /// The page waits behind it, and closing it returns to the page as it was, the bar resting with
+    /// no keyboard. The real keys and check decide (`-PlainRespectUpdateIntroSeen`), so a later
+    /// launch never shows it again.
     func testShowsOverTheLastTabAndClosesToThePage() throws {
         let server = try startTestServer()
         let arguments = ["-PlainTestStore", "-PlainIntroSeen", "YES", "-PlainRespectUpdateIntroSeen"]
@@ -235,8 +225,8 @@ final class UpdateIntroTests: XCTestCase {
         shot("update-over-last-tab-closed-\(tag)")
         app.terminate()
 
-        // Never twice: the next cold launch shows the next intro (Packages', declared after
-        // Messages'), not Messages' again; it closes to the page too.
+        // The next cold launch shows the next intro (Packages', declared after Messages'), and
+        // closes to the page too.
         app = XCUIApplication.isolated()
         app.launchArguments += arguments + ["-PlainSplash"]
         app.launch()
@@ -248,7 +238,7 @@ final class UpdateIntroTests: XCTestCase {
         XCTAssertTrue(app.webViews.staticTexts["Launch Page"].waitFor(timeout: 10), "the page is not back")
         app.terminate()
 
-        // Then the setup they lack (here the account; the default page is off in test runs).
+        // The account; the default page is off in test runs.
         app = XCUIApplication.isolated()
         app.launchArguments += arguments + ["-PlainSplash"]
         app.launch()
@@ -270,10 +260,9 @@ final class UpdateIntroTests: XCTestCase {
         XCTAssertTrue(app.webViews.staticTexts["Launch Page"].waitFor(timeout: 10), "the page is not back")
     }
 
-    /// Someone signed in to Messages updates (owner bug, build 2612191241): Messages' check
-    /// answers "not needed" (`-PlainUpdateIntroSignedIn`), and the same first cold launch falls
-    /// through to Packages' intro. The real keys and checks decide (`-PlainRespectUpdateIntroSeen`).
-    /// Done; the next launch shows neither again.
+    /// Messages' check answers "not needed" (`-PlainUpdateIntroSignedIn`), and the same first cold
+    /// launch falls through to Packages' intro. The real keys and checks decide
+    /// (`-PlainRespectUpdateIntroSeen`). The next launch shows neither again.
     func testASignedInUpdaterSeesPackagesOnTheFirstLaunch() {
         let arguments = ["-PlainTestStore", "-PlainIntroSeen", "YES", "-PlainRespectUpdateIntroSeen", "-PlainUpdateIntroSignedIn", "-PlainSplash"]
         var app = XCUIApplication.isolated()
@@ -297,8 +286,7 @@ final class UpdateIntroTests: XCTestCase {
         XCTAssertFalse(app.descendants(matching: .any)["introPackagesDemo"].exists || app.buttons["introMessagesApple"].exists, "an update intro showed a second time")
     }
 
-    /// A new install (owner, 2026-12-19): onboarding, and never an update intro, in that launch
-    /// or the next. Skip ends onboarding; the update intros' real keys and checks decide.
+    /// In that launch or the next; the real keys and checks decide.
     func testANewUserGetsOnboardingAndNoUpdateIntro() {
         let arguments = ["-PlainTestStore", "-PlainRespectIntroSeen", "-PlainRespectUpdateIntroSeen", "-PlainSplash"]
         var app = XCUIApplication.isolated()
@@ -329,8 +317,8 @@ final class UpdateIntroTests: XCTestCase {
         XCTAssertFalse(app.staticTexts["updateIntroNewInPlain"].exists || app.staticTexts["introSetup"].exists, "a new user met an update intro on a return")
     }
 
-    /// An existing tester who lacks both: the default page, then the account page, once. The keys
-    /// say the earlier intros are over (`-PlainUpdateIntroNewest`); the real check decides.
+    /// The default page, then the account page. The keys say the earlier intros are over
+    /// (`-PlainUpdateIntroNewest`); the real check decides.
     func testTheSetupIntroShowsBothPagesOnce() {
         let arguments = ["-PlainTestStore", "-PlainIntroSeen", "YES", "-PlainRespectUpdateIntroSeen", "-PlainUpdateIntroNewest", "3",
                          "-PlainForceDefaultBrowserPrompts", "-PlainDefaultBrowserAnswer", "default", "-PlainSplash"]
@@ -362,16 +350,14 @@ final class UpdateIntroTests: XCTestCase {
         XCTAssertFalse(app.staticTexts["introSetup"].exists, "the setup intro showed a second time")
     }
 
-    /// Goes to the Home Screen and comes back: a return to a suspended Plain, not a launch.
+    /// A return to a suspended Plain, not a launch.
     private func leaveAndReturn(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
         leaveAppAndReturn(app, byHome: true, file: file, line: line)
     }
 
-    /// The real update path, from the keys real code writes (owner bug, builds 2612191241 and
-    /// 2612191358): a launch meets Messages' intro (its real check) and Not Now spends it, as an
-    /// earlier build did for the owner. The next cold launch, the update's first, is cut short
-    /// during the splash; the return to Plain shows Packages' intro, once. Later returns show
-    /// nothing, and a cold launch neither of them. `-PlainRespectUpdateIntroSeen`: the real keys and checks decide.
+    /// From the keys real code writes: a launch meets Messages' intro and Not Now spends it. The
+    /// next cold launch is cut short during the splash; the return to Plain shows Packages' intro,
+    /// once. `-PlainRespectUpdateIntroSeen`: the real keys and checks decide.
     func testACutShortFirstLaunchShowsPackagesOnTheReturnOnce() {
         let arguments = ["-PlainTestStore", "-PlainIntroSeen", "YES", "-PlainRespectUpdateIntroSeen", "-PlainSplash"]
         var app = XCUIApplication.isolated()
@@ -383,7 +369,6 @@ final class UpdateIntroTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["updateIntroNewInPlain"].waitForNonExistence(timeout: 5))
         app.terminate()
 
-        // The update's first launch, cut short while the splash plays.
         app = XCUIApplication.isolated()
         app.launchArguments += arguments + ["-PlainSplashHold", "20"]
         app.launch()
@@ -401,7 +386,7 @@ final class UpdateIntroTests: XCTestCase {
         XCTAssertFalse(app.staticTexts["updateIntroNewInPlain"].exists, "an update intro showed twice in one process")
         app.terminate()
 
-        // A later cold launch (or a further update) with nothing left to set up: neither again.
+        // With nothing left to set up.
         app = XCUIApplication.isolated()
         app.launchArguments += arguments + ["-PlainUpdateIntroSignedIn"]
         app.launch()
@@ -413,8 +398,8 @@ final class UpdateIntroTests: XCTestCase {
         XCTAssertFalse(app.descendants(matching: .any)["introPackagesDemo"].exists || app.buttons["introMessagesApple"].exists, "an update intro showed a second time")
     }
 
-    /// The splash keeps the touch that ends it, so that touch starts nothing: the intro still
-    /// comes in as the splash goes, and closes to the untouched search.
+    /// The splash keeps the touch that ends it: the intro still comes in as the splash goes, and
+    /// closes to the untouched search.
     func testATouchDuringTheSplashStillShowsIt() {
         let app = launchUpdate(["-PlainSplashHold", "20"])
         pause(1)
@@ -428,7 +413,7 @@ final class UpdateIntroTests: XCTestCase {
         assertSearchFieldFocused(app)
     }
 
-    /// No splash, no update intro: it only comes in as a splash ends.
+    /// It only comes in as a splash ends.
     func testNoSplashNoUpdateIntro() {
         let app = XCUIApplication.isolated()
         app.launchArguments += ["-PlainInMemoryStore", "-PlainIntroSeen", "YES", "-PlainShowUpdateIntro"]
@@ -438,7 +423,7 @@ final class UpdateIntroTests: XCTestCase {
         XCTAssertFalse(app.staticTexts["updateIntroNewInPlain"].exists)
     }
 
-    /// Onboarding's Messages step: Not Now goes on (here it is the last step, so the intro ends).
+    /// Here it is the last step, so Not Now ends the intro.
     func testOnboardingMessagesStep() {
         let app = XCUIApplication.isolated()
         app.launchArguments += ["-PlainInMemoryStore", "-PlainShowIntro", "-PlainIntroMessages", "-PlainIntroStart", "messages"]

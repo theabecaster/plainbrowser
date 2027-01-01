@@ -5,9 +5,7 @@ import DesignSystem
 import Testing
 import UIKit
 
-/// What broke at the accessibility text sizes (large-text-fit, 2026-12-21): the Page Appearance
-/// question's words, the suggestion rows' icons and the page sheet's chevron. The normal sizes
-/// keep their layout.
+/// The accessibility text sizes; the normal sizes keep their layout.
 @MainActor
 struct LargeTextFitTests {
     nonisolated static let accessibility: [UIContentSizeCategory] = [
@@ -26,7 +24,6 @@ struct LargeTextFitTests {
         view.subviews.flatMap { ([$0 as? T].compactMap { $0 }) + all(type, in: $0) }
     }
 
-    /// The widest single word of `text` in `font`.
     private func widestWord(_ text: String, _ font: UIFont) -> CGFloat {
         text.split(separator: " ").map { NSAttributedString(string: String($0), attributes: [.font: font]).size().width }.max() ?? 0
     }
@@ -65,9 +62,9 @@ struct LargeTextFitTests {
         }
     }
 
-    /// Beside a side pane the open Duo's pill is 119 pt: the answers stand one over the other sooner
-    /// than one breaks inside. At the largest size the card is 387 pt there, a few points more than
-    /// the English answers need for one row.
+    /// Beside a side pane the open Duo's pill is 119 pt: the answers stand one over the other
+    /// sooner than one breaks inside. At the largest size the card is 387 pt there, a few points
+    /// more than the English answers need for one row.
     @Test(arguments: [(UIContentSizeCategory.large, CGFloat(160)), (.large, 235), (.large, 353), (.extraExtraExtraLarge, 160),
                       (.extraExtraExtraLarge, 235), (.extraExtraExtraLarge, 300), (.accessibilityExtraLarge, 345),
                       (.accessibilityExtraLarge, 349), (.accessibilityExtraLarge, 353), (.accessibilityExtraLarge, 357), (.accessibilityExtraLarge, 361), (.accessibilityExtraLarge, 371),
@@ -76,7 +73,7 @@ struct LargeTextFitTests {
         let (window, card) = try card(category, width: width)
         defer { window.isHidden = true }
         try expectWholeAnswers(card)
-        // The app lays it out more than once on its way to its width: no earlier one leaves a mark.
+        // The app lays it out more than once on its way to its width.
         let across = try #require(card.constraints.first { $0.firstItem === card && $0.firstAttribute == .width && $0.secondItem == nil })
         for other in [CGFloat(120), 250, 420] {
             across.constant = other
@@ -107,7 +104,6 @@ struct LargeTextFitTests {
         #expect(all(UIImageView.self, in: card).contains { $0.image?.isSymbolImage == true && !$0.isHidden && $0.bounds.width > 0 })
     }
 
-    /// The icon stays on its row and clear of the words.
     @Test(arguments: accessibility)
     func aSuggestionsIconKeepsToItsColumn(category: UIContentSizeCategory) throws {
         let window = window(category)
@@ -140,9 +136,9 @@ struct LargeTextFitTests {
     func thePageSheetsWordsStopShortOfTheChevron(category: UIContentSizeCategory, width: CGFloat) throws {
         let window = window(category, width: width)
         defer { window.isHidden = true }
-        // The row's symbol keeps the grids' size in the app, whose own text size is the large one
-        // (20 pt wide on the iPhone SE at the largest size). Here only the window's is, and the
-        // symbol grew on its way into it, so a picture a little wider than the symbol stands in.
+        // In the app the row's symbol keeps the grids' size (20 pt wide on the iPhone SE at the
+        // largest size). Here only the window has the text size and the symbol would grow on its
+        // way into it, so a picture a little wider stands in.
         let icon = UIGraphicsImageRenderer(size: CGSize(width: 24, height: 20)).image { _ in }
         var model = PageSheetModel()
         model.rows = [.menu(UIMenu(

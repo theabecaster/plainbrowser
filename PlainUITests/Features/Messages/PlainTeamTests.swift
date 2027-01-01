@@ -1,20 +1,16 @@
 #if DEBUG
 import XCTest
 
-/// Plain Team's chat on the made-up data (`-PlainMessagesDesign team`, `team-ai`,
-/// `team-untrusted`, `team-device`; docs/research/team-friend-design.md §2): the labels, the
-/// bylines, answers with their cards, Send to the Team, the device card, and a Plain
-/// Team whose key is not the shipped one. Debug builds.
-/// Captures and frame strips: `PlainTeamCaptureTests`.
+/// On the made-up data (`-PlainMessagesDesign team`, `team-ai`, `team-untrusted`, `team-device`).
+/// Debug builds. Captures and frame strips: `PlainTeamCaptureTests`.
 @MainActor
 final class PlainTeamTests: XCTestCase {
     override func setUp() async throws {
         continueAfterFailure = false
     }
 
-    /// Every answer state at once: the header's line, the welcome and a reply with no byline, the
-    /// automatic answers with theirs, a place card, the one-question form's two cards, a report
-    /// card ready and one sent.
+    /// Every answer state at once: the welcome and a reply have no byline, the automatic answers
+    /// have theirs.
     func testTheChatShowsWhoWroteWhatAndItsCards() throws {
         let app = launch("team")
         XCTAssertTrue(open(app), "Plain Team opens")
@@ -44,8 +40,7 @@ final class PlainTeamTests: XCTestCase {
         shot("team-chat")
     }
 
-    /// After its chat is deleted, New Message offers Plain Team itself, never "Add @plain.team"
-    /// (the live run of 2026-12-16 met the Add row), and a tap opens its chat again, empty.
+    /// Plain Team itself, never "Add @plain.team"; a tap opens its chat again, empty.
     func testAfterADeleteNewMessageOffersPlainTeam() throws {
         let app = launch("team")
         XCTAssertTrue(open(app), "Plain Team opens")
@@ -84,8 +79,8 @@ final class PlainTeamTests: XCTestCase {
         XCTAssertEqual(bubbles.count, 0, "empty: no message, the welcome included")
     }
 
-    /// Blocked, Plain Team is as offline (lead, 2026-12-16): no question goes to the AI; a question
-    /// gets the blocked line at once, and "tell the team" offers no Send to the Team.
+    /// As offline: no question goes to the AI; a question gets the blocked line at once, and "tell
+    /// the team" offers no Send to the Team.
     func testABlockedPlainTeamAnswersOnThePhone() throws {
         let app = launch("team-ai", extra: ["-PlainFixtureTeamBlocked"])
         XCTAssertTrue(open(app), "Plain Team opens")
@@ -100,7 +95,7 @@ final class PlainTeamTests: XCTestCase {
         shot("team-blocked")
     }
 
-    /// A chat started again after a delete shows no welcome dots: its welcome came once.
+    /// After a delete: its welcome came once.
     func testAChatStartedAgainHasNoWelcomeDots() throws {
         let app = launch("team")
         XCTAssertTrue(open(app), "Plain Team opens")
@@ -128,7 +123,6 @@ final class PlainTeamTests: XCTestCase {
         XCTAssertFalse(app.descendants(matching: .any)["chat.typing"].firstMatch.waitFor(timeout: 3), "no welcome dots")
     }
 
-    /// Plain Team is never offered for a group (New Group in New Message).
     func testANewGroupNeverOffersPlainTeam() throws {
         let app = launch("team")
         let list = app.descendants(matching: .any)["messages.list"].firstMatch
@@ -155,8 +149,8 @@ final class PlainTeamTests: XCTestCase {
         XCTAssertFalse(rows.matching(NSPredicate(format: "label CONTAINS 'Plain Team'")).firstMatch.waitFor(timeout: 2), "no Plain Team in a group")
     }
 
-    /// Every question goes to Plain Team's AI (owner, 2026-12-17): the typing dots, then its
-    /// answer with the place's card and the AI byline. No help answer of the phone's own.
+    /// The typing dots, then its answer with the place's card and the AI byline. No help answer of
+    /// the phone's own.
     func testAQuestionIsAnsweredByTheAIWithItsCard() throws {
         let app = launch("team")
         XCTAssertTrue(open(app), "Plain Team opens")
@@ -169,7 +163,7 @@ final class PlainTeamTests: XCTestCase {
         shot("team-answer")
     }
 
-    /// No network: the unavailable line with Send to the Team, at once (owner's words, 2026-12-17).
+    /// At once.
     func testOfflineGetsTheUnavailableLineAndTheCard() throws {
         let app = launch("team-offline")
         XCTAssertTrue(open(app), "Plain Team opens")
@@ -182,8 +176,8 @@ final class PlainTeamTests: XCTestCase {
         shot("team-unavailable")
     }
 
-    /// A card's Open, tapped as a person taps it (no test hook): Settings rises over the chat with
-    /// the card's row on screen. `HelpPlaceTests` cover every place through the hook.
+    /// Tapped as a person taps it (no test hook): Settings rises over the chat with the card's row
+    /// on screen. `HelpPlaceTests` cover every place through the hook.
     func testAPlaceCardOpensItsPlace() throws {
         let app = launch("team")
         XCTAssertTrue(open(app), "Plain Team opens")
@@ -199,7 +193,7 @@ final class PlainTeamTests: XCTestCase {
         shot("team-place-opened")
     }
 
-    /// Send to the Team: the card's button, then "Sent" once taken, and the assistant says so.
+    /// The card's button, then "Sent" once taken, and the assistant says so.
     func testSendToTeam() throws {
         let app = launch("team")
         XCTAssertTrue(open(app), "Plain Team opens")
@@ -219,9 +213,8 @@ final class PlainTeamTests: XCTestCase {
         XCTAssertTrue(came, "the second Sent line")
     }
 
-    /// Plain Team asks for the device details (docs/research/team-assistant-next.md §2): the card
-    /// shows the fixed ask and every row that would go; Share folds it to "Shared" and the answer
-    /// follows. An earlier ask answered Not Now shows as "Not shared".
+    /// Every row that would go is on the card, with the fixed ask; Share folds it to "Shared" and
+    /// the answer follows. An earlier ask answered Not Now shows as "Not shared".
     func testTheDeviceCardSharesWhatItShowsAndFolds() throws {
         let app = launch("team-device")
         XCTAssertTrue(open(app), "Plain Team opens")
@@ -250,12 +243,12 @@ final class PlainTeamTests: XCTestCase {
         shot("team-device-shared")
     }
 
-    /// Plain Team's key is not the shipped one: its labels, the changed-key notice, and Send to Abe
-    /// sends nothing.
+    /// Its key is not the shipped one: its labels, the changed-key notice, and Send to Abe sends
+    /// nothing.
     func testAnUntrustedPlainTeamShowsPlainText() throws {
         let app = launch("team-untrusted")
         XCTAssertTrue(open(app), "Plain Team opens")
-        // Labels never depend on trust (lead, 2026-12-16); the chat carries the changed-key notice.
+        // Labels never depend on trust; the chat carries the changed-key notice.
         XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "team.byline").matching(NSPredicate(format: "label == 'Automatic'"))
             .firstMatch.waitFor(timeout: 3), "an automatic line keeps its label")
         XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Plain Team's key changed.")).firstMatch.exists,
@@ -270,10 +263,10 @@ final class PlainTeamTests: XCTestCase {
         shot("team-untrusted")
     }
 
-    /// The help chat's gallery has one kind, Links (lead, 2026-12-15): its heading over the links
-    /// it has, and nothing at all while it has none; never a one-segment switcher.
+    /// The gallery has one kind, Links: its heading over the links it has, and nothing at all while
+    /// it has none; never a one-segment switcher.
     func testInfoShowsLinksAlone() throws {
-        // No links: no switcher, no heading, no empty line (design lead, 2026-12-15).
+        // No links: no switcher, no heading, no empty line.
         let app = launch("team")
         XCTAssertTrue(open(app), "Plain Team opens")
         let title = app.descendants(matching: .any).matching(identifier: "chat.title").firstMatch
@@ -296,10 +289,10 @@ final class PlainTeamTests: XCTestCase {
         XCTAssertFalse(linked.segmentedControls["chat.gallery.tabs"].firstMatch.exists, "no switcher")
     }
 
-    // MARK: The AI card (team-ai-consent, 2026-12-20)
+    // MARK: The AI card
 
-    /// An account that never answered: the first question shows the card and waits on it. Nothing
-    /// is answered until a choice; VoiceOver reads the card top to bottom.
+    /// On an account that never answered: nothing is answered until a choice; VoiceOver reads the
+    /// card top to bottom.
     func testTheFirstQuestionShowsTheAICardAndWaits() throws {
         let app = launch("team-ai")
         XCTAssertTrue(open(app), "Plain Team opens")
@@ -322,7 +315,7 @@ final class PlainTeamTests: XCTestCase {
         shot("team-ai-card")
     }
 
-    /// Allow: the card folds to its line and the question goes to Plain's AI.
+    /// The card folds to its line.
     func testAllowSendsTheQuestionToPlainsAI() throws {
         let app = launch("team-ai")
         XCTAssertTrue(open(app), "Plain Team opens")
@@ -343,7 +336,7 @@ final class PlainTeamTests: XCTestCase {
         shot("team-ai-allowed")
     }
 
-    /// Not Now: the card folds to "Automatic answers", and the question gets the automatic answer.
+    /// The card folds to "Automatic answers".
     func testNotNowGivesTheAutomaticAnswers() throws {
         let app = launch("team-ai")
         XCTAssertTrue(open(app), "Plain Team opens")
@@ -360,8 +353,8 @@ final class PlainTeamTests: XCTestCase {
         shot("team-ai-not-now")
     }
 
-    /// Allowed, then turned off (owner, 2026-12-27): a tap on "Answers from Plain's AI" opens the
-    /// same card; Not Now there, and the next question gets an automatic answer.
+    /// A tap on "Answers from Plain's AI" opens the same card; Not Now there, and the next question
+    /// gets an automatic answer.
     func testTheAllowedLineTurnsItOff() throws {
         let app = launch("team-ai")
         XCTAssertTrue(open(app), "Plain Team opens")
@@ -386,8 +379,8 @@ final class PlainTeamTests: XCTestCase {
         shot("team-ai-turned-off")
     }
 
-    /// Declined, then allow later (owner, 2026-12-20): a tap on "Automatic answers" opens the same
-    /// card; Allow there, and the next question goes to Plain's AI.
+    /// A tap on "Automatic answers" opens the same card; Allow there, and the next question goes to
+    /// Plain's AI.
     func testDeclinedThenAllowLater() throws {
         let app = launch("team-ai")
         XCTAssertTrue(open(app), "Plain Team opens")
@@ -410,7 +403,7 @@ final class PlainTeamTests: XCTestCase {
         XCTAssertFalse(element("team.ai.title", in: app).exists, "no card")
     }
 
-    /// The account answered on another device (or before a reinstall): no card.
+    /// It answered on another device, or before a reinstall.
     func testAnAccountThatAllowedSeesNoCard() throws {
         let app = launch("team-ai", extra: ["-PlainFixtureTeamAccountChoice", "yes"])
         XCTAssertTrue(open(app), "Plain Team opens")
@@ -439,8 +432,8 @@ final class PlainTeamTests: XCTestCase {
         return element.exists
     }
 
-    /// The card its folded line opened, at rest: whole where the chat has the room, else its top just
-    /// below the header, so what it asks is always read first (owner, 2026-12-27).
+    /// At rest: whole where the chat has the room, else its top just below the header, so what it
+    /// asks is always read first.
     private func assertTheCardShows(in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
         let title = element("team.ai.title", in: app)
         XCTAssertTrue(title.waitFor(timeout: 3), "the card's title", file: file, line: line)
@@ -506,11 +499,10 @@ final class PlainTeamTests: XCTestCase {
         app.buttons["chat.composer.send"].firstMatch.tap()
     }
 
-    /// Taps `element` once the chat has stopped moving under it. After a question the field keeps
-    /// the focus, and on the simulator the keyboard typing had hidden comes back up a moment
-    /// after the answer arrives: the chat rises with it (as it should), and a tap read before the
-    /// rise lands where the card was (a run of testAnUntrustedPlainTeamShowsPlainText tapped the
-    /// empty space under Send to Abe). The keyboard is up, or never came, then the card is still.
+    /// After a question the field keeps the focus, and on the simulator the keyboard typing had
+    /// hidden comes back up a moment after the answer arrives: the chat rises with it, and a tap
+    /// read before the rise lands where the card was. The keyboard is up, or never came, then the
+    /// card is still.
     private func tapOnceStill(_ element: XCUIElement, in app: XCUIApplication) {
         _ = app.keyboards.firstMatch.waitFor(timeout: 2)
         XCTAssertTrue(element.waitForStableFrame(), "it comes to rest")

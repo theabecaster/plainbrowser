@@ -1,12 +1,11 @@
 import XCTest
 
-/// What Plain opens to (docs/state-rules.md, "Launch and return"): the last tab from the first
-/// screen, search when there is no tab, and a fresh search over the last tab after a long time
-/// away (`-PlainAwayOffset` runs the rules' clock ahead). Relaunches use the test store.
+/// docs/state-rules.md, "Launch and return". `-PlainAwayOffset` runs the rules' clock ahead.
+/// Relaunches use the test store.
 @MainActor
 final class LaunchTests: XCTestCase {
     private var server: TestServer!
-    /// Five hours: past `FixedChoices.freshSearchAfter` (4 hours).
+    /// Past `FixedChoices.freshSearchAfter` (4 hours).
     private static let longAway = ["-PlainAwayOffset", "18000"]
 
     private func launch(_ arguments: [String]) throws -> XCUIApplication {
@@ -31,14 +30,14 @@ final class LaunchTests: XCTestCase {
         field.typeText(server.address(path) + "\n")
     }
 
-    /// Opens the strong-colored page in a fresh test store, leaves the app (which remembers the
-    /// page and its picture) and ends it.
+    /// In a fresh test store: the app remembers the page and its picture as it is left, then is
+    /// ended.
     private func leaveWithLaunchPage() throws {
         let app = try launch(["-PlainTestStore", "-PlainResetStore"])
         type(app, "/a")
         app.waitForPage("Page A")
-        // The tabs menu opened while Page A was still loading closed again as the load ended (its
-        // menu is built anew then): the press waits for the load's end (pill: Reload).
+        // A tabs menu opened while Page A is still loading closes as the load ends (its menu is
+        // built anew then): the press waits for the load's end (pill: Reload).
         XCTAssertTrue(app.buttons["pill.reload"].waitFor(timeout: 10), "Page A has finished loading")
         app.openTabsMenu()
         let newTab = app.buttons["menu.newTab"]
@@ -53,8 +52,8 @@ final class LaunchTests: XCTestCase {
         app.terminate()
     }
 
-    /// The screenshot's color a tenth of the way down at a third of the width, where the page
-    /// shows and no chrome sits (above the open search sheet, clear of the status items).
+    /// A tenth of the way down at a third of the width, where the page shows and no chrome sits
+    /// (above the open search sheet, clear of the status items).
     private func pageColor(_ screenshot: XCUIScreenshot) -> (red: CGFloat, green: CGFloat, blue: CGFloat) {
         guard let image = screenshot.image.cgImage,
               let pixel = image.cropping(to: CGRect(x: image.width / 3, y: image.height / 10, width: 1, height: 1)) else {
@@ -89,9 +88,8 @@ final class LaunchTests: XCTestCase {
         XCTAssertTrue(pill.waitFor(timeout: 2))
         XCTAssertEqual(pill.addressShown, address("/launch"))
         // From the first frame until the live page has settled, the bar keeps the last tab's
-        // address and no start screen comes up in its place (fix-launch-blank-tab: about a second
-        // after the page came back, an empty tab's start screen showed, then the page again). Read
-        // over the first 3 s, not from one moment.
+        // address and no start screen comes up in its place. Read over the first 3 s, not from one
+        // moment.
         let start = Date()
         var wrong: [String] = []
         while Date().timeIntervalSince(start) < 3 {
@@ -108,7 +106,7 @@ final class LaunchTests: XCTestCase {
             pause(0.1)
         }
         XCTAssertTrue(wrong.isEmpty, "the last tab stays on screen through the launch: \(wrong)")
-        // The live page takes over, still with no keyboard, and the other tab is a swipe away.
+        // Still with no keyboard, and the other tab is a swipe away.
         app.waitForPage("Launch Page")
         XCTAssertFalse(app.keyboards.firstMatch.exists)
         pill.swipeRight(velocity: .fast)
@@ -116,12 +114,10 @@ final class LaunchTests: XCTestCase {
         keep(XCUIScreen.main.screenshot(), "live page")
     }
 
-    /// A relaunch over a slow network (fix-relaunch-white, b91): the page answers 5 s late. From
-    /// the first frame until the live page is there, every screen shows the page, as its picture
-    /// (full, or eased back past 3 s) or live: never a blank screen between them. Read from shots
+    /// The page answers 5 s late. Until the live page is there, every screen shows the page's
+    /// picture (full, or eased back past 3 s): never a blank screen between them. Read from shots
     /// every quarter second, not from one picture.
     func testSlowRelaunchNeverShowsABlankPage() throws {
-        // One tab is enough here: the slow page, left and ended.
         let first = try launch(["-PlainTestStore", "-PlainResetStore"])
         type(first, "/launch-slow")
         first.waitForPage("Launch Page")
@@ -164,8 +160,8 @@ final class LaunchTests: XCTestCase {
         var app = try launch(["-PlainTestStore", "-PlainResetStore"])
         type(app, "/a")
         app.waitForPage("Page A")
-        // The tabs menu opened while Page A was still loading closed again as the load ended (its
-        // menu is built anew then): the press waits for the load's end (pill: Reload).
+        // A tabs menu opened while Page A is still loading closes as the load ends (its menu is
+        // built anew then): the press waits for the load's end (pill: Reload).
         XCTAssertTrue(app.buttons["pill.reload"].waitFor(timeout: 10), "Page A has finished loading")
         app.openTabsMenu()
         let close = app.buttons["menu.closeTab"]
@@ -189,7 +185,7 @@ final class LaunchTests: XCTestCase {
         let app = try launch(["-PlainTestStore"] + Self.longAway)
         let first = XCUIScreen.main.screenshot()
         keep(first, "first screen")
-        // The page shows above the sheet: dimmed, but clearly blue.
+        // Dimmed, but clearly blue.
         let color = pageColor(first)
         XCTAssertTrue(color.blue > color.red + 0.1, "the last tab shows behind the search: \(color)")
         let field = app.textFields["searchField"]

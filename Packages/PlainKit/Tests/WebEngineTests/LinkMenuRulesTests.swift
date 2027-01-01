@@ -2,13 +2,13 @@ import Foundation
 import Testing
 @testable import WebEngine
 
-/// The link menu's items and the PDF check: pure rules, so they also run on macOS.
+/// Pure rules, so they also run on macOS.
 @Suite struct LinkMenuRulesTests {
     let web = URL(string: "https://example.com/page")!
     let image = URL(string: "https://example.com/a.png")!
 
-    /// The whole menu fits under the preview: iPhone 17, the Duo's outer screen, an iPhone SE, and
-    /// the largest text; beside it in compact height.
+    /// An iPhone 17, the Duo's outer screen, an iPhone SE and the largest text; in compact height
+    /// the preview is beside the menu.
     @Test func previewLeavesRoomForTheWholeMenu() {
         let screens: [(CGSize, CGFloat, CGFloat)] = [
             (CGSize(width: 402, height: 874), 62, 34), (CGSize(width: 466, height: 678), 20, 20),
@@ -34,7 +34,6 @@ import Testing
                 }
             }
         }
-        // The usual case always has a preview.
         #expect(LinkMenuRules.previewSize(
             window: CGSize(width: 402, height: 874), safeTop: 62, safeBottom: 34, rows: 5, sections: 3,
             rowHeight: LinkMenuRules.menuRowHeight, menuBeside: false
@@ -53,7 +52,7 @@ import Testing
         #expect(sections == [[.openInNewTab, .openInPrivateTab, .openInBackground], [.copyLink, .share], [.downloadLinkedFile]])
     }
 
-    /// Open in Private Tab on regular pages only: in a private tab, Open in New Tab is private.
+    /// In a private tab, Open in New Tab is private.
     @Test func openInPrivateTabOnRegularPagesOnly() {
         let element = LinkElement(linkURL: web, imageURL: nil)
         let regular = LinkMenuRules.sections(for: element, canOpenInOtherPane: false, canSaveImages: true)
@@ -113,8 +112,8 @@ import Testing
         #expect(!NavigationRules.isPDF(mimeType: nil))
     }
 
-    /// docs/ui-reference.md: menu items are Title Case (minor words such as "in" stay lower case
-    /// after the first). The rule, not the strings, so a rewording doesn't fail it.
+    /// Menu items are Title Case (docs/ui-reference.md); minor words stay lower case after the
+    /// first. The rule, not the strings, so a rewording doesn't fail it.
     @Test func menuWordingIsTitleCase() {
         let minor: Set<Substring> = ["a", "an", "and", "as", "at", "by", "for", "in", "of", "on", "or", "the", "to"]
         for title in LinkMenuItem.allCases.map(\.title) {

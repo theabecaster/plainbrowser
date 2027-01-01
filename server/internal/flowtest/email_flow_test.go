@@ -37,8 +37,8 @@ func (e *env) emailSignIn(email string, status int) string {
 	return e.secret(r.str("session_token"))
 }
 
-// E1: an address signs up, then signs in to the same account; the
-// address is stored normalized and the code never in the clear.
+// An address signs up, then signs in to the same account; the address is stored
+// normalized and the code never in the clear.
 func TestEmailSignUpAndSignIn(t *testing.T) {
 	e := newEnv(t)
 	e.want(e.call("POST", "/v1/auth/email/start", "", map[string]any{"email": "not an email"}), 400, "email_invalid")
@@ -74,8 +74,8 @@ func TestEmailSignUpAndSignIn(t *testing.T) {
 	}
 }
 
-// E2: a wrong code counts; the fifth ends the code; a code dies after 10
-// minutes; a resend within 30 seconds is refused; only the newest works.
+// A wrong code counts; the fifth ends the code; a code dies after 10 minutes; a
+// resend within 30 seconds is refused; only the newest works.
 func TestEmailCodeRules(t *testing.T) {
 	e := newEnv(t)
 	start := func() { e.want(e.call("POST", "/v1/auth/email/start", "", map[string]any{"email": "kai@example.com"}), 204, "") }
@@ -112,8 +112,8 @@ func TestEmailCodeRules(t *testing.T) {
 	}
 }
 
-// E3: Delete Account reauthenticates with a fresh code to the account's
-// address, and the address goes with the account.
+// Delete Account reauthenticates with a fresh code to the account's address,
+// and the address goes with the account.
 func TestEmailReauthAndDelete(t *testing.T) {
 	e := newEnv(t)
 	tok := e.emailSignIn("leo@example.com", 201)
@@ -135,8 +135,8 @@ func TestEmailReauthAndDelete(t *testing.T) {
 	e.want(e.call("POST", "/v1/auth/email/start", atok, map[string]any{"purpose": "reauth"}), 403, "email_no_method")
 }
 
-// E4: mail off answers 503; a failed send leaves no code behind; the dev
-// route hands the last code to a caller with the secret.
+// Mail off answers 503; a failed send leaves no code behind; the dev route
+// hands the last code to a caller with the secret.
 func TestEmailUnavailableAndDevCode(t *testing.T) {
 	e := newEnv(t)
 	e.mail.SetFail(errors.New("provider down"))

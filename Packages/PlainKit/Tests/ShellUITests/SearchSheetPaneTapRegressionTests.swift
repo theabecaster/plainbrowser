@@ -5,7 +5,7 @@ import Testing
 import UIKit
 import UIKit.UIGestureRecognizerSubclass
 
-/// Regression for the review's hardware-keyboard case (fix-sheet-pane-tap, Codex round 1).
+/// With a hardware keyboard.
 @MainActor
 struct SearchSheetPaneTapRegressionTests {
     @Test func aHardwareKeyboardSubmitWhileAFingerRestsOnThePaneIsNotAMessagesClose() throws {
@@ -45,7 +45,7 @@ struct SearchSheetPaneTapRegressionTests {
         #expect(browser.sheetUI.pendingPaneTextInput === field)
 
         // Return runs `textFieldShouldReturn` -> `load(_:kind:typed:)`, which loads in WebKit and
-        // closes the field with `endEditing()`; call `endEditing()` directly to avoid WebKit.
+        // closes the field with `endEditing()`; calling it directly avoids WebKit.
         browser.endEditing()
         #expect(!browser.isEditingAddress)
 
@@ -60,8 +60,7 @@ struct SearchSheetPaneTapRegressionTests {
         #endif
     }
 
-    // Codex round 1 (fix-sheet-pane-tap): a second finger or a drag on the pane acted while the
-    // sheet was still open, because the close waited for the last lift.
+    // A second finger or a drag on the pane must not act while the sheet is still open.
     @Test func aTouchBeginningOnThePaneClosesTheSheetBeforeAnyFingerLifts() throws {
         let browser = try Self.makeBrowser()
         #expect(browser.isEditingAddress)

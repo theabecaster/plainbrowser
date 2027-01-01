@@ -2,7 +2,6 @@ import ContentBlocking
 import Foundation
 import WebKit
 
-/// An in-memory allow-list store that counts saves.
 actor MemoryAllowListStore: SiteAllowListStore {
     private(set) var sites: Set<String>
     private(set) var saveCount = 0
@@ -27,7 +26,7 @@ actor MemoryAllowListStore: SiteAllowListStore {
     }
 }
 
-/// An allow-list store whose reads fail until `heal()`, as a database that cannot read at launch.
+/// As a database that cannot read at launch.
 actor UnreadableAllowListStore: SiteAllowListStore {
     private(set) var sites: Set<String>
     private(set) var openedPages: Set<String>
@@ -47,7 +46,7 @@ actor UnreadableAllowListStore: SiteAllowListStore {
         failsOpened = false
     }
 
-    /// Reads asked of the store, failed or not.
+    /// Failed or not.
     private(set) var reads = 0
 
     func loadAllowedSites() async throws -> Set<String> {
@@ -67,7 +66,7 @@ actor UnreadableAllowListStore: SiteAllowListStore {
     func saveOpenedPages(_ sites: Set<String>) async throws { openedPages = sites }
 }
 
-/// A fresh, empty rule-list store in a temporary folder. Delete it with `removeStore`.
+/// Delete it with `removeStore`.
 @MainActor func makeTemporaryStore() throws -> (WKContentRuleListStore, URL) {
     let url = FileManager.default.temporaryDirectory
         .appendingPathComponent("plain-cb-tests-\(UUID().uuidString)", isDirectory: true)
@@ -85,18 +84,13 @@ func milliseconds(_ duration: Duration) -> String {
     return String(format: "%.1f ms", ms)
 }
 
-/// Loads test pages from the `plaintest` scheme, entirely offline, and reports what loaded.
-///
 /// Every host serves the same page: an ad image from `ad.doubleclick.net` (blocked by EasyList's
-/// `||ad.doubleclick.net^`), a first-party image, and an element with id `ad_banner` (hidden
-/// by EasyList's generic `###ad_banner`).
+/// `||ad.doubleclick.net^`), a first-party image, and an element with id `ad_banner` (hidden by
+/// EasyList's generic `###ad_banner`).
 @MainActor final class PageProbe: NSObject, WKURLSchemeHandler, WKNavigationDelegate {
     struct Result: Equatable {
-        /// The ad image loaded.
         var adLoaded: Bool
-        /// The first-party image loaded (control: always true).
         var ownImageLoaded: Bool
-        /// The ad element was hidden by an element-hiding rule.
         var adElementHidden: Bool
     }
 
@@ -121,7 +115,6 @@ func milliseconds(_ duration: Duration) -> String {
     private static let png = Data(base64Encoded:
         "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==")!
 
-    /// A configuration with its own `controller`, as the web view pool should give each tab.
     func configuration(controller: WKUserContentController) -> WKWebViewConfiguration {
         let configuration = WKWebViewConfiguration()
         configuration.userContentController = controller

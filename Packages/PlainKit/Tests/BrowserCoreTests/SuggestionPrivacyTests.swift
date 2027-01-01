@@ -33,6 +33,47 @@ import Testing
         #expect(SuggestionPolicy.allowsRemote(text), "\(text)")
     }
 
+    @Test(arguments: [
+        // E-mail addresses and logins, wherever they stand.
+        "ana@", "ana@example.com", "user:pass@host", "write to ana@example.com today", "@ana ben@", "ana@example.com\n",
+        // Card and phone numbers.
+        "123456789", "4242424242424242", "4242 4242 4242 4242", "4242-4242-4242-4242", "4242 - 4242 4", "555-123-4567",
+        "+1 555 123 4567", "card 4242 4242 4242 4242 visa", "555\u{2011}123\u{2011}4567", "4242\u{A0}4242\u{A0}4242",
+        "(555) 123-4567", "+1 (555) 123-4567", "call (555)123-4567", "555.123.4567", "call 555.123.4567", "+1 555.123.4567 ana",
+        "call 5551234567", "٤٢٤٢٤٢٤٢٤",
+    ])
+    func personalTextStaysLocal(text: String) {
+        #expect(!SuggestionPolicy.allowsRemote(text), "\(text)")
+    }
+
+    @Test(arguments: [
+        "@name", "who is @name", "@", "a @ b", "@ana @ben", "2026-12-30", "events 2026-12-30", "1939-1945", "war 1939 - 1945",
+        "12345678", "iphone 17 vs iphone 16", "1984 book 1949 author", "10 20 30 40", "12345 a 67890", "windows 11 24h2",
+        "2026-12-30 weather 2026-12-31", "iphone 17 (2026)", "python 3.14.2", "3.14159", "ios 27.2.1 (24B8117)",
+        "born 12345. 67890", "from 1234...56789",
+    ])
+    func handlesDatesAndShortNumbersGoToTheEngine(text: String) {
+        #expect(SuggestionPolicy.allowsRemote(text), "\(text)")
+    }
+
+    /// Everything typed up to `sent` may go out; from the next character on, nothing does.
+    @Test(arguments: [
+        ("ana@example.com", "ana"), ("mail ana@example.com", "mail ana"), ("user:pass@host", "user:pass"),
+        ("4242 4242 4242 4242", "4242 4242 "), ("555-123-4567", "555-123-45"), ("(555) 123-4567", "(555) 123-45"),
+        ("call 555.123.4567", "call 555.123.45"), ("4242424242424242", "42424242"),
+    ])
+    func typedOneCharacterAtATime(text: String, sent: String) {
+        for end in 1...text.count {
+            let typed = String(text.prefix(end))
+            #expect(SuggestionPolicy.allowsRemote(typed) == (end <= sent.count), "\(typed)")
+        }
+    }
+
+    @Test(arguments: ["@name", "2026-12-30", "1939-1945 war"])
+    func typedOneCharacterAtATimeKeepsItsSuggestions(text: String) {
+        for end in 1...text.count { #expect(SuggestionPolicy.allowsRemote(String(text.prefix(end))), "\(text.prefix(end))") }
+    }
+
     @Test func blankIsNotSent() {
         #expect(!SuggestionPolicy.allowsRemote("   "))
     }
@@ -42,7 +83,7 @@ import Testing
     @Test func urlLikeInputMakesNoRequest() async throws {
         let http = FakeHTTP(handler: FakeHTTP.ok(SuggestionFixtures.google))
         let client = SuggestionClient(http: http)
-        for text in ["github.com", "https://example.com/a", "localhost:8080", "192.168.1.1", "intranet/"] {
+        for text in ["github.com", "https://example.com/a", "localhost:8080", "192.168.1.1", "intranet/", "ana@example.com", "4242 4242 4242"] {
             #expect(try await client.suggestions(for: text, engine: .google).isEmpty)
         }
         #expect(http.requestCount == 0)
@@ -55,7 +96,7 @@ import Testing
         #expect(await client.preconnect(engine: .google, isPrivate: true) == nil)
         #expect(http.requestCount == 0)
 
-        // A normal tab's answer is cached, and a private tab still sees none of it.
+        // A private tab sees none of a normal tab's cache.
         _ = try await client.suggestions(for: "swift ui", engine: .google)
         #expect(await client.cachedSuggestions(for: "swift ui", engine: .google, isPrivate: true).isEmpty)
     }
@@ -80,7 +121,6 @@ import Testing
         #expect(await client.cachedSuggestions(for: "swift ui c", engine: .google).isEmpty)
         _ = try await client.suggestions(for: "swift ui", engine: .google)
 
-        // "swift ui" is cached; "swift ui c" keeps the suggestions that still start with it.
         #expect(await client.cachedSuggestions(for: "swift ui c", engine: .google)
             == ["swift ui components"])
         #expect(await client.cachedSuggestions(for: "swift ui", engine: .google).first == "swift ui")
@@ -128,7 +168,6 @@ import Testing
         }
         let client = SuggestionClient(http: http)
         await client.preconnect(engine: .google)?.value
-        // Focusing again soon after does nothing: the connection is still warm.
         #expect(await client.preconnect(engine: .google) == nil)
         let urls = http.requests.withLock(\.self)
         #expect(urls.map(\.host) == ["suggestqueries.google.com"])

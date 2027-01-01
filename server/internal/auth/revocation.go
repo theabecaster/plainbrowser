@@ -14,8 +14,8 @@ import (
 	"plainbrowser.com/server/internal/jobs"
 )
 
-// revokeBackoff is the retry schedule of auth §4.5: 1 min, 10 min, 1 h,
-// 6 h, then every 24 h for 7 days, then the row is dropped.
+// revokeBackoff is the retry schedule of auth §4.5: 1 min, 10 min, 1 h, 6 h,
+// then every 24 h for 7 days, then the row is dropped.
 func revokeBackoff(attempts int) (time.Duration, bool) {
 	switch {
 	case attempts <= 1:
@@ -32,8 +32,8 @@ func revokeBackoff(attempts int) (time.Duration, bool) {
 	return 0, false
 }
 
-// RunRevocations processes the Apple revocation outbox once: every row
-// whose due_at has passed, each under its subject's lock.
+// RunRevocations processes every due row of the Apple revocation outbox once,
+// each under its subject's lock.
 func (s *Service) RunRevocations(ctx context.Context) error {
 	now := s.now()
 	rows, err := s.Pool.Query(ctx, `SELECT id, sub FROM apple_revocations WHERE due_at <= $1 ORDER BY due_at, id LIMIT 100`, now)
@@ -76,8 +76,8 @@ func (s *Service) revokeOne(ctx context.Context, id int64, sub string) error {
 			return err
 		}
 		if live {
-			// A due row meets a live identity: revoking could end the live
-			// authorization. Drop the row without calling Apple.
+			// Revoking could end the live authorization: drop the row without
+			// calling Apple.
 			_, err := conn.Exec(ctx, `DELETE FROM apple_revocations WHERE id = $1`, id)
 			return err
 		}
@@ -97,10 +97,8 @@ func (s *Service) revokeOne(ctx context.Context, id int64, sub string) error {
 	})
 }
 
-// ExpireAuth is the hourly expire_auth job (operations 5.4): expired
-// sessions (each bound one ends its device), challenges, nonces, signup
-// tickets, held handles, old Apple notice ids, and pending_handle accounts
-// 30 days after creation.
+// ExpireAuth is the hourly expire_auth job (operations 5.4). An expired bound
+// session ends its device; pending_handle accounts go 30 days after creation.
 func (s *Service) ExpireAuth(ctx context.Context) error {
 	now := s.now()
 	rows, err := s.Pool.Query(ctx, `SELECT DISTINCT account_id FROM sessions WHERE expires_at <= $1`, now)
@@ -162,9 +160,9 @@ func (s *Service) ExpireChallenges(ctx context.Context) error {
 }
 
 // Reconcile is the reconcile half of finish_deletes (operations 5.1): an
-// account whose deleted/ object exists but whose row still does is
-// deleted; a removed/ object whose method the account still has is
-// deleted (outside a restore the database is the truth about methods).
+// account that has a deleted/ object is deleted; a removed/ object whose method
+// the account still has is deleted (outside a restore the database is the truth
+// about methods).
 func (s *Service) Reconcile(ctx context.Context) error {
 	objects, err := s.Bucket.List(ctx, "deleted/")
 	if err != nil {
@@ -221,9 +219,8 @@ func (s *Service) Reconcile(ctx context.Context) error {
 				}
 			}
 			if stale {
-				// Under the account lock, so no removal of this method can
-				// be writing the object at the same time.
-				// Bounded like every bucket call made under a lock.
+				// Under the account lock, so no removal of this method can be
+				// writing the object at the same time.
 				dctx, cancel := context.WithTimeout(ctx, bucketTimeout)
 				defer cancel()
 				return s.Bucket.Delete(dctx, o.Key)
@@ -247,15 +244,12 @@ func deletedID(o bucket.Object) (ids.ID, bool) {
 	return id, err == nil
 }
 
-// deletionListLife is the deletion list's retention: 35 days (operations
-// 6.3, 11).
 const deletionListLife = 35 * 24 * time.Hour
 
-// ExpireDeletionList removes deletion_list rows after 35 days (operations
-// 5.4, expire_keys) and deleted/ and removed/ objects once their
-// LastModified is more than 35 days old (operations 6.3, the sweep). The
-// restore step refuses a database older than 34 days, so no restore can
-// need an entry that has expired.
+// ExpireDeletionList removes deletion_list rows, and deleted/ and removed/
+// objects by their LastModified, after 35 days (operations 5.4, 6.3). The
+// restore refuses a database older than 34 days, so none can need an expired
+// entry.
 func (s *Service) ExpireDeletionList(ctx context.Context) error {
 	now := s.now()
 	if _, err := s.Pool.Exec(ctx, `DELETE FROM deletion_list WHERE deleted_at < $1`, now.Add(-deletionListLife)); err != nil {
@@ -281,9 +275,9 @@ func (s *Service) ExpireDeletionList(ctx context.Context) error {
 	return nil
 }
 
-// finishDeletes is the finish_deletes job: the reconcile, then the
-// fan-out, so an account the reconcile deleted is notified in the same run.
-// A failed reconcile (the bucket down) never holds the fan-out back.
+// finishDeletes is the finish_deletes job: the reconcile, then the fan-out, so
+// an account the reconcile deleted is notified in the same run. A failed
+// reconcile never holds the fan-out back.
 func (s *Service) finishDeletes(ctx context.Context) error {
 	err := s.Reconcile(ctx)
 	if s.NotifyDeletes != nil {

@@ -5,10 +5,9 @@ import DesignSystem
 import Testing
 import UIKit
 
-/// The search sheet's scrolling rows and empty-tab Messages button (owner, 2026-12-13).
 @MainActor
 struct SearchSheetScrollTests {
-    /// A pan recognizer whose velocity and location can be driven in unit tests without a simulator touch.
+    /// Its velocity and location are set by the test.
     private final class StubPan: UIPanGestureRecognizer {
         var stubVelocity = CGPoint.zero
         var stubLocation: (point: CGPoint, view: UIView)?
@@ -25,8 +24,7 @@ struct SearchSheetScrollTests {
         (0..<count).map { .search("\(prefix) \($0)") }
     }
 
-    /// Places a `SearchSheet` inside a window with a short card (simulating the space above the
-    /// keyboard) so 8 rows overflow the rows scroll view.
+    /// With a short card (as above the keyboard), so 8 rows overflow the rows scroll view.
     private func makeSheet(
         style: SheetPlacement.Style = .sheet,
         cardHeight: CGFloat = 220,
@@ -37,7 +35,7 @@ struct SearchSheetScrollTests {
         window.isHidden = false
         let sheet = SearchSheet(frame: window.bounds, pan: pan)
         window.addSubview(sheet)
-        // Lay out once first so `keyboardProbe` settles at the bottom of the sheet.
+        // So `keyboardProbe` settles at the bottom of the sheet.
         window.layoutIfNeeded()
 
         let cardY: CGFloat = 120
@@ -64,9 +62,7 @@ struct SearchSheetScrollTests {
         return (window, sheet)
     }
 
-    /// In a rows area too short for 8 rows, every suggestion stays visible and tappable, and the
-    /// rows scroll view's content is taller than its bounds so the rest can be reached by scrolling.
-    /// Fails on the old "whole rows only" implementation that hid rows past the clip's bottom.
+    /// The rows past the clip are reached by scrolling, never hidden.
     @Test func allEightSuggestionsShowAndScrollInAShortArea() {
         let (window, sheet) = makeSheet(cardHeight: 220)
         defer { window.isHidden = true }
@@ -89,9 +85,8 @@ struct SearchSheetScrollTests {
         }
     }
 
-    /// Pull-down-to-close from inside the rows only begins when the rows are at the top and the
-    /// drag is downward; while scrolled down, dragging inside the rows scrolls them back up, while
-    /// dragging from the grabber band still closes the sheet.
+    /// Only with the rows at the top and a downward drag; from the grabber band it always closes
+    /// the sheet.
     @Test func pullDownPanOnlyBeginsAtTopOfRows() {
         let pan = StubPan()
         let (window, sheet) = makeSheet(cardHeight: 220, pan: pan)
@@ -125,8 +120,8 @@ struct SearchSheetScrollTests {
         #expect(!sheet.gestureRecognizerShouldBegin(pan), "sideways drag does not close the sheet")
     }
 
-    /// Pull-to-close is `.sheet` only: in a top-bar `.dropdown`, `pan` never begins so downward
-    /// drags at the top of the rows reach the rows scroll view.
+    /// In a top-bar `.dropdown` `pan` never begins, so downward drags at the top reach the rows
+    /// scroll view.
     @Test func dropdownPanNeverBegins() {
         let pan = StubPan()
         let (window, sheet) = makeSheet(style: .dropdown, cardHeight: 220, showsCancel: true, pan: pan)
@@ -141,7 +136,6 @@ struct SearchSheetScrollTests {
         #expect(!sheet.gestureRecognizerShouldBegin(pan), "dropdown must never begin pull-to-close pan")
     }
 
-    /// Keystrokes reset the scroll position to the top only when the top row changes identity.
     @Test func scrollPositionResetsOnlyWhenFirstRowIdentityChanges() {
         let (window, sheet) = makeSheet(cardHeight: 220)
         defer { window.isHidden = true }
@@ -163,8 +157,6 @@ struct SearchSheetScrollTests {
         #expect(sheet.rowsScroll.contentOffset.y == 0, "a new first row resets the scroll to the top")
     }
 
-    /// The favorites strip lives inside the vertical scroll content above the suggestions and adds
-    /// its height to the scroll view's `contentSize`.
     @Test func favoritesStripScrollsInsideRowsScroll() {
         let (window, sheet) = makeSheet(cardHeight: 220)
         defer { window.isHidden = true }
@@ -197,9 +189,7 @@ struct SearchSheetScrollTests {
         #expect(abs(sheet.rowsScroll.contentSize.height - FavoritesStrip.height) < 0.5)
     }
 
-    /// Browse for Me lives inside the scroll content above the first suggestion row while shown,
-    /// and collapses its space completely when it leaves (for example when the text turns into an
-    /// address) so suggestions move back up with no blank gap.
+    /// It collapses its space when it leaves, for example when the text turns into an address.
     @Test func browseForMeScrollsInsideRowsScrollAboveSuggestions() {
         let (window, sheet) = makeSheet(cardHeight: 220)
         defer { window.isHidden = true }
@@ -245,9 +235,8 @@ struct SearchSheetScrollTests {
         #expect(abs(sheet.rowsScroll.contentSize.height - heightWithoutBrowse) < 0.5)
     }
 
-    /// When the favorites strip leaves (typing starts or favorites empty), the header collapses
-    /// to zero height, suggestions sit at the header's top with no blank space, and a scrolled
-    /// offset clamps to the shorter content.
+    /// The suggestions move up with no blank space, and a scrolled offset clamps to the shorter
+    /// content.
     @Test func favoritesLeavingLeavesNoBlankSpace() {
         let (window, sheet) = makeSheet(cardHeight: 220)
         defer { window.isHidden = true }
@@ -308,8 +297,7 @@ struct SearchSheetScrollTests {
         #expect(sheet.rowsScroll.contentOffset.y <= maxOffsetAfter + 0.5, "contentOffset must clamp to the shorter list")
     }
 
-    /// `gestureRecognizerShouldBegin` for pull-to-close from the favorites strip or Browse for Me
-    /// follows the same top-of-list rule as suggestion rows; sideways drags on the favorites strip
+    /// The same top-of-list rule as the suggestion rows; sideways drags on the favorites strip
     /// return false so the strip scrolls.
     @Test func pullDownPanShouldBeginOnHeaderItemsOnlyAtTopOfList() {
         let pan = StubPan()
@@ -355,8 +343,7 @@ struct SearchSheetScrollTests {
         #expect(!sheet.gestureRecognizerShouldBegin(pan), "downward drag on Browse for Me while scrolled scrolls list")
     }
 
-    /// Across header changes, the scroll offset resets to the top only when the first suggestion's
-    /// identity changes (and stays at the top when already there).
+    /// Only when the first suggestion's identity changes.
     @Test func headerChangeResetsScrollOnlyWhenScrolledAndFirstSuggestionChanged() {
         let (window, sheet) = makeSheet(cardHeight: 220)
         defer { window.isHidden = true }
@@ -401,8 +388,7 @@ struct SearchSheetScrollTests {
         #expect(sheet.rowsScroll.contentOffset.y == 0, "header change while scrolled with new first suggestion resets")
     }
 
-    /// A favorites/Browse for Me header change without a new list waits for the next `show(items:)`
-    /// so the first keystroke does not redraw the focus rows before suggestions arrive.
+    /// So the first keystroke does not redraw the focus rows before suggestions arrive.
     @Test func headerChangeWithoutNewListWaitsForSuggestions() {
         let (window, sheet) = makeSheet(cardHeight: 220)
         defer { window.isHidden = true }
@@ -456,8 +442,7 @@ struct SearchSheetScrollTests {
         #expect(browseFrame.maxY <= firstRowFrame.minY)
     }
 
-    /// A header change no list follows (such as the on-device model going away mid-typing) applies
-    /// at once through `applyHeaderNow()`, hiding Browse for Me's place without a new `show(items:)`.
+    /// Such as the on-device model going away mid-typing (`applyHeaderNow()`).
     @Test func applyHeaderNowHidesBrowseForMeWithoutNewList() {
         let (window, sheet) = makeSheet(cardHeight: 220)
         defer { window.isHidden = true }

@@ -18,26 +18,18 @@ public enum Radius {
     public static let large: CGFloat = 10
 }
 
-/// Fixed sizes of the shell's controls.
 public enum Metrics {
     /// The smallest tap target (docs/ui-reference.md).
     public static let tapTarget: CGFloat = 44
-    /// A suggestion row's height.
     public static let rowHeight: CGFloat = 52
     /// A favorite's tile above the keyboard.
     public static let favoriteTile: CGFloat = 52
 }
 
-/// The edge around a tab's plate in the tab lists (the strip, the sidebar and the rail, a tab or
-/// a split alike), one set so the lists draw their plates the same: a tab not on screen keeps a
-/// hairline (`Palette.tabPlateEdge`), the other pane's tab a quiet outline, the tab on screen its
-/// Lagoon ring.
+/// The edge around a tab's plate, one set for the strip, the sidebar and the rail.
 public enum TabPlateEdge {
-    /// A tab not on screen: the plate's edge over a white page or a dark one.
     public static let hairline: CGFloat = 0.5
-    /// The split's other pane's tab.
     public static let otherPane: CGFloat = 1
-    /// The tab on screen.
     public static let onScreen: CGFloat = 1.5
 }
 #endif

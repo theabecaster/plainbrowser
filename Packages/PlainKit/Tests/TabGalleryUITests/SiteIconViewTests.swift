@@ -5,9 +5,8 @@ import WebEngine
 import XCTest
 @testable import TabGalleryUI
 
-/// Site icons are drawn in their own shape: no box, a contrast plate only for a one-tone mark that
-/// would vanish on its ground, a faint plate under the letter (docs/decisions.md, "Site icons in
-/// their own shape").
+/// A contrast plate only for a one-tone mark that would vanish on its ground (docs/decisions.md,
+/// "Site icons in their own shape").
 @MainActor
 final class SiteIconViewTests: XCTestCase {
     private var windows: [UIWindow] = []
@@ -19,7 +18,7 @@ final class SiteIconViewTests: XCTestCase {
 
     private func icon(_ style: SiteIconStyle?, dark: Bool, host: String? = "github.com") -> SiteIconView {
         let view = SiteIconView(side: 22, iconSide: 16)
-        // In a window of that appearance, as in a list; the trait override applies at once.
+        // In a window the trait override applies at once.
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 100, height: 100))
         window.overrideUserInterfaceStyle = dark ? .dark : .light
         window.addSubview(view)

@@ -5,7 +5,6 @@ import Foundation
 import MessagesCore
 import Testing
 
-/// A picked video made into what is sent (media-send-feel, part B).
 struct VideoPreparingTests {
     private struct Clip: ~Copyable {
         let folder = FileManager.default.temporaryDirectory.appending(path: "video-preparing-\(UUID().uuidString)", directoryHint: .isDirectory)
@@ -13,7 +12,8 @@ struct VideoPreparingTests {
 
         /// `seconds` of moving noise at 60 frames a second, the hardest thing to make small, with a
         /// tone, held upright as a phone's films are. `block`: the side of the noise's squares, in
-        /// pixels. Of single pixels no encoder makes 600 kbit/s; of larger squares it can, with work.
+        /// pixels. Of single pixels no encoder makes 600 kbit/s; of larger squares it can, with
+        /// work.
         init(seconds: Int, side: Int = 640, block: Int = 1) async throws {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             let writer = try AVAssetWriter(outputURL: folder.appending(path: "clip.mov"), fileType: .mov)
@@ -64,7 +64,6 @@ struct VideoPreparingTests {
             try #require(writer.status == .completed)
         }
 
-        /// A steady tone as one buffer of samples.
         private static func tone(seconds: Int) throws -> CMSampleBuffer {
             let count = seconds * 44_100
             let wave = (0 ..< count).map { Int16(8_000 * sin(Double($0) * 2 * .pi * 440 / 44_100)) }
@@ -106,7 +105,6 @@ struct VideoPreparingTests {
         #expect(try await track.load(.naturalSize) == CGSize(width: 320, height: 160))
         #expect(abs(CMTimeGetSeconds(try await made.load(.duration)) - 4) < 0.1)
         #expect(try await track.load(.nominalFrameRate) < 31)
-        // Upright still, and heard to its end.
         let way = try await track.load(.preferredTransform)
         #expect(abs(way.a) < 0.01 && abs(way.b - 1) < 0.01)
         let voice = try #require(try await made.loadTracks(withMediaType: .audio).first)
@@ -126,14 +124,12 @@ struct VideoPreparingTests {
         #expect(try FileManager.default.contentsOfDirectory(atPath: out.path).isEmpty)
     }
 
-    /// The pictures stop in the middle: the sound, which waits for them in the writer, stops too
-    /// instead of waiting forever, and no half file stays.
+    /// The sound waits for the pictures in the writer: it must stop too, and leave no half file.
     @Test(.timeLimit(.minutes(1))) func whatStopsHalfWayStopsWhole() async throws {
         guard #available(macOS 26.0, *) else { return }
         let clip = try await Clip(seconds: 4)
         let out = clip.folder.appending(path: "half.mp4")
         await #expect(throws: CancellationError.self) {
-            // Told from the pictures' own task, past the first of them.
             try await VideoShrinker.shrink(AVURLAsset(url: clip.file), to: out, fit: VideoFit(longSide: 320, bitrate: 600_000)) { done in
                 if done > 0.3 { withUnsafeCurrentTask { $0?.cancel() } }
             }
@@ -141,7 +137,6 @@ struct VideoPreparingTests {
         #expect(!FileManager.default.fileExists(atPath: out.path))
     }
 
-    /// The largest file that is let through as it is, sealed, is exactly the server's limit.
     @Test func theRoomForSealingIsWhatSealingTakes() {
         let largest = FixedChoices.messagesVideoMaxBytes - Int(FixedChoices.messagesSealingRoom)
         #expect(AttachmentCipher.sealedLength(plaintextLength: largest) == FixedChoices.messagesVideoMaxBytes)
@@ -149,7 +144,7 @@ struct VideoPreparingTests {
         #expect(!VideoFit.canSend(seconds: 3600, bytes: Int64(largest) + 1))
     }
 
-    /// The × on a video being made smaller: the work ends as cancelled, never as "too large".
+    /// Never "too large".
     @Test func aCancelledPreparingIsACancel() async throws {
         let clip = try await Clip(seconds: 4)
         let out = clip.folder.appending(path: "out")
@@ -162,7 +157,6 @@ struct VideoPreparingTests {
     }
 
     @Test func onlyWhatPassesIsTriedAgain() {
-        // AVError.operationInterrupted, which has no name on the Mac.
         let interrupted = -11847
         func error(_ code: Int, under: NSError? = nil) -> NSError {
             NSError(domain: AVFoundationErrorDomain, code: code, userInfo: under.map { [NSUnderlyingErrorKey: $0] } ?? [:])

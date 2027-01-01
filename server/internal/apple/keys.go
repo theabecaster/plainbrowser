@@ -93,10 +93,9 @@ func NewKeyCache(f KeyFetcher, now func() time.Time) *KeyCache {
 
 // Key returns the key named kid. It refreshes a set older than 24 hours,
 // refetches once for an unknown kid (at most one fetch per 60 s across the
-// process; concurrent callers wait on the one fetch with their own
-// context), and keeps a set whose refresh failed for up to 72 hours after
-// its last successful fetch. With no valid set: ErrUnavailable. An unknown
-// kid after the refetch: ErrToken.
+// process, shared by concurrent callers), and keeps a set whose refresh failed
+// for up to 72 hours after its last successful fetch. With no valid set:
+// ErrUnavailable. An unknown kid after the refetch: ErrToken.
 func (c *KeyCache) Key(ctx context.Context, kid string) (*rsa.PublicKey, error) {
 	now := c.now()
 	s := c.set.Load()
@@ -106,8 +105,7 @@ func (c *KeyCache) Key(ctx context.Context, kid string) (*rsa.PublicKey, error) 
 			return k, nil
 		}
 	}
-	// The set is missing, old, or lacks the kid: one shared fetch, unless
-	// one already ran in the last 60 s.
+	// The set is missing, old, or lacks the kid.
 	if err := c.refresh(ctx); err != nil {
 		return nil, err
 	}

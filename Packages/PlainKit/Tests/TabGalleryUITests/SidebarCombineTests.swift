@@ -3,8 +3,6 @@ import CoreGraphics
 import Testing
 @testable import TabGalleryUI
 
-/// The sidebar's split gestures as plain rules (owner, 2026-12-02): where a dragged tab is onto a
-/// row rather than between rows, and when a pinch apart separates a split.
 @MainActor
 @Suite struct SidebarCombineTests {
     private let height: CGFloat = 44

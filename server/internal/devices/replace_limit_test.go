@@ -78,9 +78,8 @@ func (t *limitTx) Query(_ context.Context, sql string, _ ...any) (pgx.Rows, erro
 	return nil, errors.New("unexpected query: " + sql)
 }
 
-// A refusal at the limit takes the same statements whichever check refused
-// it (spent, past the limit, no list, a wrong token), and the same as an
-// allowed one more: its time does not tell which (rx-adv3 minor 7).
+// A refusal at the limit takes the same statements whichever check refused it,
+// and the same as an allowed one: its time does not tell which.
 func TestEveryRefusalAtTheLimitTakesTheSameWork(t *testing.T) {
 	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 	token := make([]byte, 32)
@@ -137,8 +136,8 @@ func TestEveryRefusalAtTheLimitTakesTheSameWork(t *testing.T) {
 	}
 }
 
-// Under the daily limit, replaceAllowed returns before provesRunStart: neither
-// the run-anchor query nor the ended-token query executes (review round 30).
+// Under the daily limit neither the run-anchor query nor the ended-token query
+// executes.
 func TestUnderTheLimitSkipsProofLookup(t *testing.T) {
 	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 	token := make([]byte, 32)

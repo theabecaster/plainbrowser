@@ -1,13 +1,13 @@
 #if DEBUG
 import XCTest
 
-/// The two flows where an avatar already on screen redrew with nothing about its photo changed
-/// (owner, TestFlight 2026-12-18): Info's tabs, Media to Links and back, under the chat's photo;
-/// and a pinned chat dragged to a new place and dropped. On made-up data with made-up photos
-/// (`-PlainFixturePhotos`). It skips itself unless `PLAIN_CAPTURE=1` reaches the runner; run it
-/// with `scripts/matrix.sh --record --rows 17,duo-inner
-/// -only-testing:PlainUITests/AvatarSteadyCaptureTests` and cut frame strips from `run.mp4` at the
-/// printed moments (`[avatar-steady] <what> <epoch seconds>`).
+/// An avatar already on screen must not redraw when nothing about its photo changed: Info's tabs
+/// under the chat's photo, and a pinned chat dragged to a new place. On made-up data with made-up
+/// photos (`-PlainFixturePhotos`). It skips itself unless `PLAIN_CAPTURE=1` reaches the runner; run
+/// it with
+/// `scripts/matrix.sh --record --rows 17,duo-inner -only-testing:PlainUITests/AvatarSteadyCaptureTests`
+/// and cut frame strips from `run.mp4` at the printed moments
+/// (`[avatar-steady] <what> <epoch seconds>`).
 @MainActor
 final class AvatarSteadyCaptureTests: XCTestCase {
     override func setUp() async throws {
@@ -15,7 +15,6 @@ final class AvatarSteadyCaptureTests: XCTestCase {
         continueAfterFailure = true
     }
 
-    /// Ana's Info (a photo): Links, then Media, twice, the header's photo on screen throughout.
     func testCapture1InfoTabs() throws {
         let app = launch(["-PlainMessagesDesign", "standard", "-PlainMessagesOpen", "list"])
         let row = app.descendants(matching: .any).matching(
@@ -41,7 +40,6 @@ final class AvatarSteadyCaptureTests: XCTestCase {
         app.terminate()
     }
 
-    /// The first pinned chat dragged onto the last place and dropped.
     func testCapture2PinnedDrop() throws {
         let app = launch(["-PlainTestStore", "-PlainResetStore", "-PlainMessagesDesign", "standard", "-PlainMessagesOpen", "list",
                           "-PlainMessagesKeepPinOrder"])

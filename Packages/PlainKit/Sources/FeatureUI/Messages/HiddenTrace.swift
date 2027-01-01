@@ -3,13 +3,9 @@ import BrowserCore
 import QuartzCore
 import UIKit
 
-/// A frame-by-frame record of a hidden message's cover opening or closing, for the motion
-/// measurements (docs/research/hidden-rework.md): the history's scroll offset, where the message
-/// acted on and the row under the eye showed on screen, and the cover's frame and opacity, as
-/// drawn (presentation layers), every frame for `length` seconds from the change. Debug builds
+/// A frame-by-frame record of a hidden message's cover opening or closing, as drawn. Debug builds
 /// only: with `-PlainHiddenTrace` in an isolated test run the table is the value of a hidden
-/// accessibility element (`plainHiddenTrace`) once it ends, which a UI test reads and attaches.
-/// Nothing is written on the phone.
+/// accessibility element (`plainHiddenTrace`) once it ends.
 @MainActor
 final class HiddenTrace: NSObject {
     static let isOn = TestIsolation.isActive && ProcessInfo.processInfo.arguments.contains("-PlainHiddenTrace")
@@ -43,7 +39,7 @@ final class HiddenTrace: NSObject {
         self.target = target
         self.controller = controller
         let collection = controller.collectionView
-        // The row under the middle of the history: what the reader's eye is on.
+        // What the reader's eye is on.
         let middle = CGPoint(x: collection.bounds.midX, y: collection.bounds.midY)
         let path = collection.indexPathForItem(at: middle)
             ?? collection.indexPathsForVisibleItems.sorted().dropFirst(collection.indexPathsForVisibleItems.count / 2).first
@@ -64,14 +60,12 @@ final class HiddenTrace: NSObject {
     }
 
     @objc private func tick(_ link: CADisplayLink) {
-        // Each line's time is when its frame shows (`targetTimestamp`), after the change was
-        // made, so it is never 0: 0 is the line before the change.
+        // When the frame shows, after the change: never 0, which is the line before the change.
         let time = link.targetTimestamp - start
         lines.append(sample(time: time, frame: link.targetTimestamp - link.timestamp))
         if time >= Self.length { finish() }
     }
 
-    /// One line: what shows now.
     private func sample(time: CFTimeInterval, frame: CFTimeInterval) -> String {
         guard let controller else { return "" }
         let collection = controller.collectionView

@@ -3,7 +3,6 @@ import Foundation
 import MessagesCore
 import Testing
 
-/// A new install starts signed out: the device's items go once, the account key stays.
 struct FreshInstallSecretsTests {
     private func defaults() -> UserDefaults {
         let name = "FreshInstallSecretsTests.\(UUID().uuidString)"
@@ -23,14 +22,13 @@ struct FreshInstallSecretsTests {
         #expect(try store.read(.session) == nil)
         #expect(try store.read(.accountKey(account)) != nil)
 
-        // Signed in on this install: kept from here on, by any store.
         try store.write(.session, Data(repeating: 9, count: 32))
         #expect(try FreshInstallSecrets(base, defaults: defaults).read(.session) == Data(repeating: 9, count: 32))
     }
 
-    /// The deleted install's own copies of account keys: a key a scan brought goes, as does one
-    /// made here that iCloud Keychain holds; one made here that only this phone holds stays for
-    /// the account's next sign-in, and so does a Start Fresh's pending key.
+    /// A key a scan brought goes, as does one made here that iCloud Keychain holds. One that only
+    /// this phone holds stays for the account's next sign-in, and so does a Start Fresh's pending
+    /// key.
     @Test func aNewInstallDropsOnlySettledCopiesOfAccountKeys() throws {
         let base = InMemorySecretStore()
         let (joined, synced, unsynced) = (ID16.random(), ID16.random(), ID16.random())
@@ -51,8 +49,8 @@ struct FreshInstallSecretsTests {
         #expect(try store.read(.pendingAccountKey(unsynced)) == pending)
     }
 
-    /// An update from a build before the mark (review M9): Messages' files are there, so the
-    /// session and keys are this install's. Marked, nothing deleted.
+    /// An update from a build before the mark: Messages' files are there, so the session and keys
+    /// are this install's.
     @Test func anUpdateKeepsItsSessionAndKeys() throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: "plain-fresh-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -69,7 +67,7 @@ struct FreshInstallSecretsTests {
         #expect(defaults.bool(forKey: FreshInstallSecrets.installedKey))
     }
 
-    /// The deleted install's session becomes a pending sign-out (account minors: no ghost entry).
+    /// Otherwise the account would keep a device entry nobody uses.
     @Test func aNewInstallKeepsTheOldSessionAsAPendingSignOut() throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: "plain-fresh-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }

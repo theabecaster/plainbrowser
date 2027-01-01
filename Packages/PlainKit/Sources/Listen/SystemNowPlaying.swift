@@ -4,10 +4,9 @@ import Foundation
 import MediaPlayer
 #endif
 
-/// The lock screen's and Control Center's Now Playing, and the commands they and AirPods send
-/// (`MPNowPlayingInfoCenter`, `MPRemoteCommandCenter`). Play, Pause, Next and Previous (a
-/// paragraph each way, as in Plain's own control), and the speeds where the system shows them.
-/// No scrubbing: a place in speech is found by paragraph, and the time is an estimate.
+/// The lock screen's and Control Center's Now Playing, and the commands they and AirPods send. Next
+/// and Previous move a paragraph, as in Plain's own control. No scrubbing: a place in speech is
+/// found by paragraph, and the time is an estimate.
 @MainActor final class SystemNowPlaying: ListenNowPlaying {
     var onCommand: ((ListenRemoteCommand) -> Void)?
     private var isConnected = false
@@ -50,8 +49,8 @@ import MediaPlayer
     }
 
     #if os(iOS)
-    /// A remote command's handler, made outside the main actor: MediaPlayer does not promise the
-    /// main thread, and a handler written in this main-actor class would trap anywhere else.
+    /// Made outside the main actor: MediaPlayer does not promise the main thread, and a handler
+    /// written in this main-actor class would trap anywhere else.
     nonisolated static func remoteHandler<Event>(_ answer: @escaping @Sendable (Event) -> ListenRemoteCommand?,
                                                  deliver: @escaping @Sendable (ListenRemoteCommand) -> Void)
         -> @Sendable (Event) -> MPRemoteCommandHandlerStatus {
@@ -68,8 +67,7 @@ import MediaPlayer
         let center = MPRemoteCommandCenter.shared()
         func on(_ command: MPRemoteCommand, _ answer: @escaping @Sendable (MPRemoteCommandEvent) -> ListenRemoteCommand?) {
             command.isEnabled = true
-            // MediaPlayer calls handlers on the main thread, but does not promise it: the command
-            // is read where it arrives and carried to the main actor.
+            // The command is read where it arrives and carried to the main actor.
             let deliver: @Sendable (ListenRemoteCommand) -> Void = { [weak self] command in
                 let send = { @MainActor @Sendable in self?.onCommand?(command) }
                 if Thread.isMainThread { MainActor.assumeIsolated { send() } } else { DispatchQueue.main.async { MainActor.assumeIsolated { send() } } }

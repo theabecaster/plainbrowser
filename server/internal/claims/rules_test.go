@@ -16,7 +16,7 @@ func validKey(h string) bool {
 	return strings.Contains(h, ".")
 }
 
-// Edge-case table, rows E1 to E9 (design §9).
+// Edge-case table, rows E1 to E9.
 func TestCheckHosts(t *testing.T) {
 	long := strings.Repeat("a", 60) + "." + strings.Repeat("b", 60) + "." + strings.Repeat("c", 60) + "." + strings.Repeat("d", 60) + ".com"
 	cases := []struct {
@@ -127,7 +127,7 @@ func answer(t *testing.T, q string, h dnsmessage.Header, records ...rr) []byte {
 	return msg
 }
 
-// Edge-case rows E10 to E22 (design §9).
+// Edge-case rows E10 to E22.
 func TestClassify(t *testing.T) {
 	const name = "_plain.nytimes.com"
 	v := "plain-site=" + strings.Repeat("k", 32)
@@ -185,7 +185,7 @@ func TestClassify(t *testing.T) {
 	}
 }
 
-// E23 to E26: the majority of §2.5. One resolver never decides.
+// E23 to E26: the majority. One resolver never decides.
 func TestDecide(t *testing.T) {
 	cases := []struct {
 		kinds []Kind

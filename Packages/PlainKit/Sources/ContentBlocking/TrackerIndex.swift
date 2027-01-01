@@ -3,27 +3,25 @@ import Foundation
 import os
 import PerfSignposts
 
-/// Which failed loads Plain's own rule lists blocked for certain: the Privacy Report's counting
-/// (docs/decisions.md, "Privacy Report").
+/// Which failed loads Plain's own rule lists blocked for certain (docs/decisions.md, "Privacy
+/// Report"). WebKit reports nothing about what a content rule list blocked, so a page script
+/// reports the loads that failed (`UserScripts.blockedLoads`), and this index, built from the same
+/// lists, says which of them a rule blocked.
 ///
-/// WebKit reports nothing about what a content rule list blocked (the notify action is private
-/// API). So a page script reports the subresource loads that failed (`UserScripts.blockedLoads`),
-/// and this index, built from the same compiled lists (`tools/blocklists`, `plain-tracker-index`),
-/// says which of them a rule blocked. It is built to undercount, never to inflate:
+/// It is built to undercount, never to inflate:
 /// - Only rules anchored at a host (`||host…`) whose trigger has no other condition than
-///   third-party loads and resource types are known; a load only a domain-limited or generic
-///   rule blocks is not counted.
-/// - A third-party rule counts only when the two hosts can't share a registrable domain under any
-///   public suffix list (their last two labels differ).
+///   third-party loads and resource types are known.
+/// - A third-party rule counts only when the two hosts' last two labels differ, so they can't share
+///   a registrable domain.
 /// - A resource-type rule counts only when the page told the load's type.
-/// - No count where an exception (`ignore-previous-rules`) could unblock the load: its url-filter
-///   matches and its `if-domain` and `unless-domain` allow the page; its load and resource-type
-///   conditions are taken as met.
+/// - No count where an exception (`ignore-previous-rules`) could unblock the load; its load and
+///   resource-type conditions are taken as met.
 /// - No count for an address with a port, user info or a trailing dot, or for an `http:` load on an
 ///   `https:` page (mixed content WebKit may refuse by itself).
+/// - No count for an address whose patterns take more work than `FixedChoices.blockedLoadMatchCalls`.
 ///
-/// The caller also counts only while every bundled blocking list is attached to the page's web
-/// view (`ContentBlocker.countingToken(for:)`), so a counted load was one WebKit blocked.
+/// The caller also counts only while every blocking list is attached
+/// (`ContentBlocker.countingToken(for:)`).
 public final class TrackerIndex: Sendable {
     /// Exceptions from `tracker-exceptions.json`.
     struct Exception: Decodable, Sendable {
@@ -59,7 +57,7 @@ public final class TrackerIndex: Sendable {
         }
     }
 
-    /// Prepared exception metadata; its regex is compiled on first use (unless `matchesAll`).
+    /// The regex is compiled on first use (unless `matchesAll`).
     private struct PreparedException: Sendable {
         let id: Int
         let filter: String
@@ -90,7 +88,7 @@ public final class TrackerIndex: Sendable {
     private let exceptionsByHost: [String: [PreparedException]]
     /// Generic exceptions with no `ifDomain` restriction.
     private let genericExceptions: [PreparedException]
-    /// Generic exceptions indexed by wildcard `ifDomain` (`*domain`, matching `domain` and subdomains).
+    /// By wildcard `ifDomain` (`*domain`, matching `domain` and subdomains).
     private let genericByWildcardPageDomain: [String: [PreparedException]]
     /// Generic exceptions indexed by exact `ifDomain` (`domain`, matching only `domain`).
     private let genericByExactPageDomain: [String: [PreparedException]]
@@ -168,9 +166,14 @@ public final class TrackerIndex: Sendable {
         )
     }
 
-    /// The tracker a rule blocked `load` by, for a page at `pageHost`, or nil when Plain can't
-    /// say for certain that one did.
+    /// Nil when Plain can't say for certain that a rule blocked `load`.
     public func tracker(for load: BlockedLoad, pageHost: String, pageIsSecure: Bool) -> BlockedTracker? {
+        var calls = FixedChoices.blockedLoadMatchCalls
+        return tracker(for: load, pageHost: pageHost, pageIsSecure: pageIsSecure, calls: &calls)
+    }
+
+    /// `calls`: what is left of the load's work, shared by every pattern tried on it.
+    func tracker(for load: BlockedLoad, pageHost: String, pageIsSecure: Bool, calls: inout Int) -> BlockedTracker? {
         guard let host = Self.host(of: load.url, pageIsSecure: pageIsSecure) else { return nil }
         // "example.com." is example.com's page: its exceptions apply (none missed by the dot).
         var page = pageHost.lowercased()
@@ -186,46 +189,75 @@ public final class TrackerIndex: Sendable {
                 } else {
                     // A pattern that doesn't compile can't be judged: not counted.
                     guard let regex = ruleRegex(for: rule, suffix: suffix) else { continue }
-                    if regex.firstMatch(in: load.url, range: range) != nil { name = suffix }
+                    switch Self.match(regex, load.url, range, calls: &calls) {
+                    case .found: name = suffix
+                    case .none: break
+                    // No match, and nothing left to rule out an exception with.
+                    case .ranOut: return nil
+                    }
                 }
                 if name != nil { break }
             }
         }
         guard let name else { return nil }
-        guard !exceptionCouldApply(url: load.url, host: host, page: page, range: range) else { return nil }
+        guard !exceptionCouldApply(url: load.url, host: host, page: page, range: range, calls: &calls) else { return nil }
         return BlockedTracker(tracker: name, host: host)
     }
 
-    private func exceptionCouldApply(url: String, host: String, page: String, range: NSRange) -> Bool {
+    private enum Match { case found, none, ranOut }
+
+    /// Several `.*` in one pattern have no useful limit on a long address, so the work is counted and
+    /// stopped.
+    private static func match(_ regex: NSRegularExpression, _ url: String, _ range: NSRange, calls: inout Int) -> Match {
+        // A pattern with no `^` is also reported once for each place it is tried from.
+        var left = calls + (regex.pattern.hasPrefix("^") ? 0 : range.length)
+        var outcome = Match.none
+        regex.enumerateMatches(in: url, options: .reportProgress, range: range) { result, flags, stop in
+            if result != nil {
+                outcome = .found
+            } else if flags.contains(.internalError) {
+                outcome = .ranOut
+            } else {
+                left -= 1
+                guard left < 0 else { return }
+                outcome = .ranOut
+            }
+            stop.pointee = true
+        }
+        calls = min(calls, max(left, 0))
+        return outcome
+    }
+
+    private func exceptionCouldApply(url: String, host: String, page: String, range: NSRange, calls: inout Int) -> Bool {
         for suffix in Self.suffixes(of: host) {
             if let candidates = exceptionsByHost[suffix] {
-                for candidate in candidates where exceptionApplies(candidate, checkIfDomain: true, url: url, page: page, range: range) {
+                for candidate in candidates where exceptionApplies(candidate, checkIfDomain: true, url: url, page: page, range: range, calls: &calls) {
                     return true
                 }
             }
         }
         if let candidates = genericByExactPageDomain[page] {
-            for candidate in candidates where exceptionApplies(candidate, checkIfDomain: false, url: url, page: page, range: range) {
+            for candidate in candidates where exceptionApplies(candidate, checkIfDomain: false, url: url, page: page, range: range, calls: &calls) {
                 return true
             }
         }
         if !genericByWildcardPageDomain.isEmpty {
             for suffix in Self.suffixes(of: page) {
                 if let candidates = genericByWildcardPageDomain[suffix] {
-                    for candidate in candidates where exceptionApplies(candidate, checkIfDomain: false, url: url, page: page, range: range) {
+                    for candidate in candidates where exceptionApplies(candidate, checkIfDomain: false, url: url, page: page, range: range, calls: &calls) {
                         return true
                     }
                 }
             }
         }
-        for candidate in genericExceptions where exceptionApplies(candidate, checkIfDomain: false, url: url, page: page, range: range) {
+        for candidate in genericExceptions where exceptionApplies(candidate, checkIfDomain: false, url: url, page: page, range: range, calls: &calls) {
             return true
         }
         return false
     }
 
     private func exceptionApplies(
-        _ candidate: PreparedException, checkIfDomain: Bool, url: String, page: String, range: NSRange
+        _ candidate: PreparedException, checkIfDomain: Bool, url: String, page: String, range: NSRange, calls: inout Int
     ) -> Bool {
         if checkIfDomain, let domains = candidate.ifDomain, !domains.contains(where: { $0.matches(page) }) {
             return false
@@ -236,7 +268,8 @@ public final class TrackerIndex: Sendable {
         if candidate.matchesAll { return true }
         switch exceptionRegex(for: candidate) {
         case .compiled(let regex):
-            return regex.firstMatch(in: url, range: range) != nil
+            // One that ran out could apply.
+            return Self.match(regex, url, range, calls: &calls) != .none
         case .invalid:
             // Where a pattern didn't compile, the exception is taken to apply, so nothing it could
             // cover is counted.
@@ -401,9 +434,8 @@ public final class TrackerIndex: Sendable {
         return result
     }
 
-    /// True only when `a` and `b` can't have the same registrable domain under any public suffix
-    /// list: a registrable domain has at least two labels, so hosts that share one share their
-    /// last two labels.
+    /// A registrable domain has at least two labels under any public suffix list, so hosts that
+    /// share one share their last two labels.
     static func isCertainlyThirdParty(_ a: String, _ b: String) -> Bool {
         lastTwoLabels(a) != lastTwoLabels(b)
     }
@@ -429,8 +461,7 @@ public final class TrackerIndex: Sendable {
     }
 }
 
-/// Matches pages' failed loads off the main thread, loading the index on first use (never at
-/// launch). The app's `TrackerJudging`.
+/// Off the main thread, loading the index on first use (never at launch).
 public actor TrackerJudge: TrackerJudging {
     private var index: TrackerIndex?
     private var failed = false

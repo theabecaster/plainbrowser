@@ -1,8 +1,7 @@
 #if DEBUG
 import XCTest
 
-/// Captures of photos, videos and files in a conversation (media-ui lane, 2026-12-07) on the
-/// made-up data (`-PlainMessagesDesign media`), and frame strips of their motions
+/// On the made-up data (`-PlainMessagesDesign media`), and frame strips of the motions
 /// (`-PlainMediaWalk` with `-PlainAnimationSpeed`). It skips itself unless `PLAIN_CAPTURE=1`
 /// reaches the runner. Run it through
 /// `scripts/matrix.sh --rows 17,17-dark,se,se-dark,duo-inner,duo-inner-dark -only-testing:PlainUITests/MessagesMediaCaptureTests`.
@@ -14,8 +13,7 @@ final class MessagesMediaCaptureTests: XCTestCase {
         executionTimeAllowance = 900
     }
 
-    /// Every state in Ivy's conversation, the grid, the viewer and its carousel, the menus, the
-    /// double tap's reactions, the earlier versions of an edit, a file in Quick Look.
+    /// In Ivy's conversation.
     func testCapture1Conversation() throws {
         let app = launch()
         let history = onScreen(app.descendants(matching: .any).matching(identifier: "chat.messages"))
@@ -79,9 +77,8 @@ final class MessagesMediaCaptureTests: XCTestCase {
             pause(1.2)
         }
 
-        // A photo's menu: the reactions on top, then Reply, Save. The press lands on the part of
-        // the picture that is on screen, once the list is still: the run that missed this menu
-        // pressed the middle of a row half under the header, on the header (media-polish, 2026-12-07).
+        // The press lands on the part of the picture that is on screen, once the list is still: the
+        // middle of a row half under the header is on the header.
         let single = message(app, containing: "Trail this morning")
         if single.waitFor(timeout: 5) {
             // Down from under the conversation's header, which lies over the list's top and takes the
@@ -131,7 +128,7 @@ final class MessagesMediaCaptureTests: XCTestCase {
         app.terminate()
     }
 
-    /// The composer: the + menu, the tray, a send's upload ring, Undo Send, the unsent line.
+    /// The + menu, the tray, a send's upload ring, Undo Send, the unsent line.
     func testCapture2Composer() throws {
         let app = launch(extra: ["-PlainMediaTray"])
         XCTAssertTrue(onScreen(app.descendants(matching: .any).matching(identifier: "chat.messages")).waitFor(timeout: 30))
@@ -164,8 +161,8 @@ final class MessagesMediaCaptureTests: XCTestCase {
         app.terminate()
     }
 
-    /// Frame strips: the stack opening as a grid, a photo zooming into the viewer, the carousel,
-    /// the swipe down back into the bubble, and the grid closing (animations at 12% speed).
+    /// The stack opening as a grid, a photo zooming into the viewer, the carousel, the swipe down
+    /// back into the bubble, and the grid closing (animations at 12% speed).
     func testCapture3MotionStrips() throws {
         // The walk waits 30 s, so a runner slow to its first query still sees all of it.
         let app = launch(extra: ["-PlainMediaWalk", "-PlainAnimationSpeed", "0.12", "-PlainMediaWalkLead", "30"])
@@ -211,9 +208,9 @@ final class MessagesMediaCaptureTests: XCTestCase {
         return app
     }
 
-    /// A point on a row's picture that is on screen: the leading side of someone else's, the
-    /// trailing side of the user's own (a row is as wide as the conversation; its bubble keeps to
-    /// one side), in the visible part of the row's top three quarters (the caption is below).
+    /// The leading side of someone else's, the trailing side of the user's own (a row is as wide as
+    /// the conversation; its bubble keeps to one side), in the visible part of the row's top three
+    /// quarters (the caption is below).
     private func photoPress(_ row: XCUIElement, in app: XCUIApplication) -> XCUICoordinate {
         let own = row.identifier == "chat.bubble.own"
         let frame = row.frame
@@ -224,15 +221,15 @@ final class MessagesMediaCaptureTests: XCTestCase {
             .withOffset(CGVector(dx: frame.width * (own ? 0.85 : 0.2), dy: y - frame.minY))
     }
 
-    /// The on-screen row whose spoken label holds `text`.
+    /// By its spoken label.
     private func message(_ app: XCUIApplication, containing text: String) -> XCUIElement {
         onScreen(app.descendants(matching: .any).matching(NSPredicate(
             format: "label CONTAINS %@ AND (identifier == 'chat.bubble.own' OR identifier == 'chat.bubble.theirs')", text
         )), in: app, timeout: 3)
     }
 
-    /// The copy of an element whose frame is inside the screen's message area (cells scrolled
-    /// out of view have no hit point, and asking them for one fails the test).
+    /// Its frame is inside the screen's message area: cells scrolled out of view have no hit point,
+    /// and asking them for one fails the test.
     private func onScreen(_ query: XCUIElementQuery, in app: XCUIApplication? = nil, timeout: TimeInterval = 10) -> XCUIElement {
         _ = query.firstMatch.waitFor(timeout: timeout)
         guard let app else { return query.firstMatch }

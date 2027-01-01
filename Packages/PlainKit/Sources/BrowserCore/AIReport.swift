@@ -1,22 +1,21 @@
 import Foundation
 
-/// Why a summary is reported: the four reasons of `POST /v1/ai-reports`, numbered as sent.
+/// The four reasons of `POST /v1/ai-reports`, numbered as sent.
 public enum AIReportReason: Int, CaseIterable, Identifiable, Sendable {
     case wrong = 1, offensive, harmful, other
 
     public var id: Int { rawValue }
 }
 
-/// A report of a summary that Summarize Page or Browse for Me wrote, exactly as it is sent: the
-/// Report sheet shows these fields, after the rules below, before anything leaves the phone. It
-/// carries no account, no device id and no page text (docs/privacy.md, "Reporting a summary").
+/// Exactly what is sent: the Report sheet shows these fields before anything leaves the phone. No
+/// account, no device id and no page text (docs/privacy.md, "Reporting a summary").
 public struct AIReport: Sendable, Equatable {
     public enum Subject: Sendable, Equatable {
-        /// Summarize Page: the page's address after the URL rule, or nil when it can't be sent
-        /// (not http or https); then `page_url` is sent empty.
+        /// The page's address after the URL rule, or nil when it can't be sent (not http or https);
+        /// then `page_url` is sent empty.
         case page(url: String?)
-        /// Browse for Me: the report's copy of the search (cut by the query rule) and the cited
-        /// sources' addresses after the URL rule, in citation order, at most five.
+        /// The search, cut by the query rule, and the cited sources' addresses after the URL rule,
+        /// in citation order, at most five.
         case search(query: String, sources: [String])
     }
 
@@ -29,8 +28,7 @@ public struct AIReport: Sendable, Equatable {
         self.answer = answer
     }
 
-    /// The report for what the summary sheet shows, or nil while there is no finished answer to
-    /// report.
+    /// Nil while there is no finished answer to report.
     public init?(progress: SummaryProgress) {
         guard progress.stage == .done, progress.draft.hasPoints else { return nil }
         let answer = Self.answerText(progress.draft)
@@ -71,9 +69,8 @@ public struct AIReport: Sendable, Equatable {
 
     // MARK: The rules (shared with the server and Android: docs/messages-fixtures/ai-reports.json)
 
-    /// The answer as the sheet shows it: each section's heading on its own line, then its points
-    /// as "• " lines; sections apart by a blank line. Citation numbers are not part of it. Cut by
-    /// the query rule to `aiReportAnswerBytes`.
+    /// The answer as the sheet shows it, without citation numbers, cut by the query rule to
+    /// `aiReportAnswerBytes`.
     public static func answerText(_ draft: SummaryDraft) -> String {
         let sections = draft.sections.compactMap { section -> String? in
             var lines: [String] = []
@@ -95,9 +92,8 @@ public struct AIReport: Sendable, Equatable {
         cut(query.trimmingCharacters(in: .whitespacesAndNewlines), limit: FixedChoices.aiReportQueryBytes)
     }
 
-    /// `text` as it is when it fits in `limit` UTF-8 bytes, else whole extended grapheme clusters
-    /// within `limit - 3` bytes followed by "…": never inside a UTF-8 sequence, a combining mark,
-    /// a flag or an emoji sequence.
+    /// Cuts at whole extended grapheme clusters within `limit - 3` UTF-8 bytes, then "…": never
+    /// inside a combining mark, a flag or an emoji sequence.
     public static func cut(_ text: String, limit: Int) -> String {
         guard text.utf8.count > limit else { return text }
         let room = limit - 3
@@ -112,11 +108,10 @@ public struct AIReport: Sendable, Equatable {
         return String(text[..<end]) + "…"
     }
 
-    /// The URL rule: http or https only (else nil); user info, query and fragment removed;
-    /// scheme and host lowercased; longer than `aiReportURLBytes` after that, cut to the scheme
-    /// and host (with its port). A host with anything but letters, digits, "." and "-" (and an
-    /// address literal's ":" "[" "]") is nil too: no percent escape, zone or non-ASCII byte, so
-    /// the phone and the server write every address alike.
+    /// The URL rule: http or https only; user info, query and fragment removed; scheme and host
+    /// lowercased; past `aiReportURLBytes`, cut to the scheme and host (with its port). A host with
+    /// a percent escape, a zone or a non-ASCII byte is nil too, so the phone and the server write
+    /// every address alike.
     public static func sanitizedURL(_ string: String) -> String? {
         // A percent escape or a zone in the address's authority is refused as the server does,
         // before Foundation decodes it.

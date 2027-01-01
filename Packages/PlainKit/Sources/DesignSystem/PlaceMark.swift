@@ -2,30 +2,25 @@
 import SwiftUI
 import UIKit
 
-/// The arrival mark of a place a Plain Team card opened (docs/research/team-friend-design.md §6.3;
-/// docs/ui-motion.md §3, "A pulse on the thing the screen jumped to"): the target comes into
-/// view, then pulses once, out to `Motion.pulseScale` on `quick` and back on `zoomReturn`, with
-/// the selection tint (`Palette.pressed`) coming in on `quick` and fading on `content`. Never a
-/// loop. Under Reduce Motion nothing scales: the tint alone, fading. VoiceOver moves to the
-/// target and reads it. Transform and opacity only, laid out before the first frame, so nothing
-/// else moves; a touch meanwhile goes through (the tint takes no touches), and a second mark
-/// starts from what is on screen.
+/// The arrival mark of a place a Plain Team card opened (docs/ui-motion.md, "A pulse on the thing
+/// the screen jumped to"): the target comes into view, then pulses once with the selection tint.
+/// Under Reduce Motion the tint alone. VoiceOver moves to the target. The tint takes no touches,
+/// and a second mark starts from what is on screen.
 @MainActor
 public enum PlaceMark {
     #if DEBUG
     /// Debug builds' UI tests: each mark leaves a probe on its target's window (`probeIdentifier`,
-    /// value the place's id, label the target's identifier), so a test can read what was marked.
+    /// value the place's id, label the target's identifier).
     public static var leavesProbe = false
     public static let probeIdentifier = "helpPlace.mark"
-    /// The probe's label: this, then the target's identifier. Never the bare identifier, which a
-    /// UI test's lookup by identifier also matches against labels (it found the probe, a 1 pt
-    /// view in the window's corner, in place of the target).
+    /// The probe's label: this, then the target's identifier. Never the bare identifier: a UI
+    /// test's lookup by identifier also matches labels and would find the probe.
     public static let probeTargetPrefix = "target:"
     /// Debug builds' frame strips (`-PlainAnimationSpeed`): how many times slower the window's
-    /// animations run, so SwiftUI's marks and the waits between steps slow with them.
+    /// animations run.
     public static var debugSlowdown: Double = 1
-    /// Debug builds' drawn-mark tests (`-PlainHelpPlaceHold <s>`): how long a target in view
-    /// waits, its probe saying "ready", before its pulse plays, so a test can see it unmarked.
+    /// Debug builds (`-PlainHelpPlaceHold <s>`): how long a target in view waits before its pulse,
+    /// so a test can see it unmarked.
     public static var debugHold: Double = 0
     #else
     /// Release: no probes, nothing slowed, nothing held.
@@ -37,20 +32,16 @@ public enum PlaceMark {
     /// The probe's look while a held target waits for its pulse (`debugHold`).
     public static let heldLook = "ready"
 
-    /// `animation` slowed for a frame strip; itself otherwise.
     public static func slowed(_ animation: Animation) -> Animation {
         debugSlowdown == 1 ? animation : animation.speed(1 / debugSlowdown)
     }
 
-    /// The selection tint: the pressed wash, the one Plain's rows show under a finger.
     public static var tint: UIColor { Palette.pressed }
 
-    /// Brings `target` into view in its nearest scroll view (a `content` spring; at once under
-    /// Reduce Motion), then pulses it. `marked` runs as the pulse begins with `true` (the mark is
-    /// on screen), or with `false` and no pulse when the target is not in a window, before or
-    /// after the scroll, or `wanted` says the mark is no longer asked for (a newer Open).
-    /// - Parameter scales: false for a target too wide to grow (a full-width row's card would
-    ///   overflow its margins): the tint alone, as under Reduce Motion.
+    /// Brings `target` into view, then pulses it. `marked` runs as the pulse begins with `true`, or
+    /// with `false` and no pulse when the target is not in a window or `wanted` says the mark is no
+    /// longer asked for (a newer Open).
+    /// - Parameter scales: false for a target too wide to grow: the tint alone.
     public static func show(
         _ target: UIView, place id: String, scales: Bool = true, wanted: @escaping () -> Bool = { true },
         marked: @escaping (Bool) -> Void = { _ in }
@@ -62,10 +53,9 @@ public enum PlaceMark {
         }
     }
 
-    /// Brings `target` into view in its nearest scroll view (a `content` spring; at once under
-    /// Reduce Motion), then `done(true)`; `done(false)` when it is not in a window, `wanted`
-    /// turned false, or after the scroll it is still not in view (`isVisible`). A target out of
-    /// view is fine before the scroll: bringing it in is the point. In view already: at once.
+    /// Brings `target` into view in its nearest scroll view (at once under Reduce Motion), then
+    /// `done(true)`; `done(false)` when it is not in a window, `wanted` turned false, or it is
+    /// still not in view after the scroll.
     public static func reveal(_ target: UIView, wanted: @escaping () -> Bool = { true }, done: @escaping (Bool) -> Void) {
         guard target.window != nil, wanted() else { return done(false) }
         guard let scroll = enclosingScroll(of: target), let offset = offset(revealing: target, in: scroll) else {
@@ -78,9 +68,8 @@ public enum PlaceMark {
         })
     }
 
-    /// In view: in a window, shown by itself and every view it sits in, and at least half of it,
-    /// across and down, inside the window and every clipping view around it (a scroll view's
-    /// viewport, a clipped card).
+    /// In a window, shown by itself and every view it sits in, and at least half of it, across and
+    /// down, inside every clipping view around it.
     public static func isVisible(_ target: UIView) -> Bool {
         guard let window = target.window, !target.bounds.isEmpty else { return false }
         var visible = target.convert(target.bounds, to: window)
@@ -96,17 +85,15 @@ public enum PlaceMark {
         return !visible.isNull && visible.width >= whole.width / 2 && visible.height >= whole.height / 2
     }
 
-    /// The width a target's mark compares with: its scroll view's (a sheet's list, a popover's
-    /// grid), else its window's. A target wider than `fraction` of it would grow past its card's
-    /// margins: it keeps the tint alone.
+    /// Whether a target is wider than `fraction` of its scroll view (else its window): it would
+    /// grow past its card's margins.
     public static func isTooWideToGrow(_ target: UIView, fraction: Double) -> Bool {
         let container = enclosingScroll(of: target)?.bounds.width ?? target.window?.bounds.width ?? 0
         return container <= 0 || target.bounds.width >= container * fraction
     }
 
-    /// A pulse playing on a target: its wash and the transform it rests at. A second pulse on the
-    /// same target takes the first's place (its wash goes, its rest is kept), so a pulse that
-    /// arrives mid-growth never takes the grown size for the rest and leaves the target large.
+    /// A pulse playing on a target: its wash and the transform it rests at. A second pulse keeps
+    /// the first's rest, so it never takes the grown size for the rest.
     private struct Playing {
         let rest: CGAffineTransform
         let wash: UIView
@@ -165,7 +152,7 @@ public enum PlaceMark {
             UIView.animate(Motion.quick, changes: {
                 target.transform = rest.scaledBy(x: Motion.pulseScale, y: Motion.pulseScale)
             }, completion: Motion.ensured(Motion.quickSpring) {
-                // A later pulse owns the target now: it returns it to the same rest itself.
+                // A later pulse owns the target now.
                 guard isCurrent() || playing[key] == nil else { return }
                 UIView.animate(Motion.zoomReturn, changes: { target.transform = rest }, completion: Motion.ensured(Motion.zoomReturnSpring) { settled() })
             })
@@ -188,16 +175,15 @@ public enum PlaceMark {
     public enum MenuMark: Sendable {
         /// The item carries the accent.
         case marked
-        /// The menu shows, without the item or with no glyph to carry the mark: the caller
-        /// pulses the control instead.
+        /// The menu shows, without the item or with no glyph to carry the mark: the caller pulses
+        /// the control instead.
         case shownWithoutItem
         /// No menu shows (it never opened, or it was closed).
         case notShown
     }
 
     /// Marks `identifier` in the menu `control` shows now: its glyph in the accent while the menu
-    /// is open. UIKit draws menus, so an item can't move or fade; the accent is the mark it can
-    /// carry. A submenu with that identifier is marked the same way. VoiceOver reads the item.
+    /// is open. UIKit draws menus, so the accent is the only mark an item can carry.
     @discardableResult
     public static func markMenuItem(_ identifier: String, of control: UIControl, place id: String) -> MenuMark {
         guard let interaction = control.contextMenuInteraction else { return .notShown }
@@ -212,15 +198,12 @@ public enum PlaceMark {
         }
         guard shown else { return .notShown }
         guard let title = found else { return .shownWithoutItem }
-        // The accent is the mark the eye gets; VoiceOver gets the item's name.
         UIAccessibility.post(notification: .announcement, argument: title)
         leaveProbe(beside: control, place: id, target: identifier, look: "accent", rested: true)
         return .marked
     }
 
-    /// Opens `control`'s menu, as a tap does (`performPrimaryAction`). A control whose menu opens
-    /// on a long press (`showsMenuAsPrimaryAction` false, its tap doing something else) opens the
-    /// menu the same way for this one call.
+    /// Opens `control`'s menu, as a tap does, also one that opens on a long press.
     /// - Returns: whether it had a menu to open.
     @discardableResult
     public static func openMenu(of control: UIControl) -> Bool {
@@ -232,8 +215,8 @@ public enum PlaceMark {
         return true
     }
 
-    /// `menu` with the item `identifier` accented, and the item's title; the title is nil when
-    /// the item is not there or has no glyph to carry the accent (then `menu` is as it was).
+    /// `menu` with the item `identifier` accented, and the item's title: nil when the item is not
+    /// there or has no glyph.
     static func marking(_ identifier: String, in menu: UIMenu) -> (UIMenu, String?) {
         var found: String?
         let children = menu.children.map { element -> UIMenuElement in
@@ -246,8 +229,7 @@ public enum PlaceMark {
                 found = found ?? title
                 return marked
             }
-            // A copy in the menu on screen: the control's own menu keeps its item as it was, so
-            // the accent goes when the menu closes.
+            // A copy in the menu on screen, so the accent goes when the menu closes.
             if let action = element as? UIAction, action.accessibilityIdentifier == identifier, let image = action.image,
                let copy = action.copy() as? UIAction {
                 found = action.title
@@ -284,8 +266,7 @@ public enum PlaceMark {
         return nil
     }
 
-    /// The offset that shows all of `target` (centered when it was out of view), or nil when it
-    /// is in view already.
+    /// The offset that shows all of `target`, or nil when it is in view already.
     private static func offset(revealing target: UIView, in scroll: UIScrollView) -> CGPoint? {
         let frame = target.convert(target.bounds, to: scroll)
         let inset = scroll.adjustedContentInset
@@ -313,9 +294,9 @@ public enum PlaceMark {
         return Radius.large
     }
 
-    /// The probe's value: the place's id, then after `#` how the mark looked ("tint+scale",
-    /// "tint", "accent", "screen") and, once it played out, "rested:" before it ("unrested:" if
-    /// it stayed grown or washed). UI tests read values, not hints.
+    /// The probe's value: the place's id, then after `#` how the mark looked ("tint+scale", "tint",
+    /// "accent", "screen") and, once it played out, "rested:" before it ("unrested:" if it stayed
+    /// grown or washed).
     private static func leaveProbe(beside view: UIView, place id: String, target: String?, look: String, rested: Bool = false) {
         #if DEBUG
         // On the window itself: a menu or a modal surface hides its siblings from accessibility.
@@ -345,7 +326,6 @@ public enum PlaceMark {
 }
 
 private extension UIControl {
-    /// A control's menu, where it has one (a button's).
     var menuForPlaceMark: UIMenu? { (self as? UIButton)?.menu }
 }
 #endif

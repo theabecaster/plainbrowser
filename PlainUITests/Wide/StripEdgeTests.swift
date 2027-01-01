@@ -1,10 +1,8 @@
 import XCTest
 
-/// The strip's edges fade only while tabs continue past them (owner, 2026-11-30: "single tab in
-/// the duo inner tab the tab bar looks weird like a weird gradient on the single tab bar"). A
-/// close or a cancelled New Tab that leaves the tabs fitting must lift the fade it set while they
-/// overflowed. Reads the strip's Debug value ("…; faded none"). Needs a strip: the Duo's inner
-/// screen or an iPad; elsewhere it skips.
+/// The strip's edges fade only while tabs continue past them: a close or a cancelled New Tab that
+/// leaves the tabs fitting must lift the fade. Reads the strip's Debug value ("…; faded none").
+/// Needs a strip: the Duo's inner screen or an iPad; elsewhere it skips.
 @MainActor
 final class StripEdgeTests: XCTestCase {
     private var server: TestServer!
@@ -55,8 +53,8 @@ final class StripEdgeTests: XCTestCase {
         (strip(app).value as? String)?.hasSuffix("faded none") == true
     }
 
-    /// The strip at the largest text size, for the contact sheet: its words and × stay inside their
-    /// tabs (duo-ax-layout, 2026-12-21; `SideTabsViewTests` measures them).
+    /// For the contact sheet: its words and × stay inside their tabs (`SideTabsViewTests` measures
+    /// them).
     func testCaptureTheStripAtTheLargestText() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         let app = try launch(["/a", "/article"], extra: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
@@ -66,7 +64,7 @@ final class StripEdgeTests: XCTestCase {
         attachShowingScreen("strip-largest-text")
     }
 
-    /// Two tabs, the one on screen closed with its own ×: one tab is left, whole, no fade.
+    /// The one on screen closed with its own ×.
     func testClosingDownToOneTabLeavesNoFade() throws {
         let app = try launch(["/a", "/b"])
         lastApp = app
@@ -75,14 +73,14 @@ final class StripEdgeTests: XCTestCase {
         XCTAssertTrue(focused.waitFor(timeout: 5))
         // The × sits in the tab's last 44 pt.
         focused.coordinate(withNormalizedOffset: CGVector(dx: (focused.frame.width - 22) / focused.frame.width, dy: 0.5)).tap()
-        // The same close as ⌘W: the Reopen toast (read at once: it leaves on its own).
+        // Read at once: the Reopen toast leaves on its own.
         XCTAssertTrue(app.buttons["toastButton"].waitFor(timeout: 3), "the strip's close offers Reopen, as ⌘W does")
         wait("one tab") { self.stripTabs(app).count == 1 }
         wait("no edge fades with one tab") { self.fadesNothing(app) }
     }
 
-    /// A New Tab from a page, its field closed (it stays), then closed with its own ×: the strip
-    /// is back to two tabs with no fade, the New Tab's own path to a shrinking strip.
+    /// Its field closed (it stays), then closed with its own ×: the New Tab's own path to a
+    /// shrinking strip.
     func testClosedNewTabLeavesNoFade() throws {
         let app = try launch(["/a", "/b"])
         lastApp = app

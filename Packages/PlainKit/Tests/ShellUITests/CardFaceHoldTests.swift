@@ -5,8 +5,6 @@ import Testing
 import UIKit
 @testable import WebEngine
 
-/// A tab that was asleep keeps its card's face over its page until the page has drawn
-/// (switcher-card-face): it never stays over another tab, over a page that was awake, or for good.
 @MainActor
 @Suite(.serialized, .ownMessages) struct CardFaceHoldTests {
     private typealias World = SwitcherNoPaneTests.World
@@ -26,7 +24,7 @@ import UIKit
         let face = try await pickSleepingTab(in: world)
         await world.landSwitcher(at: .page)
         #expect(!world.browser.isShowingGallery)
-        // The page may have failed already (no network in a test): then the face is on its way out
+        // The page may have failed already (no network in a test): the face is then on its way out
         // and takes no touch.
         if world.browser.tabsUI.cardFace != nil {
             #expect(face.superview === world.browser.webContainer)
@@ -63,8 +61,7 @@ import UIKit
         await world.landSwitcher(at: .page)
     }
 
-    /// A page that begins its load and never paints: the hold ends by itself, gives the touch back
-    /// and leaves nothing over the page. It runs past the moment a launch picture eases back
+    /// The hold ends by itself. It runs past the moment a launch picture eases back
     /// (`launchPictureMaxHold`), whose paper would stay on the page for good.
     @Test func theFaceHasALimit() async throws {
         let world = try await World.make()
@@ -95,7 +92,7 @@ import UIKit
 
     // MARK: The face always leaves
 
-    /// What lies over the page of the tab on screen and can be seen, in the page's own container.
+    /// In the page's own container.
     private func coversOfThePage(in world: World) -> [UIView] {
         let browser = world.browser
         guard let tab = browser.currentTab, let page = browser.session.pool.existingWebView(for: tab) else { return [] }
@@ -104,9 +101,8 @@ import UIKit
         return views[(place + 1)...].filter { !$0.isHidden && $0.alpha > 0.01 }
     }
 
-    /// The page is the person's: nothing seen lies over it but what `before` had, or its own message
-    /// (an error with Reload), and a touch in its middle is the page's.
-    /// Waits for the fades to end; a cover that stays fails here.
+    /// Nothing seen lies over the page but what `before` had, or its own message (an error with
+    /// Reload), and a touch in its middle is the page's. Waits for the fades to end.
     private func expectThePageIsBare(in world: World, before: [UIView], _ comment: Comment) async {
         let browser = world.browser
         func covers() -> [UIView] {
@@ -122,7 +118,6 @@ import UIKit
         #expect(hit?.isDescendant(of: page) == true, comment)
     }
 
-    /// A page slower than the limit: the face goes at the limit and the page, drawn later, is seen.
     @Test func aPageSlowerThanTheLimitIsNeverLeftCovered() async throws {
         let server = try await HeldPageServer()
         defer { server.stop() }
@@ -163,7 +158,6 @@ import UIKit
         await expectThePageIsBare(in: world, before: before, "\(path)")
     }
 
-    /// The page's process dies under the face: the page starts again, and the face still leaves.
     @Test(arguments: [true, false])
     func aProcessThatDiesUnderTheFaceNeverLeavesItThere(comesBack: Bool) async throws {
         let server = try await HeldPageServer()
@@ -176,7 +170,7 @@ import UIKit
         await world.landSwitcher(at: .page)
         let tab = try #require(browser.currentTab)
         let page = try #require(browser.session.pool.existingWebView(for: tab))
-        // Committed: the page has begun and has nothing to draw.
+        // Committed, with nothing to draw.
         await world.spin { page.backForwardList.currentItem != nil }
         try #require(page.backForwardList.currentItem != nil)
         try #require(browser.tabsUI.cardFace != nil, "it dies while the face is there")
@@ -197,8 +191,7 @@ import UIKit
         await expectThePageIsBare(in: world, before: before, comesBack ? "it came back" : "it never came back")
     }
 
-    /// Away and back while the face is there, by a tab switch and through the switcher, and on to
-    /// another sleeping tab: the first face never returns, and none stays.
+    /// By a tab switch and through the switcher, and on to another sleeping tab.
     @Test func awayAndBackLeavesNoFace() async throws {
         let server = try await HeldPageServer()
         defer { server.stop() }

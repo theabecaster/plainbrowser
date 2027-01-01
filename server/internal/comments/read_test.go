@@ -240,9 +240,8 @@ func TestLogsHoldNoHostOrText(t *testing.T) {
 	e.want(e.call("POST", "/v1/comments/"+root.String()+"/report", ben.token,
 		map[string]any{"report_id": ids.NewV7(e.clock.Now()), "category": 1, "note": sentinelText}), 202, "")
 	e.want(e.call("POST", "/v1/comments", ana.token, postBody(ids.NewV7(e.clock.Now()), sentinelHost, sentinelText, nil, nil)), 422, "duplicate")
-	// Mentions (comment mentions design row 47; independent round 41): no name,
-	// handle or page of a mention either, through the post, the list, the mine
-	// check and Remove My Name.
+	// No name, handle or page of a mention either, through every mentions
+	// route.
 	const sentinelName, sentinelHandle = "Sentinel-Name-ww", "zzmentionsentinel"
 	mentioned := e.old(sentinelHandle)
 	e.friends(ana, mentioned)

@@ -4,11 +4,9 @@ import ShellUI
 import Storage
 import XCTest
 
-/// What iCloud sync asks of the database is part of its opening.
 @MainActor
 final class DatabaseOpeningTests: XCTestCase {
-    /// The tabs menu waits for the database itself (`ProfileDatabases`), so its read can be the
-    /// first thing after the opening.
+    /// So its read can be the first thing after the opening.
     func testTheFirstReadAfterTheOpeningFindsDevicesHeld() async throws {
         let whenSyncing = try await devicesInTheFirstRead(syncs: true)
         XCTAssertEqual(whenSyncing, [], "held until sync releases them")

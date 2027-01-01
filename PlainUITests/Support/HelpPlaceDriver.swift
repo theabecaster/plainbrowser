@@ -1,12 +1,10 @@
 import XCTest
 
-/// Plain Team's places (docs/research/team-friend-design.md §6.2): every id opens with its mark.
-/// Each id is one launch of the app with `-PlainHelpPlace <id>`: launch settles, the page of
-/// `-PlainOpen` loads, Messages opens (the made-up data, `-PlainMessagesDesign`; a signed-in
-/// Passport, `-PlainPassport installed`), and the place opens through Messages' own
-/// `helpPlaces`, as a card's Open does. The app leaves a probe where it marked
-/// (`helpPlace.mark`: value the place's id, then after `#` the mark's look and whether it came to
-/// rest; label "target:" and the target's identifier).
+/// Every place id opens with its mark. Each id is one launch with `-PlainHelpPlace <id>`: the page
+/// of `-PlainOpen` loads, Messages opens, and the place opens through Messages' own `helpPlaces`,
+/// as a card's Open does. The app leaves a probe where it marked (`helpPlace.mark`: value the
+/// place's id, then after `#` the mark's look and whether it came to rest; label "target:" and the
+/// target's identifier).
 @MainActor
 struct HelpPlaceDriver {
     let server: TestServer
@@ -17,7 +15,6 @@ struct HelpPlaceDriver {
     /// The app's stand-in for Reduce Motion (`-PlainReduceMotion`): every mark is the tint alone.
     var reduceMotion = false
 
-    /// The place a mark's probe names (its value up to `#`).
     /// The element with exactly this accessibility identifier. Not `[identifier]`, which also
     /// matches labels: the mark's probe carries its target's name in its label.
     static func element(_ identifier: String, in app: XCUIApplication) -> XCUIElement {
@@ -84,7 +81,6 @@ struct HelpPlaceDriver {
         // narrow it and every other place keep it (the app ends "not full width" if it could not).
         if wide, fullWidth { app.launchArguments.append("-PlainHelpPlaceFullWidth") }
         if reduceMotion { app.launchArguments.append("-PlainReduceMotion") }
-        // Slowed: the mark lasts long enough to be seen in a screenshot.
         if let speed { app.launchArguments += ["-PlainAnimationSpeed", String(speed)] }
         if hold > 0 { app.launchArguments += ["-PlainHelpPlaceHold", String(hold)] }
         if !pages.isEmpty { app.launchArguments += ["-PlainOpen", pages.map { "http://" + server.address($0) }.joined(separator: ",")] }
@@ -98,13 +94,11 @@ struct HelpPlaceDriver {
         return (app, found)
     }
 
-    /// What each id must mark, written here apart from the app's routes so a wrong route or a
-    /// fallback (the control pulsing in place of its item) fails: the element's identifier (a
-    /// trailing dot: any identifier that starts with it), the place's own id for a SwiftUI row,
-    /// or "screen" for a place with nothing in it to mark. One per case: where the item is not on
-    /// this page (no pop-up tried, no permission asked, nothing applied to the page's colors), the
-    /// Site Settings row itself, and the case with that state (`page.popups+held` and so on) marks
-    /// the item.
+    /// What each id must mark, written apart from the app's routes so a wrong route or a fallback
+    /// (the control pulsing in place of its item) fails: the element's identifier (a trailing dot:
+    /// any that starts with it), the place's own id for a SwiftUI row, or "screen" for a place with
+    /// nothing in it to mark. Where the item is not on this page, the Site Settings row itself; the
+    /// case with that state (`page.popups+held` and so on) marks the item.
     static func expectedTargets(for id: String) -> [String] {
         switch id {
         case "page.popups+held": ["menu.popups"]
@@ -161,8 +155,7 @@ struct HelpPlaceDriver {
         id.hasPrefix("page.") || (id.hasPrefix("tabs.") && id != "tabs.archived")
     }
 
-    /// The accessibility identifier of the SwiftUI row a Settings or Passport id marks (the mark's
-    /// probe names the place, not the row): the row must be on screen too.
+    /// The mark's probe names the place, not the row: the row must be on screen too.
     static func rowIdentifier(for id: String) -> String? {
         switch id {
         case "settings.appIcon": "settingsAppIcon"
@@ -176,9 +169,8 @@ struct HelpPlaceDriver {
         }
     }
 
-    /// Opens `id` and checks it marked what it should (`expectedTargets`); where the mark is on
-    /// an element with an identifier (a sheet's tile, a menu's item, a header button), that
-    /// element is on screen and can take a tap.
+    /// It marked what it should (`expectedTargets`), and where the mark is on an element with an
+    /// identifier, that element is on screen and can take a tap.
     /// - Parameter then: more checks on the app once the mark has played.
     func expectMarked(_ id: String, fullWidth: Bool = true, then: ((XCUIApplication) -> Void)? = nil, file: StaticString = #filePath, line: UInt = #line) {
         let (app, probe) = open(id, fullWidth: fullWidth)
@@ -212,8 +204,7 @@ struct HelpPlaceDriver {
                 XCTAssertEqual(pane, "messages-full", "\(id): Messages kept the whole width", file: file, line: line)
             }
         }
-        // The mark played and came back to rest: its tint gone and its growth undone. Under
-        // Reduce Motion it is the tint alone, never a growth.
+        // Under Reduce Motion the mark is the tint alone, never a growth.
         let rests = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in Self.probedState(probe).hasPrefix("rested:") }, object: nil)
         let rested = XCTWaiter().wait(for: [rests], timeout: 10) == .completed
         let state = Self.probedState(probe)
@@ -221,8 +212,7 @@ struct HelpPlaceDriver {
         let look = state.replacingOccurrences(of: "rested:", with: "")
         XCTAssertTrue(["tint+scale", "tint", "accent", "screen"].contains(look), "\(id): the mark's look \(look)", file: file, line: line)
         if reduceMotion { XCTAssertFalse(look.contains("scale"), "\(id): Reduce Motion marks with the tint alone", file: file, line: line) }
-        // The probe's label is "target:" and the identifier (never the bare identifier: a lookup
-        // by identifier would match the probe's label too).
+        // Never the bare identifier: a lookup by identifier would match the probe's label too.
         let target = probe.label.hasPrefix("target:") ? String(probe.label.dropFirst(7)) : probe.label
         let expected = Self.expectedTargets(for: id)
         let matches = expected.contains { $0.hasSuffix(".") ? target.hasPrefix($0) : target == $0 }
@@ -239,18 +229,16 @@ struct HelpPlaceDriver {
             XCTAssertTrue(element.waitFor(timeout: 5), "\(id): \(screen) shows", file: file, line: line)
         }
         if let shown {
-            // On screen: at least half its frame, across and down, lies in the window. Not
-            // `isHittable` alone: it read false for every marked target of a phone run (menu
-            // items, sheet rows, header buttons) right as the mark played, while the screenshots
-            // show each one in view; it is asked below, after the mark.
+            // At least half its frame, across and down, lies in the window. Not `isHittable` alone:
+            // it can read false for a target in view right as the mark plays; it is asked below,
+            // after the mark.
             let element = Self.element(shown, in: app)
             let window = app.windows.firstMatch.frame
             let inside = window.intersection(element.frame)
             let onScreen = element.exists && !element.frame.isEmpty && inside.height >= element.frame.height / 2
                 && inside.width >= element.frame.width / 2
             XCTAssertTrue(onScreen, "\(id): \(shown) is on screen", file: file, line: line)
-            // And nothing covers it: once the mark has played out (its pulse is 0.5 s), a tap
-            // there reaches it.
+            // Once the mark has played out (its pulse is 0.5 s).
             let reachable = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: element)
             let reached = XCTWaiter().wait(for: [reachable], timeout: 5) == .completed
             XCTAssertTrue(reached, "\(id): \(shown) takes a tap (nothing covers it)", file: file, line: line)
@@ -262,19 +250,16 @@ struct HelpPlaceDriver {
     static let markHold = 4.0
     static let markPulse = 6.0
 
-    /// The mark is drawn, not only played, and leaves nothing behind. The target is held in view
-    /// unmarked first (`-PlainHelpPlaceHold`): that is the baseline. Slowed to a tenth (a 5 s
-    /// pulse), the pulse is sampled until it rests: its tint shows (the mean color moves off the baseline), and
-    /// it grows where its probe says it scales (the span of its ink widens) and never where it
-    /// does not (Reduce Motion, a full-width row). At rest it looks as it did before, and a tap
-    /// on it still does what it does (the screen moves on). One per way a mark is drawn (UIKit's
-    /// pulse, a SwiftUI row, a SwiftUI footer): every place goes through one of them.
-    /// - Parameter grows: whether this target must grow, known here apart from the app (a narrow
-    ///   control grows; a full-width row and anything under Reduce Motion keep the tint alone).
+    /// The target is held in view unmarked first (`-PlainHelpPlaceHold`): that is the baseline. The
+    /// slowed pulse is sampled until it rests: its tint shows (the mean color moves off the
+    /// baseline), and it grows where its probe says it scales (the span of its ink widens) and
+    /// never where it does not. At rest it looks as it did before, and a tap on it still does what
+    /// it does. One per way a mark is drawn (UIKit's pulse, a SwiftUI row, a SwiftUI footer).
+    /// - Parameter grows: known here apart from the app (a narrow control grows; a full-width row
+    ///   and anything under Reduce Motion keep the tint alone).
     func expectVisiblyMarked(_ id: String, element identifier: String, grows: Bool, file: StaticString = #filePath, line: UInt = #line) {
         // A tenth, not a quarter: on a loaded test Mac a sample (the probe, then a screenshot)
-        // took 0.4 to 0.7 s and one query 3.2 s, so the quarter's 2 s pulse got 2, 4 or no
-        // samples and its tint went unseen (build/flaky.log, 2026-12-10).
+        // takes up to 0.7 s and a query up to 3 s, so the quarter's 2 s pulse can go unseen.
         let (app, probe) = open(id, timeout: 60, speed: 0.1, hold: Self.markHold)
         defer { app.terminate() }
         guard let probe else {
@@ -294,11 +279,9 @@ struct HelpPlaceDriver {
         let baseline = Self.look(of: region, in: window, frame: windowFrame)
         var colorChange = 0.0, widest = 0.0, narrowest = Double.infinity
         var look = ""
-        // How densely the pulse was seen: its samples and the longest gap between two.
         var samples = 0, lastSample: Date?, widestGap = 0.0
-        // Screenshots alone through the hold and the whole pulse, no query between them: a query
-        // waits for the app's animations to end, so one asked as the pulse began came back after
-        // it, and the only sample was of the last of the fade.
+        // Screenshots alone through the hold and the whole pulse: a query waits for the app's
+        // animations to end, so one asked as the pulse begins comes back after it.
         let played = Date().addingTimeInterval(Self.markHold + Self.markPulse)
         let deadline = Date().addingTimeInterval(40)
         while Date() < deadline {
@@ -322,8 +305,8 @@ struct HelpPlaceDriver {
         XCTAssertGreaterThan(colorChange, 0.01, "\(id): the tint showed on \(identifier) (\(seen))", file: file, line: line)
         XCTAssertGreaterThan(baseline.inkSpan, 0, "\(id): \(identifier) has ink to measure", file: file, line: line)
         XCTAssertEqual(look.contains("scale"), grows, "\(id): the mark's look \(look)", file: file, line: line)
-        // A width is a count of dots: the tint can take the soft dot at a letter's edge over the ink's
-        // limit, one dot more on a small tile (122 to 123 on the closed Duo). The pulse adds several.
+        // A width is a count of dots: the tint can take the soft dot at a letter's edge over the
+        // ink's limit, one dot more on a small tile. The pulse adds several.
         let still = max(0.005, 1.5 / baseline.inkSpan)
         if grows {
             XCTAssertGreaterThan(widest, 1.01, "\(id): the growth showed (widest \(widest)x)", file: file, line: line)
@@ -337,8 +320,8 @@ struct HelpPlaceDriver {
         XCTAssertLessThan(left, 0.004, "\(id): at rest it looks as before (\(baseline.color) then \(after.color))", file: file, line: line)
         XCTAssertEqual(after.inkSpan, baseline.inkSpan, accuracy: 2, "\(id): at rest its size is as before", file: file, line: line)
         test.attachEveryScreen("\(id)-drawn")
-        // Still itself: a tap reaches it and the screen moves on (a pushed screen, a confirmation,
-        // the sheet closing for Reader). Nothing is confirmed after it.
+        // A tap reaches it and the screen moves on (a pushed screen, a confirmation, the sheet
+        // closing for Reader). Nothing is confirmed after it.
         XCTAssertTrue(element.isHittable, "\(id): \(identifier) takes a tap", file: file, line: line)
         element.tap()
         let movedOn = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == false"), object: element)
@@ -382,13 +365,13 @@ struct HelpPlaceDriver {
         return (sums.map { $0 / count }, right >= left ? Double(right - left + 1) : 0)
     }
 
-    /// A place that does not apply on this screen opens nothing (its card says why).
+    /// Its card says why.
     func expectNotOpened(_ id: String, file: StaticString = #filePath, line: UInt = #line) {
         // The app waits up to 8 s for the place to apply before it opens it anyway.
         let (app, probe) = open(id, timeout: 20)
         defer { app.terminate() }
         XCTAssertNil(probe, "\(id) opened where it does not apply", file: file, line: line)
-        // It ended as unavailable, not by a crash, a hang or a missing route.
+        // Not by a crash, a hang or a missing route.
         let outcome = app.descendants(matching: .any)["helpPlace.outcome"].firstMatch
         XCTAssertTrue(outcome.waitFor(timeout: 10), "\(id): the Open ended", file: file, line: line)
         XCTAssertEqual(outcome.value as? String, "unavailable", "\(id): how the Open ended", file: file, line: line)

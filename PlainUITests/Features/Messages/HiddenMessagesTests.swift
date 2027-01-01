@@ -1,10 +1,10 @@
 #if DEBUG
 import XCTest
 
-/// Hidden messages (docs/state-rules.md, "Messages: hidden messages") on the made-up data
+/// docs/state-rules.md, "Messages: hidden messages", on the made-up data
 /// (`-PlainMessagesDesign hidden`: Ivy's conversation hides its media and has two texts marked
-/// hidden). The simulator has no passcode, so `-PlainPrivateLock faceID` makes the device-owner
-/// ask act as on a device with Face ID, and `-PlainPrivateLockAnswer` answers the asks in turn.
+/// hidden). The simulator has no passcode, so `-PlainPrivateLock faceID` makes the device-owner ask
+/// act as on a device with Face ID, and `-PlainPrivateLockAnswer` answers the asks in turn.
 @MainActor
 final class HiddenMessagesTests: XCTestCase {
     override func setUp() async throws {
@@ -21,9 +21,8 @@ final class HiddenMessagesTests: XCTestCase {
         ] + (state ? ["-PlainHiddenState"] : []) + (trace ? ["-PlainHiddenTrace"] : []) + extra
         app.launch()
         // Beside the page (a wide window) the launch opens the address field's search over the
-        // chat: its Cancel, else Command-period, as the captures close it. On the Duo's inner
-        // screen Cancel takes no tap, and the search left open took the sliver test's taps
-        // (duo-inner, 2026-12-11).
+        // chat, where it takes the test's taps: its Cancel, else Command-period, as on the Duo's
+        // inner screen Cancel takes no tap.
         let cancel = app.buttons["search.cancel"].firstMatch
         if cancel.waitFor(timeout: 3) {
             if cancel.isHittable { cancel.tap() }
@@ -42,7 +41,7 @@ final class HiddenMessagesTests: XCTestCase {
         app.descendants(matching: .any).matching(identifier: "chat.cover")
     }
 
-    /// The covers whose frame is in the message area (a cell scrolled out has no hit point).
+    /// In the message area: a cell scrolled out has no hit point.
     private func visibleCovers(_ app: XCUIApplication) -> [XCUIElement] {
         let area = app.windows.firstMatch.frame.insetBy(dx: 0, dy: 110)
         return covers(app).allElementsBoundByIndex.filter { $0.exists && !$0.frame.isEmpty && area.intersects($0.frame) }
@@ -57,9 +56,8 @@ final class HiddenMessagesTests: XCTestCase {
         return visibleCovers(app).count == count
     }
 
-    /// The visit's count of shown and covered hidden messages in the history, and how many message
-    /// menus have landed (`-PlainHiddenState`, the conversation's hidden element
-    /// `plainHiddenState`: "shown N covered M landed K").
+    /// From `-PlainHiddenState`, the conversation's hidden element `plainHiddenState`: "shown N
+    /// covered M landed K" (K: how many message menus have landed).
     private func hiddenState(_ app: XCUIApplication) -> (shown: Int, covered: Int, landed: Int)? {
         let mark = app.descendants(matching: .any)["plainHiddenState"].firstMatch
         guard mark.waitFor(timeout: 3), let value = mark.value as? String else { return nil }
@@ -68,11 +66,10 @@ final class HiddenMessagesTests: XCTestCase {
         return (shown, covered, landed)
     }
 
-    /// Taps `cover` and waits for its message to show: no cover is left where it was (the row
-    /// keeps its top; rows below make room, so a cover lower down may leave the screen too).
-    /// Only that one shows: the visit shows exactly one more hidden message and covers one fewer,
-    /// and still does a second later (independent Codex review, rounds 24 and 25). `counted`:
-    /// launched with the visit's counts (`launch(state:)`).
+    /// No cover is left where it was (the row keeps its top; rows below make room, so a cover lower
+    /// down may leave the screen too). Only that one shows: the visit shows exactly one more hidden
+    /// message and covers one fewer, and still does a second later. `counted`: launched with the
+    /// visit's counts (`launch(state:)`).
     private func tapAndWaitForShown(_ app: XCUIApplication, _ cover: XCUIElement, timeout: TimeInterval = 4, counted: Bool = true) -> Bool {
         // Read before the tap: the element is bound by index and means another cover after.
         let y = cover.frame.minY, count = visibleCovers(app).count
@@ -99,17 +96,16 @@ final class HiddenMessagesTests: XCTestCase {
         return false
     }
 
-    /// The point at `point`, given in the elements' frames (the window's axes), for a tap or press.
-    /// Measured from the window, never from `app.coordinate`, which lands off the Duo's inner
-    /// screen (`windowPoint(_:)` in IsolatedApplication.swift).
+    /// `point` is in the elements' frames (the window's axes). Measured from the window, never from
+    /// `app.coordinate`, which lands off the Duo's inner screen (`windowPoint(_:)` in
+    /// IsolatedApplication.swift).
     private func windowPoint(_ app: XCUIApplication, _ point: CGPoint) -> XCUICoordinate {
         let window = app.windowFrame
         return app.windowPoint(.zero).withOffset(CGVector(dx: point.x - window.minX, dy: point.y - window.minY))
     }
 
-    /// The visit's first show asks and shows that one; the next tap shows without asking. After
-    /// Hide Again the next tap asks again. Every ask after the first fails (`unlock,fail`), so a
-    /// second ask in the visit would leave its cover, and the ask after Hide Again must.
+    /// After Hide Again the next tap asks again. Every ask after the first fails (`unlock,fail`),
+    /// so a second ask in the visit would leave its cover, and the ask after Hide Again must.
     func testShowOneAsksOnceThenShowsTheNextAtOnce() throws {
         let app = launch(answer: "unlock,fail")
         let before = visibleCovers(app)
@@ -134,7 +130,7 @@ final class HiddenMessagesTests: XCTestCase {
         XCTAssertFalse(app.buttons["chat.hideAgain"].exists, "nothing shows")
     }
 
-    /// Cancel leaves the cover where it was, and the next tap asks again.
+    /// The next tap asks again.
     func testCancelKeepsTheCover() throws {
         let app = launch(answer: "cancel,unlock")
         let before = visibleCovers(app)
@@ -144,7 +140,6 @@ final class HiddenMessagesTests: XCTestCase {
         XCTAssertTrue(tapAndWaitForShown(app, visibleCovers(app)[0]), "the next ask shows it")
     }
 
-    /// A failed ask leaves every cover.
     func testFailureKeepsTheCover() throws {
         let app = launch(answer: "fail")
         let before = visibleCovers(app)
@@ -154,7 +149,7 @@ final class HiddenMessagesTests: XCTestCase {
         XCTAssertFalse(app.buttons["chat.hideAgain"].exists)
     }
 
-    /// A cover's menu offers Show All and nothing that reads its message; Show All shows them.
+    /// Nothing in the menu reads its message.
     func testShowAllFromACoversMenu() throws {
         let app = launch(answer: "unlock")
         let landed = try XCTUnwrap(hiddenState(app)?.landed, "the hidden state is published")
@@ -168,10 +163,8 @@ final class HiddenMessagesTests: XCTestCase {
         assertLandedShown(app, landedBefore: landed)
     }
 
-    /// After Show All from a cover's menu: once the lifted message has landed (the menu's close
-    /// reported over, `landed` past `before`), no cover is left on screen and the visit covers
-    /// nothing (Codex rounds 23 and 26: under the menu the lifted cell is out of the
-    /// accessibility tree, so a count read earlier could miss a stale cover).
+    /// Once the lifted message has landed (the menu's close reported over, `landed` past `before`),
+    /// no cover is left on screen and the visit covers nothing.
     private func assertLandedShown(_ app: XCUIApplication, landedBefore before: Int, file: StaticString = #filePath, line: UInt = #line) {
         let end = Date().addingTimeInterval(8)
         while (hiddenState(app)?.landed ?? before) <= before, Date() < end { pause(0.2) }
@@ -180,9 +173,8 @@ final class HiddenMessagesTests: XCTestCase {
         XCTAssertEqual(hiddenState(app)?.covered, 0, "the visit covers nothing", file: file, line: line)
     }
 
-    /// Show All from a cover's menu with the visit already open: no ask, so the reveal lands
-    /// while the menu still holds the lifted cover, and that cover opens too (independent Codex
-    /// review, round 22). Every ask after the first fails, so a second ask would leave covers.
+    /// No ask, so the reveal lands while the menu still holds the lifted cover, and that cover
+    /// opens too. Every ask after the first fails, so a second ask would leave covers.
     func testShowAllFromACoversMenuWithTheVisitOpen() throws {
         let app = launch(answer: "unlock,fail")
         XCTAssertTrue(tapAndWaitForShown(app, visibleCovers(app)[0]), "the first show asks and shows")
@@ -197,8 +189,7 @@ final class HiddenMessagesTests: XCTestCase {
         assertLandedShown(app, landedBefore: landed)
     }
 
-    /// The header says the way out of the state the chat is in: Show All while only covers show
-    /// (it shows them all), Hide Again while anything hidden shows (hidden-rework).
+    /// Show All while only covers show, Hide Again while anything hidden shows.
     func testTheHeaderShowsAllAndHidesAgain() throws {
         let app = launch(answer: "unlock")
         let showAll = app.buttons["chat.showAll"].firstMatch
@@ -213,7 +204,7 @@ final class HiddenMessagesTests: XCTestCase {
         XCTAssertGreaterThan(visibleCovers(app).count, 0, "everything is covered again")
     }
 
-    /// Hide on a shown text covers it at once, with no ask.
+    /// At once, with no ask.
     func testHideCoversAMessage() throws {
         let app = launch(answer: "fail")
         let before = visibleCovers(app).count
@@ -228,12 +219,11 @@ final class HiddenMessagesTests: XCTestCase {
         XCTAssertTrue(waitForCoverCount(app, before + 1), "the message is covered")
     }
 
-    // MARK: A cover cut by the edge (hidden-rework, 2026-12-11)
+    // MARK: A cover cut by the edge
 
-    /// A cover cut by the history's top edge, only a sliver of it drawn below the header: a long
-    /// press on that sliver opens its menu or does nothing; it never shows the message. A press
-    /// taken for a tap would show it after the ask, which answers yes. On the Duo's inner screen
-    /// the stills' press on such a cover showed it (duo-inner, 2 of 2, 2026-12-11).
+    /// Only a sliver of the cover is drawn below the header: a long press on it opens its menu or
+    /// does nothing. A press taken for a tap would show the message after the ask, which answers
+    /// yes.
     func testAPressOnTheDrawnSliverOfACutCoverNeverShowsIt() throws {
         executionTimeAllowance = 420
         let app = launch(answer: "unlock,fail", extra: ["-PlainHiddenLongHistory"])
@@ -242,10 +232,10 @@ final class HiddenMessagesTests: XCTestCase {
             let top = history.frame.minY
             return covers(app).allElementsBoundByIndex.first { $0.exists && $0.frame.minY < top - 6 && $0.frame.maxY > top + 12 }
         }
-        // Down a little at a time, held before letting go so nothing flings: the older rows come
-        // in at the top edge, every one of them a cover, until one is cut by it. The long history
-        // (`-PlainHiddenLongHistory`, twenty-four older hidden texts) leaves room on every screen;
-        // the made-up chat alone was too short on the Duo's inner screen in landscape (2026-12-11).
+        // Down a little at a time, held before letting go so nothing flings, until a cover is cut
+        // by the top edge. The long history (`-PlainHiddenLongHistory`, twenty-four older hidden
+        // texts) leaves room on every screen; the made-up chat alone is too short on the Duo's
+        // inner screen in landscape.
         var cover = cut()
         for _ in 0..<40 where cover == nil {
             let area = history.frame
@@ -272,20 +262,20 @@ final class HiddenMessagesTests: XCTestCase {
         print("SLIVER menu=\(menu) shown \(before.shown)->\(after.shown) cover=\(frame) top=\(top) press=\(x),\(y)")
         XCTAssertEqual(after.shown, before.shown, "a press on a cover's sliver shows nothing (menu: \(menu), cover \(frame), history top \(top), pressed \(x),\(y))")
         if menu {
-            // Closed as a person closes it: a touch outside, on the chat's name under the dim
-            // (Escape never closed a message menu in these runs, on any simulator).
+            // A touch outside, on the chat's name under the dim: Escape does not close a message
+            // menu.
             app.descendants(matching: .any)["chat.title"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
             XCTAssertTrue(app.buttons["chat.menu.showAll"].waitForNonExistence(timeout: 4), "the cover's menu closes")
             XCTAssertEqual(hiddenState(app)?.shown, before.shown, "closing the menu shows nothing")
         }
     }
 
-    // MARK: VoiceOver (hidden-rework; docs/research/hidden-rework.md, "What VoiceOver hears")
+    // MARK: VoiceOver
 
-    /// What VoiceOver reads in each state, in its order: the header (back, the name, its word)
-    /// before the history, the history top to bottom; a cover is a button that says who and when,
-    /// never what; a shown message says what it holds; Show All and Hide Again say themselves.
-    /// The custom actions and where VoiceOver goes after a double tap: `HiddenVoiceOverTests`.
+    /// In its order: the header (back, the name, its word) before the history, the history top to
+    /// bottom; a cover is a button that says who and when, never what; a shown message says what it
+    /// holds. The custom actions and where VoiceOver goes after a double tap:
+    /// `HiddenVoiceOverTests`.
     func testVoiceOverHearsEachState() throws {
         let app = launch(answer: "unlock", state: false)
         let secrets = ["Send me the group shot?", "The view from the top"]
@@ -305,10 +295,8 @@ final class HiddenMessagesTests: XCTestCase {
         func checkOrder(_ state: String, word: String) {
             let ids: Set<String> = ["chat.back", "chat.title", word, "chat.cover", "chat.bubble.own", "chat.bubble.theirs"]
             // The order is the accessibility tree's: the conversation's own ordering
-            // (`accessibilityElements`, handed to automation as `automationElements`), walked
-            // from the conversation down. A query's matches come in an order of XCTest's
-            // own: it listed the history before the header while the tree had the header first
-            // (tier 1, 2026-12-11, build/hidden-rework-proof/runs/vodiag.log).
+            // (`accessibilityElements`, handed to automation as `automationElements`), walked from
+            // the conversation down. A query's matches come in an order of XCTest's own.
             guard let root = try? app.otherElements["chat.conversation"].firstMatch.snapshot() else {
                 return XCTFail("\(state): the conversation's accessibility tree")
             }
@@ -334,7 +322,6 @@ final class HiddenMessagesTests: XCTestCase {
             XCTAssertEqual(tops, tops.sorted(), "\(state): the history reads top to bottom")
         }
 
-        // Covered: Show All in the header, covers that say only who and when.
         let showAll = app.buttons["chat.showAll"].firstMatch
         XCTAssertTrue(showAll.waitFor(timeout: 3))
         XCTAssertEqual(showAll.label, "Show All")
@@ -359,7 +346,6 @@ final class HiddenMessagesTests: XCTestCase {
         XCTAssertFalse(app.buttons["chat.showAll"].exists)
         checkOrder("one shown", word: "chat.hideAgain")
 
-        // Hide Again: covers again, and the header says Show All.
         again.tap()
         XCTAssertTrue(app.buttons["chat.showAll"].firstMatch.waitFor(timeout: 4))
         XCTAssertEqual(app.buttons["chat.showAll"].firstMatch.label, "Show All")
@@ -367,11 +353,11 @@ final class HiddenMessagesTests: XCTestCase {
         checkOrder("covered again", word: "chat.showAll")
     }
 
-    // MARK: The reader's place (hidden-rework)
+    // MARK: The reader's place
 
-    /// A tap on a cover opens it where it is: every frame of the motion (`-PlainHiddenTrace`) has
-    /// the tapped message's top where the tap found it, so nothing above it moves. At the newest
-    /// message, and again part way up the history.
+    /// Every frame of the motion (`-PlainHiddenTrace`) has the tapped message's top where the tap
+    /// found it, so nothing above it moves. At the newest message, and again part way up the
+    /// history.
     func testRevealKeepsTheReadersPlace() throws {
         let app = launch(answer: "unlock", trace: true)
         for place in ["end", "up"] {
@@ -395,8 +381,8 @@ final class HiddenMessagesTests: XCTestCase {
         }
     }
 
-    /// Hide Again closes every cover with no step: between two frames the history moves no more
-    /// than a spring can (no frame where it lands at once), and it ends where it started.
+    /// Between two frames the history moves no more than a spring can (no frame where it lands at
+    /// once), and it ends where it started.
     func testHideAgainMovesInOneMotion() throws {
         let app = launch(answer: "unlock", trace: true)
         visibleCovers(app)[0].press(forDuration: 0.8)
@@ -441,7 +427,6 @@ final class HiddenMessagesTests: XCTestCase {
 
     private var lastTrace: String?
 
-    /// The next run's table, attached under `name`.
     private func traceRows(_ app: XCUIApplication, _ name: String) -> [TraceRow] {
         let mark = app.otherElements["plainHiddenTrace"]
         let deadline = Date().addingTimeInterval(6)

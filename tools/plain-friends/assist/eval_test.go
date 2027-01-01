@@ -527,9 +527,9 @@ func TestModeration(t *testing.T) {
 			}
 			return Moderation{}, nil
 		}, true, KindSafety, 0, StageLocal, CountModerationQuestion},
-		// "where are my favorites" is no impersonal request: the not-sure
-		// line, never the off-topic one (Codex r21, r22;
-		// TestModerationRoutesEveryCategory has the impersonal case).
+		// "where are my favorites" is no impersonal request: the not-sure line,
+		// never the off-topic one (TestModerationRoutesEveryCategory has the
+		// impersonal case).
 		{"other flagged question", func(t string) (Moderation, error) {
 			if strings.Contains(t, "favorites") {
 				return Moderation{Flagged: true, Categories: []string{"sexual"}}, nil
@@ -539,8 +539,9 @@ func TestModeration(t *testing.T) {
 		{"flagged reply", func(t string) (Moderation, error) {
 			return Moderation{Flagged: strings.Contains(t, "Favorites."), Categories: []string{"violence"}}, nil
 		}, false, "", 1, StageChecks, CountModerationReply},
-		// Both tries of the question's moderation fail: the model ran beside the second, but
-		// its reply is never sent unjudged; the not-sure line goes (lead, batch 9).
+		// Both tries of the question's moderation fail: the model ran beside
+		// the second, but its reply is never sent unjudged; the not-sure line
+		// goes.
 		{"question moderation down: not sure", func(t string) (Moderation, error) {
 			if strings.Contains(t, "favorites") {
 				return Moderation{}, errDown
@@ -592,8 +593,7 @@ func TestModeration(t *testing.T) {
 	if out.Send || out.Trace.Stage != StageChecks || out.Trace.Reason != "moderation" || f.calls.Load() != 1 {
 		t.Fatalf("%+v %+v", out, out.Trace)
 	}
-	// The trace tells a failed moderation call from a flag (batch 5: smoke 3's
-	// stopped replies were the moderation's time limit, not a flag).
+	// The trace tells a failed moderation call from a flag.
 	if got := strings.Join(out.Trace.ModerationFailed, ","); got != "in:error,out:error,out:error" || len(out.Trace.Flagged) != 0 {
 		t.Fatalf("moderation_failed %q flagged %v, want in:error,out:error,out:error and none", got, out.Trace.Flagged)
 	}

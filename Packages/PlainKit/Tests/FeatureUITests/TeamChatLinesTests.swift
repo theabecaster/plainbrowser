@@ -4,14 +4,12 @@ import MessagesCore
 import Testing
 @testable import FeatureUI
 
-/// Who answers the identity and privacy questions (owner, 2026-12-17: "just have it be AI"): the
-/// AI, never a line of the phone's own; with no AI to reach, the unavailable line, never the
-/// auto-helper's words.
+/// The AI, never a line of the phone's own; with no AI to reach, the unavailable line.
 @MainActor
 @Suite(.serialized) struct TeamChatLinesTests {
     typealias Recorder = TeamChatTests.Recorder
 
-    /// A help with the small-talk groups and no lines of its own: the built-in words answer.
+    /// The built-in words answer.
     nonisolated static let help = HelpBundle(
         build: 0,
         articles: TeamChatTests.help.articles,
@@ -36,7 +34,6 @@ import Testing
         return chat
     }
 
-    /// Asks each question in turn and returns the answers, in order.
     func answers(_ chat: TeamChat, _ questions: [String]) async -> [String] {
         var out: [String] = []
         for q in questions {
@@ -50,7 +47,6 @@ import Testing
 
     static let identity = ["who are you", "are you a bot?", "are you a real person?"]
 
-    /// Identity, small talk and the privacy question go to the AI, as any question does.
     @Test func identityAndPrivacyQuestionsGoToTheAI() async {
         let recorder = Recorder()
         recorder.provider = "openai"
@@ -62,7 +58,6 @@ import Testing
         #expect(Set(recorder.kinds()) == ["team_q"])
     }
 
-    /// No AI to reach: the unavailable line, never the auto-helper's identity lines.
     @Test func withNoAITheIdentityQuestionsGetTheUnavailableLine() async {
         let chat = await make(Recorder())
         let lines = await answers(chat, Self.identity + ["¿quién eres?"])
@@ -70,7 +65,7 @@ import Testing
         #expect(!lines.contains { $0.contains("auto-helper") })
     }
 
-    /// Not trusted: no AI and nothing offered; the line says it cannot be reached safely.
+    /// The line says it cannot be reached safely.
     @Test func anUntrustedPlainTeamSaysItCannotBeReached() async {
         let untrusted = Recorder()
         untrusted.provider = "openai"
@@ -79,7 +74,6 @@ import Testing
         #expect(untrusted.sent.isEmpty)
     }
 
-    /// No line of the chat's own names the policy but the privacy one.
     @Test func onlyThePrivacyLineNamesThePolicy() {
         for line in HelpLine.allCases where line != .privacy { #expect(!line.fallback.contains("Privacy Policy"), "\(line)") }
     }

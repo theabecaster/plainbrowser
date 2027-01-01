@@ -4,11 +4,9 @@ import BrowserCore
 import Testing
 import UIKit
 
-/// The address through the top bar's collapse (owner, 2026-12-26: "the URL text can sometimes
-/// overflow behind and then in front of the address field"). The pill rests on the site alone
-/// where the whole host has no room (the Duo upright: "apple.com"), and the band's small capsule
-/// under it drew the whole host, wider than the capsule. One text now, at one place, inside the
-/// capsule on every step, out and back.
+/// The pill rests on the site alone where the whole host has no room (the Duo upright), so the
+/// band's capsule under it must not draw the whole host. One text, at one place, inside the capsule
+/// on every step, out and back.
 @MainActor
 @Suite(.serialized)
 struct TopBandHostTests {
@@ -40,7 +38,7 @@ struct TopBandHostTests {
         for p in steps + steps.reversed() + steps.prefix(56) + steps.prefix(56).reversed() { try check(browser, at: p, page) }
     }
 
-    /// The way back up after a page changed under the small capsule says the new page only.
+    /// The page changed under the small capsule.
     @Test func goingBackUpShowsNoOldText() throws {
         let size = TopBarPairsTests.portrait
         let (browser, window) = try TopBarPairsTests.host(size, corner: TopBarPairsTests.corner(size))
@@ -53,7 +51,7 @@ struct TopBandHostTests {
         }
     }
 
-    /// The small capsule is tapped and read as before: the band's whole glass, the whole host.
+    /// The band's whole glass, the whole host.
     @Test func theBandReadsAndTakesTapsAsBefore() throws {
         let size = TopBarPairsTests.portrait
         let (browser, window) = try TopBarPairsTests.host(size, corner: TopBarPairsTests.corner(size))
@@ -76,7 +74,7 @@ struct TopBandHostTests {
         }
     }
 
-    /// A private page that is not secure keeps the warning's symbol on a top bar's narrowest pill.
+    /// On a top bar's narrowest pill.
     @Test(arguments: [CGFloat(110), 130, 150, 217]) func aTopBarsPrivatePillKeepsTheWarning(_ width: CGFloat) throws {
         let pill = AddressPill(frame: CGRect(x: 0, y: 0, width: width, height: 44))
         pill.fitsNarrowRow = true
@@ -91,7 +89,7 @@ struct TopBandHostTests {
         }
     }
 
-    /// The host changes, and the text size too, while the bar is part way or collapsed.
+    /// The text size changes too.
     @Test func aNewHostMidwayStaysInside() throws {
         let size = TopBarPairsTests.portrait
         let (browser, window) = try TopBarPairsTests.host(size, corner: TopBarPairsTests.corner(size))
@@ -128,7 +126,7 @@ struct TopBandHostTests {
         browser.view.layoutIfNeeded()
     }
 
-    /// The text says Not Secure, in words or as its symbol (beside a private page's own mark).
+    /// In words or as its symbol, beside a private page's own mark.
     private func warns(_ text: NSAttributedString?, isPrivate: Bool) -> Bool {
         guard let text else { return false }
         return text.string.contains("Not Secure") || text.string.filter { $0 == "\u{FFFC}" }.count >= (isPrivate ? 2 : 1)
@@ -142,7 +140,6 @@ struct TopBandHostTests {
         let band = browser.duo.top.band, pill = browser.pill
         let pillText = pill.hostLabelView, bandText = band.hostLabel
         func frame(_ view: UIView) -> CGRect { view.convert(view.bounds, to: browser.view) }
-        // The page on screen, in the pill and the band alike, whichever shows; its warning too.
         let said = try #require(bandText.attributedText)
         #expect(said.string == pillText.attributedText?.string, "one text, \(note) at \(p)")
         let host = try #require(URL(string: page.url)?.host())
@@ -150,7 +147,7 @@ struct TopBandHostTests {
         if page.notSecure { #expect(warns(said, isPrivate: page.isPrivate), "\(said.string), \(note) at \(p)") }
         let pillShows = pill.alpha > 0.01, bandShows = bandText.alpha > 0.01
         #expect(pillShows || bandShows, "the address never goes, \(note) at \(p)")
-        // The least shape drawn around the text: the pill's glass, the band's capsule, or both.
+        // The pill's glass, the band's capsule, or both.
         var shapes: [CGRect] = []
         if pillShows { shapes.append(frame(pill)) }
         if band.hostCapsule.alpha > 0.01 { shapes.append(frame(band.hostCapsule)) }

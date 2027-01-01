@@ -3,8 +3,7 @@ import PlainSQLite
 import PlainTestSupport
 import XCTest
 
-/// Design section 10, P4: PlainSQLite's micro benchmarks (clock, CPU, memory). `measure` has no
-/// baseline here, so they can't fail; they are a measuring tool and run only with
+/// `measure` has no baseline here, so these can't fail: a measuring tool, run only with
 /// PLAIN_SLOW_TESTS=1 (each seeds 10k rows).
 final class Benchmarks: XCTestCase {
     var database: TestDatabase!
@@ -68,9 +67,7 @@ final class Benchmarks: XCTestCase {
         }
     }
 
-    // Lane K additions.
 
-    /// Runs `body` as one awaited unit inside `measure`.
     func measureAsync(_ body: @escaping @Sendable () async throws -> Void) {
         measure(metrics: metrics) {
             let done = expectation(description: "done")
@@ -82,7 +79,7 @@ final class Benchmarks: XCTestCase {
         }
     }
 
-    /// 1,000 awaited trivial reads, one after the other: the per-read hop and transaction cost.
+    /// The per-read hop and transaction cost.
     func testThousandAwaitedTrivialReads() throws {
         let writer = database.writer
         measureAsync {
@@ -90,10 +87,10 @@ final class Benchmarks: XCTestCase {
         }
     }
 
-    /// The same on a file pool, where reads run on a reader connection.
+    /// On a file pool, where reads run on a reader connection.
     func testThousandAwaitedTrivialPoolReads() throws {
         let pool = try TestDatabase(.pool)
-        // XCTest runs on main, where a file pool's bootstrap traps (P1): set up asynchronously.
+        // XCTest runs on main, where a file pool's bootstrap traps: set up asynchronously.
         let writer = pool.writer
         let created = expectation(description: "created")
         Task {
@@ -106,7 +103,6 @@ final class Benchmarks: XCTestCase {
         }
     }
 
-    /// 20,000 lookups by id in one read, through a cached statement.
     func testTwentyThousandLookupsByIDInOneRead() throws {
         let writer = database.writer
         measureAsync {
@@ -122,7 +118,6 @@ final class Benchmarks: XCTestCase {
         }
     }
 
-    /// 20,000 cached inserts, then 20,000 cached updates, each in one write transaction.
     func testTwentyThousandCachedInserts() throws {
         let writer = database.writer
         try database.writer.bootstrapWrite { db in try db.execute(sql: "CREATE TABLE bench (id INTEGER PRIMARY KEY, a, b)") }

@@ -15,10 +15,9 @@ import (
 	"plainbrowser.com/plain-friends/proto"
 )
 
-// photo gives the smoke account a profile photo in its DM, as the app sends
-// one (protocol §9 `profile` with `avatar`): a made-up portrait, 320 px, so
-// the phone's chat and countdown card show a picture of the sender
-// (countdown-card-person's real-path proof).
+// photo gives the smoke account a profile photo in its DM, as the app sends one
+// (protocol §9 `profile` with `avatar`): a made-up portrait, 320 px, so the
+// phone's chat and countdown card show a picture of the sender.
 func (s *smoke) photo(ctx context.Context) int {
 	f := s.f
 	pic := smokePortrait(320)

@@ -7,15 +7,13 @@ import WebEngine
 // MARK: - Calendar, contact and AR files from pages (docs/decisions.md, "Calendar, contact and AR files")
 
 extension BrowserViewController {
-    /// A page's calendar file, contact card or 3D model: the system's own sheet, as Safari shows
-    /// it, over whatever is on screen. The person adds the event or the contact there, or cancels;
-    /// Plain adds nothing. The engine saves the file as a download only when this can't be shown.
+    /// A calendar file, contact card or 3D model in the system's own sheet: Plain adds nothing itself. The engine saves the
+    /// file as a download only when this can't be shown.
     public func download(_ download: Download, show content: SystemFileContent, done: @escaping () -> Void) -> Bool {
-        // No window (the scene is going): the file is saved as a download instead.
         guard view.window != nil else { return false }
         let watcher = SystemSheetWatcher { [weak self] in
             done()
-            // What waited behind it: these sheets tell the browser nothing.
+            // These sheets tell the browser nothing.
             self?.showPendingToast()
         }
         let sheet: UIViewController
@@ -30,7 +28,7 @@ extension BrowserViewController {
         case .arModel(let file):
             sheet = ModelPreviewController(file: file, watcher: watcher)
         }
-        // The sheet keeps its watcher (its delegates are weak), and a swipe down ends it too.
+        // The sheet keeps its watcher: its delegates are weak.
         watcher.retain(by: sheet)
         sheet.presentationController?.delegate = watcher
         Signposts.signposter.emitEvent(Signposts.systemFileShow, "\(content.kind.rawValue, privacy: .public)")
@@ -40,11 +38,8 @@ extension BrowserViewController {
     }
 }
 
-/// Dismisses a system sheet when it says it is finished (Add, Done or Cancel) and runs `done` once,
-/// whichever way it went. The delegate of EventKitUI's sheet
-/// (`eventEditViewController:didCompleteWithAction:`), ContactsUI's
-/// (`contactViewController:didCompleteWithContact:`), Quick Look's and the presentation's, by
-/// selector where the framework is not linked.
+/// Dismisses a system sheet when it says it is finished and runs `done` once, whichever way it went. By selector where
+/// the framework is not linked.
 private final class SystemSheetWatcher: NSObject, UIAdaptivePresentationControllerDelegate, QLPreviewControllerDelegate {
     private var done: (() -> Void)?
     nonisolated(unsafe) private static var key: UInt8 = 0
@@ -88,8 +83,7 @@ private final class SystemSheetWatcher: NSObject, UIAdaptivePresentationControll
     }
 }
 
-/// AR Quick Look for a model a page sent: Quick Look shows a `.usdz` or `.reality` file in AR, or
-/// as an object where the device has no AR. The file is the download's own, deleted when it closes.
+/// The file is the download's own, deleted when the preview closes.
 private final class ModelPreviewController: QLPreviewController, QLPreviewControllerDataSource {
     nonisolated private let file: URL
 

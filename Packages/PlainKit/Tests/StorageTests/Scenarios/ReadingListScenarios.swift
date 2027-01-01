@@ -3,7 +3,6 @@ import Foundation
 @testable import Storage
 import Testing
 
-/// The reading list: saving (with and without a copy), reading, searching, marking and removing.
 struct ReadingListScenarios {
     func readingList() async throws {
         let run = try ScenarioRun("ReadingList")

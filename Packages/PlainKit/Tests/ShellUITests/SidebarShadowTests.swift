@@ -8,8 +8,7 @@ import Testing
 import UIKit
 import WebEngine
 
-/// The sidebar floating over the page: at rest its shadow has a path (scrolling its list redraws
-/// nothing), and a new size never keeps the old shape.
+/// At rest the shadow has a path, so scrolling the list redraws nothing.
 @MainActor @Suite(.serialized) struct SidebarShadowTests {
     @Test func aRestingFloatingSidebarHasAShadowPath() async throws {
         let database = try AppDatabase.inMemory()
@@ -19,8 +18,8 @@ import WebEngine
         let browser = BrowserViewController(
             session: session, data: data, sheets: FeatureSheets(addressBar: data), launch: .search, onLaunchReady: {}
         )
-        // Nothing comes back from the test app's scene: a side pane another suite left open there leaves
-        // the sidebar no room to open.
+        // A side pane another suite left open in the test app's scene leaves the sidebar no room to
+        // open.
         browser.sidePaneUI.didRestore = true
         browser.duo.didRestoreSidebar = true
         browser.loadViewIfNeeded()
@@ -41,7 +40,7 @@ import WebEngine
         browser.duo.tabLayout = .left
         browser.updateDuoLayout()
         browser.setSidebar(.expanded, flicked: false)
-        // A poll on the settle's end, which comes on the main queue; 30 s only guards a hang.
+        // The settle's end comes on the main queue; 30 s only guards a hang.
         let deadline = ContinuousClock.now + .seconds(30)
         while browser.duo.sidebarInterval != nil, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
         let sidebar = try #require(browser.duo.sidebar)
@@ -60,7 +59,6 @@ import WebEngine
         #expect(sidebar.view.layer.shadowPath?.boundingBox == sidebar.view.bounds)
     }
 
-    /// A size change the test ends itself.
     private final class Rotation: NSObject, UIViewControllerTransitionCoordinator {
         private var completions: [(any UIViewControllerTransitionCoordinatorContext) -> Void] = []
         func end() { for completion in completions { completion(self) } }

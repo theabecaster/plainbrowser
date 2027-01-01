@@ -375,6 +375,9 @@ phone's shape, Settings links and "Show in Files" have no iOS app to open.
 - APNs keeps **one** undelivered notification per app, not one per collapse id.
 - The notification extension has about 30 s and 24 MB (reported). If it does not answer, the original
   content shows. It does not run when alerts are off.
+- The notification extension may go on after it called the content handler, under
+  `ProcessInfo.performExpiringActivity`: on an iPhone 14 Pro all of 16 short requests (150 to 330 ms) made that
+  way finished, and a burst of 10 pushes ran in one process. iOS promises no length of time.
 - Hiding a push needs `com.apple.developer.usernotifications.filtering`
   (`docs/messages-followups.md`).
 - `%u` in a hidden-preview placeholder is the system's count of rows, not an app count.

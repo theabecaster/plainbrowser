@@ -223,6 +223,24 @@ struct TabGalleryMetricsTests {
         #expect(grid.contentMinY == innerLandscape.contentMinY)
     }
 
+    /// Regions as iOS 27.2 gives them on the simulators.
+    @Test func onlyARegionAtTheTopLowersTheCascade() {
+        func top(_ regions: [CGRect], width: CGFloat, height: CGFloat) -> CGFloat {
+            TabGalleryMetrics.occludedTop(regions, over: CGRect(x: 0, y: 0, width: width, height: height), height: height)
+        }
+        let side = CGRect(x: 0, y: 0, width: 54, height: 402)
+        #expect(top([side], width: 874, height: 402) == 0, "an iPhone on its side: the status bar down the left")
+        #expect(top([side.offsetBy(dx: 820, dy: 0)], width: 874, height: 402) == 0, "the other way round")
+        #expect(top([CGRect(x: 0, y: 0, width: 402, height: 54)], width: 402, height: 874) == 54, "the status bar upright")
+        // The Duo's outer screen: the camera, then the system's side column, bounded.
+        let camera = CGRect(x: 399.7, y: 29.3, width: 37, height: 37), column = CGRect(x: 382, y: 0, width: 84, height: 174)
+        #expect(abs(top([camera], width: 466, height: 678) - 66.3) < 0.001)
+        #expect(abs(top([camera, column], width: 466, height: 678) - 678 / 5) < 0.001)
+        #expect(top([camera, column], width: 382, height: 678) == 0, "beside the cards' area")
+        #expect(top([CGRect(x: 0, y: 500, width: 84, height: 100)], width: 466, height: 678) == 0, "low on the screen")
+        #expect(top([], width: 466, height: 678) == 0)
+    }
+
     @Test func gridCardsTakeThePageShapeWithinBounds() {
         #expect(abs(innerLandscape.thumbnailAspect - (669.0 - 24) / 951) < 0.001)
         #expect(innerPortrait.thumbnailAspect == TabGalleryMetrics.gridAspect.upperBound)

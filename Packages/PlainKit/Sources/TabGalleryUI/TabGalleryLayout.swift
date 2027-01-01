@@ -123,6 +123,18 @@ struct TabGalleryMetrics: Equatable {
     static let closeMinimumShownFraction: CGFloat = 0.5
     static let maxGridRows = 3
 
+    /// The bottom edge of the sensor regions (`UIView.occlusions`) at the top of the cards' area,
+    /// `clip`, in a gallery `height` tall: the camera of the Duo's outer screen sits below the safe
+    /// area's top. A region that runs on past the middle is none: on an iPhone on its side, iOS gives
+    /// the status bar as a strip down the whole side. Bounded, so an unexpected region can never
+    /// squeeze the cards.
+    static func occludedTop(_ regions: [CGRect], over clip: CGRect, height: CGFloat) -> CGFloat {
+        let atTop = regions.filter { region in
+            region.maxX > clip.minX && region.minX < clip.maxX && region.minY < height / 4 && region.maxY <= height / 2
+        }
+        return min(atTop.map(\.maxY).max() ?? 0, height / 5)
+    }
+
     var style: Style { isCompactWidth ? .cascade : .grid }
 
     /// Inside the safe area, above the floating bar.

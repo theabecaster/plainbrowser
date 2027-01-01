@@ -1398,7 +1398,7 @@ More, the Private | Tabs switch, and "+" with Done each have one place in every 
 - A zoom turned around mid-way hands the bars over at the turn (`TabGalleryTransition.onReverse`).
 - A grid with more than one page has dots, not a peek of the next page, which would move the middle gap off the fold.
 - Four tabs or fewer on a very wide window show as two columns.
-- A camera below the safe area's top lowers the cascade.
+- A camera below the safe area's top lowers the cascade. The status bar down the side of an iPhone on its side does not (`TabGalleryMetrics.occludedTop`).
 
 ### Empty-tab cards are drawn at rest
 

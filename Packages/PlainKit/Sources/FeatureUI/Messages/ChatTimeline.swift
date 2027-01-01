@@ -171,7 +171,7 @@ nonisolated struct ChatTimeline: Sendable {
                 if message.isOwn, let delivery = message.delivery {
                     let uploads = Self.uploads(message)
                     if uploads, !message.isCovered {
-                        status = uploadAhead ? .waitingTurn : .uploading
+                        status = uploadAhead || message.uploadWaits ? .waitingTurn : .uploading
                     } else if !takesRetries, delivery == .failed {
                         status = .refused
                     } else if retrying.contains(message.id), delivery == .failed || delivery == .sending {

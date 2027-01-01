@@ -514,6 +514,8 @@ public struct MessageItem: Identifiable, Hashable, Sendable {
     public var reactions: [Reaction]
     /// Own messages only.
     public var delivery: Delivery?
+    /// Own, a photo, video or file on its way up: the server has held it for long ("Waiting to send").
+    public var uploadWaits = false
     /// Own messages only: the people it has not reached because their key change waits for Accept,
     /// by shown name.
     public var notDeliveredTo: [String] = []

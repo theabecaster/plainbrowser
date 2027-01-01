@@ -233,7 +233,7 @@ extension MessagesEngine {
         guard scope?.live == true, case .http(let status, let code, _, let wait) = error else { return .transient }
         if status == 429 || status >= 500, let wait, wait > 0 {
             let (time, isCut) = timeNamed(wait, status: status)
-            await noteReserveWait(until: time, bytes: 0, key: waitsKey)
+            await noteReserveWait(until: time, bytes: 0, key: waitsKey, isFailure: status >= 500)
             return isCut ? .waits(time) : .later(time)
         }
         switch status {
@@ -475,7 +475,7 @@ extension MessagesEngine {
             // Not taken: the server was busy.
             if case .http(let status, _, _, let wait?) = error, wait > 0, status == 429 || status >= 500 {
                 let time = timeNamed(wait, status: status).time
-                await noteReserveWait(until: time, bytes: 0, key: Self.partWaitsKey)
+                await noteReserveWait(until: time, bytes: 0, key: Self.partWaitsKey, isFailure: status >= 500)
                 if s.live { wakeTransfers(at: time) }
                 return false
             }

@@ -403,6 +403,34 @@ struct ShareSender: Sendable {
         } catch { throw Refusal.failed(.needsPlain) }
     }
 
+    /// One `delivered` receipt for messages of one sender, to that sender's devices only (protocol
+    /// §14 "The notification extension's receipt"). Any doubt sends nothing and keeps nothing: the
+    /// app tells the sender when it runs. True when the server took it.
+    @discardableResult
+    func sendDelivered(_ messages: [ID16], for shown: ShownMessage) async -> Bool {
+        let session = shown.session
+        let reader = NotificationProcessor(secrets: secrets, files: files, fetch: { _ in nil })
+        guard let token = reader.validatedSessionToken(for: session) else { return false }
+        do {
+            let chat = try self.chat(shown.conversation, session: session)
+            guard shown.sender != chat.snapshot.accountID, chat.conversation.members.contains(where: { $0.account == shown.sender })
+            else { return false }
+            let content = OutboxContent(
+                body: BodyEncoder.receipt(.delivered, targets: messages.suffix(100)), envelopeClass: EnvelopeClass.control.rawValue,
+                audience: .account, toAccount: shown.sender.uuidString
+            )
+            let sealed = try await seal(
+                content, kind: .receipt, clientID: Identifiers.makeClientID(nowMs: now()), to: [shown.sender], in: chat, session: session, token: token
+            )
+            try await stillCurrent(session, token: token)
+            // A block, a removed device or a chat that went while it was sealed.
+            guard files.snapshot(secrets: secrets, session: session)?.generation == sealed.generation, !Task.isCancelled else { return false }
+            let request = try await api.request("POST", "/v1/bundles", token: Base64URL.encode(token), body: Wire.encode(sealed.bundle))
+            try await api.send(request)
+            return true
+        } catch { return false }
+    }
+
     private func get<Response: Decodable>(_ path: String, _ bearer: String) async throws -> Response {
         do { return try await api.call("GET", path, token: bearer) } catch {
             if error.isUnknownOutcome { throw Refusal.failed(.offline) }

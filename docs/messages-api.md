@@ -1433,7 +1433,7 @@ bundle (protocol §14), so the dedup key answers.
 | Envelopes per bundle | 160 |
 | Request bodies | §3 table |
 | Messages | 30 `message` bundles a minute per account (moderation may tighten) |
-| Other queued bundles | 120 `control` and `self` bundles a minute per account, counted like the message limit (moderation 4.2); typing is separate |
+| Other queued bundles | 120 `control` and `self` bundles a minute per account, counted like the message limit (moderation 4.2); the notification extension's receipts (protocol §14) count here too; typing is separate |
 | DM requests | 1 pending `message` bundle per sender per DM request |
 | Group requests | 5 pending per account from accounts it has not accepted |
 | Pings | 3 a minute and 10 a clock hour per sender per conversation (one message counts once; the minute is checked first and a message it lowers does not count toward the hour); the rest become `normal` |

@@ -18,18 +18,21 @@ public enum NotificationPresenter {
         /// The extension closes it when it hands the notification back, on either path (its expiry
         /// included), so no record write runs after.
         var gate: CountdownWriteGate? = nil
+        var shown: ShownMessageSlot? = nil
         #if DEBUG
         var testCenter: TestCenter? = nil
         #endif
     }
 
-    /// The whole of the extension's work for one push.
+    /// The whole of the extension's work for one push, but for the receipt (`shown`), which waits
+    /// until the notification is handed over.
     public static func process(
         _ original: UNNotificationContent,
         environment: MessagesSharedEnvironment? = nil,
-        gate: CountdownWriteGate? = nil
+        gate: CountdownWriteGate? = nil,
+        shown: ShownMessageSlot? = nil
     ) async -> UNNotificationContent {
-        await runProcess(original, ProcessDependencies(environment: environment, gate: gate))
+        await runProcess(original, ProcessDependencies(environment: environment, gate: gate, shown: shown))
     }
 
     #if DEBUG
@@ -39,6 +42,7 @@ public enum NotificationPresenter {
         secrets: (any SecretStore)? = nil,
         fetch: NotificationProcessor.Fetch? = nil,
         nowMs: (@Sendable () -> UInt64)? = nil,
+        shown: ShownMessageSlot? = nil,
         testCenter: TestCenter?
     ) async -> UNNotificationContent {
         await runProcess(
@@ -48,6 +52,7 @@ public enum NotificationPresenter {
                 secrets: secrets,
                 fetch: fetch,
                 nowMs: nowMs,
+                shown: shown,
                 testCenter: testCenter
             )
         )
@@ -160,6 +165,7 @@ public enum NotificationPresenter {
                 gate: deps.gate ?? CountdownWriteGate()
             )
         }
+        deps.shown?.set(ShownMessage(decision, session: session))
         return shown
     }
 

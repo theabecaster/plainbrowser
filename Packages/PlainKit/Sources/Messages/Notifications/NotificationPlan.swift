@@ -76,6 +76,12 @@ public enum NotificationChoices {
     /// Seconds into the extension's run. At 30 s `serviceExtensionTimeWillExpire` would deliver the
     /// generic row instead of the one already made, so 5 s stay free for the hand-off.
     public static let countdownRecordDeadlineSeconds: Int64 = 25
+    /// A `delivered` receipt's requests in all. The notification is already handed over, but iOS
+    /// keeps the extension running meanwhile.
+    public static let receiptLimit: Duration = .seconds(5)
+    /// The server takes 120 receipts, edits, unsends and reads a minute from an account, on all its
+    /// phones together. Five phones at this rate leave the app 20 of them.
+    public static let receiptsPerMinute = 20
     /// The picture handed to iOS, long side in pixels: about 3 MB decoded of the extension's 24 MB.
     public static let picturePixels = 1024
     /// The largest picture the extension reads, on its long side, from the picture's header: twice

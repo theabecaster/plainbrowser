@@ -212,6 +212,24 @@ import Testing
         await o.pair.stop()
     }
 
+    /// Rows expire while the page after the first is asked for. A loss is noted only when one of them
+    /// was not in the first page, whether both are one batch or not.
+    @Test(arguments: [good, weak], [true, false]) func anExpiryInTheNextPageIsALossOnlyPastTheFirst(link: Double, isLoss: Bool) async throws {
+        let o = try await Self.open(link: link), server = o.pair.server, ben = o.ben
+        let device = try #require(await ben.own?.device), place = await ben.committedQueue()
+        try await Self.sendWithOutcomeBehind(o)
+        let drain = try await Self.secondAsked(o)
+        if link == Self.weak { try await eventually("the first page is stored") { await ben.committedQueue() == place + 3 } }
+        #expect(await ben.heldQueuePages == (link == Self.good ? 1 : 0))
+        await server.expireQueue(of: device, through: isLoss ? nil : place + 3)
+        await server.release(Self.ask)
+        #expect(await drain.value)
+        #expect(await ben.notedLoss == isLoss)
+        #expect(await ben.committedQueue() == place + 5)
+        try await eventually("what came shows") { await o.shown == (isLoss ? Self.firstWords : Self.outcome) }
+        await o.pair.stop()
+    }
+
     @Test func aNextPageThatIsCutOffLeavesTheFirst() async throws {
         let o = try await Self.open(), server = o.pair.server
         try await Self.sendWithOutcomeBehind(o)

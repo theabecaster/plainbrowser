@@ -215,7 +215,7 @@ import Testing
     }
 }
 
-private extension MessagesEngine {
+extension MessagesEngine {
     /// Noted, and not told or dropped yet.
     var notedLoss: Bool {
         get async { ((try? await store?.read { db in try db.engineValue("away.loss") }) ?? nil) == Data([1]) }

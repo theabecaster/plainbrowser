@@ -806,9 +806,10 @@ actor FakeServer: MessagesTransport {
 
     /// The 30-day queue expiry (api §6 rule 3): the device's rows are gone, and the queue says how
     /// far with `expired_through`.
-    func expireQueue(of device: ID16) {
-        expired[device] = heads[device] ?? 0
-        queues[device] = []
+    func expireQueue(of device: ID16, through place: UInt64? = nil) {
+        let end = place ?? heads[device] ?? 0
+        expired[device] = end
+        queues[device]?.removeAll { ($0["q"] as? UInt64 ?? 0) <= end }
     }
 
     /// A point-in-time restore of the database: the history log goes back to its first `keep`

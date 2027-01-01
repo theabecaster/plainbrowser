@@ -209,6 +209,59 @@ import Testing
         await t.stop()
     }
 
+    /// The read in front waits for the wake's page: each row is sent, acknowledged and told once.
+    @Test func plainOpenedDuringAWakeWaitsForItsPage() async throws {
+        let t = try await away(), ben = t.ben.engine
+        let texts = ["one", "two", "three"]
+        try await send(texts, t)
+        let place = await ben.committedQueue()
+        let rows = await t.server.queueRowsSent["ben"] ?? 0, acks = await t.server.ackPlaces["ben"]?.count ?? 0, bundles = await t.server.acceptedBundles
+        await t.server.hold(Self.page, of: "ben")
+        let waking = Task { await ben.backgroundRefresh() }
+        try await eventually("its page is on the way") { await t.server.waitingCount(Self.page) == 1 }
+        let opening = Task { await ben.setActive(true) }
+        try await eventually("the read in front waits for it") { await ben.queueReadsForPageBehind.count == 1 }
+        #expect(await t.server.waitingCount(Self.page) == 1)
+        await t.server.release(Self.page)
+        try await within("the wake ends") { await waking.value }
+        await opening.value
+        try await eventually("connected") { await t.ben.probe.connection == .connected }
+        try await eventually("Ana sees them delivered") { await t.ana.item("three", in: t.chat)?.delivery == .delivered }
+        #expect(await t.ben.texts(in: t.chat) == ["hi"] + texts)
+        #expect(await t.server.queueRowsSent["ben"] == rows + texts.count)
+        #expect(await Array((t.server.ackPlaces["ben"] ?? []).dropFirst(acks)) == [place + 3])
+        #expect(await t.server.acceptedBundles == bundles + 1, "one receipt")
+        await t.stop()
+    }
+
+    /// Plain was opened and left while a page was on its way, and the read from then still waits for it.
+    /// The wake waits for both only so long.
+    @Test(arguments: [false, true]) func aWakeEndsInTimeBehindAReadThatWaits(isEndedByIOS: Bool) async throws {
+        let t = try await away(limit: isEndedByIOS ? 30 : 2, settle: 0.5), ben = t.ben.engine
+        try await send(["one", "two"], t)
+        let before = await marks(t.ben)
+        await t.server.hold(Self.page, of: "ben")
+        let behind = Task { await ben.drainQueue() }
+        try await eventually("a page is on the way") { await t.server.waitingCount(Self.page) == 1 }
+        await ben.setActiveForTest()
+        let front = Task { await ben.drainQueue() }
+        try await eventually("the read in front waits for it") { await ben.queueReadsForPageBehind.count == 1 }
+        await ben.setActive(false)
+        let waking = Task { await ben.backgroundRefresh() }
+        try await eventually("the wake collects") { await ben.isCollectingAway }
+        if isEndedByIOS { waking.cancel() }
+        try await within("the wake ends", seconds: 6) { await waking.value }
+        #expect(await marks(t.ben) == before)
+        #expect(await ben.queueReadsForPageBehind.count == 1, "the read still waits")
+        #expect(await t.server.waitingCount(Self.page) == 1, "nothing is asked beside it")
+        await t.server.release(Self.page)
+        #expect(await behind.value)
+        #expect(await front.value)
+        #expect(await t.ben.texts(in: t.chat) == ["hi", "one", "two"])
+        try await eventually("acknowledged") { await t.server.queuedRows(of: t.device) == 0 }
+        await t.stop()
+    }
+
     // MARK: What it leaves
 
     private func isPictureHere(_ t: Phones) async -> Bool {
@@ -431,6 +484,7 @@ private final class Gate: Sendable {
 }
 
 private extension MessagesEngine {
+    var isCollectingAway: Bool { scope?.collectsAway == true }
     func triedForCardPictures() { scope?.cardImageConnectTryAt = nowMs }
     func useSmallerQueuePages() { scope?.queuePage.wasCutOff(asked: FixedChoices.messagesQueuePage) }
     func setQueueRowHook(_ hook: (@Sendable () async -> Void)?) { queueRowBeforeHandle = hook }

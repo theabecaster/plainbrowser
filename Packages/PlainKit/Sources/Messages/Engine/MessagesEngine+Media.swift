@@ -746,8 +746,8 @@ extension MessagesEngine {
         }
         let way = UploadProgress(sizes: items.map(\.size))
         var refs: [UploadItem] = []
-        // An open upload first: an earlier item that goes up again may need its place.
-        let isOpen = items.map { $0.state != .finalized && $0.serverID != nil }
+        // An open upload, or one that has a place, first: an earlier item that goes up again may need it.
+        let isOpen = items.map { $0.state != .finalized && ($0.serverID != nil || s.places.held[$0.fileName] != nil) }
         for index in items.indices.filter({ isOpen[$0] }) + items.indices.filter({ !isOpen[$0] }) {
             let item = items[index]
             if Task.isCancelled || !s.live { return }
@@ -898,8 +898,8 @@ extension MessagesEngine {
         }
         // The app ended before that was the message's end.
         if item.isRefused { throw UploadError.final("refused") }
-        let goesInParts = item.isCut && sendingFolder() != nil
-        if goesInParts, s.picturesWait { throw UploadError.transient }
+        let canGoInParts = sendingFolder() != nil, isCut = item.isCut && canGoInParts
+        if isCut, s.picturesWait { throw UploadError.transient }
         let staging = ensureStagingFolder(for: s, base: startStore.directory ?? scratchFolder)
         let afterPrepareFinish = prepareAfterFinishForTest // test seam
         var prepareStarted = false // test seam
@@ -988,12 +988,17 @@ extension MessagesEngine {
         let current = item.fileName
         // One that may be up is finalized first, which needs no room: only what holds every request
         // holds it.
-        let isUp = s.openReserves[current]?.object != nil
+        let kept = s.openReserves[current], isUp = kept?.object != nil
         let id = UUID()
         s.places.enter(current, by: id)
         defer { if s.places.leave(current, by: id, keeps: s.openReserves[current] != nil) { grantPlaces() } }
         if let time = await reserveWait(bytes: isUp ? 0 : AttachmentCipher.sealedLength(plaintextLength: Int(item.size))) { throw UploadError.waits(time) }
         guard s.live else { throw CancellationError() }
+        // Nothing waits between this and the place: another network asks again only those that wait for
+        // one. A reserve that got no answer is repeated as it was, whatever the link is now.
+        let goesInParts = isCut || canGoInParts && (kept?.isInParts ?? uploadPace.isSlow)
+        // It may have got a place while the link was slow.
+        if !goesInParts, s.places.end(current) { grantPlaces() }
         if goesInParts, !isUp { try takePlace(place(of: item, message: message, client: client), by: id) }
         progress(.sealing)
         let earlier = takeOpenReserve(current)
@@ -1120,20 +1125,25 @@ extension MessagesEngine {
                 s.openReserves[current] = open
                 // Without an answer, or with a 5xx, its bytes may be there.
                 asksAgain = true
-                let response: HTTPURLResponse
+                let response: HTTPURLResponse, started = ContinuousClock.now
                 do {
                     response = try await config.transport.upload(put, fromFile: sealedFile) { fraction in progress(.uploading(fraction)) }
                 } catch {
                     try Task.checkCancellation()
+                    if PageSize.isCutOff(error) { uploadPace.wasCutOff(open.size, after: ContinuousClock.now - started) }
                     throw UploadError.cut
                 }
                 asksAgain = (500..<600).contains(response.statusCode)
                 // Cancelled while it went up (Undo Send, a delete): it is never finalized.
                 try Task.checkCancellation()
                 guard s.live else { throw CancellationError() }
+                if (200..<300).contains(response.statusCode) { uploadPace.sent(open.size, in: ContinuousClock.now - started) }
                 guard (200..<300).contains(response.statusCode) else {
                     // 400 and 408 are how storage ends a body that stood still: nothing is stored.
-                    if [400, 408].contains(response.statusCode) { throw UploadError.cut }
+                    if [400, 408].contains(response.statusCode) {
+                        uploadPace.wasCutOff(open.size, after: ContinuousClock.now - started)
+                        throw UploadError.cut
+                    }
                     throw asksAgain || response.statusCode == 403 ? UploadError.transient : UploadError.final("refused")
                 }
             }

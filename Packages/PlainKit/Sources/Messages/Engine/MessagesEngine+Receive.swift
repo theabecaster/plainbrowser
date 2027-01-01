@@ -39,6 +39,7 @@ extension MessagesEngine {
             linkPace.forget()
             pagePace.forget()
             partPace.forget()
+            uploadPace.forget()
             s.pathTask = Self.$bound.withValue(key) {
                 LifecycleGateContext.$heldEngines.withValue([]) {
                     Task { [weak self] in
@@ -48,6 +49,8 @@ extension MessagesEngine {
                             self.pagePace.forget()
                             await self.endQueueHolds()
                             self.partPace.forget()
+                            self.uploadPace.forget()
+                            await self.placesAskAnew()
                             await self.serverMayBeBack()
                         }
                     }

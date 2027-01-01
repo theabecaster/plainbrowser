@@ -499,6 +499,13 @@ extension FixedChoices {
     /// Sealed files kept between two tries, for a request the server may have taken, are this large in
     /// all: one of the largest size. Past it the oldest goes, and its item is sealed and reserved anew.
     public static let messagesOpenReservesMaxBytes = messagesVideoMaxBytes
+    /// An upload starts in parts when the last thing sent took over `messagesSlowPost` and came with
+    /// fewer bytes a second than this, 28 kbit/s. At 20 kbit/s a whole PUT ends without its answer even
+    /// on a steady link; at 50 it gets through, and parts take a tenth longer.
+    public static let messagesUploadSlowBytes = 3_500.0
+    /// That speed counts this long: the path watch tells of another network, not of a better spot of
+    /// the same one. Forgotten too early, a photo starts whole and a cut costs one try.
+    public static let messagesUploadSpeedKept: Duration = .seconds(120)
     /// A part of an upload is as large as the link carries in this time: a text waits no longer for its
     /// turn, and a cut costs no more.
     public static let messagesPartAim: TimeInterval = 5

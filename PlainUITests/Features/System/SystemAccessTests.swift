@@ -68,12 +68,18 @@ final class SystemAccessTests: XCTestCase {
 
         app.openSiteSettings()
         let row = app.buttons["menu.permission.location"].firstMatch
-        // The menu's last row: at the largest text sizes the menu scrolls to it.
-        for _ in 0 ..< 6 where !(row.waitFor(timeout: 1) && row.isHittable && row.frame.maxY < app.windowFrame.maxY - 24) {
-            app.windowPoint(CGVector(dx: 0.5, dy: 0.7)).press(
-                forDuration: 0.05, thenDragTo: app.windowPoint(CGVector(dx: 0.5, dy: 0.35)),
-                withVelocity: .slow, thenHoldForDuration: 0.1
-            )
+        // The menu's last row: at the largest text sizes the menu scrolls, here to its end.
+        if !row.waitFor(timeout: 3) {
+            var before = CGRect.null
+            for _ in 0 ..< 8 {
+                app.windowPoint(CGVector(dx: 0.5, dy: 0.7)).press(
+                    forDuration: 0.05, thenDragTo: app.windowPoint(CGVector(dx: 0.5, dy: 0.35)),
+                    withVelocity: .slow, thenHoldForDuration: 0.1
+                )
+                guard row.exists else { continue }
+                if row.waitForStableFrame(), row.frame == before { break }
+                before = row.frame
+            }
         }
         XCTAssertTrue(row.exists)
         let value = L("Location Services are off")

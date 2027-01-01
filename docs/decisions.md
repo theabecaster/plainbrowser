@@ -2477,7 +2477,7 @@ ImageIO decodes a GIF or WebP whole to make a thumbnail. The extension therefore
 - **Rows are measured off the main thread** (`ChatMeasurer`) and laid out by a plain column (`ChatCollectionLayout`). Self-sizing cells would measure text while scrolling.
 - **On a phone Messages is a child of the browser,** not a modal sheet, so a page can grow out of a card inside one view. On a wide screen it is a section of the side pane.
 - **A message's menu is one list,** and VoiceOver's actions are built from it, only when VoiceOver asks.
-- A message on its way says nothing. "Delivered" and "Read" stand under the last own message, and a failure under every message it concerns.
+- A message on its way says nothing. "Sent" and "Read" stand under the last own message, and a failure under every message it concerns. That it reached the other phone is a check beside "Sent", not a third word (owner): Sent says only that it left.
 
 ### Messages design pass: one look across every surface
 
@@ -2653,7 +2653,7 @@ Each item has its place in the tray at the pick and is read on its own. Send tap
 
 ### Sending a photo or a video, smooth from Send to Delivered
 
-Making a video smaller, sealing and uploading are shares of one progress that never goes back (`UploadProgress`). The bar stands in the row that "Delivered" takes over, so nothing moves at the end. Pictures are kept by item and not by file name, or the smaller copy fades in over the same picture.
+Making a video smaller, sealing and uploading are shares of one progress that never goes back (`UploadProgress`). The bar stands in the row that "Sent" takes over, so nothing moves at the end. Pictures are kept by item and not by file name, or the smaller copy fades in over the same picture.
 
 ### Receiving photos and videos, and leaving Plain while one goes
 

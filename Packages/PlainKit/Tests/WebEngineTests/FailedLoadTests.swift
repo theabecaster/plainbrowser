@@ -46,7 +46,8 @@ import WebKit
         tab.load(blocked)
         try await waitUntil("the block") { tab.loadError != nil && !tab.isLoading }
         #expect(tab.loadError?.failure == .blockedByPlain)
-        #expect(rules.applied.last == blocked)
+        #expect(rules.applied.contains(blocked))
+        #expect(rules.applied.last == harness.server.url("/a"), "the page under the error has its own rules already")
         #expect(tab.pageUnderFailedLoad == harness.server.url("/a"))
 
         tab.leaveFailedLoad()

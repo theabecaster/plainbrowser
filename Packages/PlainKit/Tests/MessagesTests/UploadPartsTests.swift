@@ -1050,7 +1050,7 @@ extension MessagesEngine {
         let over = Flag(), hold = ClockHold(bound: .seconds(60))
         hold.set { !over.isSet }
         defer { over.set() }
-        let s = try await send(before: { await $0.hold(Self.part) }, beforeSleep: { if $0 > 1_000 { await hold.wait() } })
+        let s = try await send(before: { await $0.hold(Self.part) }, beforeSleep: { if $0 > 50 { await hold.wait() } })
         try await eventually("the first part") { await s.server.waitingCount(Self.part) == 1 }
         await s.server.refuse("/finalize", times: 1, status: 503, code: "unavailable", retryAfter: 3_600)
         await s.server.release(Self.part)
@@ -1071,7 +1071,7 @@ extension MessagesEngine {
         hold.set { !over.isSet }
         let s = try await send(
             before: { await $0.refuse(Self.part, times: 1, status: status, code: "unavailable", retryAfter: 3_600) },
-            beforeSleep: { if $0 > 1_000 { await hold.wait() } }
+            beforeSleep: { if $0 > 50 { await hold.wait() } }
         )
         try await eventually("refused") {
             guard await s.server.refusalsLeft(Self.part) == 0 else { return false }

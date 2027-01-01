@@ -1103,7 +1103,8 @@ failure (network, 5xx, 429, `not_uploaded`, a 400, 403 or 408 of the PUT) retrie
 Retry. Each item of a message counts its own tries. A 429 or 5xx with `Retry-After` sets a time,
 that one or a little later (`messagesTransferServerSpread`), before which no reconnect, Retry or
 relaunch asks again, and no other item: it is looked at right before each reserve and finalize.
-`quota` refuses by size, so it holds only objects at least as large as the one refused. A stored
+That of a 5xx is believed for at most 60 s (`messagesServerWaitLimit`): after a longer one the item asks
+again 60 to 70 s later, and no try is counted. `quota` refuses by size, so it holds only objects at least as large as the one refused. A stored
 time further off than any the server or the ladder can ask for (the device's clock went back) is
 over.
 

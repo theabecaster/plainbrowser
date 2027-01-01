@@ -210,12 +210,12 @@ extension MessagesEngine {
                 return try await finalizeUpload(id, token: token, inParts: true)
             } catch let error as APIError where error.code == "not_uploaded" {
                 return nil
-            } catch APIError.http(_, "idempotency_in_progress", _, let named) {
+            } catch APIError.http(let status, "idempotency_in_progress", _, let named) {
                 let wait = max(own, named ?? 0)
                 guard own > 0, wait <= left else {
                     guard let named else { throw UploadError.transient }
                     // It is about this upload alone, so no other waits for it.
-                    let time = timeNamed(named)
+                    let time = timeNamed(named, status: status).time
                     scope?.uploadReach[row]?.finalAfter = time
                     throw UploadError.later(time)
                 }
@@ -232,9 +232,9 @@ extension MessagesEngine {
         if case .noLocalToken = error { return .stopped }
         guard scope?.live == true, case .http(let status, let code, _, let wait) = error else { return .transient }
         if status == 429 || status >= 500, let wait, wait > 0 {
-            let time = timeNamed(wait)
+            let (time, isCut) = timeNamed(wait, status: status)
             await noteReserveWait(until: time, bytes: 0, key: waitsKey)
-            return .later(time)
+            return isCut ? .waits(time) : .later(time)
         }
         switch status {
         case 404, 405:
@@ -474,7 +474,7 @@ extension MessagesEngine {
             if case .noLocalToken = error { return false }
             // Not taken: the server was busy.
             if case .http(let status, _, _, let wait?) = error, wait > 0, status == 429 || status >= 500 {
-                let time = timeNamed(wait)
+                let time = timeNamed(wait, status: status).time
                 await noteReserveWait(until: time, bytes: 0, key: Self.partWaitsKey)
                 if s.live { wakeTransfers(at: time) }
                 return false

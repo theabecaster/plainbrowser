@@ -982,6 +982,21 @@ import UIKit
         try await settle(screen) { _ in (try? row(text.id).footerText) == MessagesWording.sent }
     }
 
+    /// The server's wait held it for long: the words come under the last text by themselves, and go.
+    @Test func aTextHeldForLongSaysItWaitsUntilItIsSent() async throws {
+        let text = ChatMessage(
+            id: MessagesFixtureModel.id(71_105), sender: me, isOwn: true, text: "Did it arrive?", date: Date().addingTimeInterval(-600), delivery: .sending
+        )
+        let screen = try await open(history(40) + [text])
+        let controller = screen.controller
+        func words() -> String? { controller.indexByMessage[text.id].flatMap { controller.rows[$0].footerText } }
+        #expect(words() != MessagesWording.waitingToSend)
+        screen.model.change(text.id, in: conversation) { $0.delivery = .waitingToSend }
+        try await settle(screen) { _ in words() == MessagesWording.waitingToSend }
+        screen.model.change(text.id, in: conversation) { $0.delivery = .sent }
+        try await settle(screen) { _ in words() == MessagesWording.sent }
+    }
+
     /// The upload is further up than the few rows measured for the new message's first frame.
     @Test func aSendBehindAnUploadSaysItWaitsFromItsFirstFrame() async throws {
         var video = ChatMessage(

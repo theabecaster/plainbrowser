@@ -17368,6 +17368,11 @@
      "kind": "New",
      "article": "messages",
      "text": "A message that couldn't be opened can now come back by itself."
+    },
+    {
+     "kind": "Changed",
+     "article": "photos-files",
+     "text": "When Plain's servers are busy, photos and files try again within about a minute."
     }
    ]
   }

@@ -1192,6 +1192,9 @@ actor MessagesEngine: MessagesBackend {
     /// Tests: called when a page is applied, before a drain acts on a queue that began again.
     var queuePageAppliedForTest: (@Sendable () async -> Void)?
     func setQueuePageAppliedForTest(_ hook: (@Sendable () async -> Void)?) { queuePageAppliedForTest = hook }
+    /// Tests: a wake's limit passes when this returns.
+    var awayLimitForTest: (@Sendable () async -> Void)?
+    func setAwayLimitForTest(_ wait: (@Sendable () async -> Void)?) { awayLimitForTest = wait }
     /// Tests: how many pages began to wait for the next.
     var queueHoldsBegunForTest = 0
     #endif
@@ -3154,6 +3157,7 @@ actor MessagesEngine: MessagesBackend {
                 guard !active, timesLeft == left else { return }
                 streamTask?.cancel()
                 streamTask = nil
+                if scope?.collectsInFront == true { scope?.collecting?.cancel() }
                 visibleTask?.cancel()
                 visibleTask = nil
                 scope?.friendTimer?.cancel()
@@ -3471,6 +3475,7 @@ actor MessagesEngine: MessagesBackend {
         endWaitsBehindFront()
         streamTask?.cancel()
         streamTask = nil
+        scope?.collecting?.cancel()
         outboxTask?.cancel()
         outboxTask = nil
         outboxWake?.finish()

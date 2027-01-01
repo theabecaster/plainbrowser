@@ -262,6 +262,100 @@ import Testing
         await t.stop()
     }
 
+    /// Plain is in front, its read waits for the wake's page, and the wake's time is over.
+    private func openedPastTheLimit() async throws -> (phones: Phones, rows: Int) {
+        let t = try await away(), ben = t.ben.engine, limit = Gate()
+        try await send(["one", "two"], t)
+        await ben.setAwayLimitForTest { await limit.wait() }
+        let rows = await t.server.queueRowsSent["ben"] ?? 0
+        await t.server.dropCancelledRequests()
+        await t.server.hold(Self.page, of: "ben")
+        let waking = Task { await ben.backgroundRefresh() }
+        try await eventually("its page is on the way") { await t.server.waitingCount(Self.page) == 1 }
+        let opening = Task { await ben.setActive(true) }
+        try await eventually("the read in front waits for it") { await ben.queueReadsForPageBehind.count == 1 }
+        limit.open()
+        try await within("the wake ends") { await waking.value }
+        await ben.setAwayLimitForTest(nil)
+        await opening.value
+        #expect(await !ben.hasGivenUpPageForTest())
+        #expect(await ben.isCollectingAway)
+        #expect(await ben.queueReadsForPageBehind.count == 1)
+        #expect(await t.server.waitingCount(Self.page) == 1)
+        return (t, rows)
+    }
+
+    /// The page is asked for once, and its rows come.
+    @Test func theLimitLeavesThePageToPlainInFront() async throws {
+        let (t, rows) = try await openedPastTheLimit()
+        await t.server.release(Self.page)
+        try await eventually("connected") { await t.ben.probe.connection == .connected }
+        try await eventually("the read is over") { await !t.ben.engine.isCollectingAway }
+        #expect(await t.ben.texts(in: t.chat) == ["hi", "one", "two"])
+        #expect(await t.server.queueRowsSent["ben"] == rows + 2)
+        try await eventually("acknowledged") { await t.server.queuedRows(of: t.device) == 0 }
+        await t.stop()
+    }
+
+    @Test func leavingAgainPastTheLimitEndsTheRead() async throws {
+        let (t, rows) = try await openedPastTheLimit(), ben = t.ben.engine, before = await marks(t.ben)
+        await ben.setActive(false)
+        try await eventually("the read of Plain in front ends") { await ben.queueReadsForPageBehind.isEmpty }
+        await t.server.release(Self.page)
+        try await eventually("the wake's too") { await !ben.isCollectingAway }
+        #expect(await t.server.queueRowsSent["ben"] == rows, "its request was given up")
+        #expect(await marks(t.ben) == before)
+        try await wake(t.ben)
+        #expect(await t.ben.texts(in: t.chat) == ["hi", "one", "two"])
+        #expect(await t.server.queuedRows(of: t.device) == 0)
+        await t.stop()
+    }
+
+    /// Before the limit or after it: the session is replaced, or its loops are stopped.
+    @Test(arguments: [false, true], [false, true]) func theReadEndsWithItsSession(isPastTheLimit: Bool, isReplaced: Bool) async throws {
+        let t: Phones, limit = Gate()
+        if isPastTheLimit { t = try await openedPastTheLimit().phones } else {
+            t = try await away(settle: 0.5)
+            try await send(["one"], t)
+            await t.ben.engine.setAwayLimitForTest { await limit.wait() }
+            await t.server.dropCancelledRequests()
+            await t.server.hold(Self.page, of: "ben")
+            let ben = t.ben.engine
+            Task { await ben.backgroundRefresh() }
+            try await eventually("its page is on the way") { await t.server.waitingCount(Self.page) == 1 }
+        }
+        let read = try #require(await t.ben.engine.awayRead)
+        await t.ben.engine.endSessionForTest(isReplaced: isReplaced)
+        #expect(read.isCancelled)
+        limit.open()
+        await t.server.release(Self.page)
+        try await within("the read is over") { await read.value }
+        #expect(await !t.ben.engine.isCollectingAway)
+        await t.stop()
+    }
+
+    @Test func theLimitEndsTheReadWhilePlainIsAway() async throws {
+        let t = try await away(settle: 0.5), ben = t.ben.engine, limit = Gate()
+        try await send(["one", "two"], t)
+        await ben.setAwayLimitForTest { await limit.wait() }
+        let before = await marks(t.ben), rows = await t.server.queueRowsSent["ben"] ?? 0
+        await t.server.dropCancelledRequests()
+        await t.server.hold(Self.page, of: "ben")
+        let waking = Task { await ben.backgroundRefresh() }
+        try await eventually("its page is on the way") { await t.server.waitingCount(Self.page) == 1 }
+        limit.open()
+        try await within("the wake ends") { await waking.value }
+        await ben.setAwayLimitForTest(nil)
+        #expect(await ben.hasGivenUpPageForTest())
+        await t.server.release(Self.page)
+        try await eventually("the read is over") { await !ben.isCollectingAway }
+        #expect(await t.server.queueRowsSent["ben"] ?? 0 == rows, "its request was given up")
+        #expect(await marks(t.ben) == before)
+        try await wake(t.ben)
+        #expect(await t.ben.texts(in: t.chat) == ["hi", "one", "two"])
+        await t.stop()
+    }
+
     // MARK: What it leaves
 
     private func isPictureHere(_ t: Phones) async -> Bool {
@@ -485,6 +579,8 @@ private final class Gate: Sendable {
 
 private extension MessagesEngine {
     var isCollectingAway: Bool { scope?.collectsAway == true }
+    var awayRead: Task<Void, Never>? { scope?.collecting }
+    func endSessionForTest(isReplaced: Bool) { if isReplaced { scope?.retire() } else { stopLoops() } }
     func triedForCardPictures() { scope?.cardImageConnectTryAt = nowMs }
     func useSmallerQueuePages() { scope?.queuePage.wasCutOff(asked: FixedChoices.messagesQueuePage) }
     func setQueueRowHook(_ hook: (@Sendable () async -> Void)?) { queueRowBeforeHandle = hook }

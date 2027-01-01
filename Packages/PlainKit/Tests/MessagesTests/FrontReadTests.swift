@@ -386,5 +386,5 @@ extension MessagesEngine {
     func givePagesBehindUpForTest() {
         for ask in scope?.queueAsksBehind.values.map(\.self) ?? [] { ask.start.cannotComeForTest() }
     }
-    fileprivate func hasGivenUpPageForTest() -> Bool { scope?.queueAsksBehind.values.contains { $0.page.isCancelled } ?? false }
+    func hasGivenUpPageForTest() -> Bool { scope?.queueAsksBehind.values.contains { $0.page.isCancelled } ?? false }
 }

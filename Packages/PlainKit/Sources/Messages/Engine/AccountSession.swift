@@ -558,6 +558,9 @@ final class AccountSession {
 
     /// A background wake reads the queue (`collectAway`).
     var collectsAway = false
+    var collecting: Task<Void, Never>?
+    /// The wake ended at its limit with Plain in front: `collecting` ends as Plain's own read does.
+    var collectsInFront = false
     /// From a wake's start until Plain is opened: nothing is up- or downloaded for messages. The
     /// rows wait in the store, and a wake's seconds go to the texts.
     var picturesWait = false
@@ -827,6 +830,7 @@ final class AccountSession {
         visibleTask = nil
         friendTimer?.cancel()
         friendTimer = nil
+        collecting?.cancel()
         enrollRetry?.cancel()
         enrollRetry = nil
         keyWatch?.cancel()

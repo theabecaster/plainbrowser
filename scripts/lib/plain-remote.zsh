@@ -7,7 +7,8 @@
 #   host: mac1 | mac2 -> that test Mac only (use when the job needs files that live only there)
 #         auto:<mac1|mac2> -> a slot on this Mac if free (not while the owner uses it), else the first free slot on
 #                             <preferred>, then on the other test Macs (shared queue)
-#         local -> wait for a slot on this Mac (in arrival order, polled every 20 s)
+#         local -> wait for a slot on this Mac (in arrival order, polled every 20 s). With
+#                  PLAIN_LOCAL_SLOTS=0 this Mac is closed: exit 75, nothing ran; auto: and fold pass it by
 #         device -> the test iPhone: one job at a time on the phone (/tmp/plain-device.lock on the
 #                   Mac that runs it), its id from the main checkout's scripts/local.env.
 #                   PLAIN_PHONE_HOST there names the test Mac that reaches the phone: the job syncs to
@@ -110,6 +111,8 @@
 # seen on the test Macs' network (seconds to a minute) and as long as the ssh client's own keepalive
 # limit, so a client and its job give up on a dead connection at about the same time. The job's
 # command reads no stdin (/dev/null). This Mac's slots work the same way.
+# A job in a slot of a test Mac or of this Mac has a temp folder of its own, gone when it ends (inner,
+# "own temp folder"): what its tests leave there never stays on the disk.
 # Settings (the environment, else the main checkout's scripts/local.env):
 #   PLAIN_ACTIONS_SLOTS=4  how many jobs run on GitHub's Macs at once, 1 to 4 (the account gets 5).
 #   PLAIN_ACTIONS_DENY="lane ..."  lanes (or branches) that never go to GitHub, which is public; one
@@ -160,7 +163,13 @@ load_build_hosts
 local_slots=${PLAIN_LOCAL_SLOTS:-}
 [[ -z $local_slots && -n $main && -f $main/scripts/local.env ]] && local_slots=$(source $main/scripts/local.env >/dev/null 2>&1; print -r -- ${PLAIN_LOCAL_SLOTS:-})
 local_slots=${local_slots:-1}
-[[ $local_slots == (1|2) ]] || { echo "plain-remote: PLAIN_LOCAL_SLOTS is 1 or 2" >&2; exit 2; }
+[[ $local_slots == (0|1|2) ]] || { echo "plain-remote: PLAIN_LOCAL_SLOTS is 0, 1 or 2" >&2; exit 2; }
+# 0, in the environment or the main checkout's local.env, closes this Mac: the owner is using it. Asked
+# every round, so a job that waits here when it closes never starts here; a running one goes on.
+closed() {
+  [[ ${PLAIN_LOCAL_SLOTS:-} == 0 ]] && return 0
+  [[ -n $main && -f $main/scripts/local.env ]] && [[ $(unset PLAIN_LOCAL_SLOTS; source $main/scripts/local.env >/dev/null 2>&1; print -r -- ${PLAIN_LOCAL_SLOTS:-}) == 0 ]]
+}
 # How many of a host's slots may run a simulator job: PLAIN_SIM_SLOTS, alias=count pairs
 # ("mac2=1"; local is this Mac), from the environment, else the main checkout's scripts/local.env.
 # A host it does not name: every slot. With 1, the host's first slot runs simulator jobs and its
@@ -662,8 +671,66 @@ sweep() {
     rm -rf "$f"
   done
 }
+# The own temp folder of a job in a slot of a Mac, pjob<pid of this shell> in the user temp folder:
+# TMPDIR and, for Foundation, which asks the system, the suffix the system puts behind the user temp
+# and cache folders (Apple documents it nowhere; without it tests write where they did before). A
+# phone job has none: its command is not under this shell. docs/development.md, "Test Macs".
+# A note beside the folder, pjob<pid>.job ("plain-job <process group of the command, - before it runs>"),
+# says it is ours: without one nothing is ever removed. Its folders go before it does.
+# $1 the number. Tests leave folders they made read-only.
+note() {
+  w="" g=""
+  [ -f "$1" ] && [ ! -L "$1" ] && [ -O "$1" ] && { read -r w g <"$1"; } 2>/dev/null
+  [ "$w" = plain-job ] && case $g in -) ;; ""|*[!0-9]*) return 1 ;; esac
+}
+# Whole or not at all: on a full disk the note before it stays.
+put_note() { echo "plain-job $1" >"$tb/pjob$$.new" && mv -f "$tb/pjob$$.new" "$tb/pjob$$.job" && return 0; rm -f "$tb/pjob$$.new"; return 1; }
+drop_tmp() {
+  case $1 in ""|*[!0-9]*) return 1 ;; esac
+  note "$tb/pjob$1.job" || return 1
+  for f in "$cb/pjob$1" "$tb/pjob$1"; do
+    [ -d "$f" ] && [ ! -L "$f" ] && [ -O "$f" ] || continue
+    rm -rf "$f" 2>/dev/null
+    [ -e "$f" ] && { chmod -R u+rwx "$f" 2>/dev/null; sleep 1; rm -rf "$f" 2>/dev/null; }
+    [ ! -e "$f" ] || return 1
+  done
+  rm -f "$tb/pjob$1.job"
+}
+mytmp="" tb="" cb="" pg=""
+make_tmp() {
+  case $slot in 1|2|1+2|local|local-2) ;; *) return 0 ;; esac
+  [ -z "$desk" ] || return 0
+  if [ -n "${PLAIN_REMOTE_TMP:-}" ]; then tb=$t/T cb=$t/C; mkdir -p "$tb" "$cb"
+  else tb=$(getconf DARWIN_USER_TEMP_DIR) cb=$(getconf DARWIN_USER_CACHE_DIR); tb=${tb%/} cb=${cb%/}; fi
+  case $tb in /*/T) ;; *) return 0 ;; esac
+  case $cb in /*/C) ;; *) return 0 ;; esac
+  # Those of jobs killed with everything around them: their shell and their command are gone (one
+  # with no command noted yet: 10 minutes old).
+  for m in "$tb"/pjob*.job; do
+    note "$m" || continue
+    n=${m##*/pjob}; n=${n%.job}
+    [ "$n" != $$ ] && kill -0 "$n" 2>/dev/null && continue
+    if [ "$g" != - ]; then kill -0 -"$g" 2>/dev/null && continue
+    elif [ "$n" != $$ ] && [ -z "$(find "$m" -mmin +10 2>/dev/null)" ]; then continue; fi
+    drop_tmp "$n"
+  done
+  # A folder or file of that name still there is not ours to use.
+  # Made here, always before anything asks for it: one the system makes itself can never be deleted.
+  if [ ! -e "$tb/pjob$$.job" ] && [ ! -e "$tb/pjob$$" ] && [ ! -e "$cb/pjob$$" ] && mkdir -m 700 "$tb/pjob$$" && { put_note - || { rmdir "$tb/pjob$$"; false; }; }; then
+    mytmp=pjob$$
+    export TMPDIR="$tb/$mytmp/" DIRHELPER_USER_DIR_SUFFIX=$mytmp
+  else echo "plain-remote: no temp folder of its own for this job" >&2; fi
+}
+end_tmp() {
+  [ -n "$mytmp" ] || return 0
+  # A job stopped by a signal here may still be ending: its group first, as long as the watchdog gives it.
+  n=0; while [ -n "$pg" ] && kill -0 -"$pg" 2>/dev/null && [ $n -lt "$kill_wait" ]; do sleep 1; n=$((n + 1)); done
+  drop_tmp $$ || echo "plain-remote: the temp folder of this job did not go whole; a later job removes it" >&2
+  mytmp=""
+}
 done_job() {
   sweep
+  end_tmp
   # The results are whole: the client may fetch them and remove the folder.
   [ -n "$desk" ] && [ -d "${PLAIN_REMOTE_OUT:-}" ] && : >"$PLAIN_REMOTE_OUT/.done"
   release
@@ -675,7 +742,7 @@ done_job() {
 }
 jp="" dp=""
 # A job in the desktop session is waited for: its agent ends before the phone and the slot are free.
-stop_job() { [ -n "$dp" ] && kill "$dp" 2>/dev/null; [ -n "$jp" ] && kill -TERM -"$jp" 2>/dev/null; [ -n "$desk" ] && [ -n "$jp" ] && wait "$jp" 2>/dev/null; jp="" dp=""; }
+stop_job() { pg=$jp; [ -n "$dp" ] && kill "$dp" 2>/dev/null; [ -n "$jp" ] && kill -TERM -"$jp" 2>/dev/null; [ -n "$desk" ] && [ -n "$jp" ] && wait "$jp" 2>/dev/null; jp="" dp=""; }
 trap "stop_job; done_job 129; exit 129" HUP
 trap "stop_job; done_job 130; exit 130" INT
 trap "stop_job; done_job 143; exit 143" TERM
@@ -686,6 +753,7 @@ if [ -z "$here" ]; then
 fi
 cd "$dir" || { echo "plain-remote: no folder $dir" >&2; done_job 1; exit 1; }
 sweep
+make_tmp
 # The folder for a phone job'\''s results; one nobody brought home goes after a day.
 if [ -n "$desk" ] && [ -n "${PLAIN_REMOTE_OUT:-}" ]; then
   mkdir -p "$PLAIN_REMOTE_OUT"
@@ -696,6 +764,7 @@ if [ -n "$watch" ] && [ -n "$dog" ]; then
   [ -n "$desk" ] && set -- /bin/zsh -fc "$desk" desk "$cmd" "$dog" "$agent" "$kill_wait"
   exec 3<&0
   perl -e "setpgrp(0, 0); exec @ARGV or exit 127" "$@" </dev/null 3<&- & jp=$!
+  [ -n "$mytmp" ] && put_note "$jp"
   plain_kill=$kill_wait perl -e "$dog" "$jp" "$watch" <&3 3<&- & dp=$!
   exec 3<&-
   wait "$jp"; r=$?
@@ -786,6 +855,15 @@ owner_here() {
 }
 [[ $host == (local|actions) || $host == auto:* ]] && ! owner_here && waiton=(local)
 waiton+=($hosts)
+# Takes this Mac out of the hosts this job waits for once it is closed, with its ticket and mark.
+leave_closed() {
+  [[ $host != actions ]] && (( ${waiton[(Ie)local]} )) && closed || return 0
+  rm -f $qtmp/plain-queue/local/$ticket ${colock:+$colock.line/$ticket}
+  (( ${marked[(Ie)local]} )) && rm -f $qtmp/plain-priority.$lane
+  waiton=(${waiton:#local}) ticketed=(${ticketed:#local}) marked=(${marked:#local})
+  (( ${#waiton} )) && return 0
+  echo "plain-remote: this Mac is closed, use auto:${build_alias[1]:-mac1}" >&2; exit 75
+}
 backed_off() { (( ${backoff[$1]:--1} >= round )); }
 # Puts (or refreshes) this job's ticket on every host it may use, the test Macs in parallel, and
 # waits for them (each at most sshq's 30 s), so no put is ever still on its way when the job starts
@@ -901,6 +979,7 @@ running_traps() { trap - HUP INT ALRM TERM; }
 # but the slot was taken, often by another job's brief slot check) the next round comes in 2 s.
 nap() { sleep $(( quick && poll > 2 ? 2 : poll )) & napper=$!; quick=0; wait $napper 2>/dev/null; napper=""; }
 trap cleanup EXIT
+leave_closed
 if (( prio )); then
   trap 'unmark; exit 130' INT TERM HUP
   # The mark holds this job's ticket: older queue copies see a mark; this version reads the ticket.
@@ -1078,6 +1157,7 @@ quick=0
 while true; do
   gone
   (( round++ ))
+  leave_closed
   for h in $waiton; do
     if [[ $h != local ]] && (( ! remote_put )); then put_tickets; remote_put=1; fi
     backed_off $h && continue
@@ -1088,6 +1168,8 @@ while true; do
     (( ${ticketed[(Ie)$h]} )) || ticketed+=($h)
     ask_gate $h
     [[ $v == go ]] || continue
+    # Closed while the gate was asked.
+    if [[ $h == local ]]; then leave_closed; (( ${waiton[(Ie)local]} )) || continue; fi
     # PLAIN_REMOTE_WAIT is the latest start: a go after it starts nothing (give_up says so).
     (( wait_limit && EPOCHSECONDS - queued >= wait_limit )) && break
     if [[ $h == local ]]; then

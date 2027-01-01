@@ -338,6 +338,10 @@ final class ChatMessageCell: UICollectionViewCell {
     private let footerSpinner = UIActivityIndicatorView(style: .medium)
     /// The clock before "Sends when Ana accepts".
     private let footerGlyph = UIImageView()
+    /// After "Sent", once the message is on the other person's phone.
+    private let footerMark = UIImageView()
+    /// Not filled in since it was last reused: what it shows first is simply there, nothing comes.
+    private var isFresh = true
     private let timeLabel = UILabel()
     private let replyGlyph = UIImageView(image: UIImage(systemName: "arrowshape.turn.up.left.circle.fill"))
 
@@ -525,6 +529,8 @@ final class ChatMessageCell: UICollectionViewCell {
         countdownCapsules.forEach { $0.setWaiting(.none); $0.clearRefused() }
         footerSpinner.stopAnimating()
         footerGlyph.isHidden = true
+        restMark()
+        isFresh = true
         sendingBarMessage = nil
         sendingBar?.reset()
         bubbleView.alpha = 1
@@ -534,7 +540,7 @@ final class ChatMessageCell: UICollectionViewCell {
     }
 
     /// The bar under a photo, a video or a file on its way up, or on its way here. When the row says
-    /// "Sent" or "Delivered" it fills and gives way to the word in the same place; under what came here
+    /// "Sent" it fills and gives way to the word in the same place; under what came here
     /// it fills and fades.
     private var sendingBar: ProgressBar?
     private var sendingBarMessage: UUID?
@@ -581,6 +587,53 @@ final class ChatMessageCell: UICollectionViewCell {
         return false
     }
 
+    #if DEBUG
+    var markForTest: UIImageView? { footerMark.superview == nil || footerMark.isHidden ? nil : footerMark }
+    private(set) var marksDrawnForTest = 0
+    #endif
+
+    /// - Parameter comes: the receipt came while the row is on screen, under a "Sent" that stands there.
+    private func showMark(_ layout: ChatRowLayout, fonts: ChatFonts, comes: Bool) {
+        // In the row from the first "Sent": a word still on its way in takes the mark along.
+        if layout.footerMark != nil, footerMark.superview == nil {
+            footerMark.tintColor = Palette.inkSecondary
+            footerMark.isHidden = true
+            body.addSubview(footerMark)
+        }
+        guard layout.footerReceived, let place = layout.footerMark else { return restMark() }
+        // Set again, an image that draws itself would start over.
+        if footerMark.image != fonts.receivedMark { footerMark.image = fonts.receivedMark }
+        // On whole pixels, or its thin lines blur.
+        let scale = max(1, traitCollection.displayScale), frame = placed(place)
+        footerMark.frame = CGRect(
+            x: (frame.minX * scale).rounded() / scale, y: (frame.minY * scale).rounded() / scale, width: frame.width, height: frame.height
+        )
+        footerMark.isHidden = false
+        guard comes else { return }
+        if Motion.prefersCrossfade {
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = 0
+            fade.toValue = 1
+            fade.duration = Motion.crossfadeDuration
+            footerMark.layer.add(fade, forKey: Self.markComes)
+        } else {
+            footerMark.addSymbolEffect(.drawOff, options: .default, animated: false)
+            footerMark.addSymbolEffect(.drawOn, options: .nonRepeating)
+            #if DEBUG
+            marksDrawnForTest += 1
+            #endif
+        }
+    }
+
+    private func restMark() {
+        guard !footerMark.isHidden, footerMark.superview != nil else { return }
+        footerMark.isHidden = true
+        footerMark.removeAllSymbolEffects(options: .default, animated: false)
+        footerMark.layer.removeAnimation(forKey: Self.markComes)
+    }
+
+    static let markComes = "footerMarkComes"
+
     /// Nil for a separator or a notice. Covered by Hide before its new layout came (`beginCover`): the
     /// cover's copy, so a menu, a tap or VoiceOver can only treat it as a cover.
     var message: ChatMessage? {
@@ -595,8 +648,12 @@ final class ChatMessageCell: UICollectionViewCell {
     func configure(_ layout: ChatRowLayout, fonts: ChatFonts, pictures: ChatPictures, media: ChatMediaContext = .empty) {
         // The same message no longer held for an accept: its footer crossfades.
         if self.layout?.id != layout.id {
-            for layer in [footerLabel.layer, footerGlyph.layer] { layer.removeAnimation(forKey: Self.wordComes) }
+            for layer in [footerLabel.layer, footerGlyph.layer, footerMark.layer] { layer.removeAnimation(forKey: Self.wordComes) }
+            restMark()
         }
+        let markComes = !isFresh && self.layout?.id == layout.id && self.layout?.footerMark != nil && self.layout?.footerReceived == false
+            && window != nil && UIView.areAnimationsEnabled && footerLabel.layer.animation(forKey: Self.wordComes) == nil
+        isFresh = false
         let leftWaiting = self.layout?.footerWaits == true && !layout.footerWaits && self.layout?.id == layout.id && window != nil
         self.layout = layout
         let width = columnWidth
@@ -849,6 +906,7 @@ final class ChatMessageCell: UICollectionViewCell {
         } else {
             footerGlyph.isHidden = true
         }
+        showMark(layout, fonts: fonts, comes: markComes)
         let barGaveWay = showSendingBar(message.isCovered || coverPending ? nil : layout.footerBar.map(placed), message: message, transfer: media.transfer(message.id))
         if barGaveWay {
             // The word stands in the bar's own row: it waits until the bar is full and half gone.
@@ -858,10 +916,10 @@ final class ChatMessageCell: UICollectionViewCell {
             come.duration = Motion.crossfadeDuration
             come.beginTime = footerLabel.layer.convertTime(CACurrentMediaTime(), from: nil) + Motion.quickSpring.settlingDuration + Motion.crossfadeDuration / 2
             come.fillMode = .backwards
-            for layer in [footerLabel.layer, footerGlyph.layer] { layer.add(come, forKey: Self.wordComes) }
+            for layer in [footerLabel.layer, footerGlyph.layer, footerMark.layer] { layer.add(come, forKey: Self.wordComes) }
         } else if leftWaiting {
             // A new status line in the same place: a crossfade, nothing moves.
-            for layer in [footerLabel.layer, footerGlyph.layer] {
+            for layer in [footerLabel.layer, footerGlyph.layer, footerMark.layer] {
                 let fade = CATransition()
                 fade.type = .fade
                 fade.duration = Motion.crossfadeDuration
@@ -934,7 +992,7 @@ final class ChatMessageCell: UICollectionViewCell {
             accessibilityHint = MessagesWording.showHint
             accessibilityLabel = [
                 MessagesWording.hiddenMessage, own ? MessagesWording.youName : message.sender.name, layout.time ?? "",
-                (coverPending ? nil : layout.footerSpoken) ?? layout.footerText ?? "", MessagesWording.seenBy(message.seenBy) ?? "",
+                (coverPending && !layout.footerReceived ? nil : layout.footerSpoken) ?? layout.footerText ?? "", MessagesWording.seenBy(message.seenBy) ?? "",
             ].filter { !$0.isEmpty }.joined(separator: ", ")
             accessibilityIdentifier = "chat.cover"
             return
@@ -1232,7 +1290,7 @@ final class ChatMessageCell: UICollectionViewCell {
     private var heldChrome: [(UIView, CGPoint, CGPoint)] = []
 
     private func holdChrome() {
-        var views: [UIView] = [nameLabel, avatar, footerLabel, footerGlyph, footerSpinner, timeLabel, replyGlyph]
+        var views: [UIView] = [nameLabel, avatar, footerLabel, footerGlyph, footerMark, footerSpinner, timeLabel, replyGlyph]
         if let sendingBar, sendingBar.alpha > 0 { views.append(sendingBar) }
         if hasSeenView { views.append(seenView) }
         // Only what is drawn now, from where it is drawn: a part that comes in with the new shape appears
@@ -2196,7 +2254,7 @@ final class ChatMessageCell: UICollectionViewCell {
 
     /// The row's furniture a hold leaves in place, where the row shows it (tests read it).
     var furnitureViews: [UIView] {
-        var views: [UIView] = [nameLabel, avatar, footerLabel, footerGlyph, footerSpinner]
+        var views: [UIView] = [nameLabel, avatar, footerLabel, footerGlyph, footerMark, footerSpinner]
         if hasSeenView { views.append(seenView) }
         if hasCountdownViews { views += countdownCapsules }
         if hasCountdownIntro, !countdownIntro.isHidden { views.append(countdownIntro) }

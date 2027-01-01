@@ -6,7 +6,7 @@ import Foundation
 import Testing
 import UIKit
 
-/// In the row "Delivered" takes over, so nothing moves when it does.
+/// In the row "Sent" takes over, so nothing moves when it does.
 @MainActor
 @Suite(.serialized) struct SendingBarTests {
     private let me = ChatPerson(id: MessagesFixtureModel.id(0), name: "Abe", handle: "abe")
@@ -228,7 +228,7 @@ import UIKit
     }
 
     @Test(arguments: [UIContentSizeCategory.large, .accessibilityExtraExtraExtraLarge])
-    func theRowIsAsTallAsDelivered(size: UIContentSizeCategory) throws {
+    func theRowIsAsTallAsSent(size: UIContentSizeCategory) throws {
         let fonts = ChatFonts(category: size)
         let sending = try row([video(1, .sending)], fonts: fonts), sent = try row([video(1, .sent)], fonts: fonts)
         #expect(sending.height == sent.height)

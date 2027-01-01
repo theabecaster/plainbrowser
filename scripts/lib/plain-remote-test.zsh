@@ -171,7 +171,7 @@ EOF
 chmod +x $T/bin/launchctl
 export PATH=$T/bin:$PATH HOME=$T/hosts/local/home PLAIN_REMOTE_TMP=$T/hosts/local/tmp
 export PLAIN_BUILD_HOSTS="mac1=fake1 mac2=fake2" PLAIN_LOCAL_SLOTS=2 PLAIN_REMOTE_SYNC=0 PLAIN_REMOTE_POLL=1 PLAIN_REMOTE_STALE=30
-unset ZDOTDIR PLAIN_PRIORITY PLAIN_REMOTE_SLOTS PLAIN_REMOTE_WAIT PLAIN_REMOTE_TRY PLAIN_TEST_HOST PLAIN_LANE PLAIN_REMOTE_KIND PLAIN_SIM_SLOTS PLAIN_REMOTE_GATE_HOOK PLAIN_REMOTE_BEAT PLAIN_REMOTE_GRACE PLAIN_REMOTE_KILL PLAIN_ACTIONS_SLOTS PLAIN_ACTIONS_DENY PLAIN_PHONE_HOST PLAIN_REMOTE_OUT PLAIN_DEVICE PLAIN_DUO_DEVICE PLAIN_REPO PLAIN_PHONE PLAIN_ON_DEVICE
+unset ZDOTDIR PLAIN_PRIORITY PLAIN_REMOTE_SLOTS PLAIN_REMOTE_WAIT PLAIN_REMOTE_TRY PLAIN_TEST_HOST PLAIN_LANE PLAIN_REMOTE_KIND PLAIN_SIM_SLOTS PLAIN_REMOTE_GATE_HOOK PLAIN_REMOTE_BEAT PLAIN_REMOTE_GRACE PLAIN_REMOTE_KILL PLAIN_ACTIONS_SLOTS PLAIN_ACTIONS_DENY PLAIN_PHONE_HOST PLAIN_REMOTE_OUT PLAIN_DEVICE PLAIN_DUO_DEVICE PLAIN_REPO PLAIN_PHONE PLAIN_ON_DEVICE DIRHELPER_USER_DIR_SUFFIX
 # The need field of the one-slot tickets the tests make by hand (an older copy under test may
 # spell it another way: PLAIN_REMOTE_TEST_ONE).
 one=${PLAIN_REMOTE_TEST_ONE:-s}
@@ -1134,6 +1134,31 @@ test_owner_here() {
   check "a local job still runs here" wait_for "finished o4 && [[ \$(rc_of o4) == 0 ]]" 60
 }
 
+# PLAIN_LOCAL_SLOTS=0 in the main checkout's local.env closes this Mac, though a job's environment says 2.
+test_local_closed() {
+  local env=$T/repo/scripts/local.env shut="plain-remote: this Mac is closed, use auto:mac1"
+  mkdir -p $T/repo/scripts
+  # Running, and waiting (for the checkout, which the first job holds), when it closes.
+  job r1 local; check "a job runs here" wait_for "started r1" 30
+  job w1 local; check "another waits here" wait_for "co_line w1" 30
+  job w2 auto:fold PLAIN_FOLD_HOSTS=mac2 PLAIN_PRIORITY=1; go w2
+  check "a fold job goes to its test Mac meanwhile" wait_for "finished w2 && grep -q 'ran on mac2' $T/out.w2" 60
+  print PLAIN_LOCAL_SLOTS=0 >$env
+  check "closed: the waiting one ends with 75, and says why" wait_for "finished w1 && [[ \$(rc_of w1) == 75 ]] && grep -qxF '$shut' $T/out.w1" 30
+  check "closed: the running one goes on" eval "! finished r1"
+  go r1; check "closed: and ends with 0" wait_for "finished r1 && [[ \$(rc_of r1) == 0 ]]" 30
+  go c1 c2 c3 c4 c5 c6
+  job c1 local; check "closed: a new local job ends at once with 75 and one line" wait_for "finished c1 && [[ \$(rc_of c1) == 75 && \"\$(<$T/out.c1)\" == '$shut' ]]" 30
+  job c2 auto:mac1 PLAIN_PRIORITY=1; job c3 fold PLAIN_FOLD_HOSTS=mac2; job c4 fold PLAIN_FOLD_HOSTS=
+  check "closed: auto: goes to a test Mac" wait_for "finished c2 && [[ \$(rc_of c2) == 0 ]] && grep -q 'mac1 slot' $T/out.c2" 60
+  check "closed: so does fold" wait_for "finished c3 && [[ \$(rc_of c3) == 0 ]] && grep -q 'mac2 slot' $T/out.c3" 60
+  check "closed: fold with no test Mac ends with 75" wait_for "finished c4 && [[ \$(rc_of c4) == 75 ]] && grep -qxF '$shut' $T/out.c4" 30
+  check "closed: none of them ran here, and no ticket or mark is left" eval "! started w1 && ! started c1 && ! started c4 && [[ \$(tickets local) == 0 ]] && no_marks && ! co_line w1"
+  rm $env
+  job c5 local PLAIN_LOCAL_SLOTS=0; check "0 in the environment closes it too" wait_for "finished c5 && [[ \$(rc_of c5) == 75 ]]" 30
+  job c6 local; check "open again: a job runs here" wait_for "finished c6 && [[ \$(rc_of c6) == 0 ]]" 30
+}
+
 # The phone jobs. phone_env <test id> <Duo id> [<phone host>] writes the main checkout's local.env.
 phone_env() {
   export PLAIN_REPO=$T/main; mkdir -p $PLAIN_REPO/scripts
@@ -1285,7 +1310,60 @@ print -r -- "$4 $words" >$2/verdict; print evidence >$2/evidence.txt; exit $code
   done
 }
 
-all=(chain owner_here first_ticket tickets signal_gate priority dead_priority two_slots held_lane local_two local_one checkout prio_checkout host_down sync_fail slow_sync sync_cancel lost_answer no_evidence lost_record undercount late_older late_older_whole checkout_order sim_cap sim_cap_old stale_build_note withdrawn build_backfill build_local client_gone client_silent wait_sync late_put hung_host stopped_waiter debris mark_age mix once killed_run linux actions phone phone_turns phone_gone phone_home)
+# Every job in a slot has a temp folder of its own, gone whichever way the job ends. tmps <host>: the
+# folders there now. What is not ours, and a folder whose job may still live, stays.
+tmps() { local d=($T/hosts/$1/tmp/T/pjob<->(N/) $T/hosts/$1/tmp/C/pjob<->(N/) $T/hosts/$1/tmp/T/pjob*.job(N)); print ${#d}; }
+test_own_tmp() {
+  export PLAIN_REMOTE_BEAT=1 PLAIN_REMOTE_KILL=3
+  local t1=$T/hosts/fake1/tmp/T c1=$T/hosts/fake1/tmp/C how name h d g real
+  # The command sees it by both names; what it leaves goes, a read-only folder and the cache one too.
+  local leave='PRE=print -r -- "$TMPDIR $DIRHELPER_USER_DIR_SUFFIX" >'$T'/env.$PLAIN_T; mkdir -p $TMPDIR/ro/in ${TMPDIR%/T/*}/C/$DIRHELPER_USER_DIR_SUFFIX; print x >$TMPDIR/ro/in/f; chmod 500 $TMPDIR/ro/in $TMPDIR/ro'
+  print 7 >$T/exit.f1; print 75 >$T/exit.f2; go p1 f1 f2 l1
+  job p1 mac1 "${leave//\$PLAIN_T/p1}"; job f1 mac1 "${leave//\$PLAIN_T/f1}"; job f2 mac1 "${leave//\$PLAIN_T/f2}"; job l1 local "${leave//\$PLAIN_T/l1}"
+  check "pass, failure, exit 75 and this Mac: the statuses come back" wait_for "finished p1 && finished f1 && finished f2 && finished l1 && [[ \$(rc_of p1)\$(rc_of f1)\$(rc_of f2)\$(rc_of l1) == 07750 ]]" 60
+  check "the command has the folder as TMPDIR and as the system's suffix" eval "[[ \"\$(<$T/env.p1)\" == $t1/pjob<->/\ pjob<-> && \"\$(<$T/env.l1)\" == $T/hosts/local/tmp/T/pjob<->/\ pjob<-> ]]"
+  check "nothing of it is left" eval "[[ \$(tmps fake1)\$(tmps local) == 00 ]]"
+  # Room for a socket named by a UUID (36) in 104 bytes, its end included, with a five-digit pid.
+  real=$(getconf DARWIN_USER_TEMP_DIR)
+  check "the path is short" eval "(( ${#real} + 10 + 36 < 104 ))"
+  # Stopped: withdrawn, its client killed, its connection cut, and on this Mac.
+  for how in TERM KILL cut local; do
+    name=s$how h=fake1; [[ $how == local ]] && h=local
+    job $name ${${(M)h:#local}:-mac1} BG=2; check "$how: the job runs in its folder" wait_for "started $name && [[ -s $T/child.$name && \$(tmps $h) == 2 ]]" 30
+    d=($T/hosts/$h/tmp/T/pjob<->(N/)); mkdir $d[1]/left
+    case $how in cut) : >$T/cut.fake1 ;; local) kill -TERM $(<$T/pid.$name) ;; *) kill -$how $(<$T/pid.$name) ;; esac
+    check "$how: the folder goes with the job" wait_for "job_gone $name && [[ \$(tmps $h) == 0 ]]" 60
+    rm -f $T/cut.fake1
+  done
+  # The job's own shell told to stop: the command ends first, then the folder goes.
+  job st mac1 BG=1; check "shell stopped: the job runs" wait_for "started st && [[ -s $T/child.st && \$(tmps fake1) == 2 ]]" 30
+  d=($t1/pjob<->(N/)); kill -TERM ${d[1]##*/pjob}
+  check "shell stopped: the folder goes" wait_for "finished st && job_gone st && [[ \$(tmps fake1) == 0 ]]" 60
+  # The job's own shell killed outright: its folder goes with the next job, once its command is gone.
+  # What has no note of ours, a live job's (a day old too) and one with no command noted yet stay.
+  job sk mac1 BG=1; check "shell killed: the job runs" wait_for "started sk && [[ -s $T/child.sk && \$(tmps fake1) == 2 ]]" 30
+  d=($t1/pjob<->(N/)); d=${d[1]##*/pjob}
+  mkdir -p $c1/pjob$d $t1/pjob$$ $t1/pjob999998 $t1/pjob999997 $t1/plain-x; ln -s $t1/plain-x $t1/pjob999996
+  print plain-job - >$t1/pjob999997.job; print plain-job - >$t1/pjob999996.job; print plain-job 999999 >$t1/pjob$$.job; mkdir $t1/pjob999995
+  # Not notes of ours: other words, and a link to one.
+  mkdir $t1/pjob999994 $t1/pjob999993; print hello there >$t1/pjob999994.job; print plain-job 999999 >$t1/other; ln -s $t1/other $t1/pjob999993.job
+  perl -e 'setpgrp(0, 0); sleep 300' & g=$!; print $g >$T/child.g; print plain-job $g >$t1/pjob999995.job
+  touch -t $(date -v-1d +%Y%m%d%H%M.%S) $t1/*(N) $c1/*(N); touch $t1/pjob999997.job
+  kill -KILL $d
+  check "shell killed: the command ends" wait_for "finished sk && job_gone sk" 60
+  go n1; job n1 mac1; wait_for "finished n1" 60
+  check "a folder whose command lives without its shell stays" eval "[[ -d $t1/pjob999995 ]]"
+  kill $g; wait $g 2>/dev/null
+  go n2; job n2 mac1; wait_for "finished n2" 60
+  check "then its folders and note go with the next job" eval "[[ ! -e $t1/pjob$d && ! -e $c1/pjob$d && ! -e $t1/pjob$d.job && ! -e $t1/pjob999995 ]]"
+  check "a live job's and a fresh one with no command stay, and what is not ours" eval "[[ -d $t1/pjob$$ && -d $t1/pjob999997 && -d $t1/pjob999998 && -d $t1/pjob999994 && -d $t1/pjob999993 && -d $t1/plain-x && -L $t1/pjob999996 ]]"
+  # A phone job keeps the temp folder of the desktop session.
+  phone_env test-1 duo-1 mac1
+  go ph; job ph device 'PRE=print -r -- "[$DIRHELPER_USER_DIR_SUFFIX]" >'$T/env.ph
+  check "a phone job has none" wait_for "finished ph && [[ \$(rc_of ph) == 0 && \"\$(<$T/env.ph)\" == '[]' ]]" 60
+}
+
+all=(chain owner_here first_ticket tickets signal_gate priority dead_priority two_slots held_lane local_two local_one checkout prio_checkout host_down sync_fail slow_sync sync_cancel lost_answer no_evidence lost_record undercount late_older late_older_whole checkout_order sim_cap sim_cap_old stale_build_note withdrawn build_backfill build_local client_gone client_silent wait_sync late_put hung_host stopped_waiter debris mark_age mix once killed_run linux actions phone phone_turns phone_gone phone_home own_tmp local_closed)
 (( $# )) && all=(${(u)@})
 at_once=${PLAIN_REMOTE_TEST_JOBS:-12}
 [[ $at_once == <1-> ]] || { print -u2 "PLAIN_REMOTE_TEST_JOBS is a whole number"; exit 2; }
@@ -1299,7 +1377,7 @@ if (( ${#all} == 1 || at_once == 1 )); then
 else
   # Each test in a run of its own, the longest first. Its output is printed whole when it ends.
   typeset -A running
-  long=(actions phone_gone client_gone client_silent wait_sync linux)
+  long=(own_tmp actions phone_gone client_gone client_silent wait_sync linux)
   todo=(${(@)long:*all} ${(@)all:|long})
   while (( ${#todo} + ${#running} )); do
     while (( ${#todo} && ${#running} < at_once )); do

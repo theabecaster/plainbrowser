@@ -2262,6 +2262,12 @@ extension MessagesFixtureModel {
             $0.isReadOnly = true
             $0.readOnlyReason = .removed
         }
+        // One edited after it arrived: the footer's longest line with the mark.
+        if let last = history[Conversation.studio]?.indices.last {
+            history[Conversation.studio]?[last].delivery = .delivered
+            history[Conversation.studio]?[last].isEdited = true
+            refreshSummary(Conversation.studio)
+        }
         conversations.sort { $0.date > $1.date }
         // Drafts at the limit's edge: one with a little room left, one past it.
         let sentence = "The light in the afternoon is unreal and I keep thinking about it. "

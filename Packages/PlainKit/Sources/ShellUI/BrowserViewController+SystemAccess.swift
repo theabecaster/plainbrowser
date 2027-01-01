@@ -51,10 +51,11 @@ extension BrowserViewController {
             if notice.opensSettings {
                 tabsUI.toast.show(notice.message, button: FixedChoices.switchedOffToastButton, haptic: haptic) { Self.openSettings() }
             } else {
-                let isDictationOff = notice == DictationFailure.dictationOff.notice(keyboardIsUp: true)
+                let isInstruction = notice == DictationFailure.dictationOff.notice(keyboardIsUp: true)
+                    || notice == SystemAccessRules.locationServicesOffNotice
                 tabsUI.toast.show(
                     notice.message, haptic: haptic,
-                    duration: isDictationOff ? FixedChoices.toastInstructionDuration : FixedChoices.toastDuration
+                    duration: isInstruction ? FixedChoices.toastInstructionDuration : FixedChoices.toastDuration
                 )
             }
         }
@@ -89,7 +90,7 @@ extension BrowserViewController {
                 switch value {
                 case .offInSettings:
                     Self.openSettings()
-                case .notAllowedOnPhone:
+                case .notAllowedOnPhone, .locationServicesOff:
                     break
                 case .allowed, .notAllowed:
                     let allow = value == .notAllowed
@@ -102,7 +103,7 @@ extension BrowserViewController {
                     if !allow { tab.reload() }
                 }
             }
-            if value == .notAllowedOnPhone { action.attributes = .disabled }
+            if value == .notAllowedOnPhone || value == .locationServicesOff { action.attributes = .disabled }
             action.accessibilityIdentifier = "menu.permission.\(permission.rawValue)"
             items.append(action)
         }

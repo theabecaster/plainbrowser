@@ -449,6 +449,34 @@ final class MessagesCaptureTests: XCTestCase {
         app.terminate()
     }
 
+    /// "Sent" with its mark in a group, after "Edited" and in a DM.
+    func testCaptureSentMark() throws {
+        let arrived = NSPredicate(format: "label CONTAINS %@", L("Delivered"))
+        for (scenario, index, name) in [("standard", 1, "group"), ("delivery", 7, "edited"), ("standard", 2, "dm")] {
+            let app = launch(scenario: scenario, open: "conversation:\(index)")
+            XCTAssertTrue(app.descendants(matching: .any)["chat.conversation"].firstMatch.waitFor(timeout: 30), name)
+            let own = app.descendants(matching: .any).matching(identifier: "chat.bubble.own")
+            XCTAssertTrue(own.matching(arrived).firstMatch.waitFor(timeout: 10), "\(name): the mark is spoken")
+            pause(1.5)
+            shot("sent-mark-\(name)")
+            app.terminate()
+        }
+    }
+
+    /// Sends the draft that waits in the field, for a recording (`--record`) of the mark that draws in. Nothing
+    /// asks for the screen meanwhile: each look at it holds the app's main thread, and the stroke jumps.
+    func testCaptureSentMarkComes() throws {
+        let app = launch(scenario: "standard", open: "conversation:2")
+        let send = app.buttons["chat.composer.send"].firstMatch
+        XCTAssertTrue(send.waitFor(timeout: 30))
+        pause(1.5)
+        send.tap()
+        pause(4)
+        let sent = NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "home ok", L("Delivered"))
+        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "chat.bubble.own").matching(sent).firstMatch.exists)
+        shot("sent-mark-after-send")
+    }
+
     /// It offers Retry and Delete on the message.
     func testCapture12FailedTap() throws {
         let app = launch(scenario: "delivery", open: "list")

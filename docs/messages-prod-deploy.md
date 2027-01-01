@@ -206,6 +206,11 @@ Production deploys the `server-prod` branch.
    removes the objects under `parts/`: a build with parts does, at its daily sweep, once they are 8
    days old. If none comes back, empty `parts/` by hand.
 
+4. **Long keeping: the same order** (0054; `docs/messages-api.md` §6 "Long keeping"). No app that
+   sends `keep_long` goes out before the build with 0054 serves production and the build before it
+   has stopped: that one's `expire_queue` deletes every row past 30 days. 0054 adds three columns
+   without rewriting or scanning a table.
+
 ### What a deploy does
 
 Railway builds the commit, starts it beside the running build, and sends traffic over only when

@@ -146,9 +146,9 @@ nonisolated struct ChatRowsPlan: @unchecked Sendable {
                 let a = old[i], b = new[i]
                 let hasSeen = !a.seenFaces.isEmpty || a.seenMoreText != nil || !b.seenFaces.isEmpty || b.seenMoreText != nil
                 let seen = hasSeen && ConversationViewController.seenIDs(a) != ConversationViewController.seenIDs(b)
-                // A bar gives way to words as tall as it: a cell kept off screen must hear of it too, or it comes
+                // A bar gives way to words as tall as it, and "Sent" takes its mark: a cell kept off screen must hear of it too, or it comes
                 // back with its bar.
-                let footerMoved = (a.footerBar == nil) != (b.footerBar == nil) || a.footerText != b.footerText
+                let footerMoved = (a.footerBar == nil) != (b.footerBar == nil) || a.footerText != b.footerText || a.footerReceived != b.footerReceived
                 // A photo that came, or waits for a tap, changes no size.
                 let mediaMoved = b.media != nil && Self.media(a) != Self.media(b)
                 if a.height != b.height || a.cover != b.cover || seen || footerMoved || mediaMoved || a.reactionText != b.reactionText { plan.changedInPlace.append(i) }

@@ -7962,6 +7962,16 @@
         }
       }
     },
+    "Location Services are off. Turn them on in Settings." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Los Servicios de ubicación están desactivados. Actívalos en Configuración."
+          }
+        }
+      }
+    },
     "Location is off for Plain" : {
       "localizations" : {
         "es" : {

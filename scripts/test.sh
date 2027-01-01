@@ -23,7 +23,7 @@
 # With no options it does what it always did: all of `swift test`, then the Smoke plan on the
 # iPhone Duo and iPhone 17 simulators.
 # Simulators come from this Mac's simulator set (scripts/lib/sim.zsh): the run claims one set,
-# resets each device it uses to its saved clean copy before booting it, and shuts it down on exit.
+# resets each device it uses to its saved clean copy before booting it, and on exit shuts it down and puts it back.
 # Nothing is deleted, and no plain-<lane> simulators are created. Each test is capped by XCTest's
 # execution time allowance.
 # Failed tests run once more, alone. A test that passes the second time is FLAKY: it is reported

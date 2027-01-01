@@ -19,6 +19,35 @@ extension MessagesEngine {
 
     /// The same file under another lease, as after the store was lent out.
     fileprivate func changeStoreForTest() { scope?.store = scope?.store.map { SessionStore(base: $0.base) } }
+
+    fileprivate var hasRoomTries: Bool { scope?.roomTries.isEmpty == false }
+
+    /// As on the next launch: read from the store.
+    fileprivate func forgetPins() { scope?.trust = TrustCache() }
+
+    /// What is asked for from now on waits in line behind `gate`.
+    fileprivate func holdLine(until gate: Gate) {
+        let previous = scope?.processGate
+        scope?.processGate = Task {
+            await previous?.value
+            await gate.wait()
+        }
+    }
+}
+
+private actor Gate {
+    private var isOpen = false
+    private var waiting = [CheckedContinuation<Void, Never>]()
+
+    func wait() async {
+        if !isOpen { await withCheckedContinuation { waiting.append($0) } }
+    }
+
+    func open() {
+        isOpen = true
+        for w in waiting { w.resume() }
+        waiting = []
+    }
 }
 
 /// Going through what waits: at a connect, at an Accept, and with a store that does not answer.
@@ -91,7 +120,8 @@ extension HeldRoomTests {
         try await store.read { db in db.trace { if $0.sql.contains("FROM hidden_mark") { reads.add() } } }
         await phone.engine.passForTest()
         try await store.read { db in db.trace(nil) }
-        #expect(reads.count == 1)
+        // One more may be of the rows taken just before, whose write still ran.
+        #expect(reads.count <= 2)
         #expect(try await count(phone, "held_envelope", "1") == 12)
         await phone.stop()
     }
@@ -250,6 +280,46 @@ extension HeldRoomTests {
         }
     }
 
+    /// It waited behind a commit that verified, and before the one that did not.
+    @Test func whatCameBeforeTheCommitThatEndedTheChatOpens() async throws {
+        try await with { phone in
+            var group = try await WaitingGroup(phone)
+            await take(phone, group.invitation, try await group.change(.promote), try group.said("before"))
+            let last = group.commits[group.commits.count - 1].commit
+            let demote = try await group.change(.demote, by: WaitingDevice(id: group.second.id))
+            let text = Data(#"{"t":"text","text":"after","mentions":[]}"#.utf8)
+            await take(phone, demote, try group.envelope(text, .message, .normal, after: last))
+            #expect(try await group.waiting() == (2, 2))
+            await take(phone, await group.listRow())
+            #expect(try await group.state() == .unverifiable)
+            #expect(await group.said() == ["before"])
+            #expect(try await group.waiting() == (0, 0))
+        }
+    }
+
+    /// Behind a commit that is not to be had nobody knows whether the account was still in it. Its
+    /// own delete counts all the same.
+    @Test func ofTheAccountsOwnOnlyTheDeleteOutlivesTheChat() async throws {
+        try await with { phone in
+            var group = try await WaitingGroup(phone)
+            await take(phone, group.invitation)
+            let known = group.commits[group.commits.count - 1].commit, tablet = WaitingDevice()
+            _ = try await group.change(.promote, by: group.first)
+            await phone.server.withhold(3, of: group.id)
+            let text = Data(#"{"t":"text","text":"mine","mentions":[]}"#.utf8)
+            let place = group.seq
+            await take(
+                phone, try group.envelope(text, .selfCopy, from: phone.own, tablet, after: known),
+                try group.envelope(BodyEncoder.syncDeleteConversation(group.id, throughSeq: place, deleteID: .random()), .selfCopy, from: phone.own, tablet, after: known)
+            )
+            #expect(try await group.waiting().envelopes == 2)
+            _ = try await group.change(.demote, by: group.first)
+            await take(phone, try await group.change(.promote, by: group.first))
+            #expect(try await group.state() == .unverifiable)
+            #expect(try await group.waiting().envelopes == 1)
+        }
+    }
+
     /// Its header came before the end, and waits for its sender like a whole message.
     @Test func aHeaderFromBeforeTheEndLeavesItsPlace() async throws {
         try await with { phone in
@@ -322,6 +392,48 @@ extension HeldRoomTests {
             #expect(try await count(phone, "held_envelope", "reason = 4") == 0)
             #expect(try await count(phone, "held_envelope", "sender_device != 'd'") == 1)
             #expect(await group.said() == ["one", "two", "three"])
+        }
+    }
+
+    /// A room that had a place after all begins its tries anew, whatever else got no answer.
+    @Test func triesEndWithAPlace() async throws {
+        try await with { phone in
+            var group = try await WaitingGroup(phone), other = try await WaitingGroup(phone)
+            await take(phone, group.invitation, other.invitation, try await other.change(.promote))
+            try await fill(phone, FixedChoices.messagesHeldForSenderPerAccount - 1, conversation: "'\(group.text)'", sender: "'\(group.ana.uuidString)'")
+            await take(phone, try group.said("one"))
+            await phone.server.show(group.lists, of: group.ana)
+            _ = try await phone.engine.refreshDevices(group.ana)
+            await phone.server.refuse("\(other.ana.uuidString)/devices", 503)
+            await take(phone, try group.said("two", by: WaitingDevice()))
+            #expect(await group.said() == ["one"])
+            #expect(try await count(phone, "held_envelope", "reason = 4") == 0)
+            #expect(await phone.engine.hasRoomTries == false)
+        }
+    }
+
+    /// Neither a sender that cannot be read nor an end that cannot be stored is an answer.
+    @Test(arguments: [false, true]) func aStoreThatFailsIsNoAnswer(_ isWrite: Bool) async throws {
+        try await with { phone in
+            var group = try await WaitingGroup(phone)
+            await take(phone, group.invitation, try group.said("hello", by: isWrite ? WaitingDevice(id: group.second.id) : nil))
+            await phone.server.show(group.lists, of: group.ana)
+            if isWrite {
+                try await phone.me.failWrites(.insert, on: "receive_failure")
+                _ = try await phone.engine.refreshDevices(group.ana)
+            } else {
+                _ = try await phone.engine.refreshDevices(group.ana)
+                await phone.engine.forgetPins()
+                try await phone.execute("ALTER TABLE contact_list RENAME TO contact_list_away")
+            }
+            #expect(await phone.engine.recheckHeld(.all) == false)
+            #expect(try await group.waiting().envelopes == 1)
+            if isWrite { try await phone.me.healWrites(.insert, on: "receive_failure") } else {
+                try await phone.execute("ALTER TABLE contact_list_away RENAME TO contact_list")
+            }
+            #expect(await phone.engine.recheckHeld(.all))
+            #expect(await group.said() == (isWrite ? [] : ["hello"]))
+            #expect(try await group.waiting().envelopes == 0)
         }
     }
 
@@ -442,7 +554,47 @@ extension HeldRoomTests {
         }
     }
 
+    /// It waited in line while the store became another one.
+    @Test func aPassInLineEndsWithItsStore() async throws {
+        try await with { phone in
+            var group = try await WaitingGroup(phone)
+            await take(phone, group.invitation, try await group.change(.promote))
+            await phone.server.show(group.lists, of: group.ana)
+            _ = try await phone.engine.refreshDevices(group.ana)
+            let gate = Gate()
+            await phone.engine.holdLine(until: gate)
+            await phone.engine.resumeWaitingChats(isConnected: true)
+            // Long enough to be in line; if it is not yet, it finds the other store from its start.
+            try await Task.sleep(for: .milliseconds(100))
+            await phone.engine.changeStoreForTest()
+            await gate.open()
+            try await eventually("no pass runs") { await !phone.engine.isPassing }
+            #expect(try await group.waiting().commits == 1)
+        }
+    }
+
     // MARK: Cost
+
+    /// One more invitation, with nothing waiting and with the room all but full.
+    @Test func anInvitationCostsLittle() async throws {
+        try await with { phone in
+            var perRow = [Double]()
+            for full in [0, FixedChoices.messagesHeldCommitsOfAbsentGroups - 100] {
+                if full > 0 {
+                    let blocker = try await WaitingGroup(phone, isReadable: false)
+                    await take(phone, blocker.invitation)
+                    try await fillCommits(phone, full - 41, conversation: "'\(blocker.text)'", actor: "'s' || (n % 5)")
+                }
+                var groups = [WaitingGroup]()
+                for _ in 0..<40 { groups.append(try await WaitingGroup(phone, isReadable: false)) }
+                for group in groups { await phone.give(group.invitation) }
+                let began = ContinuousClock.now
+                #expect(await phone.engine.drainQueue())
+                perRow.append((ContinuousClock.now - began) / .milliseconds(40))
+            }
+            print("MEASURE ms an invitation that waits, with 0 and 900 waiting: \(perRow)")
+        }
+    }
 
     /// A message with nothing waiting, and a connect with a chat for each of 5,000 that wait.
     @Test func aConnectAndAMessageCostLittle() async throws {

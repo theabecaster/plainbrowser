@@ -664,10 +664,11 @@ END;
     log. What waits for a conversation that is not here waits 30 days, then it is a `not_member`
     failure. Those days do not end while a commit of it waits or any contact that is not deleted is
     `changed`, whose Accept may begin it, and they start again at an Accept. In a conversation that can't be verified
-    nothing new waits but the account's own delete; what came before and waits for its sender is
-    judged by its last good members, which the closing write stores. Where a commit before the
-    closing one is not to be had, those members say nothing of a later row: what has a `seq` after
-    the last commit that verified goes with the conversation. An envelope from a device that was
+    nothing new waits but the account's own delete; what came before the commit that closed it, or
+    before the first that waited, is judged by its last good members, which the closing write
+    stores. Where a commit before that one is not to be had, those members say nothing of a later
+    row: what has a `seq` after the last commit that verified goes with the conversation, but for
+    the account's own delete. An envelope from a device that was
     removed before its place can never open: it goes at the age of step 7.
     A row whose wait changes (its commit came, its sender waits for an Accept) stays and counts in
     the other room, also where that is full; no account counts for more than its share of it. One
@@ -887,7 +888,8 @@ Accepted limits:
   - **`unverified` or `held`**: a `held_envelope` row with the decrypted bytes, its queue number
     and `seq`, within its room (S6.1); no replay record yet. One too old for step 7 is `stale` now,
     and its age is not checked again. A row without `membership_version` was stored unjudged: its
-    re-check judges it by the time it came, or by the server's where an Accept moved that. It is re-checked from step 5, at its own queue number and
+    re-check judges it by the time it came; where its conversation began later, an Accept may have
+    moved that, so the server's time counts if it is the earlier one, and without one its age is not judged. It is re-checked from step 5, at its own queue number and
     `seq`, when the list arrives, the user accepts or its conversation begins, and then ends as
     one of the other outcomes, with the same failure row. A re-check that failed only for the moment
     (no network, a full disk) leaves it waiting; one whose values the store refuses for good ends as

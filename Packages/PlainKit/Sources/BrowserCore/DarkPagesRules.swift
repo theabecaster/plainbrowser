@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 // How websites look, separate from Plain's own Appearance (docs/decisions.md, "Page appearance").
 // The engine converts pages; these say what each site gets and whether to ask.
@@ -48,7 +49,8 @@ public struct PageAppearanceChoices: Sendable, Equatable, Codable {
 }
 
 /// The one suggestion to choose a page appearance, until the user answers it. One answer covers
-/// both directions. Kept through Clear History and Data too: it records an answer, not browsing.
+/// both directions. An answer stays through Clear History and Data; the name of the site the card was left
+/// unanswered on is browsing and goes (`DarkPagesSuggestionStore.forgetSite`).
 public enum DarkPagesSuggestion: Sendable, Equatable, Codable {
     case neverAsked
     /// Shown and not answered (it left by itself, or something replaced it).
@@ -121,13 +123,21 @@ public final class DarkPagesSuggestionStore: @unchecked Sendable {
     }
 
     public var state: DarkPagesSuggestion {
+        get { kept }
+        set { Self.changes.withLock { _ in kept = newValue } }
+    }
+
+    /// The main thread writes here and a clear does off it, through every window's store: one change at a time.
+    private static let changes = Mutex(())
+
+    private var kept: DarkPagesSuggestion {
         get {
             guard let data = defaults.data(forKey: Self.key),
                   let state = try? JSONDecoder().decode(DarkPagesSuggestion.self, from: data) else { return .neverAsked }
             return state
         }
         set {
-            guard newValue != state, let data = try? JSONEncoder().encode(newValue) else { return }
+            guard newValue != kept, let data = try? JSONEncoder().encode(newValue) else { return }
             defaults.set(data, forKey: Self.key)
         }
     }
@@ -142,9 +152,19 @@ public final class DarkPagesSuggestionStore: @unchecked Sendable {
         defaults.set(session + 1, forKey: Self.sessionKey)
     }
 
+    /// Every clear of history. No page's site is empty, so the card may come on any site in a later session.
+    public func forgetSite() {
+        Self.changes.withLock { _ in
+            guard case .ignored(_, let session) = kept else { return }
+            kept = .ignored(site: "", session: session)
+        }
+    }
+
     /// An answer is final: once answered, nothing moves it back.
     public func answer(_ accepted: Bool) {
-        guard !state.isAnswered else { return }
-        state = accepted ? .accepted : .declined
+        Self.changes.withLock { _ in
+            guard !kept.isAnswered else { return }
+            kept = accepted ? .accepted : .declined
+        }
     }
 }

@@ -655,7 +655,7 @@ extension MessagesEngine {
             wakeTransfers(at: UInt64(wait))
             return
         }
-        guard await friendTakesUpload(conversation, message: message, client: client) else { return }
+        guard await friendTakesUpload(conversation, message: message, outbox: read.outboxID, client: client) else { return }
         if Task.isCancelled || !s.live { return }
         // An earlier item whose object ends before the message is surely sent goes up again.
         var items = read.items
@@ -1409,7 +1409,7 @@ extension MessagesEngine {
     }
 
     /// "Not Delivered", with Retry: the files stay for it.
-    private func failUpload(message: Int64, outbox: Int64, client: ID16, conversation: ID16, reason: String) async {
+    func failUpload(message: Int64, outbox: Int64, client: ID16, conversation: ID16, reason: String) async {
         guard let store else { return }
         guard await store.attempt("messages.failUpload", { db -> Void in
             guard try db.int("SELECT 1 FROM message WHERE id = ? AND client_id = ?", [message, client.bytes]) != nil else { return }

@@ -649,7 +649,7 @@ END;
     `friend` or with `contact.state` 1, without the blocked ones, and the own account, judged when
     a row is counted. With that room full, up to 1,000 more messages of friends keep their header
     alone (`reason` 4); once the conversation is here each ends as `undecryptable`, with its
-    placeholder and resend request (protocol §11).
+    placeholder (protocol §11).
   - `receive_failure`: protocol §11's failure records, and the resend-request counters for
     `undecryptable`.
   - `sent_record`, `sent_audience`: `target_client_id` is the target of an edit, reaction or
@@ -1035,10 +1035,10 @@ Accepted limits:
   time (protocol §8). A `ready` message of a chat of two whose id is older than
   `messagesRenewIDAfter` gets a new one just before it is sealed, unless a try under the old one
   had no answer (`outbox.unanswered`, S6.15). One transaction moves everything that names it here:
-  its `message` and `outbox` rows, its countdown, and the replies waiting behind it. The old id's
-  replay key is written (R4). Its edits become its words, and the queued ones go: an edit is as old
-  as the message. Nobody else ever saw the old id, so it stays one message everywhere. `sent_at`
-  stays the time it was written on this phone; every other device shows the new id's time, when it
+  its `message` and `outbox` rows, its countdown, and the replies and reactions waiting behind it;
+  a reaction gets a new id of its own, being as old. The old id's replay key is written (R4). Its
+  edits become its words, and the queued ones go for the same reason. Nobody else ever saw the old
+  id, so it stays one message everywhere. `sent_at` stays the time it was written on this phone; every other device shows the new id's time, when it
   went.
 - **S6.15 Outcomes.** An answer acts only through its outbox row: it is looked up by client id
   inside the outcome's transaction, and when it is gone (its envelope was ingested first, or it
@@ -1095,10 +1095,11 @@ Accepted limits:
   outbox's path, all friends waited for in one pass, on the ladder `messagesAwayLooks`
   (`attempts`, `next_attempt_at`). A connect, the chat opened, a new device list, an envelope from
   them and their devices read for another reason look sooner, at most once in
-  `messagesAwayLookGap`. Nobody blocked is looked for. Once one can take it, every waiting message
-  of the chat begins its tries anew, and one whose uploaded objects end soon goes up again. It can
-  be edited and unsent for as long as it waits. A deleted account ends the wait: "Not
-  Delivered".
+  `messagesAwayLookGap`. Nothing looks while Plain is in the background. Nobody blocked is looked
+  for; an unblock looks again. Once one can take it, every waiting message of the chat begins its
+  tries anew, and one whose uploaded objects end soon goes up again. It can be edited and unsent for
+  as long as it waits; an edit becomes its words, with no edit sent. A deleted account ends the
+  wait: "Not Delivered", and nothing of it is uploaded.
 - **S6.17 Receipts and read positions.** A queue batch makes one `receipt` item per sender and state
   (up to 100 messages each), and a group's `read` one for each new position. None replaces an older
   one: each names messages of its own. They are the exception to S6.16's order: they keep it among

@@ -105,14 +105,18 @@ import Testing
         }
 
         /// He is back, and Ana opens the chat.
-        func backAndOpened() async {
+        func backAndOpened() async throws {
             await back()
+            try await eventually("Ben's phone has keys for today") { await server.hasCurrentPrekey("ben", phone) }
             time.pass(FixedChoices.messagesAwayLookGap + 1)
             await ana.engine.setVisible(true, conversationID: conversation)
         }
 
         /// Ben's texts from Ana since he went away.
         func came() async -> [String] { Array(await ben.texts(in: conversation).dropFirst(2)) }
+
+        /// The last message on Ben's phone.
+        func last() async -> MessageItem? { await ben.engine.messages(conversationID: conversation, limit: 50).items.last }
 
         func stop(_ others: TestDevice...) async {
             time.release()
@@ -238,7 +242,8 @@ import Testing
         _ = await a.ana.send("now", in: other)
         try await eventually("Cy has the next") { await cy.texts(in: other) == ["hi cy", "now"] }
         #expect(await a.server.waitingCount(a.devices) == 1)
-        // An answer from a notification does not wait for Ben either.
+        // An answer from a notification does not wait for Ben either, nor for a reaction to his text.
+        try await a.ana.engine.react(emoji: "👍", messageID: try #require(await a.rows().first).id, conversationID: a.conversation)
         #expect(await a.ana.engine.sendDueNow(within: 5))
         await a.server.release(a.devices)
         await a.stop(cy)
@@ -268,21 +273,27 @@ import Testing
         // Days later, a text that never left can still be taken back.
         try await a.pass(days: 3)
         let two = try #require(await a.ana.item("two", in: a.conversation))
-        #expect(two.canUnsend)
+        #expect(two.canUnsend && two.canEdit)
+        try await a.ana.engine.edit(messageID: one, conversationID: a.conversation, text: "one, best")
         try await a.ana.engine.unsend(messageID: two.id, conversationID: a.conversation)
-        await a.backAndOpened()
-        try await eventually("Ben has the text as it is now", seconds: 30) { await a.came() == ["one, better"] }
+        try await a.backAndOpened()
+        try await eventually("Ben has the text as it is now", seconds: 30) { await a.came() == ["one, best"] }
         try await eventually("nothing is left") { await a.rows().isEmpty }
-        #expect(await a.came() == ["one, better"])
+        #expect(await a.came() == ["one, best"])
+        #expect(await a.ben.item("one, best", in: a.conversation)?.editCount == 0)
         await a.stop()
     }
 
-    /// The first is taken back: the one behind it waits in its place.
-    @Test func theNextTakesItsPlace() async throws {
+    /// The first is taken back, or deleted: the one behind it waits in its place.
+    @Test(arguments: [true, false]) func theNextTakesItsPlace(deletes: Bool) async throws {
         let a = try await Away.make()
         let one = try await a.waiting("one")
         let two = await a.ana.send("two", in: a.conversation)
-        try await a.ana.engine.unsend(messageID: one, conversationID: a.conversation)
+        if deletes {
+            #expect(await a.ana.engine.deleteLocallyOutcome(messageID: one, conversationID: a.conversation))
+        } else {
+            try await a.ana.engine.unsend(messageID: one, conversationID: a.conversation)
+        }
         try await eventually("two waits") { await a.rows().first.map { $0.id == two && $0.waits } == true }
         #expect(await !a.posted(two))
         await a.stop()
@@ -308,8 +319,78 @@ import Testing
         if !deletes {
             // Unblocked, it goes.
             try await a.ana.engine.setBlocked(false, accountID: a.account.uuidString)
-            await a.ana.engine.setVisible(true, conversationID: a.conversation)
             try await eventually("Ben has it", seconds: 30) { await a.came() == ["one"] }
+        }
+        await a.stop()
+    }
+
+    /// Plain in the background asks for nothing; opened again, it looks.
+    @Test func nothingIsAskedForInTheBackground() async throws {
+        let a = try await Away.make()
+        try await a.waiting("one")
+        await a.ana.engine.setActive(false)
+        let looked = await a.looks()
+        for _ in 0..<4 {
+            a.time.pass(86_400)
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        #expect(await a.looks() == looked)
+        await a.back()
+        await a.ana.engine.setActive(true)
+        try await eventually("Ben has it", seconds: 30) { await a.came() == ["one"] }
+        await a.stop()
+    }
+
+    /// Photos of a deleted account's chat do not go up at all.
+    @Test func nothingGoesUpForADeletedAccount() async throws {
+        let a = try await Away.make()
+        let media = MediaTests(), picks = MediaTests.Picks()
+        let photo = await media.send([OutgoingAttachment(kind: .photo, file: picks.photo())], text: "look", from: a.ana, in: a.conversation)
+        try await eventually("the photo waits") { await a.rows().first?.waits == true }
+        await a.server.inject(["kind": "account_deleted", "at": a.time.clock.now, "account_id": a.account.uuidString], to: "ana")
+        try await eventually("not sent", seconds: 30) { await media.item(photo, on: a.ana, in: a.conversation)?.delivery == .failed }
+        #expect(await a.server.count("POST /v1/attachments") == 0)
+        await a.stop()
+    }
+
+    /// Blocked while his devices are asked for: the answer lets nothing go.
+    @Test func aBlockDuringALookHoldsIt() async throws {
+        let a = try await Away.make()
+        let id = try await a.waiting("one")
+        await a.back()
+        await a.server.hold(a.devices, of: "ana")
+        try await a.passToNextLook()
+        try await eventually("a look is under way") { await a.server.waitingCount(a.devices) == 1 }
+        try await a.ana.engine.setBlocked(true, accountID: a.account.uuidString)
+        await a.server.release(a.devices)
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(await a.rows().first.map { $0.id == id && $0.waits } == true)
+        #expect(await !a.posted(id))
+        await a.stop()
+    }
+
+    /// A countdown that waited for months, its words edited and with a reaction: still one
+    /// countdown, and no answer in another chat waits for the reaction.
+    @Test func anEditedCountdownGoesAsOneAfterMonths() async throws {
+        let a = try await Away.make()
+        let sent = Identifiers.makeClientID(nowMs: a.time.clock.now).uuidString
+        await a.ana.engine.send(
+            OutgoingMessage(text: "lunch", countdown: OutgoingCountdown(durationS: 600, words: "10 min", emptyText: "On in 10 min")), id: sent,
+            sentAt: Date(timeIntervalSince1970: Double(a.now) / 1000), conversationID: a.conversation
+        )
+        try await eventually("it waits") { await a.rows().first?.waits == true }
+        try await a.ana.engine.edit(messageID: sent, conversationID: a.conversation, text: "late lunch")
+        try await a.ana.engine.react(emoji: "🎉", messageID: sent, conversationID: a.conversation)
+        let store = try #require(await a.ana.engine.store)
+        #expect(try await store.read { try $0.int("SELECT count(*) FROM outbox WHERE countdown_action_lc IS NOT NULL") } == 0)
+        try await a.pass(days: 29)
+        try await a.backAndOpened()
+        try await eventually("Ben has the countdown", seconds: 30) { await a.last()?.countdown != nil }
+        try await eventually("and the reaction") { await a.last()?.reactions.map(\.emoji) == ["🎉"] }
+        #expect(await a.last()?.text?.contains("late lunch") == true)
+        #expect(await a.last()?.editCount == 0)
+        try await eventually("nothing is left") {
+            (try? await store.read { try $0.int("SELECT count(*) FROM outbox WHERE state IN (1, 2, 6)") }) == 0
         }
         await a.stop()
     }
@@ -324,10 +405,14 @@ import Testing
         #expect(await a.server.count("POST /v1/attachments") == 0)
         #expect(await media.item(photo, on: a.ana, in: a.conversation)?.delivery == .waitingToSend)
         _ = await a.ana.send("after", in: a.conversation)
+        try await a.ana.engine.react(emoji: "👍", messageID: photo, conversationID: a.conversation)
         try await a.pass(days: 40)
         #expect(await a.server.count("POST /v1/attachments") == 0)
-        await a.backAndOpened()
+        try await a.backAndOpened()
         try await eventually("both, in order", seconds: 30) { await a.came() == ["media:1:look", "after"] }
+        try await eventually("the reaction went after its photo") {
+            await a.ben.engine.messages(conversationID: a.conversation, limit: 50).items.suffix(2).first?.reactions.map(\.emoji) == ["👍"]
+        }
         await a.stop()
     }
 
@@ -348,16 +433,23 @@ import Testing
         await a.stop(new)
     }
 
-    /// A new key while it waits: the text waits for the Accept, and goes at it.
-    @Test func aChangedKeyAsksFirst() async throws {
+    /// A new key while it waits: a verified friend's waits for the Accept, and anyone else's is taken by
+    /// itself (protocol §6), so the text goes.
+    @Test(arguments: [true, false]) func aChangedKeyIsAskedAboutAsAlways(verified: Bool) async throws {
         let a = try await Away.make()
+        if verified {
+            let key = try #require(await a.ana.engine.accountTrust(a.account)?.key)
+            await a.ana.engine.reconcileTrust(a.account, key: key, verified: true, auto: false)
+        }
         try await a.waiting("one")
         a.time.release()
         let new = try await Pair.replaceKey(of: "ben", on: a.server, sleep: { [time = a.time] in await time.wait($0) }, now: { [time = a.time] in time.clock.now })
-        try await eventually("held for the Accept", seconds: 30) { await a.rows().first?.state == StoredOutboxState.waiting.rawValue }
-        #expect(await !new.texts(in: a.conversation).contains("one"))
-        await a.ana.engine.acceptCandidate(a.account, verified: false)
-        try await eventually("it goes at the Accept", seconds: 30) { await new.texts(in: a.conversation).contains("one") }
+        if verified {
+            try await eventually("held for the Accept", seconds: 30) { await a.rows().first?.state == StoredOutboxState.waiting.rawValue }
+            #expect(await !new.texts(in: a.conversation).contains("one"))
+            await a.ana.engine.acceptCandidate(a.account, verified: false)
+        }
+        try await eventually("it goes", seconds: 30) { await new.texts(in: a.conversation).contains("one") }
         await a.stop(new)
     }
 
@@ -386,7 +478,7 @@ import Testing
         try await a.ana.engine.react(emoji: "👍", messageID: two, conversationID: a.conversation)
         let written = try #require(await a.ana.item("two", in: a.conversation)).sentAt
         try await a.pass(days: 75)
-        await a.backAndOpened()
+        try await a.backAndOpened()
         try await eventually("Ben has both", seconds: 30) { await a.came() == ["one, better", "two"] }
         let posted = await a.server.postedBundleClientIDs
         #expect(!posted.contains { [one, two].contains($0.uuidString) })
@@ -415,15 +507,11 @@ import Testing
         try await a.waiting("one")
         try await a.pass(days: 20)
         await a.server.fail("/v1/bundles", times: 3, of: "ana")
-        await a.backAndOpened()
+        try await a.backAndOpened()
         try await eventually("Ben has it", seconds: 30) {
             a.time.pass(1)
             return await a.came() == ["one"]
         }
         await a.stop()
     }
-}
-
-extension MessagesEngine {
-    func forgetDevicesForTest() { scope?.offered = [:] }
 }

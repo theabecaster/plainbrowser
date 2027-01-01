@@ -974,6 +974,9 @@ private extension MessagesEngine {
         if signsOut { try await signOut() } else { await setActive(false) }
         return left.settingsRetry == nil
     }
+}
+
+extension MessagesEngine {
     func forgetDevicesForTest() { scope?.offered = [:] }
 }
 

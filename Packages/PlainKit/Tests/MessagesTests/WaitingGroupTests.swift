@@ -321,8 +321,8 @@ import Testing
         }
     }
 
-    /// Its header stays, never its words, and the group shows a message to ask for again.
-    @Test func aFriendsMessageWithNoRoomLeftIsAskedForAgain() async throws {
+    /// Its header stays, never its words, and the group shows that a message is missing.
+    @Test func aFriendsMessageWithNoRoomLeftShowsInItsPlace() async throws {
         try await with { phone in
             var group = try await WaitingGroup(phone)
             try await befriend(phone, group.ana, .server)
@@ -332,7 +332,7 @@ import Testing
             #expect(try await phone.int("SELECT count(*) FROM held_envelope WHERE reason = 4") == 1)
             let kept = try await phone.int("SELECT max(length(plaintext)) FROM held_envelope WHERE reason = 4")
             #expect(try #require(kept) < 400)
-            // A name has nothing to ask for.
+            // A name has no place in the chat.
             await take(phone, try group.named("Trip", by: group.first))
             #expect(try await group.failures() == [4])
             await take(phone, group.invitation)

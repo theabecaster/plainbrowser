@@ -1228,6 +1228,7 @@ extension MessagesEngine {
                 notifyCountdownBlock()
             } else {
                 notifyCountdownDrained()
+                friendMayBeBack(r.accountID, .ask)
             }
             // Plain Team blocked or unblocked on another phone: a notice owed here waits or goes.
             if r.accountID == config.plainTeam { Task { await self.flushTeamForget() } }
@@ -1321,7 +1322,7 @@ extension MessagesEngine {
     /// its commits goes. What waits for one that has not begun goes by its own age.
     nonisolated static func dropHeld(_ conversation: String, in db: Database) throws {
         try db.execute(sql: "DELETE FROM held_commit WHERE conversation_server_id = ?", arguments: [conversation])
-        try db.execute(sql: "DELETE FROM held_envelope WHERE conversation_server_id = ?1 AND reason IN (2, 3) AND EXISTS (SELECT 1 FROM conversation WHERE server_id = ?1)", arguments: [conversation])
+        try db.execute(sql: "DELETE FROM held_envelope WHERE conversation_server_id = ?1 AND reason IN (2, 3, 4) AND EXISTS (SELECT 1 FROM conversation WHERE server_id = ?1)", arguments: [conversation])
     }
 
     func hasAnyHeldCommits() async -> Bool {
@@ -1944,19 +1945,24 @@ extension MessagesEngine {
     private nonisolated static func room(for row: Wire.EnvelopeRow, own: ID16, in db: Database) throws -> Room {
         let friends = "SELECT account_id FROM friend UNION SELECT account_id FROM contact WHERE state = 1 EXCEPT SELECT account_id FROM block"
         let isFriend = try row.senderAccount == own || db.int("SELECT ? IN (\(friends))", [row.senderAccount.uuidString]) == 1
-        let side = """
-            FROM held_envelope h WHERE NOT EXISTS (SELECT 1 FROM conversation c WHERE c.server_id = h.conversation_server_id)
-              AND (h.sender_account = '\(own.uuidString)' OR h.sender_account IN (\(friends))) = \(isFriend ? 1 : 0)
-            """
-        let whole = "SELECT count(*) \(side) AND h.reason != \(heldHeader)"
-        if try db.int("\(whole) AND h.conversation_server_id = ?", [row.conversationID.uuidString]) ?? 0
-            < Int64(FixedChoices.messagesHeldEnvelopesPerConversation)
-            && db.int("\(whole) AND h.sender_account = ?", [row.senderAccount.uuidString]) ?? 0
-            < Int64(FixedChoices.messagesHeldEnvelopesPerSender)
-            && db.int(whole) ?? 0 < Int64(FixedChoices.messagesHeldEnvelopesOfAbsentGroups) { return .whole }
+        // One pass: this runs for every envelope of a flood.
+        guard let used = try Row.fetchOne(
+            db,
+            sql: """
+                SELECT coalesce(sum(h.reason != \(heldHeader)), 0) AS whole, coalesce(sum(h.reason = \(heldHeader)), 0) AS headers,
+                  coalesce(sum(h.reason != \(heldHeader) AND h.conversation_server_id = ?), 0) AS here,
+                  coalesce(sum(h.reason != \(heldHeader) AND h.sender_account = ?), 0) AS theirs
+                FROM held_envelope h WHERE NOT EXISTS (SELECT 1 FROM conversation c WHERE c.server_id = h.conversation_server_id)
+                  AND (h.sender_account = ? OR h.sender_account IN (\(friends))) = ?
+                """,
+            arguments: [row.conversationID.uuidString, row.senderAccount.uuidString, own.uuidString, isFriend ? 1 : 0]
+        ) else { return .none }
+        if (used["here"] as Int64) < Int64(FixedChoices.messagesHeldEnvelopesPerConversation),
+           (used["theirs"] as Int64) < Int64(FixedChoices.messagesHeldEnvelopesPerSender),
+           (used["whole"] as Int64) < Int64(FixedChoices.messagesHeldEnvelopesOfAbsentGroups) { return .whole }
         // A place in the chat is a message of someone else's (`leavesPlace`).
         guard isFriend, row.envelopeClass == .message, row.senderAccount != own,
-              try db.int("SELECT count(*) \(side) AND h.reason = \(heldHeader)") ?? 0 < Int64(FixedChoices.messagesHeldMarksOfFriends)
+              (used["headers"] as Int64) < Int64(FixedChoices.messagesHeldMarksOfFriends)
         else { return .none }
         return .header
     }
@@ -1964,7 +1970,7 @@ extension MessagesEngine {
     /// Stores a decrypted envelope to check again later, at its own place in the queue. `reason`: 0
     /// its sender's device is not known yet, 1 its sender's identity change waits for Accept, 2 a
     /// commit of its conversation waits, 3 its conversation is not here, 4 the same with no room
-    /// left for a friend's message: its header waits, and the chat asks for it again. With no room
+    /// left for a friend's message: its header waits, and the chat shows that one is missing. With no room
     /// for that either, or for anyone else's, it ends as one this account is not in.
     private func holdEnvelope(_ row: Wire.EnvelopeRow, _ plaintext: EnvelopePlaintext, reason: Int64) async throws {
         guard let store, let own = own?.account else { return }

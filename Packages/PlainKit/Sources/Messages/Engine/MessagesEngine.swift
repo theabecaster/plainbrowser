@@ -3119,6 +3119,8 @@ actor MessagesEngine: MessagesBackend {
                 streamTask = nil
                 visibleTask?.cancel()
                 visibleTask = nil
+                scope?.friendTimer?.cancel()
+                scope?.friendTimer = nil
                 setConnection(.offline)
                 // Nothing waits in the background: card pictures wait for the next connect.
                 pauseCardImageRetries()

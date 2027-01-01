@@ -126,18 +126,19 @@ extension MessagesEngine {
     /// device, not failed).
     private func dueMessages() async -> Int64 {
         guard let store else { return 0 }
-        return (try? await store.read { db in try db.int("SELECT count(*) FROM outbox o WHERE o.kind IN (0, 3) AND o.state IN (1, 2) AND (o.kind = 3 OR NOT \(Self.heldByFriend("o")))") } ?? 0) ?? 0
+        return (try? await store.read { db in try db.int("SELECT count(*) FROM outbox o WHERE o.kind IN (0, 3) AND o.state IN (1, 2) AND NOT EXISTS (SELECT 1 FROM outbox m WHERE m.message_id = o.message_id AND m.kind = 0 AND \(Self.heldByFriend("m")))") } ?? 0) ?? 0
     }
 
     /// `outbox o` waits behind no earlier item of its conversation. A message that waits for a friend
     /// can wait for months: a reaction, edit or unsend of another message goes past it and past what
-    /// stands behind it.
+    /// stands behind it. One of a photo that still goes up waits for it in a chat of two: after a long
+    /// wait the photo's id is not final before (`renewID`).
     private static let firstInLine = """
         NOT EXISTS (
           SELECT 1 FROM outbox e
           WHERE e.conversation_id = o.conversation_id AND e.id < o.id
             AND e.countdown_action_lc IS NULL
-            AND (e.state IN (0, 1, 2) OR (e.state = 6 AND (o.kind = 0 OR (e.message_id IS o.message_id AND \(waitsForFriend("e"))))))
+            AND (e.state IN (0, 1, 2) OR (e.state = 6 AND (o.kind = 0 OR (e.message_id IS o.message_id AND EXISTS (SELECT 1 FROM conversation w WHERE w.id = e.conversation_id AND w.kind = 0)))))
             AND e.kind IN (0, 1, 2, 3) AND o.kind IN (0, 1, 2, 3)
             AND (o.kind = 0 OR e.message_id IS o.message_id OR NOT \(heldByFriend("e")))
         )
@@ -465,9 +466,9 @@ extension MessagesEngine {
                 db,
                 sql: """
                     SELECT id, client_id, next_attempt_at FROM outbox
-                    WHERE state IN (1, 2) AND next_attempt_at > ? AND last_error = ? AND countdown_action_lc IS NULL
+                    WHERE state IN (1, 2) AND next_attempt_at > ? AND last_error IN (?, ?) AND countdown_action_lc IS NULL
                     """,
-                arguments: [asked, OutboxItem.noNetwork]
+                arguments: [asked, OutboxItem.noNetwork, OutboxItem.waited]
             ).compactMap { r in ID16(blob: r["client_id"] as Data).map { (id: r["id"] as Int64, client: $0, next: r["next_attempt_at"] as Int64) } }
         }) ?? []
         guard s.live, !waiting.isEmpty else { return }

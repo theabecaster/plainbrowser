@@ -283,6 +283,7 @@ extension MessagesEngine {
                 notifyCountdownBlock()
             } else {
                 notifyCountdownSchedulePass()
+                friendMayBeBack(account, .ask)
             }
             // A notice to Plain Team waits while it is blocked.
             if account == config.plainTeam { await flushTeamForget() }
@@ -863,7 +864,13 @@ extension MessagesEngine {
             guard ref.author == own.account, Self.editableKinds.contains(ref.kind.rawValue), ref.kind == .text || !(ref.body ?? "").isEmpty,
                   ref.state != .unsent, ref.state != .failed
             else { return (.notAllowed, nil, nil) }
-            guard now - min(now, ref.sentAt) <= MessagesRules.editWindowMs, ref.editCount < MessagesRules.maxEdits else { return (.tooLate, nil, nil) }
+            // One that waits for a friend never left: the edit becomes its words, at any time.
+            let held = try Row.fetchOne(
+                db, sql: "SELECT o.id, o.state, o.content FROM outbox o WHERE o.message_id = ? AND o.kind = 0 AND o.bundle IS NULL AND \(Self.heldByFriend("o"))",
+                arguments: [ref.rowID]
+            )
+            guard held != nil || now - min(now, ref.sentAt) <= MessagesRules.editWindowMs, ref.editCount < MessagesRules.maxEdits
+            else { return (.tooLate, nil, nil) }
             // A countdown's words keep the line old builds read: the edit field shows them without
             // it, and the edit puts the same line back.
             let edited = try Self.keepingCountdownLine(cleaned, of: ref.rowID, body: ref.body, in: db)
@@ -877,6 +884,18 @@ extension MessagesEngine {
             }.ranges
             let editedCountdownKey: String? = (try db.int("SELECT 1 FROM countdown WHERE message_id = ? AND void = 0", [ref.rowID]) != nil)
                 ? CountdownBody.key(conversation: conversation, sender: own.account, clientID: ref.clientID) : nil
+            if let held {
+                // A photo's or file's body is made from the caption once it is up.
+                if (held["state"] as Int64) == StoredOutboxState.ready.rawValue {
+                    var content = try JSONDecoder().decode(OutboxContent.self, from: held["content"] as Data)
+                    content.body = BodyEncoder.foldingEdit(in: content.body, text: edited)
+                    try db.execute(sql: "UPDATE outbox SET content = ? WHERE id = ?", arguments: [try JSONEncoder().encode(content), held["id"] as Int64])
+                }
+                try db.execute(sql: "UPDATE message SET body = ?, mentions = NULL WHERE id = ?", arguments: [edited, ref.rowID])
+                // One made before the wait says the old words.
+                try db.execute(sql: "DELETE FROM outbox WHERE message_id = ? AND kind = ?", arguments: [ref.rowID, StoredOutboxKind.edit.rawValue])
+                return (nil, removedLink ? ref.clientID : nil, editedCountdownKey)
+            }
             try db.execute(
                 sql: "INSERT OR REPLACE INTO message_edit (message_id, edit_index, body, edited_at, seq) VALUES (?, ?, ?, ?, 0)",
                 arguments: [ref.rowID, ref.editCount, ref.body, Int64(now)]
@@ -1143,7 +1162,9 @@ extension MessagesEngine {
                 else { return nil }
                 return CountdownBody.key(conversation: conversation, sender: sender, clientID: cid)
             }
-            if let key = reactedCountdownKey, let accountTag, !accountTag.isEmpty, let actionLc {
+            // A reaction to an own countdown that never left answers nothing, and waits behind it: it
+            // takes no place among the account's answers, which would wait for it.
+            if let key = reactedCountdownKey, let accountTag, !accountTag.isEmpty, let actionLc, ref.author != own.account || ref.seq != nil {
                 let read = try Self.readCountdowns([ref.rowID], conversationRow: ref.conversationRow, me: own.account.uuidString, in: db)[ref.rowID]
                 let heldEnd = read?.state?.end
                 let postEnd = read?.state.map { state in
@@ -1255,6 +1276,8 @@ extension MessagesEngine {
             await sweepAttachmentFiles()
             await publishAll()
             emit(.messagesChanged(conversationID: conversationID))
+            // What stood behind it is next.
+            wakeOutbox()
             return true
         }
     }

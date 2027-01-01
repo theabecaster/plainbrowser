@@ -80,9 +80,9 @@ extension MessagesEngine {
     }
 
     /// Photos and files go up only when the message can go: false when the one in `conversation`
-    /// waits for its friend instead. A friend whose devices can't be asked for now is no reason to
-    /// wait: the upload meets the same network.
-    func friendTakesUpload(_ conversation: ID16, message: Int64, client: ID16) async -> Bool {
+    /// waits for its friend instead. Devices that can't be asked for now are no reason to wait by
+    /// themselves: the upload meets the same network.
+    func friendTakesUpload(_ conversation: ID16, message: Int64, outbox: Int64, client: ID16) async -> Bool {
         guard let s = scope, let store = s.store else { return true }
         let found = try? await store.read { db in
             try Row.fetchOne(
@@ -98,15 +98,21 @@ extension MessagesEngine {
             ).map { (account: ID16(uuidString: $0["account_id"] as String), behind: ($0["behind"] as Int64) == 1) }
         }
         guard let found, let account = found.account, account != s.own?.account else { return true }
+        if trust[account] == nil { _ = await pin(of: account) }
+        // Nobody is left to take it: nothing goes up.
+        if trust[account]?.deleted == true {
+            await failUpload(message: message, outbox: outbox, client: client, conversation: conversation, reason: "account_deleted")
+            return false
+        }
         if !found.behind {
             let now = nowMs
             let isFresh = s.offered[account].map { now - min(now, $0.at) < MessagesRules.hourMs } ?? false
             if isFresh, await isAway(account) == false { return true }
             let fetched = await fetchDevicesBatch([account])
             guard s.live else { return false }
-            guard await applyDevicesResponses(Self.answered(fetched)).isEmpty, !fetched.contains(where: { if case .failure = $0.result { true } else { false } }),
-                  await isAway(account) == true
-            else { return s.live }
+            _ = await applyDevicesResponses(Self.answered(fetched))
+            // No answer: what was known last counts.
+            guard await isAway(account) == true else { return s.live }
         }
         let now = nowMs
         guard await store.attempt("messages.uploadWaitsForFriend", { db -> Void in
@@ -158,10 +164,10 @@ extension MessagesEngine {
         if let account { friendMayBeBack(account, .ask) }
     }
 
-    /// One pass runs at a time; a call while one runs makes it look again. Only while the outbox
-    /// works, as its own waits.
+    /// One pass runs at a time; a call while one runs makes it look again. Only while Plain is open:
+    /// a wait that begins in the background is looked at when it is (`startLoops`).
     func startFriendLooks() {
-        guard let s = scope, s.mayHaveFriendWaits, s.outboxTask != nil else { return }
+        guard let s = scope, s.mayHaveFriendWaits, s.outboxTask != nil, active else { return }
         guard !s.friendLooking else {
             s.friendLookAgain = true
             return
@@ -180,7 +186,7 @@ extension MessagesEngine {
         repeat {
             s.friendLookAgain = false
             await lookForFriends(in: s)
-        } while s.friendLookAgain && s.live && s.outboxTask != nil
+        } while s.friendLookAgain && s.live && s.outboxTask != nil && active
     }
 
     private struct FriendWait: Sendable {
@@ -209,9 +215,17 @@ extension MessagesEngine {
                     FriendWait(account: $0, looks: Int(r["looks"] as Int64), next: UInt64(r["next"] as Int64), isBlocked: (r["blocked"] as Int64) == 1)
                 }
             }
-        }), s.live else { return }
+        }), s.live else {
+            // Not read: another look after a rest, with the same signs.
+            guard s.live else { return }
+            s.friendSigns.known.formUnion(signs.known)
+            s.friendSigns.asked.formUnion(signs.asked)
+            if signs.everyone { s.friendSigns.everyone = true }
+            armFriendTimer(nowMs + UInt64(FixedChoices.messagesWriteRetryDelay * 1000), in: s)
+            return
+        }
         if waits.isEmpty, s.friendWaits == begun { s.mayHaveFriendWaits = false }
-        // Nobody blocked is looked for; the chat opened after an unblock looks again.
+        // Nobody blocked is looked for; an unblock looks again.
         let found = waits.filter { !$0.isBlocked }
         guard !found.isEmpty else {
             s.friendTimer?.cancel()
@@ -225,7 +239,8 @@ extension MessagesEngine {
             // What is known here costs nothing, and can say it: a new key, a deleted account.
             if isAsked || signs.known.contains(wait.account), await isAway(wait.account) == false {
                 back.insert(wait.account)
-            } else if wait.next <= now {
+            } else if wait.next <= now || (signs.known.contains(wait.account) && s.offered[wait.account] == nil) {
+                // After a new device list nothing is known of its devices.
                 ask.append(wait)
             } else if isAsked {
                 let soonest = s.friendLooked[wait.account].map { $0 + gap } ?? 0
@@ -263,7 +278,12 @@ extension MessagesEngine {
                 }
             }
         }
-        for account in back.sorted() { await letGo(to: account) }
+        for account in back.sorted() {
+            if await letGo(to: account) { continue }
+            // Not stored: another look after a rest.
+            soon[account] = nowMs + UInt64(FixedChoices.messagesWriteRetryDelay * 1000)
+            back.remove(account)
+        }
         guard s.live else { return }
         let next = found.filter { !back.contains($0.account) }.map { soon[$0.account] ?? $0.next }.min()
         // A wait that could not be stored is not looked at again at once.
@@ -273,7 +293,7 @@ extension MessagesEngine {
     private func armFriendTimer(_ time: UInt64?, in s: AccountSession) {
         s.friendTimer?.cancel()
         s.friendTimer = nil
-        guard let time, s.outboxTask != nil else { return }
+        guard let time, s.outboxTask != nil, active else { return }
         let wait = Double(time - min(time, nowMs)) / 1000, sleep = config.sleep
         s.friendTimer = Self.$bound.withValue(s.key) {
             LifecycleGateContext.$heldEngines.withValue([]) {
@@ -286,9 +306,9 @@ extension MessagesEngine {
         }
     }
 
-    /// What waited for `account` goes, in the chat's order, with fresh tries.
-    private func letGo(to account: ID16) async {
-        guard let s = scope, let store = s.store else { return }
+    /// What waited for `account` goes, in the chat's order, with fresh tries. False: not stored.
+    private func letGo(to account: ID16) async -> Bool {
+        guard let s = scope, let store = s.store else { return true }
         let now = nowMs, serverNow = sampledServerNowMs ?? now
         let stored = await store.attempt("messages.friendIsBack") { db -> String? in
             guard let chat = try Row.fetchOne(
@@ -296,6 +316,7 @@ extension MessagesEngine {
                 sql: """
                     SELECT c.id, c.server_id FROM conversation c JOIN contact p ON p.id = c.peer_contact_id
                     WHERE p.account_id = ? AND c.kind = 0 AND EXISTS (SELECT 1 FROM outbox o WHERE o.conversation_id = c.id AND \(Self.waitsForFriend("o")))
+                      AND NOT EXISTS (SELECT 1 FROM block b WHERE b.account_id = p.account_id)
                     """,
                 arguments: [account.uuidString]
             ) else { return nil }
@@ -304,7 +325,7 @@ extension MessagesEngine {
             try db.execute(
                 sql: """
                     UPDATE outbox SET state = 6 WHERE conversation_id = ? AND kind = 0 AND state = 1 AND bundle IS NULL AND message_id IN (
-                      SELECT message_id FROM attachment WHERE direction = 1 AND state = 12 AND expires_at <= ?)
+                      SELECT message_id FROM attachment WHERE direction = 1 AND state = 12 AND kind IN (0, 1, 4) AND expires_at <= ?)
                     """,
                 arguments: [row, Int64(serverNow) + Int64(FixedChoices.messagesUploadedObjectMargin * 1000)]
             )
@@ -319,22 +340,15 @@ extension MessagesEngine {
             try db.execute(sql: "UPDATE conversation SET profile_sent = 0 WHERE id = ? AND profile_sent = 1", arguments: [row])
             return chat["server_id"]
         }
-        guard s.live else { return }
-        guard let stored else {
-            friendLooksRest(in: s)
-            return
-        }
-        guard let released = stored, let conversation = ID16(uuidString: released) else { return }
+        guard s.live else { return true }
+        guard let stored else { return false }
+        guard let released = stored, let conversation = ID16(uuidString: released) else { return true }
         await sendProfileIfNeeded(conversation, withMessage: true)
         await publishAll()
         emit(.messagesChanged(conversationID: released))
         kickTransfers()
         wakeOutbox()
-    }
-
-    /// The release could not be stored: another look after a rest.
-    private func friendLooksRest(in s: AccountSession) {
-        armFriendTimer(nowMs + UInt64(FixedChoices.messagesWriteRetryDelay * 1000), in: s)
+        return true
     }
 
     // MARK: A fresh client id
@@ -371,7 +385,7 @@ extension MessagesEngine {
                   try !Self.unansweredSends(in: db).contains(where: { $0.client == old.uuidString })
             else { return false }
             if (row["edit_count"] as Int64) > 0, Self.editableKinds.contains(row["kind"] as Int64), let body = row["body"] as String? {
-                content.body = BodyEncoder.replacingText(in: content.body, with: body, mentions: [])
+                content.body = BodyEncoder.foldingEdit(in: content.body, text: body)
             }
             if let start = content.countdownStart { content.countdownStart = .init(key: newKey, durationS: start.durationS) }
             // A handoff record of the old id brings nothing back (R4).
@@ -386,12 +400,13 @@ extension MessagesEngine {
                 sql: "UPDATE outbox SET client_id = ?, content = ? WHERE id = ? AND client_id = ?",
                 arguments: [fresh.bytes, try JSONEncoder().encode(content), item.id, old.bytes]
             )
+            var reactions = [Data: Data]()
             // What answers it waits behind it, never sent either.
             try db.execute(
                 sql: "UPDATE message SET reply_to_client_id = ? WHERE conversation_id = ? AND reply_to_author_id = ? AND reply_to_client_id = ?",
                 arguments: [fresh.bytes, item.conversationRow, row["author_id"] as Int64, old.bytes]
             )
-            for other in try Row.fetchAll(db, sql: "SELECT id, kind, message_id, content FROM outbox WHERE conversation_id = ? AND kind IN (0, 3) AND id != ?", arguments: [item.conversationRow, item.id]) {
+            for other in try Row.fetchAll(db, sql: "SELECT id, client_id, kind, message_id, content FROM outbox WHERE conversation_id = ? AND kind IN (0, 3) AND id != ? ORDER BY id", arguments: [item.conversationRow, item.id]) {
                 let isReaction = (other["kind"] as Int64) == StoredOutboxKind.reaction.rawValue
                 guard var reply = try? JSONDecoder().decode(OutboxContent.self, from: other["content"] as Data),
                       isReaction ? (other["message_id"] as Int64?) == message : reply.replyClientID == old.uuidString
@@ -403,7 +418,11 @@ extension MessagesEngine {
                 }
                 // The reaction can be as old.
                 if isReaction {
-                    try db.execute(sql: "UPDATE outbox SET client_id = ? WHERE id = ?", arguments: [Identifiers.makeClientID(nowMs: now).bytes, other["id"] as Int64])
+                    if let was = reply.previousReaction?.clientID, let renewed = reactions[was] { reply.previousReaction?.clientID = renewed }
+                    let renewed = Identifiers.makeClientID(nowMs: now).bytes, was = other["client_id"] as Data
+                    reactions[was] = renewed
+                    try db.execute(sql: "UPDATE outbox SET client_id = ? WHERE id = ?", arguments: [renewed, other["id"] as Int64])
+                    try db.execute(sql: "UPDATE reaction SET client_id = ? WHERE message_id = ? AND client_id = ?", arguments: [renewed, message, was])
                 }
                 if let change = reply.countdownChange, change.key == oldKey {
                     reply.countdownChange = .init(key: newKey, addS: change.addS, cancel: change.cancel, unsend: change.unsend)

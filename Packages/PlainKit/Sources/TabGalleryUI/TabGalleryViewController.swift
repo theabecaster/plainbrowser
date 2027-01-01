@@ -350,7 +350,7 @@ public final class TabGalleryViewController: UIViewController {
             // end (`setTransitionLock`).
             centeredRow: isTransitionLocked ? metrics.centeredRow : (slotCount == 1 ? 1 : 0),
             pageTopInset: pageTopInset,
-            occludedTop: occludedTop(within: clip),
+            occludedTop: TabGalleryMetrics.occludedTop(view.occlusions, over: clip, height: bounds.height),
             tabCount: isTransitionLocked ? metrics.tabCount : slotCount
         )
         if next != metrics { apply(next) }
@@ -360,19 +360,6 @@ public final class TabGalleryViewController: UIViewController {
         }
         layoutCards()
         updatePageDots()
-    }
-
-    /// The bottom edge of the sensor regions over the cards' area (`UIView.occlusions`): the camera
-    /// of the Duo's outer screen sits below the safe area's top. Bounded, so an unexpected region
-    /// can never squeeze the cards.
-    private func occludedTop(within clip: CGRect) -> CGFloat {
-        let bounds = view.bounds
-        var top: CGFloat = 0
-        for frame in view.occlusions {
-            guard frame.maxX > clip.minX, frame.minX < clip.maxX, frame.minY < bounds.height / 4 else { continue }
-            top = max(top, frame.maxY)
-        }
-        return min(top, bounds.height / 5)
     }
 
     private func updatePageDots() {

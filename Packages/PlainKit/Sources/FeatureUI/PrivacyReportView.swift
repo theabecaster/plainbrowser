@@ -8,6 +8,8 @@ import SwiftUI
 /// Reads the window's profile's last 30 days (docs/decisions.md, "Privacy Report").
 public nonisolated protocol PrivacyReportStoring: Sendable {
     func privacyReport() async throws -> PrivacyReportSummary
+    /// One value when it starts, then one after every change to what `privacyReport` reads.
+    func privacyReportChanges() -> AsyncStream<Void>
 }
 
 @MainActor
@@ -16,16 +18,31 @@ public final class PrivacyReportModel {
     public private(set) var summary: PrivacyReportSummary?
     public private(set) var loadFailed = false
     private let store: any PrivacyReportStoring
+    @ObservationIgnored private var reads = 0
 
     public init(store: any PrivacyReportStoring) {
         self.store = store
     }
 
+    /// Reads now and after every change (a clear in another window), until cancelled.
+    public func follow() async {
+        for await _ in store.privacyReportChanges() { await load() }
+        // The changes can't be read: the report says so, or shows what it has.
+        if reads == 0, !Task.isCancelled { await load() }
+    }
+
+    /// Only the newest read's answer counts, a failure too: what showed before may be cleared by now.
     public func load() async {
+        reads += 1
+        let read = reads
         do {
-            summary = try await store.privacyReport()
+            let summary = try await store.privacyReport()
+            guard read == reads else { return }
+            self.summary = summary
             loadFailed = false
         } catch {
+            guard read == reads, !Task.isCancelled else { return }
+            summary = nil
             loadFailed = true
         }
     }
@@ -125,7 +142,7 @@ public struct PagePrivacyReportView: View {
             .sheetTitle(String(localized: "Privacy Report"), onDone: onDone)
         }
         .tint(Style.accent)
-        .task { await model?.load() }
+        .task { await model?.follow() }
     }
 
     private static func detail(_ item: (tracker: String, hosts: [String])) -> String? {
@@ -135,7 +152,7 @@ public struct PagePrivacyReportView: View {
 }
 
 /// The last 30 days: how many trackers on how many sites, then each tracker by its sites and
-/// each site by its trackers.
+/// each site by its trackers. The screen it is pushed from follows the model (`follow`).
 public struct PrivacyReportView: View {
     @Bindable private var model: PrivacyReportModel
 
@@ -178,7 +195,6 @@ public struct PrivacyReportView: View {
             }
         }
         .sheetTitle(String(localized: "Last 30 Days"))
-        .task { await model.load() }
     }
 }
 

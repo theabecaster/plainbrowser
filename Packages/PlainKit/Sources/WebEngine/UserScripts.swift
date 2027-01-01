@@ -242,6 +242,8 @@ enum UserScripts {
           const refused = new Set();
           const seen = new Set();
           let queued = [];
+          // When the first load in `queued` failed.
+          let failedAt = 0;
           let timer = 0;
           // When this document was last shown: its load, or its trusted return from the cache.
           let shownAt = performance.timeOrigin;
@@ -260,7 +262,7 @@ enum UserScripts {
             queued = [];
             if (!loads.length) return;
             // The document's start, so the app can tell this page's reports from a page before it.
-            post({ origin: shownAt, loads });
+            post({ origin: shownAt, failedAt, loads });
           };
           addEventListener('error', (event) => {
             if (!event.isTrusted) return;
@@ -287,6 +289,7 @@ enum UserScripts {
             if (typeof url !== 'string' || !/^https?:/i.test(url) || url.length > \(FixedChoices.blockedLoadAddressLimit)) return;
             if (seen.has(url) || seen.size >= \(FixedChoices.blockedLoadsPerPage)) return;
             seen.add(url);
+            if (!queued.length) failedAt = Date.now();
             queued.push([url, type]);
             if (!timer) timer = setTimeout(flush, \(Int(FixedChoices.blockedLoadBatchDelay / .milliseconds(1))));
           }, true);

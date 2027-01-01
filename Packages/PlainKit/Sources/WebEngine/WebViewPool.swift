@@ -2641,8 +2641,10 @@ extension WebViewPool {
 
         /// Failed loads the page's script reported (`UserScripts.blockedLoadsSource`), judged off
         /// the main thread; the trackers among them join the count if the page and its lists are
-        /// still the same.
-        func receiveBlockedLoads(_ loads: [BlockedLoad], documentStart: Date, pageHost: String, pageIsSecure: Bool) {
+        /// still the same. `failedAt`: when the first of them failed, by the page's clock.
+        func receiveBlockedLoads(
+            _ loads: [BlockedLoad], failedAt: Date, documentStart: Date, pageHost: String, pageIsSecure: Bool
+        ) {
             // A document starts after its navigation was allowed; a little slack for the clock.
             let rules = tab?.pool?.contentRules
             let current = rules?.countingToken(for: controller)
@@ -2656,19 +2658,25 @@ extension WebViewPool {
                   let token = trackerToken, current == token
             else { return }
             let document = trackerDocument
-            // When they were blocked: a clear made while they are judged covers them.
-            let blockedAt = Date()
+            let blockedAt = Self.blockedAt(failedAt: failedAt, documentStart: documentStart, now: Date())
             Task { [weak self] in
                 let found = await judge.trackers(in: loads, pageHost: pageHost, pageIsSecure: pageIsSecure)
                 guard !found.isEmpty, let self, self.trackerDocument == document,
                       rules.countingToken(for: self.controller) == token, let tab = self.tab
                 else { return }
                 var trackers = tab.blockedTrackers
-                let new = trackers.add(found)
+                let new = trackers.add(found, onPageHost: pageHost)
                 tab.set(\.blockedTrackers, trackers)
                 self.keepTrackers(trackers, token: token)
                 if !new.isEmpty { tab.onTrackersBlocked?(pageHost, new, blockedAt) }
             }
+        }
+
+        /// When a batch's loads were blocked: no later than the first of them, so a clear made while
+        /// the page held the batch or while it is judged covers it. The page's clock counts only
+        /// between the document's start and now.
+        static func blockedAt(failedAt: Date, documentStart: Date, now: Date) -> Date {
+            min(now, max(documentStart, failedAt))
         }
 
         /// Each recent back-forward entry's count and the token it was made under, so a page back
@@ -3096,7 +3104,7 @@ extension WebViewPool {
                     slot?.restoreTrackers(documentStart: Date(timeIntervalSince1970: origin / 1000))
                     return
                 }
-                guard let body = report["loads"] as? [[Any]],
+                guard let body = report["loads"] as? [[Any]], let failedAt = report["failedAt"] as? Double,
                       let pageURL = message.webView?.url, let host = pageURL.host(),
                       host == message.frameInfo.securityOrigin.host
                 else { return }
@@ -3105,7 +3113,9 @@ extension WebViewPool {
                     return BlockedLoad(url: url, resourceType: load.dropFirst().first as? String)
                 }
                 slot?.receiveBlockedLoads(
-                    Array(loads), documentStart: Date(timeIntervalSince1970: origin / 1000), pageHost: host, pageIsSecure: message.frameInfo.securityOrigin.protocol == "https"
+                    Array(loads), failedAt: Date(timeIntervalSince1970: failedAt / 1000),
+                    documentStart: Date(timeIntervalSince1970: origin / 1000), pageHost: host,
+                    pageIsSecure: message.frameInfo.securityOrigin.protocol == "https"
                 )
                 return
             }

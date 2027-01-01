@@ -97,10 +97,12 @@ extension AppDatabase {
 
     /// Runs daily maintenance in the background, if due, once launch has settled
     /// (`FixedChoices.maintenanceLaunchDelay`). Call once after opening the database. Returns at
-    /// once.
-    public func scheduleDailyMaintenance() {
+    /// once. Cancelled while it waits, the task never touches the database; once it runs, it ends
+    /// with the run.
+    @discardableResult
+    public func scheduleDailyMaintenance(after delay: Duration = FixedChoices.maintenanceLaunchDelay) -> Task<Void, Never> {
         Task(priority: .background) {
-            try? await Task.sleep(for: FixedChoices.maintenanceLaunchDelay)
+            do { try await Task.sleep(for: delay) } catch { return }
             // If this fails, it is due again at the next launch.
             do { _ = try await self.runDailyMaintenanceIfDue() } catch { WriteFailures.note("storage.dailyMaintenance", error) }
         }

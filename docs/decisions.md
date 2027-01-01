@@ -698,6 +698,8 @@ Plain counts blocked trackers per page and for 30 days. WebKit tells apps nothin
 
 A tracker is a domain, not a load or a company. The index is made from the compiled lists by `tools/blocklists`, and tests fail when the two drift apart. Private tabs count in memory only. Host names wrap anywhere without a hyphen (`HostWrapping`), because a hyphen makes another host.
 
+The page sends its failed loads in batches, and a batch counts from its first failed load (`Slot.blockedAt`), so a clear made before it arrives covers it. The last 30 days on screen follow the stored rows, so a clear in another window shows at once.
+
 ### Web engine: tab tiers, handlers and seams
 
 The pool (`WebViewPool`) owns every web view. `TabStore` owns the list of tabs, and a tab never holds a web view. The shell attaches a tab to a container.
@@ -1398,7 +1400,7 @@ More, the Private | Tabs switch, and "+" with Done each have one place in every 
 - A zoom turned around mid-way hands the bars over at the turn (`TabGalleryTransition.onReverse`).
 - A grid with more than one page has dots, not a peek of the next page, which would move the middle gap off the fold.
 - Four tabs or fewer on a very wide window show as two columns.
-- A camera below the safe area's top lowers the cascade.
+- A camera below the safe area's top lowers the cascade. The status bar down the side of an iPhone on its side does not (`TabGalleryMetrics.occludedTop`).
 
 ### Empty-tab cards are drawn at rest
 
@@ -1539,6 +1541,7 @@ A profile has its own tabs, archive, history, favorites and website data store. 
 
 - Personal is the first profile. It uses the default data store and the main database, and it cannot be deleted.
 - Every other profile's history and favorites are in a database of their own, so deleting the folder deletes everything.
+- Each of those databases gets its daily maintenance after it opens, never opened for it alone: a profile not opened that day is due the next time. Removing the profile ends a maintenance still waiting.
 - WebKit will not remove a data store still in use, so the removal is tried again, and once more at the next launch.
 
 ### The window's profile changes only by an explicit pick

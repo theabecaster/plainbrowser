@@ -17263,6 +17263,23 @@
      "text": "Copy Link, Share, Send in Plain and Read Later always use the page the menu shows, even if the site moves you to another page meanwhile."
     }
    ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "tab-switcher",
+     "text": "With iPhone on its side, the cards use the full height."
+    },
+    {
+     "kind": "Fixed",
+     "article": "privacy-report",
+     "text": "It always names the page its trackers were blocked on, and its last 30 days update at once after a clear in another window."
+    }
+   ]
   }
  ]
 }

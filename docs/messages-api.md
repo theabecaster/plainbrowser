@@ -723,7 +723,8 @@ because something failed for a moment:
   `GET /v1/history/records` do the same.
 - A `head` below the cursor means the same as `ack_ahead`: the device's queue started again (a
   restore). The client goes back to cursor 0 and acknowledges nothing before it has read from there;
-  what it holds already it skips.
+  what it holds already it skips. `ack_ahead` to an acknowledgement makes it read at once, also with
+  the stream open, and once until an acknowledgement is taken again.
 
 ### Event stream
 
@@ -1470,7 +1471,8 @@ whose card moved is not started again and not counted by `DeviceStartsPerHour`.
 
 | HTTP | `error` | Where | Client does |
 |---|---|---|---|
-| 400 | `malformed`, `bad_length`, `bad_class_notify`, `hash_mismatch`, `bad_signature`, `bad_version`, `bad_window`, `bad_retract`, `bad_seq`, `device_id_reused`, `ack_ahead` | any | A bug: log, mark the item "Not Delivered", never retry unchanged |
+| 400 | `malformed`, `bad_length`, `bad_class_notify`, `hash_mismatch`, `bad_signature`, `bad_version`, `bad_window`, `bad_retract`, `bad_seq`, `device_id_reused` | any | A bug: log, mark the item "Not Delivered", never retry unchanged |
+| 400 | `ack_ahead` | §6 | The queue started again: read it from cursor 0 |
 | 400 | `too_many_devices` | §4 | Show the account's devices; the user picks one to replace, and the app signs the enrollment list again without it (protocol §5) |
 | 400 | `clock_ahead` | §4, §5 | The outbox waits until the device clock is within 10 minutes, then retries |
 | 401 | `session_invalid` | any | Stop; "Sign in again to get messages." With `reason` (auth §7.7): `account_deleted` erases the account's data on the phone; `device_replaced` and `device_removed` say why on "Sign in again" |

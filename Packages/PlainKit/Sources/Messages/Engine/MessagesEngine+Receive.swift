@@ -1314,10 +1314,12 @@ extension MessagesEngine {
         } catch {
             handleBestEffortSessionError(error, session: s.key, token: token)
             guard s.live, s.token == token, startStore.sameLease(s.store) else { return }
+            if error.code == "ack_ahead", s.queueResets == resets { return queueBeganAgain(s) }
             if let asked = error.askedWait { _ = await serverAsksToWait(.acks, asked, s, in: startStore) }
             return
         }
         guard s.live, s.token == token, let writeStore = s.store, startStore.sameLease(writeStore) else { return }
+        s.hasReadAgain = false
         // Lost, the next batch or connect acknowledges again (the server takes a repeat).
         await writeStore.attempt("messages.ackMark") { db -> Void in
             try db.execute(
@@ -1325,6 +1327,20 @@ extension MessagesEngine {
                 arguments: [Int64(answer.ackedThrough), Int64(target)]
             )
         }
+    }
+
+    /// The queue began again below this phone's place. The open stream goes on at the old place, on the
+    /// server too, and tells nothing below it: a new one reads the queue from its start first. Once
+    /// until the server takes an acknowledgement: one that refuses every place is not asked in a circle.
+    private func queueBeganAgain(_ s: AccountSession) {
+        s.queueResetOwed = true
+        guard !s.hasReadAgain else { return }
+        s.hasReadAgain = true
+        // In the background there is no stream, and the next read does it.
+        guard active, s.streamTask != nil else { return }
+        s.streamTask?.cancel()
+        s.streamTask = nil
+        startLoops()
     }
 
     /// Inside the transaction that holds the row's effect.

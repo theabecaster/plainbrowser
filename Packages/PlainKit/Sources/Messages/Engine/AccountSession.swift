@@ -740,6 +740,8 @@ final class AccountSession {
     /// asked for before is not taken after, and whether the store still has to take it.
     var queueResets = 0
     var queueResetOwed = false
+    /// The queue was read from its start for a refused acknowledgement, and none was taken since.
+    var hasReadAgain = false
     /// Queue reads that ask in front, and the pages of reads begun in the background, from the
     /// request until they are applied (`startReadingInFront`).
     var queueReadsInFront = 0

@@ -2840,10 +2840,11 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         sheetDidClose()
     }
 
-    /// The page a More sheet built now names. A failed page is the address that was tried: the tab's title is the
+    /// The page a More sheet built now names. Until a load commits, and once it failed, the tab's title is still the
     /// page's before.
     private func namedPage(_ tab: Tab, url: URL) -> NamedPage {
-        let title = tab.loadError == nil && !tab.title.isEmpty ? tab.title : nil
+        let isItsTitle = tab.loadError == nil && tab.savedURL == tab.url
+        let title = isItsTitle && !tab.title.isEmpty ? tab.title : nil
         return NamedPage(url: url, title: title, tabID: tab.id, isPrivate: tab.isPrivate)
     }
 

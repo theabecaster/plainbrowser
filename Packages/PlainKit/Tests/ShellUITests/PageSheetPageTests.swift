@@ -55,13 +55,15 @@ import UIKit
     /// As a tap on More does.
     private func openSheet(_ browser: BrowserViewController) async -> PageSheetController? {
         browser.showPageSheet()
-        while browser.pageSheet == nil {
-            await withCheckedContinuation { (next: CheckedContinuation<Void, Never>) in
-                DispatchQueue.main.async { next.resume() }
-            }
-        }
+        while browser.pageSheet == nil { await turn() }
         browser.pageSheet?.loadViewIfNeeded()
         return browser.pageSheet
+    }
+
+    private func turn() async {
+        await withCheckedContinuation { (next: CheckedContinuation<Void, Never>) in
+            DispatchQueue.main.async { next.resume() }
+        }
     }
 
     private func button(_ identifier: String, in view: UIView) -> UIButton? {
@@ -69,15 +71,22 @@ import UIKit
         return view.subviews.lazy.compactMap { self.button(identifier, in: $0) }.first
     }
 
+    /// A chip that is alone is a row.
     private func chip(_ identifier: String, in model: PageSheetModel) -> UIAction? {
-        for case .chips(let chips) in model.rows {
-            if let found = chips.first(where: { $0.accessibilityIdentifier == identifier }) as? UIAction { return found }
+        let actions = model.rows.flatMap { row -> [UIAction] in
+            switch row {
+            case .chips(let chips): chips.compactMap { $0 as? UIAction }
+            case .action(let action, _): [action]
+            case .menu: []
+            }
         }
-        return nil
+        return actions.first { $0.accessibilityIdentifier == identifier }
     }
 
-    /// What the share sheet on screen was given.
-    private func shared(_ browser: BrowserViewController) throws -> (page: PageShareItem, homeScreen: HomeScreenItem?) {
+    /// What the share sheet was given. The system puts its sheet up some turns after it is asked to.
+    private func shared(_ browser: BrowserViewController) async throws -> (page: PageShareItem, homeScreen: HomeScreenItem?) {
+        let end = ContinuousClock.now + .seconds(15)
+        while browser.presentedViewController == nil, ContinuousClock.now < end { await turn() }
         let sheet = try #require(browser.presentedViewController as? UIActivityViewController)
         try #require(sheet.responds(to: Selector(("activityItems"))))
         let items = try #require(sheet.value(forKey: "activityItems") as? [Any])
@@ -103,7 +112,7 @@ import UIKit
             let share = try #require(browser.pageSheetModel(marks: nil).tiles.last)
             redirect(tab)
             share.performWithSender(nil, target: nil)
-            let shared = try shared(browser)
+            let shared = try await shared(browser)
             #expect(shared.page.url == named)
             #expect(shared.page.title == "Named")
             #expect(shared.homeScreen?.url == named)
@@ -118,7 +127,7 @@ import UIKit
             let share = try #require(browser.pageSheetModel(marks: nil).tiles.last)
             tab.title = "Named"
             share.performWithSender(nil, target: nil)
-            #expect(try shared(browser).page.title == "Named")
+            #expect(try await shared(browser).page.title == "Named")
         }
     }
 
@@ -132,9 +141,52 @@ import UIKit
             tab.loadError = nil
             redirect(tab)
             share.performWithSender(nil, target: nil)
-            let shared = try shared(browser)
+            let shared = try await shared(browser)
             #expect(shared.page.url == tried)
             #expect(shared.page.title == nil, "the title is the page's before")
+        }
+    }
+
+    /// Until the load commits, the tab's title is the page's before.
+    @Test func aPageStillOnItsWayIsNotSharedUnderAnotherPagesTitle() async throws {
+        try await withPage { browser, tab, _ in
+            tab.title = "Before"
+            tab.uncommittedFrom = .some(URL(string: "https://before.example/")!)
+            let share = try #require(browser.pageSheetModel(marks: nil).tiles.last)
+            redirect(tab)
+            share.performWithSender(nil, target: nil)
+            let shared = try await shared(browser)
+            #expect(shared.page.url == named)
+            #expect(shared.page.title == nil)
+        }
+    }
+
+    /// An icon is a lasting trace.
+    @Test func aPrivatePageStaysPrivateOnceAnotherTabShows() async throws {
+        try await withPage { browser, regular, _ in
+            let tab = browser.session.tabs.newTab(isPrivate: true)
+            browser.show(tab)
+            browser.endAddressEditing()
+            tab.url = after
+            let share = try #require(browser.pageSheetModel(marks: nil).tiles.last)
+            browser.show(regular)
+            share.performWithSender(nil, target: nil)
+            let shared = try await shared(browser)
+            #expect(shared.page.url == after)
+            #expect(shared.homeScreen == nil)
+        }
+    }
+
+    @Test func readLaterKeepsThePageTheSheetNames() async throws {
+        try await withPage { browser, tab, database in
+            _ = await openSheet(browser)
+            let save = try #require(chip("menu.readLater", in: browser.pageSheetModel(marks: browser.lastPageMarks)))
+            redirect(tab)
+            save.performWithSender(nil, target: nil)
+            while try await database.readingList().isEmpty { await Task.yield() }
+            let saved = try await database.readingList()
+            #expect(saved.map(\.url) == [named])
+            #expect(saved.first?.title == "Named")
         }
     }
 

@@ -12,12 +12,13 @@ import WebEngine
 extension BrowserViewController {
     /// `url` is the address the menu acts on (`pageAddress`).
     func readLaterMenuItem(for tab: Tab, url: URL, isSaved: Bool) -> UIAction {
+        let title = tab.title
         let item = UIAction(
             title: isSaved ? String(localized: "Remove from Reading List") : String(localized: "Read Later"),
             image: UIImage(systemName: "eyeglasses")
         ) { [weak self, weak tab] _ in
             guard let self, let tab else { return }
-            if isSaved { self.removeFromReadingList(url) } else { self.saveForLater(tab, url: url) }
+            if isSaved { self.removeFromReadingList(url) } else { self.saveForLater(tab, url: url, title: title) }
         }
         item.accessibilityIdentifier = "menu.readLater"
         if isSaved { item.state = .on }
@@ -36,12 +37,11 @@ extension BrowserViewController {
 
     /// With its article as a reader copy when it has one, else as a link. The extraction runs in the web content process
     /// and the encoding off the main thread.
-    func saveForLater(_ tab: Tab, url: URL) {
+    func saveForLater(_ tab: Tab, url: URL, title: String) {
         let signposter = Signposts.signposter
         let state = signposter.beginInterval(Signposts.readingListSave)
         // Only a page whose readerable check said yes is parsed: Readability is a heavy script.
         let page = currentRules().reader != .hidden ? session.pool.webView(for: tab) : nil
-        let title = tab.title
         Haptic.success.prepare()
         Task { [weak self, session, data] in
             // The article must be this address's: the page may navigate before or while the extraction runs.

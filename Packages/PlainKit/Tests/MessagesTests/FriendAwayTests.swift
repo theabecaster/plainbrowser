@@ -79,7 +79,10 @@ import Testing
         @discardableResult
         func waiting(_ text: String) async throws -> String {
             let id = await ana.send(text, in: conversation)
-            try await eventually("\(text) waits") { await rows().first?.waits == true && rows().contains { $0.id == id } }
+            try await eventually("\(text) waits") {
+                let all = await rows()
+                return all.first?.waits == true && all.contains { $0.id == id }
+            }
             return id
         }
 

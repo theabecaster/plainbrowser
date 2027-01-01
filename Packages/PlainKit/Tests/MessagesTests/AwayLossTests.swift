@@ -123,6 +123,7 @@ import Testing
     /// The open stream tells of an expiry.
     @Test func anExpiryToldOnTheStreamCounts() async throws {
         let t = try await friends()
+        await server.skipNumbers(2, of: try #require(await t.ben.engine.own?.device))
         await server.tellExpired(through: await t.ben.engine.committedQueue() + 2)
         try await eventually("noted") { await t.ben.engine.notedLoss }
         await server.dropStreams()

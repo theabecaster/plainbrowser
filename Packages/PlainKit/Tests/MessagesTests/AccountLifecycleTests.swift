@@ -12498,7 +12498,7 @@ import UserNotifications
                 #expect(avail == .none)
             case .setupProblem(let problem):
                 #expect(problem == nil)
-            case .messagesCommitted, .messagesChanged, .transfer,
+            case .messagesCommitted, .messagesChanged, .transfer, .load,
                  .commentDeleteRefused, .commentDeleteConfirmed,
                  .commentDeletesCancelled, .commentNameRemoved, .teamAnswer, .teamChatCleared:
                 Issue.record("unexpected account-bearing event emitted while quarantined: \(event)")

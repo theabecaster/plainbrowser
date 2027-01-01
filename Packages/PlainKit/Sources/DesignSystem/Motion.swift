@@ -42,6 +42,16 @@ public enum Motion {
     /// Linear, so the two opacities always add up to one; a spring's long tail leaves old text
     /// faintly visible.
     public static let suggestionFade: TimeInterval = 0.12
+    /// A photo that was waited for, clearing from its preview's blur to sharp: long enough to see it
+    /// come into focus, short enough to never be waited for.
+    public static let unblur: TimeInterval = 0.5
+    /// The light through the words under a photo on its way: one pass, then as long again with none in
+    /// sight as half of it, so no pass begins where the last one ended. Slow enough for a long wait.
+    public static let comingLightPeriod: TimeInterval = 3.6
+    public static let comingLightPass = 2.0 / 3
+    /// How far it goes, the same for every line so that several pass as one, and how wide it is.
+    public static let comingLightTravel: CGFloat = 300
+    public static let comingLightWidth: CGFloat = 90
     /// The start screen standing whole as a finger takes the search sheet, and going under once it
     /// is back.
     public static let startStandsFade: TimeInterval = 0.12

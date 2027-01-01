@@ -375,7 +375,7 @@ import UniformTypeIdentifiers
         await pair.stop()
     }
 
-    private static func largeVideo(_ picks: Picks) throws -> OutgoingAttachment {
+    static func largeVideo(_ picks: Picks) throws -> OutgoingAttachment {
         let file = picks.folder.appending(path: "\(UUID().uuidString).mp4")
         #expect(FileManager.default.createFile(atPath: file.path, contents: nil))
         let handle = try FileHandle(forWritingTo: file)

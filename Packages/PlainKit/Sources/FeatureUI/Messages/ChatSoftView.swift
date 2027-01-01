@@ -5,8 +5,11 @@ import UIKit
 
 /// The soft pictures over a photo on its way (`PhotoSoftness`), the softest on top. It only fades
 /// them, in the render server: between two reports nothing runs, however long that takes. A tile keeps
-/// its own, for the next photo it shows.
+/// its own, for the next photo it shows, with only the sheets that are seen: every view in a cell costs
+/// each time the cell is reused.
 final class ChatSoftView: UIView {
+    private var pictures: [UIImage] = []
+    /// Of the first pictures. One that is hidden holds none.
     private var sheets: [UIImageView] = []
     private var glide = SoftGlide(from: 0, to: 0, start: 0, duration: 0)
     /// The last soft picture still over the photo: the level the bytes can reach.
@@ -24,14 +27,11 @@ final class ChatSoftView: UIView {
     /// - Parameter steps: `PhotoSoftness.waiting`'s. The last is the picture under this view.
     func stand(_ steps: [UIImage], reached: Double) {
         stands += 1
-        waitingLevels = Double(max(0, steps.count - 1))
-        glide = SoftGlide(from: 0, to: reached * waitingLevels, start: 0, duration: 0)
+        pictures = Array(steps.dropLast())
+        waitingLevels = Double(pictures.count)
+        glide = SoftGlide(from: reached * waitingLevels, to: reached * waitingLevels, start: 0, duration: 0)
         isClearing = false
-        while sheets.count > max(0, steps.count - 1) { sheets.removeLast().removeFromSuperview() }
-        for (index, step) in steps.dropLast().enumerated() {
-            if sheets.indices.contains(index) { sheets[index].image = step } else { add(step) }
-        }
-        for sheet in sheets { sheet.isHidden = false }
+        while sheets.count > pictures.count { sheets.removeLast().removeFromSuperview() }
         show()
         isHidden = false
     }
@@ -40,18 +40,23 @@ final class ChatSoftView: UIView {
     func rest() {
         isHidden = true
         isClearing = false
-        for sheet in sheets {
-            sheet.layer.removeAnimation(forKey: Self.fade)
-            sheet.image = nil
-        }
+        pictures = []
+        for sheet in sheets { hide(sheet) }
+    }
+
+    private func hide(_ sheet: UIImageView) {
+        guard !sheet.isHidden else { return }
+        sheet.isHidden = true
+        sheet.image = nil
+        sheet.layer.removeAnimation(forKey: Self.fade)
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
     /// Under the ones there.
-    private func add(_ image: UIImage) {
-        let sheet = UIImageView(image: image)
+    private func addSheet() {
+        let sheet = UIImageView()
         sheet.contentMode = .scaleAspectFill
         sheet.clipsToBounds = true
         sheet.frame = bounds
@@ -69,10 +74,10 @@ final class ChatSoftView: UIView {
     /// From what is on screen to the photo itself, which is under this view by now.
     func clear(through steps: [UIImage], done: @escaping () -> Void) {
         isClearing = true
-        UIView.performWithoutAnimation { for step in steps { add(step) } }
+        pictures += steps
         CATransaction.begin()
         CATransaction.setCompletionBlock(done)
-        move(to: Double(sheets.count), over: Motion.unblur, eases: true)
+        move(to: Double(pictures.count), over: Motion.unblur, eases: true)
         CATransaction.commit()
     }
 
@@ -101,19 +106,24 @@ final class ChatSoftView: UIView {
     /// Each sheet where the move ends. One that is covered whole, or gone, is not drawn.
     private func show() {
         UIView.performWithoutAnimation {
+            let seen = min(pictures.count, Int(glide.to.rounded(.up)) + 1)
+            while sheets.count < seen { addSheet() }
             for (index, sheet) in sheets.enumerated() {
-                let hides = Double(index) > glide.to.rounded(.up) || Double(index + 1) <= glide.from
-                if hides, sheet.isHidden { continue }
+                guard index < seen, Double(index + 1) > glide.from else {
+                    hide(sheet)
+                    continue
+                }
                 sheet.layer.removeAnimation(forKey: Self.fade)
+                if sheet.image !== pictures[index] { sheet.image = pictures[index] }
                 sheet.alpha = PhotoSoftness.opacity(index, at: glide.to)
-                sheet.isHidden = hides
+                sheet.isHidden = false
             }
         }
     }
 
     #if DEBUG
     var levelForTest: Double { glide.to }
-    var sheetsForTest: Int { sheets.count }
+    var picturesForTest: [UIImage?] { sheets.map { $0.isHidden ? nil : $0.image } }
     #endif
 }
 #endif

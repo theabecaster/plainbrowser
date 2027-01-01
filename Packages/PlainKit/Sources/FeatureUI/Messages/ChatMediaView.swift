@@ -718,6 +718,10 @@ final class ChatMediaTile: UIView {
     private weak var pictures: ChatMediaPictures?
     /// A gallery tile: what waits on it is a glyph, not words.
     var isCompact = false
+    /// The last card of a pile, of which only an edge shows: its preview stands still.
+    var isAtBack = false {
+        didSet { if isAtBack { dropSoft() } }
+    }
 
     override init(frame: CGRect) {
         captionFont = Self.captionFont(for: UITraitCollection.current.preferredContentSizeCategory)
@@ -854,7 +858,7 @@ final class ChatMediaTile: UIView {
 
     /// Only where a photo or a video's first frame is still to come. Under Reduce Motion the preview stands still.
     private func standSoft() {
-        guard soft == nil, !isCompact, window != nil, !Motion.prefersCrossfade, let item, item.shown == nil, item.state != .unavailable,
+        guard soft == nil, !isCompact, !isAtBack, window != nil, !Motion.prefersCrossfade, let item, item.shown == nil, item.state != .unavailable,
               imageView.image != nil, let pictures else { return }
         let steps = pictures.softSteps(item)
         guard !steps.isEmpty else { return }
@@ -1157,6 +1161,7 @@ final class ChatMediaView: UIView {
         let frame = layout.tiles.first ?? .zero
         guard place else {
             for slot in 0..<min(count, cards.count) {
+                cards[slot].isAtBack = slot > 1
                 cards[slot].show(items[(stackTop + slot) % items.count], pictures: pictures, radius: MessagesDesign.bubbleRadius)
             }
             return
@@ -1167,6 +1172,7 @@ final class ChatMediaView: UIView {
             view.transform = .identity
             view.bounds = CGRect(origin: .zero, size: frame.size)
             view.center = CGPoint(x: frame.midX, y: frame.midY)
+            view.isAtBack = slot > 1
             view.show(items[(stackTop + slot) % items.count], pictures: pictures, radius: MessagesDesign.bubbleRadius)
             view.transform = Self.stackTransform(slot: slot)
         }

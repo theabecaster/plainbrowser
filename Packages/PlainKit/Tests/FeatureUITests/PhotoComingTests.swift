@@ -178,19 +178,22 @@ struct PhotoComingTests {
     /// The same view for the next photo: nothing of the last one is in it, and it has its own number of pictures.
     @Test @MainActor func aSoftViewStandsForTheNextPhoto() throws {
         let images = try (0..<5).map { _ in UIImage(cgImage: try picture(8, 8) { $0.fill(CGRect(x: 0, y: 0, width: 8, height: 8)) }) }
-        func shown(_ view: ChatSoftView) -> [UIImage?] { view.subviews.reversed().map { ($0 as? UIImageView)?.image } }
         let soft = ChatSoftView()
-        soft.stand(Array(images[0..<4]), reached: 0.5)
-        #expect(shown(soft) == Array(images[0..<3]) && soft.levelForTest == 1.5)
+        soft.stand(Array(images[0..<4]), reached: 0)
+        #expect(soft.picturesForTest == [images[0]], "one covered whole has no sheet")
+        soft.follow(0.5, over: 0)
+        #expect(soft.levelForTest == 1.5 && soft.picturesForTest == Array(images[0..<3]))
+        soft.follow(0.9, over: 0)
+        #expect(soft.picturesForTest == [nil, images[1], images[2]], "one that is gone lets its picture go")
         soft.clear(through: [images[3], images[4]]) {}
-        #expect(soft.isClearing && soft.sheetsForTest == 5)
+        #expect(soft.isClearing && soft.picturesForTest == [nil, nil, images[2], images[3], images[4]])
         soft.rest()
-        #expect(soft.isHidden && !soft.isClearing && shown(soft).allSatisfy { $0 == nil })
+        #expect(soft.isHidden && !soft.isClearing && soft.subviews.allSatisfy { ($0 as? UIImageView)?.image == nil })
         let before = soft.stands
         soft.stand([images[4], images[3], images[2]], reached: 0)
         #expect(soft.stands == before + 1 && !soft.isHidden)
-        #expect(shown(soft) == [images[4], images[3]] && soft.levelForTest == 0)
-        #expect(soft.subviews.allSatisfy { $0.alpha == 1 && $0.layer.animationKeys() == nil })
+        #expect(soft.subviews.count == 2 && soft.levelForTest == 0 && soft.picturesForTest == [images[4], nil])
+        #expect(soft.subviews.last?.alpha == 1 && soft.subviews.allSatisfy { $0.layer.animationKeys() == nil })
     }
     #endif
 

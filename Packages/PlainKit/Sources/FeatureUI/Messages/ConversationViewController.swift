@@ -2583,7 +2583,23 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 if let id = cell.message?.id, moving.contains(id) { ids.insert(id) }
             }
         }
+        watched = ids
         if transferWatch.ids != ids { transferWatch.ids = ids }
+    }
+
+    /// The rows in view that move, at once. `transferWatch` hears of one that comes or goes only after the
+    /// layout that brought it: read or changed inside it, it would have the list laid out again.
+    private var watched: Set<UUID> = []
+    private var watchIsDue = false
+
+    private func watch(_ id: UUID, _ isOn: Bool) {
+        guard isOn ? watched.insert(id).inserted : watched.remove(id) != nil, !watchIsDue else { return }
+        watchIsDue = true
+        Task { [weak self] in
+            guard let self else { return }
+            self.watchIsDue = false
+            if self.transferWatch.ids != self.watched { self.transferWatch.ids = self.watched }
+        }
     }
 
     func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
@@ -2603,20 +2619,22 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         if isSurfaceShown { cell.comeInSight() }
         guard !moving.isEmpty, moving.contains(id) else { return }
         // Before the row is first drawn, so its × does not slide there.
-        if let frame = layout.frame(at: indexPath.item) {
+        if sending.uploads.contains(id), let frame = layout.frame(at: indexPath.item) {
             UIView.performWithoutAnimation { cell.keepCancelInSight(below: collectionView.contentOffset.y - frame.minY) }
         }
-        // One made ready before it was in sight, or back without a new configure.
-        cell.setTransfer(model.transfer(of: id), items: model.transfers(of: id))
-        guard !transferWatch.ids.contains(id) else { return }
-        transferWatch.ids.insert(id)
+        let fraction = model.transfer(of: id), items = model.transfers(of: id)
+        cell.showInSight(fraction, items: items)
+        // Shown by now: nothing for `updateTransfers` to show again.
+        told.fractions.updateValue(fraction, forKey: id)
+        told.items[id] = items
+        watch(id, true)
     }
 
     /// The × of a send whose top is under the header stays in sight. Looks only at the messages on
     /// screen that move.
     private func keepCancelsInSight() {
-        guard !transferWatch.ids.isEmpty else { return }
-        for id in transferWatch.ids {
+        guard !watched.isEmpty, !sending.uploads.isEmpty else { return }
+        for id in watched where sending.uploads.contains(id) {
             guard let index = indexByMessage[id], let frame = layout.frame(at: index),
                   let cell = collectionView.cellForItem(at: IndexPath(item: index, section: 0)) as? ChatMessageCell, cell.message?.id == id
             else { continue }
@@ -2628,8 +2646,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         if !leavingRows.isEmpty, rows.indices.contains(indexPath.item) { leavingRows[rows[indexPath.item].id]?.view.isHidden = false }
         guard let cell = cell as? ChatMessageCell else { return }
         cell.restComing()
-        guard let id = cell.message?.id, transferWatch.ids.contains(id) else { return }
-        transferWatch.ids.remove(id)
+        guard let id = cell.message?.id else { return }
+        watch(id, false)
     }
 
     /// The words under photos on their way rest while the chat is not seen: its cells stay in the window.

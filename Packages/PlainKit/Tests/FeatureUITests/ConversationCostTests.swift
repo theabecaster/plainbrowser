@@ -190,27 +190,21 @@ import UIKit
         return milliseconds(ContinuousClock.now - start)
     }
 
-    private static func preview(_ seed: Int) -> Data {
-        UIGraphicsImageRenderer(size: CGSize(width: 32, height: 24), format: .preferred()).jpegData(withCompressionQuality: 0.5) { context in
+    private static func preview(_ seed: Int, side: Int = 32) -> Data {
+        UIGraphicsImageRenderer(size: CGSize(width: side, height: side * 3 / 4), format: .preferred()).jpegData(withCompressionQuality: 0.5) { context in
             for y in 0..<6 {
                 for x in 0..<8 {
                     UIColor(hue: CGFloat((x * 7 + y * 11 + seed * 5) % 23) / 23, saturation: 0.5, brightness: 0.8, alpha: 1).setFill()
-                    context.fill(CGRect(x: x * 4, y: y * 4, width: 4, height: 4))
+                    context.fill(CGRect(x: x * side / 8, y: y * side / 8, width: side / 8, height: side / 8))
                 }
             }
         }
     }
 
-    /// A chat whose every other message is a photo on its way, scrolled up and down 20 pt a frame, and
-    /// one report for each photo in view.
+    /// A chat whose every other message is a photo on its way, and one report for each photo in view.
     @Test func scrollingPastPhotosOnTheirWay() async throws {
-        var messages = Self.history(60)
-        for index in messages.indices where index % 2 == 0 {
-            let id = messages[index].id
-            messages[index] = ChatMessage(id: id, sender: Self.people[index % 4], isOwn: false, text: "", date: messages[index].date)
-            messages[index].media = (0..<(index % 8 == 0 ? 3 : 1)).map {
-                ChatMedia(id: ChatMedia.id(of: id, index: $0), index: $0, kind: .photo, aspect: 1.3333, thumb: Self.preview(index + $0), state: .loading)
-            }
+        let messages = Self.withPhotos { index, count in
+            (0..<count).map { ChatMedia(id: "\(index)/\($0)", index: $0, kind: .photo, aspect: 1.3333, thumb: Self.preview(index + $0), state: .loading) }
         }
         let screen = try await open(messages)
         func report(_ share: Double) {
@@ -220,18 +214,61 @@ import UIKit
             }
         }
         report(0.3)
+        // The words come after a second.
+        try await scroll("photos", screen, messages, settling: .milliseconds(1200))
+        var reports: [Double] = []
+        for step in 1...20 {
+            report(0.3 + Double(step) * 0.02)
+            try await run(screen, for: .milliseconds(30))
+            reports.append(Self.milliseconds(screen.controller.lastTransfers))
+        }
+        Self.report("photos.report", messages.count, reports)
+    }
+
+    /// The chat everybody has: the same photos, all here, and one of words alone.
+    @Test func scrollingPastPhotosThatAreHereAndTexts() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "here-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let files = try (0..<4).map { seed in
+            let file = folder.appending(path: "\(seed).jpg")
+            try Self.preview(seed, side: 800).write(to: file)
+            return file
+        }
+        let here = Self.withPhotos { index, count in
+            (0..<count).map {
+                ChatMedia(id: "\(index)/\($0)", index: $0, kind: .photo, aspect: 1.3333, thumb: Self.preview(index + $0), file: files[(index + $0) % 4], state: .ready)
+            }
+        }
+        try await scroll("here", try await open(here), here, settling: .milliseconds(600))
+        let texts = Self.history(60)
+        try await scroll("texts", try await open(texts), texts, settling: .milliseconds(200))
+    }
+
+    private static func withPhotos(_ media: (Int, Int) -> [ChatMedia]) -> [ChatMessage] {
+        var messages = history(60)
+        for index in messages.indices where index % 2 == 0 {
+            messages[index] = ChatMessage(id: messages[index].id, sender: people[index % 4], isOwn: false, text: "", date: messages[index].date)
+            messages[index].media = media(index, index % 8 == 0 ? 3 : 1)
+        }
+        return messages
+    }
+
+    /// Up and down, 20 pt a frame. `frame` and `pass` are what the frames take; `all` adds what was put off
+    /// to after them.
+    private func scroll(_ name: String, _ screen: Screen, _ messages: [ChatMessage], settling: Duration) async throws {
         let list = screen.controller.collectionView
         let bottom = list.contentOffset.y, top = -list.adjustedContentInset.top
-        #expect(bottom - top > 2000)
-        // The pictures, and the words, which come after a second.
+        #expect(bottom - top > 1000)
         for y in stride(from: bottom, through: top, by: -200) {
             list.contentOffset.y = y
             try await run(screen, for: .milliseconds(20))
         }
-        try await run(screen, for: .milliseconds(1200))
-        var frames: [Double] = [], passes: [Double] = []
+        try await run(screen, for: settling)
+        var frames: [Double] = [], passes: [Double] = [], wholes: [Double] = []
         for _ in 0..<5 {
             var pass = 0.0
+            let began = ContinuousClock.now
             for y in Array(stride(from: top, through: bottom, by: 20)) + Array(stride(from: bottom, through: top, by: -20)) {
                 let start = ContinuousClock.now
                 list.contentOffset.y = y
@@ -242,18 +279,13 @@ import UIKit
                 await Task.yield()
             }
             passes.append(pass)
+            wholes.append(Self.milliseconds(ContinuousClock.now - began))
         }
         let sorted = frames.sorted()
-        Self.report("photos.scroll.frame", messages.count, frames)
-        Self.report("photos.scroll.frame99", messages.count, [sorted[sorted.count * 99 / 100]])
-        Self.report("photos.scroll.pass", messages.count, passes)
-        var reports: [Double] = []
-        for step in 1...20 {
-            report(0.3 + Double(step) * 0.02)
-            try await run(screen, for: .milliseconds(30))
-            reports.append(Self.milliseconds(screen.controller.lastTransfers))
-        }
-        Self.report("photos.report", messages.count, reports)
+        Self.report("\(name).scroll.frame", messages.count, frames)
+        Self.report("\(name).scroll.frame99", messages.count, [sorted[sorted.count * 99 / 100]])
+        Self.report("\(name).scroll.pass", messages.count, passes)
+        Self.report("\(name).scroll.all", messages.count, wholes)
     }
 
     /// The store's window slides (its oldest leaves).

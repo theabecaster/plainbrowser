@@ -720,9 +720,11 @@ final class ChatMessageCell: UICollectionViewCell {
             hasMediaView = true
             mediaView.isHidden = false
             mediaView.frame = placed(frame)
+            let fraction = media.transfer(message.id), items = media.transfers(message.id)
+            shownTransfer = (fraction, items)
             mediaView.configure(
                 message, layout: mediaLayout, fonts: fonts, pictures: media.pictures, stackTop: media.stackTop(message.id),
-                transfer: media.transfer(message.id), items: media.transfers(message.id)
+                transfer: fraction, items: items
             )
         } else if hasMediaView {
             mediaView.isHidden = true
@@ -1850,8 +1852,17 @@ final class ChatMessageCell: UICollectionViewCell {
             sendingBar?.setProgress(message.isOwn ? fraction : ChatTimeline.received(message, transfer: fraction))
         }
         guard hasMediaView, !mediaView.isHidden else { return }
+        shownTransfer = (fraction, items)
         mediaView.setTransfer(fraction, items: items)
         showComing(fraction, items: items)
+    }
+
+    private var shownTransfer: (fraction: Double?, items: [Int: Double])?
+
+    /// What being in sight adds to a row that was filled in before: its words' clock and light. One made ready a
+    /// while ago hears what came since.
+    func showInSight(_ fraction: Double?, items: [Int: Double]) {
+        if let shownTransfer, shownTransfer == (fraction, items) { showComing(fraction, items: items) } else { setTransfer(fraction, items: items) }
     }
 
     // MARK: Photos on their way

@@ -61,13 +61,14 @@ if (( ui && ! planned && ! ${#only} )) && [[ $pkg_ios != (none|all) ]]; then
 fi
 [[ -f PlainUITests/$plan.xctestplan ]] || { print -u2 "test.sh: no plan PlainUITests/$plan.xctestplan"; exit 2; }
 (( slow )) && export PLAIN_SLOW_TESTS=1 TEST_RUNNER_PLAIN_SLOW_TESTS=1
-# Swift Testing starts every test of a target at once by default (no width limit). On the
-# simulator that put about 21 WebEngine tests, each with its own web views and server, on the CPU
-# together: a localhost page took 0.8 s at the median and up to 18 s, and waits timed out under
-# load (lane flaky-tests, 2026-12-08). At most one test case per core runs at a time, and at most
-# 8 (WebEngineTests at 8: 121 s instead of 233 s, slowest page load 2.5-3.9 s instead of 10-18 s).
+# Swift Testing starts every test of a target at once by default (no width limit). They share one
+# main actor, so each step of each test waits for all the others, and the product's own time limits
+# (a code's check, an account's arrival) run out in tests with no fault; WebEngine's web views and
+# servers starve each other the same way. At most one test case per core runs at a time, and at most
+# 8, on the Mac (the bare name) and on the simulator (TEST_RUNNER_).
 cores=$(sysctl -n hw.ncpu)
-export TEST_RUNNER_SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=${PLAIN_TEST_WIDTH:-$(( cores < 8 ? cores : 8 ))}
+export SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=${PLAIN_TEST_WIDTH:-$(( cores < 8 ? cores : 8 ))}
+export TEST_RUNNER_SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=$SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH
 
 typeset -A TYPES=(
   duo  "com.apple.CoreSimulator.SimDeviceType.iPhone-Duo com.apple.CoreSimulator.SimRuntime.iOS-27-2-iPhone19-4"

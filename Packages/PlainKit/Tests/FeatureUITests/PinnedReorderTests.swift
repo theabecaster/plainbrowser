@@ -198,7 +198,8 @@ import UIKit
 
     /// Until the carried tile has sprung into its place.
     private static func landed(_ cell: PinnedCell, _ controller: ConversationListViewController) async throws {
-        let deadline = Date().addingTimeInterval(5)
+        // A guard against a hang: the spring runs on display frames, which a loaded Mac holds back.
+        let deadline = Date().addingTimeInterval(30)
         while cell.isCarryingForTest, Date() < deadline { await flushMain() }
         #expect(!cell.isCarryingForTest, "the landing ends")
         controller.view.layoutIfNeeded()

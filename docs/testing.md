@@ -306,6 +306,16 @@ The test Macs run several lanes at once: load averages of 50 to 400 are normal. 
 test that passes on a quiet Mac and fails there is broken, not unlucky. The patterns that broke,
 and what replaced them:
 
+- **Eight tests at a time, never all at once.** Swift Testing starts every test of a target together,
+  and nearly all of ours share the main actor: each step then waits for hundreds of others, and the
+  product's own time limits run out (15 Passport and Team chat tests in a FeatureUITests run on
+  macOS, none with the cap). `scripts/test.sh` caps it on macOS and on the simulator
+  (`SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH`, `PLAIN_TEST_WIDTH` to change it); a bare
+  `swift test` has no cap. "passed after 60 seconds" in the log counts the wait for a place among the
+  eight: a test's own time is in the result bundle (`xcresulttool get test-results tests`).
+- **A long walk is many cases, not one test.** A time limit counts per case, and on the simulator one
+  that runs out ends the process with the tests beside it. Split the seeds into `arguments` with
+  `.serialized` (`PassportNamesPropertyTests`).
 - **Never sleep, then check.** A sleep is a guess about how long something takes. Wait for the
   thing the check reads: the model's own task (`HistoryModel.searchSettled()`), the text the page
   shows (`waitUntilAsync` in WebEngineTests, not "the translator was asked, sleep 100 ms"), the

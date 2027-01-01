@@ -98,7 +98,10 @@ final class BarScrollMotionTests: XCTestCase {
             let reveal = all.filter { $0.time >= start }
             attach(reveal, named: attempt == 1 ? "one-step reveal" : "one-step reveal \(attempt)")
             defer {
-                app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
+                // While the sheet is open the page is out of XCUITest's reach: for the next try, and
+                // for the note at the end.
+                app.closeSearchSheet()
+                XCTAssertTrue(webView.waitFor(timeout: 5), "the page is back once the sheet has closed")
                 if !judged { waitForRest(state) }
             }
             guard let first = reveal.firstIndex(where: { $0.progress == 0 }) else {

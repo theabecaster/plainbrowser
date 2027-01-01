@@ -62,6 +62,11 @@ final class PhotoComingCaptureTests: XCTestCase {
         }
         print("[slow-photos] \(name)\n\(written())[slow-photos end]")
         XCTAssertTrue(written().hasSuffix("end\n"), "every scene played")
+        // A film's last frame can be one of a fade: this is what stays.
+        let still = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        still.name = "slow-photos-end"
+        still.lifetime = .keepAlways
+        add(still)
         app.terminate()
     }
 }

@@ -469,6 +469,7 @@ extension MessagesEngine {
         scope?.openChatLoads = [:]
         scope?.stoppingLoads = []
         scope?.askedLoads = []
+        scope?.openChatWaits = [:]
         transferWake?.cancel()
         transferWake = nil
         transferWakeAt = .max
@@ -1506,6 +1507,7 @@ extension MessagesEngine {
         guard let s = scope else { return }
         let open = networkIsFree && active ? s.visibleConversations : []
         for (row, conversation) in s.openChatLoads where !open.contains(conversation) { stopOpenChatLoad(row, in: s) }
+        setOpenChatWaits(s.openChatWaits.filter { open.contains($0.value) }, in: s)
         guard !open.isEmpty, let store = s.store else { return }
         let now = nowMs
         let found = try? await store.read { db -> [(row: Int64, conversation: ID16, size: Int64, next: Int64)] in
@@ -1530,10 +1532,14 @@ extension MessagesEngine {
             }
         }
         // Left, or on cellular, while the store was read.
-        guard s.live, networkIsFree, active, let found, !found.isEmpty else { return }
+        guard s.live, networkIsFree, active, let found else { return }
         var room = roomForOpenChatLoads(in: store)
+        // One whose try is just ending is in neither state yet.
+        var waits = s.openChatWaits.filter { s.loadTasks[$0.key] != nil }
         for video in found where s.visibleConversations.contains(video.conversation) {
+            if s.openChatLoads[video.row] != nil { waits[video.row] = video.conversation }
             guard s.loadTasks[video.row] == nil, !s.loadQueue.contains(video.row), video.size <= room else { continue }
+            waits[video.row] = video.conversation
             guard video.next <= Int64(now) else {
                 wakeTransfers(at: UInt64(video.next))
                 continue
@@ -1542,7 +1548,15 @@ extension MessagesEngine {
             s.openChatLoads[video.row] = video.conversation
             s.loadQueue.append(video.row)
         }
+        setOpenChatWaits(waits, in: s)
         startQueuedLoads()
+    }
+
+    /// One that no longer tries by itself says "Tap to load" again.
+    private func setOpenChatWaits(_ waits: [Int64: ID16], in s: AccountSession) {
+        let ended = s.openChatWaits.filter { waits[$0.key] == nil }
+        s.openChatWaits = waits
+        for conversation in Set(ended.values) { emit(.messagesChanged(conversationID: conversation.uuidString)) }
     }
 
     /// What iOS lets go to things nobody asked for: on a full phone, nothing loads by itself.
@@ -1643,13 +1657,13 @@ extension MessagesEngine {
         let byItself = s.openChatLoads[row] != nil
         struct Load: Sendable {
             let serverID: String, key: Data, sha256: Data, size: Int64, mime: String, kind: Int64, expiresAt: Int64, attempts: Int64
-            let client: Data, conversation: String, auto: Bool
+            let client: Data, conversation: String, auto: Bool, position: Int
         }
         let load = await startStore.attempt("messages.claimLoad") { db -> Load? in
             guard let r = try Row.fetchOne(
                 db,
                 sql: """
-                    SELECT a.server_id, a.key, a.sha256, a.byte_size, a.mime, a.kind, a.expires_at, a.attempts, a.auto, m.client_id, c.server_id AS conversation
+                    SELECT a.server_id, a.key, a.sha256, a.byte_size, a.mime, a.kind, a.expires_at, a.attempts, a.auto, a.position, m.client_id, c.server_id AS conversation
                     FROM attachment a JOIN message m ON m.id = a.message_id JOIN conversation c ON c.id = m.conversation_id
                     WHERE a.id = ? AND a.state = 0 AND m.state != 4
                     """,
@@ -1658,7 +1672,8 @@ extension MessagesEngine {
             try db.execute(sql: "UPDATE attachment SET state = 1 WHERE id = ?", arguments: [row])
             return Load(
                 serverID: serverID, key: key, sha256: sha, size: r["byte_size"], mime: r["mime"] ?? "", kind: r["kind"], expiresAt: r["expires_at"] ?? 0,
-                attempts: r["attempts"], client: r["client_id"], conversation: r["conversation"], auto: (r["auto"] as Int64) == 1
+                attempts: r["attempts"], client: r["client_id"], conversation: r["conversation"], auto: (r["auto"] as Int64) == 1,
+                position: Int(r["position"] as Int64)
             )
         }
         guard s.live, let load = load ?? nil, let client = ID16(blob: load.client), let sha256 = Bytes32(load.sha256) else { return }
@@ -1685,7 +1700,10 @@ extension MessagesEngine {
                 return false
             }.value
         }
-        func finish(state: StoredAttachmentState, stagedFile: URL? = nil, file: String? = nil, retryAt: UInt64? = nil, moved: Bool = false) async {
+        /// - Parameter givesUp: past its ladder it waits for a tap, never retrying by itself again.
+        func finish(
+            state: StoredAttachmentState, stagedFile: URL? = nil, file: String? = nil, retryAt: UInt64? = nil, moved: Bool = false, givesUp: Bool = false
+        ) async {
             func removeStaged() {
                 if let stagedFile { try? FileManager.default.removeItem(at: stagedFile) }
             }
@@ -1716,9 +1734,9 @@ extension MessagesEngine {
                         try db.execute(
                             sql: """
                                 UPDATE attachment SET state = ?, file_name = ?, attempts = CASE WHEN ? THEN 1 ELSE attempts + ? END, next_attempt_at = ?, updated_at = ?,
-                                  key = CASE WHEN ? = 4 THEN NULL ELSE key END WHERE id = ?
+                                  key = CASE WHEN ? = 4 THEN NULL ELSE key END, auto = CASE WHEN ? THEN 0 ELSE auto END WHERE id = ?
                                 """,
-                            arguments: [state.rawValue, file, moved, retryAt == nil ? 0 : 1, Int64(retryAt ?? 0), Int64(stamp), state.rawValue, row]
+                            arguments: [state.rawValue, file, moved, retryAt == nil ? 0 : 1, Int64(retryAt ?? 0), Int64(stamp), state.rawValue, givesUp, row]
                         )
                     } catch {
                         if let destination = movedDestination, let stagedFile {
@@ -1740,7 +1758,8 @@ extension MessagesEngine {
             guard s.live else { return }
             // What came stays only for a row that loads again.
             if installed == false || installed == true && state != .remote { dropIncoming(row: row, serverID: load.serverID) }
-            emitTransfer(conversation: conversation, message: messageID, nil)
+            // A photo or video that tries again by itself keeps the share it shows.
+            if retryAt == nil || load.kind == StoredAttachmentKind.file.rawValue { endLoad(load.serverID) }
             emit(.messagesChanged(conversationID: conversation))
             if let retryAt { wakeTransfers(at: retryAt) }
         }
@@ -1757,7 +1776,7 @@ extension MessagesEngine {
             // In a task of its own, for the same reason.
             await Task { await self.sweepIncoming() }.value
             if s.live {
-                emitTransfer(conversation: conversation, message: messageID, nil)
+                endLoad(load.serverID)
                 emit(.messagesChanged(conversationID: conversation))
             }
         }
@@ -1765,12 +1784,13 @@ extension MessagesEngine {
             let sealedFile: URL
             do {
                 sealedFile = try await fetchSealed(object, token: token, onlyWhereFree: byItself) { here in
-                    emitTransfer(conversation: conversation, message: messageID, here * 0.95)
+                    emitLoad(load.serverID, message: messageID, index: load.position, here * 0.95)
                 } progress: { [weak self] fraction in
                     Task {
                         guard let self else { return }
                         await self.inSession(sessionKey) {
-                            await self.emitTransfer(conversation: conversation, message: messageID, fraction * 0.95)
+                            // One late behind its download's end is nobody's.
+                            await self.loadMoved(row, id: id, load.serverID, message: messageID, index: load.position, fraction * 0.95)
                         }
                     }
                 }
@@ -1840,22 +1860,38 @@ extension MessagesEngine {
         }
     }
 
+    func emitLoad(_ serverID: String, message: String, index: Int, _ fraction: Double) {
+        guard let s = scope else { return }
+        var shown = s.loadsShown[serverID] ?? LoadShown(message: message, index: index)
+        guard shown.tells(fraction, at: .now) else { return }
+        s.loadsShown[serverID] = shown
+        emit(.load(messageID: message, index: index, fraction: fraction))
+    }
+
+    func endLoad(_ serverID: String) {
+        guard let shown = scope?.loadsShown.removeValue(forKey: serverID) else { return }
+        emit(.load(messageID: shown.message, index: shown.index, fraction: nil))
+    }
+
+    private func loadMoved(_ row: Int64, id: UUID, _ serverID: String, message: String, index: Int, _ fraction: Double) {
+        guard scope?.loadTasks[row]?.id == id else { return }
+        emitLoad(serverID, message: message, index: index, fraction)
+    }
+
     /// The network: the row goes back to `remote` and, if it loads by itself, tries again on the
     /// ladder, from its start when it got further (`moved`); a tap asks again at any time.
     private func failLoad(
         _ row: Int64, _ attempts: Int64, auto: Bool, byItself: Bool, moved: Bool,
-        finish: (StoredAttachmentState, URL?, String?, UInt64?, Bool) async -> Void
+        finish: (StoredAttachmentState, URL?, String?, UInt64?, Bool, Bool) async -> Void
     ) async {
         let ladder = FixedChoices.messagesTransferRetries, attempts = moved ? 0 : attempts
         // Tapped while it loaded by itself: the person's own by now.
         let auto = auto || byItself && scope?.openChatLoads[row] == nil
         let next = (auto || byItself) && Int(attempts) < ladder.count ? nowMs + UInt64(ladder[Int(attempts)] * 1000) : nil
-        await finish(.remote, nil, nil, next, moved && next != nil)
+        // Before the chat reads its rows again.
+        if !auto, next != nil, let s = scope, let conversation = s.openChatLoads[row] { s.openChatWaits[row] = conversation }
+        await finish(.remote, nil, nil, next, moved && next != nil, next == nil && auto)
         await sweepIncoming()
-        // Past its ladder it waits for a tap, never retrying by itself again.
-        if next == nil, auto {
-            await store?.attempt("messages.loadGiveUp") { db -> Void in try db.execute(sql: "UPDATE attachment SET auto = 0 WHERE id = ? AND state = 0", arguments: [row]) }
-        }
     }
 
     private nonisolated static func isImage(_ url: URL) -> Bool {
@@ -1879,14 +1915,17 @@ extension MessagesEngine {
 
     // MARK: Reading
 
-    nonisolated static func attachments(of ids: [Int64], directory: URL?, in db: Database) throws -> [Int64: [MessageAttachment]] {
+    /// - Parameter waiting: rows that try again by themselves though nobody asked for them (`openChatWaits`).
+    nonisolated static func attachments(
+        of ids: [Int64], directory: URL?, waiting: Set<Int64> = [], in db: Database
+    ) throws -> [Int64: [MessageAttachment]] {
         guard !ids.isEmpty else { return [:] }
         var out: [Int64: [MessageAttachment]] = [:]
         for r in try Row.fetchAll(
             db,
             sql: """
-                SELECT message_id, position, kind, direction, state, file_name, width, height, duration_ms, thumb, title, mime, byte_size,
-                  auto = 1 AND attempts = 0 AND next_attempt_at = 0 AS starts
+                SELECT id, message_id, position, kind, direction, state, file_name, width, height, duration_ms, thumb, title, mime, byte_size,
+                  auto = 1 AND (kind IN (0, 1) OR attempts = 0 AND next_attempt_at = 0) AS comes
                 FROM attachment WHERE kind IN (0, 1, 4) AND message_id IN (\(ids.map { _ in "?" }.joined(separator: ","))) ORDER BY message_id, position
                 """,
             arguments: StatementArguments(ids)
@@ -1896,9 +1935,9 @@ extension MessagesEngine {
             let file = (r["file_name"] as String?).flatMap { directory?.appending(path: $0) }
             let state: MessageAttachment.State = switch stored {
             case .stored, .finalized: file == nil ? .unavailable : .ready
-            // One that loads by itself and has not been tried yet never says "Tap to load" for a
-            // moment.
-            case .remote: (r["starts"] as Int64) == 1 ? .loading : .remote
+            // One that loads by itself never says "Tap to load": not before its first try, and a photo
+            // or video not between two.
+            case .remote: (r["comes"] as Int64) == 1 || waiting.contains(r["id"]) ? .loading : .remote
             case .downloading: .loading
             case .local, .uploading: .uploading
             case .failed, .expired, .deleted, .cancelled: .unavailable

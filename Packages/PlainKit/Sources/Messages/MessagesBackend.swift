@@ -36,8 +36,11 @@ enum MessagesBackendEvent: Sendable {
     }
     /// Something in this conversation's messages changed: its open thread reads its window again.
     case messagesChanged(conversationID: String)
-    /// How far a message's upload or download has come (0 to 1), nil once nothing moves.
+    /// How far a message's upload has come (0 to 1), nil once nothing moves.
     case transfer(conversationID: String, messageID: String, fraction: Double?)
+    /// How much of one item of a message is here (0 to 1), kept while it waits for its next try by
+    /// itself; nil once it is here, waits for a tap or is given up.
+    case load(messageID: String, index: Int, fraction: Double?)
     /// Who is typing in a conversation now, the first to start first; empty when nobody is.
     case typing(conversationID: String, people: [Friend])
     /// Plain Team answered a question this device asked (`team_a`).

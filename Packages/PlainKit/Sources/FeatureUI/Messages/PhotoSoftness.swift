@@ -121,6 +121,7 @@ nonisolated struct PhotoComing: Equatable {
     private(set) var share = 0.0
     private var movedAt: TimeInterval
     private var rest: Int?
+    private var isClear = false
     private var words: Words?
     private var wordsAt: TimeInterval = 0
 
@@ -130,23 +131,28 @@ nonisolated struct PhotoComing: Equatable {
     }
 
     /// - Parameter rest: how many are still to come, once the one in front is here.
-    mutating func report(_ share: Double, rest: Int? = nil, at now: TimeInterval) {
+    /// - Parameter isClear: a middle version shows already, which looks sharp.
+    mutating func report(_ share: Double, rest: Int? = nil, isClear: Bool = false, at now: TimeInterval) {
         self.rest = rest
+        self.isClear = isClear
         guard share > self.share else { return }
         self.share = min(1, share)
         movedAt = now
     }
 
-    private func due(at now: TimeInterval) -> Words {
-        if now - movedAt >= FixedChoices.messagesComingSilence { return .waiting }
+    private func due(at now: TimeInterval, heardAt: TimeInterval) -> Words {
+        if now - max(movedAt, heardAt) >= FixedChoices.messagesComingSilence { return .waiting }
         if let rest { return .rest(rest) }
-        return .stage(FixedChoices.messagesComingStages.count { share >= $0 })
+        // "Getting clearer…" at least: a picture that looks sharp is not taking shape.
+        return .stage(max(isClear ? 2 : 0, FixedChoices.messagesComingStages.count { share >= $0 }))
     }
 
     /// Nil: too early to say anything.
-    mutating func line(at now: TimeInterval) -> Line? {
+    /// - Parameter heardAt: when bytes last came for any photo on screen. One that waits its turn behind
+    ///   the others does not wait for signal.
+    mutating func line(at now: TimeInterval, heardAt: TimeInterval = 0) -> Line? {
         guard now - since >= FixedChoices.messagesComingAfter else { return nil }
-        let due = due(at: now)
+        let due = due(at: now, heardAt: heardAt)
         if words != due, words == nil || now - wordsAt >= FixedChoices.messagesComingHolds {
             words = due
             wordsAt = now
@@ -156,9 +162,11 @@ nonisolated struct PhotoComing: Equatable {
     }
 
     /// When the line may change with nothing coming.
-    func nextChange(after now: TimeInterval) -> TimeInterval? {
-        var times = [since + FixedChoices.messagesComingAfter, since + FixedChoices.messagesComingShareAfter, movedAt + FixedChoices.messagesComingSilence]
-        if let words, words != due(at: now) { times.append(wordsAt + FixedChoices.messagesComingHolds) }
+    func nextChange(after now: TimeInterval, heardAt: TimeInterval = 0) -> TimeInterval? {
+        var times = [
+            since + FixedChoices.messagesComingAfter, since + FixedChoices.messagesComingShareAfter, max(movedAt, heardAt) + FixedChoices.messagesComingSilence,
+        ]
+        if let words, words != due(at: now, heardAt: heardAt) { times.append(wordsAt + FixedChoices.messagesComingHolds) }
         return times.filter { $0 > now }.min()
     }
 }

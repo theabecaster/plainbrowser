@@ -74,6 +74,7 @@ extension MessagesEngine {
     /// Stored, failed for good, or its row is gone.
     func dropIncoming(row: Int64, serverID: String) {
         guard let s = scope else { return }
+        endLoad(serverID)
         s.downloadAddresses[serverID] = nil
         s.downloadReach[serverID] = nil
         s.incomingAgain.remove(serverID)

@@ -4672,8 +4672,9 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                 openWhenHere = item.id
                 model.loadGalleryItem(item, in: conversation)
             case .loading:
-                // Its tile asked already.
                 openWhenHere = item.id
+                // It may wait for its next try.
+                model.loadGalleryItem(item, in: conversation)
             case .unavailable:
                 Haptic.nothingThere.play(in: view)
             }

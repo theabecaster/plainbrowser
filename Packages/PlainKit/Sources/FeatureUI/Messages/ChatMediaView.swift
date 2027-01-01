@@ -227,6 +227,8 @@ final class ChatMediaPictures {
 
     /// By message, until all of it is here.
     var comings: [UUID: PhotoComing] = [:]
+    /// When bytes last came for any of them.
+    var heardAt: TimeInterval = 0
 
     func endWait(for mediaID: String) { waits[mediaID] = nil }
 
@@ -1009,6 +1011,12 @@ final class ChatMediaView: UIView {
     var showsOneThatIsHere: Bool {
         guard let media = message?.media, !media.isEmpty else { return false }
         return layout?.style == .stack ? media[stackTop % media.count].state == .ready : media.contains { $0.state == .ready }
+    }
+    /// Those on their way show their middle version: the card in front of a pile; side by side, each of them.
+    var showsMiddle: Bool {
+        guard let media = message?.media, !media.isEmpty else { return false }
+        let coming = (layout?.style == .stack ? [media[stackTop % media.count]] : media).filter { $0.state == .loading }
+        return !coming.isEmpty && coming.allSatisfy { $0.shown != nil }
     }
     private var own = false
 

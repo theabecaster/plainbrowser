@@ -57,8 +57,10 @@ public final class MessagesService {
     public private(set) var setupStep: MessagesSetupStep = .publishing
     /// Why the session ended, when the server said. Nil once read.
     public private(set) var sessionEnd: MessagesSessionEnd?
-    /// Uploads and downloads under way, by message id: how far each has come (0 to 1).
+    /// Uploads under way, by message id: how far each has come (0 to 1).
     public private(set) var transfers: [String: Double] = [:]
+    /// What is on its way here, by message id and item: how much of each has come (0 to 1).
+    public private(set) var loads: [String: [Int: Double]] = [:]
     /// By conversation id, the first to start first. A conversation nobody types in has no entry.
     public private(set) var typing: [String: [Friend]] = [:]
     /// Bumped, by lowercased conversation id, whenever a chat's messages or gallery pins change.
@@ -207,6 +209,7 @@ public final class MessagesService {
                     plainTeamTrustKept = plainTeamTrustTickets
                     if quickReactions != .defaults { quickReactions = .defaults }
                     if !transfers.isEmpty { transfers = [:] }
+                    if !loads.isEmpty { loads = [:] }
                 }
                 account = state
                 if case .signedOut = state { galleryRemovals.removeAll() }
@@ -286,6 +289,11 @@ public final class MessagesService {
             galleryRevisions[id.lowercased(), default: 0] += 1
         case .transfer(_, let message, let fraction):
             if transfers[message] != fraction { transfers[message] = fraction }
+        case .load(let message, let index, let fraction):
+            guard loads[message]?[index] != fraction else { break }
+            var items = loads[message] ?? [:]
+            items[index] = fraction
+            loads[message] = items.isEmpty ? nil : items
         case .typing(let id, let people):
             let value = people.isEmpty ? nil : people
             if typing[id] != value { typing[id] = value }

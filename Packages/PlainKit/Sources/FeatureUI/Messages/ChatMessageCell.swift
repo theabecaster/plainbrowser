@@ -1813,14 +1813,16 @@ final class ChatMessageCell: UICollectionViewCell {
         else { return endComing() }
         let now = CACurrentMediaTime()
         var state = mediaPictures.comings[message.id] ?? PhotoComing(since: now)
+        let before = state.share
         state.report(
             ChatTimeline.received(message, transfer: fraction, items: items),
-            rest: mediaView.showsOneThatIsHere ? message.media.count { $0.state == .loading } : nil, at: now
+            rest: mediaView.showsOneThatIsHere ? message.media.count { $0.state == .loading } : nil, isClear: mediaView.showsMiddle, at: now
         )
-        let shown = state.line(at: now)
+        if state.share > before { mediaPictures.heardAt = now }
+        let shown = state.line(at: now, heardAt: mediaPictures.heardAt)
         mediaPictures.comings[message.id] = state
         sayComing(MessagesWording.share(Int(state.share * 100)))
-        if let next = state.nextChange(after: now) {
+        if let next = state.nextChange(after: now, heardAt: mediaPictures.heardAt) {
             comingTask = Task { [weak self] in
                 try? await Task.sleep(for: .seconds(next - now))
                 guard !Task.isCancelled, let self else { return }

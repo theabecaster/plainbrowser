@@ -970,7 +970,12 @@ final class MessagesServiceModel: MessagesUIModel {
         return ids
     }
 
-    func transfer(of message: UUID) -> Double? { service.transfers[Self.string(message)] }
+    func transfer(of message: UUID) -> Double? {
+        let id = Self.string(message)
+        return service.transfers[id] ?? service.loads[id]?.values.max()
+    }
+
+    func transfers(of message: UUID) -> [Int: Double] { service.loads[Self.string(message)] ?? [:] }
 
     func load(_ message: UUID, item index: Int, in conversation: UUID) {
         if let item = item(message, in: conversation) { service.loadAttachment(item, index: index) }

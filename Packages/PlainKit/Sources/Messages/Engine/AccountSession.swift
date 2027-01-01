@@ -467,6 +467,8 @@ final class AccountSession {
     var stoppingLoads: Set<Int64> = []
     /// Of those, the ones tapped meanwhile: they start again once their task has ended.
     var askedLoads: Set<Int64> = []
+    /// The large videos of the open chats that try again by themselves after a rest, with their chat.
+    var openChatWaits: [Int64: ID16] = [:]
     /// Messages whose upload iOS cut short: they wait for Plain's return (`retryLater`).
     var cutUploads: Set<Int64> = []
     /// The next retry's wake, when one is set.
@@ -474,6 +476,8 @@ final class AccountSession {
     var transferWakeAt: UInt64 = .max
     /// By message, so progress is sent only when it moves.
     var transferShown: [String: Double] = [:]
+    /// What is on its way here, by its object.
+    var loadsShown: [String: LoadShown] = [:]
     /// Sends staging or committing their rows, by message client id.
     let pendingAdmissions = PendingAdmissions()
     /// Edits, unsends and reactions on their way into the outbox (`sendsGoing`).
@@ -804,11 +808,13 @@ final class AccountSession {
         openChatLoads = [:]
         stoppingLoads = []
         askedLoads = []
+        openChatWaits = [:]
         cutUploads = []
         for entry in cardImageRetries.values { entry.task?.cancel() }
         cardImageRetries = [:]
         pendingAdmissions.retireAll()
         transferShown = [:]
+        loadsShown = [:]
         for task in listHistoryFetches.values { task.cancel() }
         listHistoryFetches = [:]
         joins.task?.cancel()

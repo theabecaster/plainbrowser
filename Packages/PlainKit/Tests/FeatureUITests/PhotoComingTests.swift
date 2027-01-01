@@ -86,6 +86,27 @@ struct PhotoComingTests {
         #expect(still == .waiting)
     }
 
+    @Test func oneBehindTheOthersDoesNotWaitForSignal() {
+        var coming = PhotoComing(since: 0)
+        let itsTurn = coming.line(at: 20, heardAt: 18)?.words
+        #expect(itsTurn == .stage(0) && coming.nextChange(after: 20, heardAt: 18) == 33)
+        let silent = coming.line(at: 33, heardAt: 18)?.words
+        #expect(silent == .waiting)
+    }
+
+    @Test func aMiddleVersionIsNotTakingShape() {
+        var coming = PhotoComing(since: 0)
+        coming.report(0.1, at: 1)
+        let atFirst = words(&coming, 1)
+        #expect(atFirst == .stage(0))
+        coming.report(0.35, isClear: true, at: 4)
+        let clear = words(&coming, 4)
+        #expect(clear == .stage(2))
+        coming.report(0.95, isClear: true, at: 8)
+        let nearly = words(&coming, 8)
+        #expect(nearly == .stage(3))
+    }
+
     // MARK: The picture
 
     @Test func theBlurIsNeverAheadOfTheBytesAndNeverGoesBack() {

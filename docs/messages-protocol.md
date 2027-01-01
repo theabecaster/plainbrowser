@@ -765,6 +765,8 @@ In this order; the first failure decides (§11 says what each failure does):
    `held`.
 6. Verify `sig` over `S` with that device key. Failure: `forged`.
 7. Time: `sender_ts` ≤ now + 10 min and ≥ now − 61 days (213 with long keeping, §11). Failure: `stale`.
+   The second edge is checked when the row comes, also for an envelope that then waits, and not
+   again at its re-check.
 8. Replay: `(sender_account, sender_device, client_id)` not already recorded. Failure:
    `duplicate`.
 9. The body parses under §9's JSON rules; kind, class and `notify` are in the matrix above;
@@ -1233,7 +1235,9 @@ Rules:
    fails leaves the conversation unusable: "Can't verify this group.", with Leave. Then the receive
    state is that commit. **[app]** While the answer has a commit of a group that does not read, the
    row waits, acknowledged, with every later row of the conversation behind it, and is tried again
-   with the next `commit` row, the next list and at each connect.
+   with the next `commit` row, the next list and at each connect. So does one whose chain has
+   an actor the server does not have, or does not verify while one of its actors is `changed`: the
+   key that waits for the Accept may have signed it.
 2. A later `commit` row is applied when `pred_version` and `pred_hash` equal the receive state (or
    after rule 4 fills a gap), its actor device passes §5's queue-relative check at the row's queue
    number, and it is valid by the table. An actor device that fails that check after a list fetch
@@ -1242,7 +1246,8 @@ Rules:
    and is applied when the actor's list arrives or the user accepts. **[app]** A row that waits
    past 30 days makes the conversation "Can't verify this group.", except while any waiting row's
    actor is `changed`: that one waits for the user's choice however long it takes, and its 30 days
-   start again at the Accept. A row whose `pred_hash` differs, or a second commit at a version already applied with a
+   start again at the Accept. The rows of a conversation that has not begun wait while any contact
+   is `changed`. A row whose `pred_hash` differs, or a second commit at a version already applied with a
    different hash, is `membership_fork`: refused and logged; the conversation shows "Can't verify
    this group." and accepts nothing more. Recovery in v1 is leaving and making a new group. A
    `commit` row whose hash equals a commit already in the receive chain is skipped; one that
@@ -1535,7 +1540,7 @@ The server keeps its own dedup key `(sender_account, sender_device, client_id)` 
 | Check | Who | Window |
 |---|---|---|
 | `client_id` time vs server time at submit | server | not more than 10 min ahead, not more than 30 days behind (410 `expired`) |
-| `sender_ts` vs recipient clock | recipient | not more than 10 min ahead, not more than 61 days behind (213 with long keeping) |
+| `sender_ts` vs recipient clock | recipient | not more than 10 min ahead, not more than 61 days behind (213 with long keeping) when the row comes |
 | Device list, prekey and commit `issued_at` / windows | server | ± 10 min |
 | `typing` | recipient | not more than 30 s old |
 
@@ -1549,8 +1554,8 @@ Acknowledgement (`messages-api.md` §6) is cumulative, so no failure may block t
 | `malformed`, `forged`, `stale`, `not_member`, `membership_fork` | Failure record only (no content) | yes | nothing, logged locally |
 | `duplicate` | nothing | yes | nothing |
 | `not_member` of a conversation that is not here | The decrypted envelope, marked as waiting for it, within the limits of storage S6.1; waiting messages of friends have a room of their own | yes | nothing until its first `commit` row |
-| `unverified` | The decrypted envelope, marked pending; no age limit but the time check of the re-check | yes | nothing until verified |
-| `held` | The decrypted envelope, marked held | yes | after Accept (§6) |
+| `unverified` | The decrypted envelope, marked pending; no age limit, and the room of storage S6.1, past which its header and signature alone wait | yes | nothing until verified |
+| `held` | The same, marked held | yes | after Accept (§6) |
 
 A row that does not read, or that the store refuses for good, follows `messages-api.md` §6 "Rows
 that fail": a message ends as `undecryptable`.

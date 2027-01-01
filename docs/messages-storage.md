@@ -548,7 +548,7 @@ END;
 | `contact.state` | 0 known (seen in a request or group), 1 accepted, 2 blocked, 3 deleted account (messages kept, protocol §10) |
 | `contact.key_state` | 0 `tofu`, 1 `verified`, 2 `changed` (protocol §5, §6) |
 | `own_prekey.state` | 0 active, 1 retired by the server (its `watermark` set), 2 private key deleted, 3 pending: signed and stored, not yet taken by the server (engine migration `m4.pending_prekeys` adds `signed_pk` and `signed_sig`, the bytes it is sent with; they stay once it is taken, to ask again for long keeping), 4 replacing: as 3, beside the key it is to replace (`m31.long-keeping` adds `taken_at`, the server's time when it took the key); protocol §7 rule 1 |
-| `held_envelope.reason` | 0 `unverified` (pending), 1 `held` (contact `changed`), 2 behind a `held_commit` of its conversation (`m4.trust`), 3 its conversation is not here, 4 the same, its header alone |
+| `held_envelope.reason` | 0 `unverified` (pending), 1 `held` (contact `changed`), 2 behind a `held_commit` of its conversation (`m4.trust`), 3 its conversation is not here, 4 no room was left: its header and signature alone. It follows what the row waits for now |
 | `receive_failure.result` | 0 `undecryptable`, 1 `malformed`, 2 `forged`, 3 `stale`, 4 `not_member`, 5 `membership_fork` |
 | `conversation.kind` | 0 direct, 1 group |
 | `conversation.state` | 0 active, 1 request, 2 left, 3 deleted (a tombstone: `cleared_seq` and replay keys keep old messages from returning, R4), 4 unverifiable ("Can't verify this group.", protocol §10: nothing more is accepted or sent) |
@@ -645,16 +645,43 @@ END;
   - `held_envelope`: decrypted envelopes that wait for a device list (`unverified`), for the
     user's Accept (`held`), behind a commit that waits, or for their conversation to begin, with
     their queue number and `seq` for the re-check. The re-check runs at that place: the queue
-    number for the sender's device, the `seq` for the membership version. A conversation that is
-    here holds at most 64 commits and 1,000 envelopes behind them; 400 and 6,000 on a device with long
-    keeping, whose queue may bring six months of a group at once. For conversations that
-    are not here they are at most 1,000 for each conversation, 1,000 for each sender and 5,000 in
-    all, and wait 30 days; past that the row is a `not_member` failure (`FixedChoices`). Waiting
-    messages of friends have a room of their own, with the same limits inside: the accounts in
-    `friend` or with `contact.state` 1, without the blocked ones, and the own account, judged when
-    a row is counted. With that room full, up to 1,000 more messages of friends keep their header
-    alone (`reason` 4); once the conversation is here each ends as `undecryptable`, with its
-    placeholder (protocol §11).
+    number for the sender's device, the `seq` for the membership version. What may wait is limited
+    (`FixedChoices`), each limit with a room for friends and one for everyone else: friends are the
+    accounts in `friend` or with `contact.state` 1, without the blocked ones, and the own account,
+    judged when a row is counted. Nothing that waits goes for something newer.
+
+    | Waits for | Limit | Past it |
+    |---|---|---|
+    | a commit of a conversation that is here (one room for all) | 64 commits and 1,000 envelopes a conversation; 400 and 6,000 with long keeping, whose queue may bring six months of a group at once | commits: "Can't verify this group."; envelopes: `undecryptable` |
+    | its sender's list or an Accept, in a conversation that is here | 1,000 envelopes an account and 5,000 in all; 6,000 and 12,000 with long keeping | header alone, 1,000 messages, then a failure record |
+    | a conversation that is not here | 1,000 envelopes a conversation, 1,000 an account, 5,000 in all | a friend's message: header alone, 1,000; else `not_member` |
+    | the same, `commit` rows (`held_commit`) | 400 an account, 1,000 in all, and the limit of one conversation | the row is passed over |
+
+    A header alone keeps its signature (`reason` 4); a reaction has none to keep. Once its sender is
+    known and its conversation here, it is checked as its envelope would be, but for the body: a
+    member's ends as `undecryptable`, with its placeholder (protocol §11), any other as what the
+    check says. The placeholder becomes the message if the same envelope comes again, from the queue or the history
+    log. What waits for a conversation that is not here waits 30 days, then it is a `not_member`
+    failure. Those days do not end while a commit of it waits or any contact that is not deleted is
+    `changed`, whose Accept may begin it, and they start again at an Accept. In a conversation that can't be verified
+    nothing new waits but the account's own delete; what came before the commit that closed it, or
+    before the first that waited, is judged by its last good members, which the closing write
+    stores. Where a commit before that one is not to be had, those members say nothing of a later
+    row: what has a `seq` after the last commit that verified goes with the conversation, but for
+    the account's own delete. An envelope from a device that was
+    removed before its place can never open: it goes at the age of step 7.
+    A row whose wait changes (its commit came, its sender waits for an Accept) stays and counts in
+    the other room, also where that is full; no account counts for more than its share of it. One
+    that waited behind a commit and whose sender's device is unknown has that sender's list asked
+    for, once a pass.
+    At start and at each connect the queue is read first, and what waits is gone through behind
+    that, a conversation at a time; connects during that pass are served by one more. Before a row
+    is refused or cut to its header for want of room, what fills the room is gone through, once for
+    each read of the queue: the conversation's, or all of it for the rooms by account. Where that
+    got no answer and the room is still full, the batch ends as with a lost connection and the row
+    stays in the queue; after 10 such tries in a row the row is refused, and so are later ones until
+    a try gets its answer or has room, so the queue goes on.
+    Nothing is given up for its age where the server or the store gave no answer.
   - `receive_failure`: protocol §11's failure records, and the resend-request counters for
     `undecryptable`.
   - `sent_record`, `sent_audience`: `target_client_id` is the target of an edit, reaction or
@@ -860,7 +887,10 @@ Accepted limits:
     VALUES (...) ON CONFLICT DO NOTHING` changed no row (`changesCount == 0`): no other effect,
     whoever sent it (R1);
   - **`unverified` or `held`**: a `held_envelope` row with the decrypted bytes, its queue number
-    and `seq`; no replay record yet. It is re-checked from step 5, at its own queue number and
+    and `seq`, within its room (S6.1); no replay record yet. One too old for step 7 is `stale` now,
+    and its age is not checked again. A row without `membership_version` was stored unjudged: its
+    re-check judges it by the time it came; where its conversation began later, an Accept may have
+    moved that, so the server's time counts if it is the earlier one, and without one its age is not judged. It is re-checked from step 5, at its own queue number and
     `seq`, when the list arrives, the user accepts or its conversation begins, and then ends as
     one of the other outcomes, with the same failure row. A re-check that failed only for the moment
     (no network, a full disk) leaves it waiting; one whose values the store refuses for good ends as
@@ -1296,7 +1326,13 @@ Accepted limits:
   or an Accept; later rows of its conversation wait behind it); `message_exclusion` (the accounts
   a sent message left out, with what was sent, for "Not delivered to Ana" and the copy after
   Accept; `copy_client_id` with no `copy_seq` and no `outbox` row is a copy that found no device,
-  made again when that account has one). All three only add, so the write floor stays. `m5.key-notice`:
+  made again when that account has one). All three only add, so the write floor stays. `m32.held-room`:
+  `held_envelope.membership_version`, the version the envelope names (NULL in older rows: read from
+  the header), with its index `held_envelope_on_version`, and indexes for counting:
+  `held_envelope_on_conversation (conversation_server_id, reason, sender_account, sender_device)` and
+  `held_commit_on_actor (actor_account, conversation_server_id)` count what waits without reading a
+  message, and `held_envelope_on_sender` adds `sender_device, client_id` for the check that an
+  envelope waits once. `m5.key-notice`:
   `key_notice`, this device's "Ana's identity changed." row in each active conversation shared with
   a contact that moved to `changed`, placed at the conversation's `ingest_seq`; `accepted_at` set
   when the change is accepted (here or through the account's trust choice) settles it. Never sent,
@@ -1674,8 +1710,8 @@ chunks of 500 rows per write transaction, so no write blocks the writer for long
 | Step | Rule |
 |---|---|
 | S13.1 Files | Files in `Attachments/` or `Outgoing/` that no `attachment.file_name` references, older than 1 hour and not being installed, deleted; `.tmp` files older than 1 hour deleted; S12.5's pending removals |
-| S13.2 Replay records | `DELETE FROM replay WHERE sent_at < now − 213 days − 10 minutes`. Safe because no device takes timestamps more than 213 days behind (protocol §11: 30 days of accepted age, 182 in the queue, 1 of margin), and a handoff record that old is never imported (S6.21), so a deleted record can never be needed. The engine deletes none yet, which is as safe |
-| S13.3 Parked effects, failure records, unanswered sends | `outbox.unanswered` records older than 213 days dropped; `pending_effect` parked longer than 213 days ago deleted (its target can no longer arrive, nor be accepted); `receive_failure` rows older than 213 days may go, and the engine keeps them |
+| S13.2 Replay records | `DELETE FROM replay WHERE sent_at < now − 213 days − 10 minutes`. Safe because no device takes timestamps more than 213 days behind (protocol §11: 30 days of accepted age, 182 in the queue, 1 of margin), and a handoff record that old is never imported (S6.21), so a deleted record can never be needed, but for one whose envelope waits in `held_envelope`, where no age is checked again: that one stays. The engine deletes none yet, which is as safe |
+| S13.3 Parked effects, failure records, unanswered sends | `outbox.unanswered` records older than 213 days dropped; `pending_effect` parked longer than 213 days ago deleted (its target can no longer arrive), but for one in a conversation with a `held_envelope`, which may be its target; `receive_failure` rows older than 213 days may go, and the engine keeps them |
 | S13.4 Evidence | `message_evidence` past `keep_until` deleted |
 | S13.5 Attachments | `remote` and `failed` past `expires_at` become `expired` |
 | S13.6 Outbox | items whose client id is older than 30 days become `expired` (S6.15), but for a message that never left a chat of two (S6.14); an `accepted` edit or reaction whose own envelope never came (its queue row expired) is deleted then, with its pending drawing (limit L4) |
@@ -1725,8 +1761,8 @@ chunks of 500 rows per write transaction, so no write blocks the writer for long
 | List first load | 100 conversations | S9.3 |
 | Search results | 50 | S10.3 |
 | Replay records, failure records | at least 213 days by sender time, plus 10 minutes | S13.2, S13.3 |
-| Parked effects | 213 days after they were parked | S13.3 |
-| Held `unverified` envelopes | until their device is known | S6.1 |
+| Parked effects | 213 days after they were parked, longer beside a held envelope | S13.3 |
+| Held envelopes | until their device is known or their change accepted; the limits of S6.1 | S6.1 |
 | Sent records for resends | 7 days | S13.11 |
 | Evidence | 30 days | S13.4 |
 | Tries without an answer | 6 tries and 10 minutes, again at each connect for 24 h | S6.15 |

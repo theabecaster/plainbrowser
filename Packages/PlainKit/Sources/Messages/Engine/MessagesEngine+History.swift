@@ -1522,12 +1522,17 @@ extension MessagesEngine {
     }
 
     /// Parked effects whose target can no longer come (storage S13.3).
-    private func expireParkedEffects() async {
+    func expireParkedEffects() async {
         let cutoff = Int64(nowMs) - Int64(FixedChoices.messagesParkedEffectLife * 1000)
         await store?.attempt("messages.expireParked") { db -> Void in
-            // Rows without `parked_at` go by their own age.
+            // Rows without `parked_at` go by their own age. While an envelope of the chat waits, it
+            // may be the one.
             try db.execute(
-                sql: "DELETE FROM pending_effect WHERE (parked_at > 0 AND parked_at < ?) OR (parked_at = 0 AND sent_at < ?)", arguments: [cutoff, cutoff]
+                sql: """
+                    DELETE FROM pending_effect WHERE ((parked_at > 0 AND parked_at < ?) OR (parked_at = 0 AND sent_at < ?)) AND NOT EXISTS (
+                      SELECT 1 FROM conversation c JOIN held_envelope h ON h.conversation_server_id = c.server_id WHERE c.id = pending_effect.conversation_id)
+                    """,
+                arguments: [cutoff, cutoff]
             )
         }
         let nowMs = nowMs

@@ -423,6 +423,15 @@ final class AccountSession {
     var snapshotInputs: SnapshotInputs?
     /// The queue batch being processed; the next waits for it.
     var processGate: Task<Void, Never>?
+    /// What waits in the store is gone through behind a connect's first read (`resumeWaitingChats`).
+    var waitingPass: Task<Void, Never>?
+    var isWaitingPassConnected = false
+    /// A connect came while the pass of an earlier one ran: one more follows.
+    var isWaitingPassDue = false
+    /// Full rooms that were gone through since the queue was last asked for (`goThrough`), and how
+    /// often in a row one got no answer.
+    var roomsGoneThrough = Set<MessagesEngine.FullRoom>()
+    var roomTries = [MessagesEngine.FullRoom: Int]()
     /// Waiting for the end of a queue batch: (conversation, sender) to client ids.
     var pendingDelivered: [ID16: [ID16: [ID16]]] = [:]
     /// For messages that landed in the conversation on screen, flushed with the delivered ones.
@@ -840,6 +849,8 @@ final class AccountSession {
         friendTimer?.cancel()
         friendTimer = nil
         collecting?.cancel()
+        waitingPass?.cancel()
+        waitingPass = nil
         enrollRetry?.cancel()
         enrollRetry = nil
         keyWatch?.cancel()

@@ -130,7 +130,7 @@ public struct OpenedEnvelope: Equatable, Sendable {
 public enum OpenOutcome: Equatable, Sendable {
     /// Steps 4 to 10 passed. The caller commits the message and the replay record together (11).
     case accepted(OpenedEnvelope)
-    /// Stored decrypted, marked pending, up to 7 days; re-checked from step 5 when the list arrives.
+    /// Stored decrypted, marked pending; re-checked from step 5 when the list arrives.
     case unverified
     /// Stored decrypted, marked held; re-checked from step 5 after Accept.
     case held
@@ -182,6 +182,35 @@ public enum Opening {
         return true
     }
 
+    /// Step 7's other edge, checked before an envelope is held.
+    public static func isTooOld(_ header: EnvelopeHeader, nowMs: UInt64, keeping: Keeping) -> Bool {
+        let maxAge = header.envelopeClass == .ephemeral ? MessagesRules.typingMaxAgeMs : keeping.recipientMaxAgeMs
+        return header.senderTs < nowMs - min(nowMs, maxAge)
+    }
+
+    /// The re-check of a held envelope whose body is gone: every step that needs none. Nil: a message
+    /// of a member stood there. One held without its signature had its sender checked before.
+    public static func checkHeader(_ p: EnvelopePlaintext, heldAt: Place, nowMs: UInt64, context: some OpeningContext) -> OpenOutcome? {
+        let h = p.header
+        if !p.sig.isEmpty {
+            switch context.senderDevice(account: h.senderAccount, device: h.senderDevice, queue: heldAt.q) {
+            case .unknown: return .unverified
+            case .candidate(let key): return p.isSigned(by: key) ? .held : .failed(.forged)
+            case .trusted(let key): guard p.isSigned(by: key) else { return .failed(.forged) }
+            }
+        }
+        guard h.senderTs <= nowMs + MessagesRules.clockSkewAheadMs else { return .failed(.stale) }
+        if context.hasReplay(ReplayKey(senderAccount: h.senderAccount, senderDevice: h.senderDevice, clientID: h.clientID)) { return .failed(.duplicate) }
+        return switch context.membership(
+            conversation: h.conversationID, version: h.membershipVersion, hash: h.membershipHash, sender: h.senderAccount, seq: heldAt.seq
+        ) {
+        case .needCommits: .needCommits
+        case .notMember: .failed(.notMember)
+        case .fork: .failed(.membershipFork)
+        case .member: nil
+        }
+    }
+
     /// A re-check passes `row` nil and `heldAt`; both nil is an envelope that never came from the
     /// queue. `keeping`: how long a row may have waited for this device.
     public static func check(
@@ -208,10 +237,11 @@ public enum Opening {
             guard p.isSigned(by: key) else { return .failed(.forged) }
         }
 
-        // 7. Time. `typing` has its own, shorter window (§9).
+        // 7. Time. `typing` has its own, shorter window (§9). A held envelope's age was judged when
+        // it came (`isTooOld`): what it waited for since may take any time.
         let ahead = nowMs + MessagesRules.clockSkewAheadMs
-        let maxAge = h.envelopeClass == .ephemeral ? MessagesRules.typingMaxAgeMs : keeping.recipientMaxAgeMs
-        guard h.senderTs <= ahead, h.senderTs >= nowMs - min(nowMs, maxAge) else { return .failed(.stale) }
+        let waited = heldAt != nil && h.envelopeClass != .ephemeral
+        guard h.senderTs <= ahead, waited || !isTooOld(h, nowMs: nowMs, keeping: keeping) else { return .failed(.stale) }
 
         // 8. Replay. `typing` is never recorded.
         if h.envelopeClass != .ephemeral,

@@ -117,7 +117,7 @@ import Testing
         }
         print("UPGRADE times before \(before.times), after \(after.times), order \(after.order)")
 
-        #expect(after.applied == before.applied + ["m25.empty-chat-list-time", "m26.friends-and-deletes", "m27.package-mentions", "m28.reaction-evidence", "m29.queue-count", "m31.long-keeping"])
+        #expect(after.applied == before.applied + ["m25.empty-chat-list-time", "m26.friends-and-deletes", "m27.package-mentions", "m28.reaction-evidence", "m29.queue-count", "m31.long-keeping", "m32.held-room"])
         // Cat's and Dan's go back to when they were made; the others stay.
         for (id, t) in after.times { #expect(t.list == after.expected[id], "chat \(id)") }
         for id in wrong { #expect(after.times[id]?.list == before.times[id]?.made, "chat \(id)") }

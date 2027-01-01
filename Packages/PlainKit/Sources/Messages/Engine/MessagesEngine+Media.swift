@@ -340,13 +340,15 @@ extension MessagesEngine {
     }
 
     func startDueTransfers() async {
-        guard let s = scope, let startStore = s.store, s.token != nil else { return }
+        // A kick meanwhile leaves the start to the one that marks the rows.
+        guard let s = scope, let startStore = s.store, s.token != nil, !s.recoveringTransfers else { return }
         if !s.transfersRecovered {
-            // A run that died mid-transfer: its rows try again, and what it left goes. Set first: a
-            // kick meanwhile never runs it twice. Not stored: tried again at the next kick, and
-            // nothing starts before it (a row left loading would never load).
+            // A run that died mid-transfer: its rows try again, and what it left goes. Not stored:
+            // tried again after a rest, and nothing starts before it (a row left loading would
+            // never load, and a cut upload would go up whole again).
             s.transfersRecovered = true
-            guard let open = await startStore.attempt("messages.recoverTransfers", { db -> [UploadPlaces.Item] in
+            s.recoveringTransfers = true
+            let found = await startStore.attempt("messages.recoverTransfers", { db -> [UploadPlaces.Item] in
                 try db.execute(sql: "UPDATE attachment SET state = 0 WHERE state = 1")
                 // One that died in a whole upload goes on in parts.
                 try db.execute(sql: "UPDATE attachment SET state = 10, whole_cut = CASE WHEN server_id IS NULL THEN 1 ELSE whole_cut END WHERE state = 11")
@@ -362,8 +364,16 @@ extension MessagesEngine {
                         message: $0["message"], client: $0["client_id"]
                     )
                 }
-            }) else {
-                s.transfersRecovered = false
+            })
+            s.recoveringTransfers = false
+            if found == nil { s.transfersRecovered = false }
+            // A store opened anew meanwhile has rows of its own to mark, and its kick was left to this one.
+            guard startStore.sameLease(s.store) else {
+                kickTransfers()
+                return
+            }
+            guard let open = found else {
+                wakeTransfers(at: nowMs + UInt64(FixedChoices.messagesWriteRetryDelay * 1000))
                 return
             }
             // Before anything new gets one.

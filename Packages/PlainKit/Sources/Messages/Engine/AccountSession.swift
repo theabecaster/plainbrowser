@@ -527,6 +527,8 @@ final class AccountSession {
     /// Made when first needed, removed on retire.
     var stagingFolder: URL?
     var transfersRecovered = false
+    /// The rows of a run that died are being marked: nothing starts from them yet.
+    var recoveringTransfers = false
 
     // Share profile.
     var liveCodes: [(n: String, issued: ContinuousClock.Instant)] = []

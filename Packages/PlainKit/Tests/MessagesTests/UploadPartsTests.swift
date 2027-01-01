@@ -13,6 +13,12 @@ extension MessagesEngine {
         let store = try #require(await self.store)
         try await store.write { _ in try FileManager.default.copyItem(at: folder, to: copy) }
     }
+    /// As after a relaunch: what runs is forgotten, and the rows are to be marked.
+    fileprivate func forgetTransfersForTest() {
+        scope?.openReserves = [:]
+        scope?.places = UploadPlaces()
+        scope?.transfersRecovered = false
+    }
     fileprivate var isGrantingForTest: Bool { scope?.grantingPlaces.isRunning == true }
     /// Sealed objects on the phone: kept ones, and those of a reserve.
     fileprivate func sealedForTest() -> Int {
@@ -220,6 +226,53 @@ extension MessagesEngine {
         #expect(await s.server.notReadyAnswers == 0)
         await back.engine.setActive(false)
         await back.probe.stop()
+        await s.pair.stop()
+    }
+
+    /// A second kick while the rows of a run that died are being marked starts nothing from them: read
+    /// too early, the cut upload would go up whole again. Marking that fails is tried again by itself.
+    @Test(.timeLimit(.minutes(2)), arguments: [false, true]) func nothingStartsBeforeTheRowsAreMarked(failsFirst: Bool) async throws {
+        // On disk, where a read does not wait for the writer.
+        let folder = FileManager.default.temporaryDirectory.appending(path: "upload-marks-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let s = try await send(folder: folder) { server in
+            await server.fail("PUT /bucket/", times: 0)
+            await server.hold("PUT /bucket/")
+        }
+        try await eventually("on its way") { await s.server.waitingCount("PUT /bucket/") == 1 }
+        await s.server.dropCancelledRequests()
+        await s.ana.stopTransfers()
+        await s.server.release("PUT /bucket/")
+        #expect(try await s.int("SELECT state FROM attachment WHERE direction = 1") == 11)
+        await s.ana.forgetTransfersForTest()
+
+        // The store's writer is busy, so the marking waits.
+        let store = try #require(await s.ana.store), isBusy = Flag(), gate = DispatchSemaphore(value: 0)
+        let busy = Task {
+            try await store.write { db in
+                if failsFirst {
+                    try db.execute(sql: "CREATE TEMP TRIGGER refuse_marks BEFORE UPDATE OF whole_cut ON main.attachment BEGIN SELECT RAISE(ABORT, 'refused'); END")
+                }
+                isBusy.set()
+                _ = gate.wait(timeout: .now() + 20)
+            }
+        }
+        try await eventually("the writer is busy") { isBusy.isSet }
+        let first = Task { await s.ana.startDueTransfers() }
+        try await eventually("the marking waits") { await s.ana.transfersRecovered }
+        await s.ana.startDueTransfers()
+        #expect(await s.ana.uploadTasks.isEmpty)
+        gate.signal()
+        try await busy.value
+        await first.value
+        if failsFirst {
+            #expect(await s.ana.uploadTasks.isEmpty)
+            try await store.write { try $0.execute(sql: "DROP TRIGGER temp.refuse_marks") }
+        }
+        try await arrives(s)
+        await checkParts(s)
+        #expect(await s.server.resumableReserves == 1)
+        #expect(await s.server.count("PUT /bucket/") == 1)
         await s.pair.stop()
     }
 

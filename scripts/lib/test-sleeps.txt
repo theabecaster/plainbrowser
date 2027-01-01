@@ -98,7 +98,7 @@
 1 Packages/PlainKit/Tests/MessagesTests/TeamForgetTests.swift
 2 Packages/PlainKit/Tests/MessagesTests/TrustDeliveryTests.swift
 11 Packages/PlainKit/Tests/MessagesTests/TypingTests.swift
-1 Packages/PlainKit/Tests/MessagesTests/UploadPartsTests.swift
+2 Packages/PlainKit/Tests/MessagesTests/UploadPartsTests.swift
 1 Packages/PlainKit/Tests/MessagesTests/UploadProgressTests.swift
 1 Packages/PlainKit/Tests/MessagesTests/WaitingGroupSupport.swift
 1 Packages/PlainKit/Tests/MessagesTests/WriteFailureTests.swift

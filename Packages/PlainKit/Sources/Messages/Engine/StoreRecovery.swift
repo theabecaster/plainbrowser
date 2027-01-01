@@ -363,6 +363,11 @@ extension MessagesEngine {
         current.transfersRecovered = false
         current.stagingFolder = nil
         current.openReserves = [:]
+        current.checkedSending = []
+        current.places = UploadPlaces()
+        current.grantingPlaces = (false, false)
+        current.uploadReach = [:]
+        current.unknownUploads = [:]
         current.commentsDeletingKnown = nil
     }
 

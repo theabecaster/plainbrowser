@@ -880,12 +880,12 @@ extension MessagesEngine {
     }
 
     /// From now on every item goes in parts from its first try.
-    private func allInParts(_ pair: Pair) async throws {
+    private func allInParts(_ pair: Pair, from position: Int = 0) async throws {
         await pair.server.setTakesParts(true)
         let store = try #require(await pair.ana.engine.store)
         try await store.write { db in
             try db.execute(sql: """
-                CREATE TEMP TRIGGER all_in_parts AFTER INSERT ON main.attachment WHEN NEW.direction = 1
+                CREATE TEMP TRIGGER all_in_parts AFTER INSERT ON main.attachment WHEN NEW.direction = 1 AND NEW.position >= \(position)
                 BEGIN UPDATE attachment SET whole_cut = 1 WHERE id = NEW.id; END
                 """)
         }
@@ -1263,6 +1263,111 @@ extension MessagesEngine {
         #expect(await s.server.partSession == own)
         await cora.engine.setActive(false)
         await s.pair.stop()
+    }
+
+    // MARK: What else is going on
+
+    /// A background wake is for the queue: no upload in parts starts there or goes on, and no try is
+    /// counted.
+    @Test(.timeLimit(.minutes(2)), arguments: ["PUT /bucket/", Self.part]) func aBackgroundWakeSendsNoPart(during path: String) async throws {
+        let s = try await send { await $0.hold(path) }
+        try await eventually("on its way") { await s.server.waitingCount(path) == 1 }
+        let attempts = "SELECT attempts FROM attachment WHERE direction = 1", before = try await s.int(attempts)
+        await s.ana.setActive(false)
+        await s.ana.backgroundRefresh()
+        await s.server.release(path)
+        let stored = path == Self.part ? 1 : 0
+        try await eventually("it ended") { await s.ana.uploadTasks.isEmpty }
+        // Nothing happens: the next part would be on its way by now.
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(await s.server.partLog.count == stored)
+        #expect(await s.server.resumableReserves == stored)
+        #expect(try await s.int(attempts) == before)
+        await s.ana.setActive(true)
+        try await arrives(s)
+        await checkParts(s)
+        await s.pair.stop()
+    }
+
+    /// The same once all parts are there, and for the one whose turn comes then.
+    @Test(.timeLimit(.minutes(2))) func aBackgroundWakeEndsNoUploadAndGivesNoTurn() async throws {
+        let pair = try await Pair.make(), picks = MediaTests.Picks(), server = pair.server, engine = pair.ana.engine
+        try await media.introduce(pair)
+        try await allInParts(pair)
+        await server.hold(Self.part)
+        let ids = [try await sendFile("one.bin", bytes: 1000, pair, picks), try await sendFile("two.bin", bytes: 2000, pair, picks)]
+        try await eventually("one part, and the other waits") {
+            let waits = await engine.partTurn.waitingForTest
+            return await server.waitingCount(Self.part) == 1 && waits == 1
+        }
+        await engine.setActive(false)
+        await engine.backgroundRefresh()
+        await server.release(Self.part)
+        try await eventually("they ended") { await engine.uploadTasks.isEmpty }
+        #expect(await server.partLog.count == 1)
+        #expect(await !server.requests.contains { $0.hasSuffix("/finalize") || $0.hasPrefix(Self.ask) })
+        await engine.setActive(true)
+        for id in ids { try await eventually("Ben has it") { MediaTests.file(await media.item(id, on: pair.ben, in: pair.conversation)) != nil } }
+        #expect(await server.partLog.count == 2)
+        await pair.stop()
+    }
+
+    /// The same for the next photo of a message whose first one was on its way whole.
+    @Test(.timeLimit(.minutes(2))) func aBackgroundWakeStartsNoUploadInParts() async throws {
+        let pair = try await Pair.make(), picks = MediaTests.Picks(), server = pair.server, engine = pair.ana.engine
+        try await media.introduce(pair)
+        try await allInParts(pair, from: 1)
+        await server.hold("PUT /bucket/")
+        let photos = (0 ..< 2).map { _ in OutgoingAttachment(kind: .photo, file: picks.photo()) }
+        let id = await media.send(photos, from: pair.ana, in: pair.conversation)
+        try await eventually("the first is on its way") { await server.waitingCount("PUT /bucket/") == 1 }
+        await engine.setActive(false)
+        await engine.backgroundRefresh()
+        await server.release("PUT /bucket/")
+        try await eventually("it ended") { await engine.uploadTasks.isEmpty }
+        #expect(await server.resumableReserves == 0)
+        await engine.setActive(true)
+        try await eventually("sent") { await media.item(id, on: pair.ana, in: pair.conversation)?.delivery ?? .sending >= .sent }
+        #expect(await server.resumableReserves == 1)
+        await pair.stop()
+    }
+
+    /// The uploads of a store that is gone keep nothing from those of the next one.
+    @Test(.timeLimit(.minutes(2))) func aStoreThatIsMadeAgainStartsWithoutUploads() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "upload-reset-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let pair = try await Pair.make(folder: folder)
+        let picks = MediaTests.Picks(), engine = pair.ana.engine
+        try await media.introduce(pair)
+        try await allInParts(pair)
+        await pair.server.hold(Self.part)
+        for n in 0 ..< 2 { _ = try await sendFile("\(n).bin", bytes: 20_000, pair, picks) }
+        try await eventually("both have a place") { await engine.placesForTest?.held.count == 2 }
+        try await eventually("a part") { await pair.server.waitingCount(Self.part) == 1 }
+        let kept = try #require(await engine.sendingFolder())
+        #expect(try FileManager.default.contentsOfDirectory(atPath: kept.path).count == 2)
+
+        try await engine.closeForTest()
+        _ = await engine.store?.wipeLog()
+        await engine.closeStore()
+        try StoreRecoveryTests.damage(folder.appending(path: "ana/messages.sqlite"), .noise)
+        await engine.setStoreResetStopsAfter(3)
+        await engine.setActive(true)
+        #expect(await engine.placesForTest?.held.isEmpty == true)
+        #expect(await engine.placesForTest?.isReady == false)
+        await engine.setActive(false)
+        await engine.setStoreResetStopsAfter(nil)
+        await pair.server.release(Self.part)
+        await engine.setActive(true)
+        try await eventually("a new device", seconds: 30) { await pair.ana.probe.account.isReady }
+        #expect(!FileManager.default.fileExists(atPath: kept.path))
+
+        try await allInParts(pair)
+        let id = try await sendFile("new.bin", bytes: 20_000, pair, picks)
+        try await eventually("Ben has it", seconds: 60) { MediaTests.file(await media.item(id, on: pair.ben, in: pair.conversation)) != nil }
+        #expect(await pair.server.resumableReserves == 3)
+        #expect(await engine.placesForTest?.held.isEmpty == true)
+        await pair.stop()
     }
 
     // MARK: The end

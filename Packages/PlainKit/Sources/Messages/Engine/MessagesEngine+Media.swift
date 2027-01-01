@@ -695,7 +695,11 @@ extension MessagesEngine {
             wakeTransfers(at: UInt64(wait))
             return
         }
-        guard await friendTakesUpload(conversation, message: message, outbox: read.outboxID, client: client) else { return }
+        guard await friendTakesUpload(conversation, message: message, outbox: read.outboxID, client: client) else {
+            // Another may need the place of an upload that waits now.
+            grantPlaces()
+            return
+        }
         if Task.isCancelled || !s.live { return }
         // An earlier item whose object ends before the message is surely sent goes up again.
         var items = read.items
@@ -876,6 +880,7 @@ extension MessagesEngine {
         // The app ended before that was the message's end.
         if item.isRefused { throw UploadError.final("refused") }
         let goesInParts = item.isCut && sendingFolder() != nil
+        if goesInParts, s.picturesWait { throw UploadError.transient }
         let staging = ensureStagingFolder(for: s, base: startStore.directory ?? scratchFolder)
         let afterPrepareFinish = prepareAfterFinishForTest // test seam
         var prepareStarted = false // test seam
@@ -1283,7 +1288,7 @@ extension MessagesEngine {
         let reach = scope?.uploadReach[item.id]
         let clientBytes = ID16(uuidString: messageID)?.bytes ?? Data()
         // Lost, the wake below still comes; the ladder's step is counted again next time.
-        let stored = await store?.attempt("messages.uploadRetry") { db -> Void in
+        let stored: Void? = await store?.attempt("messages.uploadRetry") { db -> Void in
             // By its client id: a row number can be taken again after a delete.
             guard try db.int("SELECT 1 FROM message WHERE id = ? AND client_id = ?", [message, clientBytes]) != nil else { return }
             try Self.noteTry(of: item.id, isCut: isCut, reach: reach, in: db)

@@ -55,6 +55,8 @@ extension MessagesEngine {
             while true {
                 try Task.checkCancellation()
                 guard s.live else { throw CancellationError() }
+                // Ends the try: a background wake is for what waits in the queue.
+                if s.picturesWait { throw UploadError.transient }
                 if !isComplete, stored == nil {
                     // Twice without a part that was stored in between leads nowhere.
                     endTurn()
@@ -106,6 +108,7 @@ extension MessagesEngine {
                     turn = nil
                     turn = try await partTurn.take(left: object.size - (stored?.bytes ?? 0), after: last)
                     await letTextsGo()
+                    if s.picturesWait { throw UploadError.transient }
                     // Only now: the link may have changed while it waited.
                     guard let range = stored?.next(partPace.bytes) else { continue }
                     let answer = try await sendPart(range, of: object, from: file, token: token)
@@ -278,8 +281,14 @@ extension MessagesEngine {
         }
     }
 
-    /// Hands free places to those that wait, and takes one from a message that is "Not Delivered" or
-    /// held for an accept. In a task of its own: whoever freed the place may be cancelled.
+    /// The `outbox` row `o` is of a message whose uploads go on: it waits for nobody, and is not "Not
+    /// Delivered".
+    nonisolated static func uploadTries(_ o: String) -> String {
+        "(\(o).kind = 0 AND \(o).state = 6 AND \(o).last_error IS NOT '\(uploadHeld)' AND NOT \(waitsForFriend(o)))"
+    }
+
+    /// Hands free places to those that wait, and takes one from a message whose uploads don't go on. In
+    /// a task of its own: whoever freed the place may be cancelled.
     func grantPlaces() {
         guard let s = scope, s.live, !s.places.waiting.isEmpty || !s.places.held.isEmpty else { return }
         guard !s.grantingPlaces.isRunning else {
@@ -307,8 +316,7 @@ extension MessagesEngine {
                 try Row.fetchAll(
                     db,
                     sql: """
-                        SELECT file_name, server_id, EXISTS (SELECT 1 FROM outbox o WHERE o.message_id = attachment.message_id AND o.kind = 0 AND o.state = 6
-                          AND o.last_error IS NOT '\(Self.uploadHeld)') AS tries
+                        SELECT file_name, server_id, EXISTS (SELECT 1 FROM outbox o WHERE o.message_id = attachment.message_id AND \(Self.uploadTries("o"))) AS tries
                         FROM attachment WHERE direction = 1 AND state IN (10, 11) AND file_name IN (\(names.map { _ in "?" }.joined(separator: ",")))
                         """,
                     arguments: StatementArguments(names)
@@ -372,7 +380,7 @@ extension MessagesEngine {
                 let tries = try db.int(
                     """
                     SELECT 1 FROM attachment a JOIN outbox o ON o.message_id = a.message_id AND o.kind = 0
-                    WHERE a.id = ? AND a.server_id = ? AND o.state = 6 AND o.last_error IS NOT '\(Self.uploadHeld)'
+                    WHERE a.id = ? AND a.server_id = ? AND \(Self.uploadTries("o"))
                     """,
                     [row, serverID]
                 )
@@ -408,7 +416,7 @@ extension MessagesEngine {
 
     /// Tells the server, once each, of the uploads that ended here. Best effort: it ends them by itself.
     func endUploads() {
-        guard let s = scope, s.live, s.store != nil, s.token != nil else { return }
+        guard let s = scope, s.live, !s.picturesWait, s.store != nil, s.token != nil else { return }
         guard !s.endingUploads.isRunning else {
             s.endingUploads.again = true
             return
@@ -427,7 +435,7 @@ extension MessagesEngine {
     }
 
     private func endNextUpload() async -> Bool {
-        guard let s = scope, s.live, let store = s.store, let token = s.token,
+        guard let s = scope, s.live, !s.picturesWait, let store = s.store, let token = s.token,
               let next = try? await store.read({ db in try String.fetchOne(db, sql: "SELECT server_id FROM upload_end LIMIT 1") }), s.live
         else { return false }
         if let time = await reserveWait(bytes: 0, key: Self.partWaitsKey) {

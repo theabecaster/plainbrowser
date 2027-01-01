@@ -79,7 +79,8 @@ extension MessagesEngine {
     }
 
     /// A file stays only while an item that still goes up names it. The upload of one that waits for a
-    /// person ("Not Delivered", held for an accept) is given up once the server has ended it.
+    /// person ("Not Delivered", held for an accept, a friend whose keys are missing) is given up once
+    /// the server has ended it.
     func sweepSending() async {
         guard let s = scope, let store = s.store, let folder = sendingPath() else { return }
         @Sendable func files() -> [URL] { (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [] }
@@ -95,8 +96,7 @@ extension MessagesEngine {
                 sql: """
                     UPDATE attachment SET server_id = NULL, key = NULL, sha256 = NULL, expires_at = NULL
                     WHERE direction = 1 AND state IN (10, 11) AND server_id IS NOT NULL AND expires_at <= ?
-                      AND NOT EXISTS (SELECT 1 FROM outbox o WHERE o.message_id = attachment.message_id AND o.kind = 0 AND o.state = 6
-                                      AND o.last_error IS NOT '\(Self.uploadHeld)')
+                      AND NOT EXISTS (SELECT 1 FROM outbox o WHERE o.message_id = attachment.message_id AND \(Self.uploadTries("o")))
                     """,
                 arguments: [now]
             )

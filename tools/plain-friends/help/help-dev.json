@@ -17128,8 +17128,8 @@
    ]
   },
   {
-   "build": 0,
-   "order": 0,
+   "build": 2612312050,
+   "order": 2612312050,
    "version": "1.1.0",
    "lines": [
     {
@@ -17146,7 +17146,14 @@
      "kind": "Fixed",
      "article": "panes",
      "text": "Close Pane has its icon in the menu again."
-    },
+    }
+   ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "1.1.0",
+   "lines": [
     {
      "kind": "Changed",
      "article": "read-receipts",

@@ -2785,6 +2785,9 @@ import Testing
         #expect(inFlight1.contains(key))
         #expect(tasks1[key] != nil)
 
+        // The connect's upkeep sends a pending DELETE again, and would join the ones counted here.
+        let upkeep = Gate("the upkeep")
+        await ana.engine.setCommentRetractionBeforeRequest { await upkeep.wait() }
         try await within("same-account session replacement during in-flight comment delete") {
             try await ana.engine.signInForDevelopment(name: "ana")
         }
@@ -2831,6 +2834,8 @@ import Testing
         #expect(inFlightFinal.isEmpty)
         #expect(tasksFinal.isEmpty)
 
+        await ana.engine.setCommentRetractionBeforeRequest(nil)
+        await upkeep.open()
         await stop([ana, friends[0].device])
     }
 

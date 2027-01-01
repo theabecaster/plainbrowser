@@ -726,10 +726,14 @@ actor FakeServer: MessagesTransport {
     }
 
     /// On the streams open now, which go on.
+    /// Never above the head of a queue, or the phone's acknowledgement of it is refused (`skipNumbers`).
     func tellExpired(through place: UInt64) {
         let meta: [String: Any] = ["head": place, "expired_through": place, "retired_prekeys": [], "generation": streamConnects]
         for (_, list) in streams { for c in list.values { c.yield(event("meta", meta, id: nil)) } }
     }
+
+    /// Rows this device was never told of took the next numbers.
+    func skipNumbers(_ count: UInt64, of device: ID16) { heads[device, default: 0] += count }
 
     /// Under a new queue number.
     func replayLastEnvelope(to account: String) {

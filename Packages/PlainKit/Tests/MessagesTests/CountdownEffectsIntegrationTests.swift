@@ -8,7 +8,8 @@ import Testing
 /// The real `MessagesEngine`, `EngineCountdownFacts`, `CountdownEffectsRunner` and
 /// `CountdownAccountEffectsStore`, with fake system ports. Rules numbered 13.x are in
 /// docs/research/chat-timer-plan.md.
-@Suite(.serialized, .timeLimit(.minutes(1))) struct CountdownEffectsIntegrationTests {
+// In a whole run the longest test takes most of a minute, and no test here needs the limit to fail.
+@Suite(.serialized, .timeLimit(.minutes(2))) struct CountdownEffectsIntegrationTests {
     private func makePerson(
         _ name: String,
         server: FakeServer,

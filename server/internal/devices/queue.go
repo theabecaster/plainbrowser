@@ -30,6 +30,10 @@ const (
 	retiredPrekeyLife = 31 * 24 * time.Hour
 )
 
+// QueueCaps is the most a queue kept long holds once its first row is older
+// than queueRowLife; zero values mean the defaults.
+type QueueCaps struct{ Rows, Bytes int64 }
+
 // rowJSON renders a stored row as its wire object: the kind's members plus
 // kind, q, at and, where the kind has them, conversation_id and seq.
 func rowJSON(q int64, kind string, at time.Time, conversation *ids.ID, seq *int64, sender *ids.ID, body []byte) (json.RawMessage, error) {

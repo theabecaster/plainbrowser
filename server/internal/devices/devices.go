@@ -66,6 +66,9 @@ type Service struct {
 	Stream   StreamConfig
 	// History caps the history log's size (zero: the defaults, history_log.go).
 	History HistoryCaps
+	// Queue caps what a queue kept long holds past 30 days (zero: the defaults,
+	// queue.go).
+	Queue QueueCaps
 	// Broadcast manages channels and sends on them. Nil: Push's, when it
 	// implements apns.Broadcaster.
 	Broadcast apns.Broadcaster

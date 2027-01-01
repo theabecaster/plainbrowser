@@ -17229,15 +17229,22 @@
    ]
   },
   {
-   "build": 0,
-   "order": 0,
+   "build": 2701010116,
+   "order": 2701010116,
    "version": "1.1.0",
    "lines": [
     {
      "kind": "Changed",
      "article": "messages",
      "text": "On a weak connection, waiting messages now appear a few at a time within seconds."
-    },
+    }
+   ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "1.1.0",
+   "lines": [
     {
      "kind": "Fixed",
      "article": "photos-files",

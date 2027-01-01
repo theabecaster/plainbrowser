@@ -158,7 +158,7 @@ extension MessagesEngine {
         try Task.checkCancellation()
         var request = try await api.request("PUT", "/v1/attachments/\(object.serverID)/parts", token: token)
         request.httpBody = body
-        request.timeoutInterval = FixedChoices.messagesRequestTimeout(bytes: body.count)
+        request.timeoutInterval = partPace.timeLimit(of: body.count)
         request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
         request.setValue("bytes \(range.lowerBound)-\(range.upperBound - 1)/\(object.size)", forHTTPHeaderField: "Content-Range")
         let started = ContinuousClock.now

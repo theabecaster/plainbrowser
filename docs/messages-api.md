@@ -1116,7 +1116,8 @@ once each of its objects is `final`.
 - A part is as large as the link carries in `messagesPartAim`, at most `messagesPartGrowth` times the
   last one (`messagesPartFirstGrowth` until `messagesPartsUntilKnown` were answered on this network), in
   whole units. The first part, and the one after a part without an answer or a 400, is one unit. After a
-  503 the next ones are at most `messagesPartCrowdedBytes`.
+  503 the next ones are at most `messagesPartCrowdedBytes`. Once the pace is known, a part chosen by it
+  may hear nothing for `messagesRequestTimeout`; any other has the time its size needs on a slow link.
 - No answer, 400, `idempotency_in_progress`, 429 and 5xx on a part: the retry ladder, then the question.
   The ladder starts over when the server has more than when a try was last counted. A `Retry-After` on a
   part, a question or a `DELETE` holds all of these, and no reserve; one on a finalize holds finalizes

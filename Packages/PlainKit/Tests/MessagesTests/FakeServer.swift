@@ -433,6 +433,8 @@ actor FakeServer: MessagesTransport {
     func loseParts(_ times: Int) { lostParts = times }
     /// Each part that was stored, and how many downloads met an object that is not final.
     private(set) var partLog: [(id: ID16, range: Range<Int>)] = []
+    /// Each part that was sent, stored or not.
+    private(set) var partLimits: [(bytes: Int, seconds: TimeInterval)] = []
     private(set) var notReadyAnswers = 0
     private(set) var resumableReserves = 0
     /// The most requests with a part at once.
@@ -1136,6 +1138,7 @@ actor FakeServer: MessagesTransport {
         if let raw = rawAnswers[path] {
             return (raw, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: nil)!)
         }
+        if method == "PUT", path.hasSuffix("/parts") { partLimits.append((request.httpBody?.count ?? 0, request.timeoutInterval)) }
         if let client = request.value(forHTTPHeaderField: "Plain-Client") { requestsBy[client, default: []].append("\(method) \(path)") }
         if let key = heldPaths.first(where: { "\(method) \(path)".contains($0.key) && ($0.value == nil || $0.value == session(request)?.name) })?.key {
             await withCheckedContinuation { waiting[key, default: []].append($0) }

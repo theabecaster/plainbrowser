@@ -68,6 +68,14 @@ final class PartPace: Sendable {
         }
     }
 
+    /// How long a part of `bytes` may hear nothing. One chosen by a pace that is known takes
+    /// `messagesPartAim` at most, so the usual limit leaves a link that stands still 10 s and more. Any
+    /// other, as a unit larger than the pace, has the time its size needs on a slow link.
+    func timeLimit(of bytes: Int) -> TimeInterval {
+        let isKnown = seen.withLock { $0.last != nil && $0.answered >= FixedChoices.messagesPartsUntilKnown }
+        return isKnown && bytes <= self.bytes ? FixedChoices.messagesRequestTimeout : FixedChoices.messagesRequestTimeout(bytes: bytes)
+    }
+
     func stored(_ bytes: Int, in time: Duration) {
         seen.withLock { seen in
             seen.last = (bytes, time / .seconds(1))

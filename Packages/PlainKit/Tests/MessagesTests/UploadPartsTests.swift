@@ -950,6 +950,48 @@ extension MessagesEngine {
         await pair.stop()
     }
 
+    /// A large part on a link that turned slow is given up early, once: the next is one unit, and each
+    /// part after it is chosen by the new pace.
+    @Test(.timeLimit(.minutes(2))) func aPartOnALinkThatTurnsSlowIsLostOnce() async throws {
+        let s = try await send { await $0.hold(Self.part) }
+        try await eventually("the first part") { await s.server.waitingCount(Self.part) == 1 }
+        for _ in 0 ..< 4 { await s.ana.partPace.stored(1 << 14, in: .seconds(3)) }
+        await s.server.releaseOne(Self.part)
+        try await eventually("a large one") { await s.server.partLimits.count == 2 }
+        await s.server.timeOut("/parts", times: 1)
+        await s.server.releaseOne(Self.part)
+        try await eventually("the next one") { await s.server.partLimits.count == 3 }
+        let sent = await s.server.partLimits
+        #expect(sent.map(\.bytes) == [4096, 1 << 14, 4096])
+        #expect(sent[1].seconds == FixedChoices.messagesRequestTimeout)
+        #expect(sent[1].seconds < FixedChoices.messagesRequestTimeout(bytes: sent[1].bytes))
+        await s.server.release(Self.part)
+        try await arrives(s)
+        await checkParts(s)
+        #expect(await s.asks() == 1)
+        await s.pair.stop()
+    }
+
+    @Test func aPartOfAKnownPaceHasTheUsualTimeLimit() {
+        let pace = PartPace(), usual = FixedChoices.messagesRequestTimeout, long = FixedChoices.messagesRequestTimeout(bytes: 24_576)
+        // It leaves room for a link that stands still for 10 s.
+        #expect(usual - FixedChoices.messagesPartAim >= 10 && long > usual)
+        for _ in 1 ..< FixedChoices.messagesPartsUntilKnown {
+            pace.stored(24_576, in: .seconds(4))
+            #expect(pace.timeLimit(of: 24_576) == long)
+        }
+        pace.stored(24_576, in: .seconds(4))
+        #expect(pace.timeLimit(of: 24_576) == usual)
+        // More than the pace asked for, as a large unit is.
+        #expect(pace.timeLimit(of: 1 << 16) == FixedChoices.messagesRequestTimeout(bytes: 1 << 16))
+        pace.lost()
+        #expect(pace.timeLimit(of: 24_576) == long)
+        pace.stored(24_576, in: .seconds(4))
+        #expect(pace.timeLimit(of: 24_576) == usual)
+        pace.forget()
+        #expect(pace.timeLimit(of: 24_576) == long)
+    }
+
     /// The link changed while it waited for its turn.
     @Test(.timeLimit(.minutes(2))) func aPartIsAsLargeAsTheLinkIsAtItsTurn() async throws {
         let pair = try await Pair.make()

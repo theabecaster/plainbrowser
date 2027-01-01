@@ -346,7 +346,8 @@ final class URLSessionTransport: MessagesTransport {
 /// whatever their host.
 final class RequestSessions: @unchecked Sendable {
     private let lock = NSLock()
-    /// A large request has a longer time limit here, so its time-out says as much as a small one's.
+    /// Each request's time limit fits its size or the link's pace here, so the time-out of a large one
+    /// says as much as a small one's.
     private let limitsFollowSize: Bool
     private let now: @Sendable () -> ContinuousClock.Instant
     private let make: (SessionRouter) -> URLSession

@@ -188,12 +188,18 @@ struct TabGalleryMetrics: Equatable {
 
     /// The widest grid card that still leaves room for two rows above the bar.
     private var gridWidthForTwoRows: CGFloat {
-        let thumbnail = (contentHeight - Self.spacing) / 2 - headerHeight
-        return max(1, (thumbnail / thumbnailAspect).rounded(.down))
+        max(1, (thumbnailRoomForTwoRows / thumbnailAspect).rounded(.down))
     }
 
+    private var thumbnailRoomForTwoRows: CGFloat { (contentHeight - Self.spacing) / 2 - headerHeight }
+
     var thumbnailHeight: CGFloat {
-        (cardWidth * thumbnailAspect).rounded()
+        let aspect = thumbnailAspect
+        let height = (cardWidth * aspect).rounded()
+        guard style == .grid else { return height }
+        // Rounding up would take the second row from a card whose width was chosen for two.
+        let room = thumbnailRoomForTwoRows
+        return height > room && room >= aspect ? room.rounded(.down) : height
     }
 
     /// With its title row.

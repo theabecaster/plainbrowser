@@ -172,6 +172,41 @@ struct TabGalleryMetricsTests {
         #expect(phone.placement(slot: 0, offset: 0).center == phone.focusPoint)
     }
 
+    /// Every window size: a card is as high as its width and the page's shape make it, except where that
+    /// is a part of a point too high for the two rows its width was chosen for.
+    @Test(arguments: [0, 3])
+    func twoRowsShowWhereverTheWidthWasChosenForThem(tabCount: Int) {
+        var lacksRows = 0, underTheBar = 0, changed = 0, cut = 0
+        for width in 320...1400 {
+            for height in 320...1400 {
+                let metrics = TabGalleryMetrics(
+                    width: CGFloat(width), height: CGFloat(height), safeTop: 24, safeBottom: 20, isCompactWidth: false,
+                    titleLineHeight: 18, bottomChrome: 68, tabCount: tabCount
+                )
+                let aspect = metrics.thumbnailAspect, room = metrics.contentHeight, header = metrics.headerHeight
+                let cardWidth = metrics.cardWidth, thumbnail = metrics.thumbnailHeight
+                let natural = (cardWidth * aspect).rounded()
+                let twoRowRoom = (room - TabGalleryMetrics.spacing) / 2 - header
+                let isPromised = twoRowRoom >= aspect
+                if isPromised, natural > twoRowRoom {
+                    cut += 1
+                    if thumbnail != natural - 1 { changed += 1 }
+                } else if thumbnail != natural {
+                    changed += 1
+                }
+                guard isPromised else { continue }
+                let rows = metrics.rows
+                if rows < 2 { lacksRows += 1 }
+                let block = CGFloat(rows) * (header + thumbnail + TabGalleryMetrics.spacing) - TabGalleryMetrics.spacing
+                if block > room { underTheBar += 1 }
+            }
+        }
+        #expect(lacksRows == 0)
+        #expect(underTheBar == 0)
+        #expect(changed == 0, "another size is no longer what it was")
+        #expect(cut > 0, "the sizes this is about are among them")
+    }
+
     /// Centered, and no wider than a thumbnail stays sharp.
     @Test func aSparseWideGridShowsLargerCenteredCards() {
         var wide = TabGalleryMetrics(

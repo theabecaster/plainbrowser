@@ -17,8 +17,8 @@ import Testing
 
     /// Ana has read the request and sent what she will.
     private func ask(_ s: AskScene, _ targets: [String], in chat: String? = nil, from device: TestDevice? = nil) async throws {
-        try await s.request(targets, in: chat ?? s.chat, from: device ?? s.ben)
-        try await s.quiet()
+        let request = try await s.request(targets, in: chat ?? s.chat, from: device ?? s.ben)
+        try await s.until("read") { try await s.ana.int("SELECT 1 FROM replay WHERE client_id = ?", [request.bytes]) != nil }
         try await s.until("answered") { try await s.ana.int("SELECT count(*) FROM sent_audience WHERE asked_at IS NOT NULL") == 0 }
         try await s.quiet()
     }

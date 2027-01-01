@@ -146,9 +146,11 @@ struct AskScene: Sendable {
         }
     }
 
-    /// Ben's phone asks Ana's for these, whatever it holds itself.
-    func request(_ targets: [String], in chat: String, from device: TestDevice) async throws {
+    /// Ben's phone asks Ana's for these, whatever it holds itself: the request's client id.
+    @discardableResult
+    func request(_ targets: [String], in chat: String, from device: TestDevice) async throws -> ID16 {
         let conversation = try #require(ID16(uuidString: chat)), now = clock.now, ana = await ana.accountID
+        let client = Identifiers.makeClientID(nowMs: now)
         let content = OutboxContent(
             body: BodyEncoder.resendRequest(targets: targets.compactMap(ID16.init(uuidString:))), envelopeClass: EnvelopeClass.control.rawValue,
             audience: .account, toAccount: ana
@@ -157,10 +159,11 @@ struct AskScene: Sendable {
         try await store.write { db in
             let row = try #require(try db.conversationRowID(conversation))
             try MessagesEngine.enqueue(
-                content, kind: .control, clientID: Identifiers.makeClientID(nowMs: now), conversationRow: row, messageID: nil, nowMs: now, in: db
+                content, kind: .control, clientID: client, conversationRow: row, messageID: nil, nowMs: now, in: db
             )
         }
         await device.engine.wakeOutbox()
+        return client
     }
 
     /// Ana's phone sends Ben's this body as an answer, whatever it kept.

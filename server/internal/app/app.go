@@ -248,7 +248,7 @@ func (a *App) open(ctx context.Context) {
 	a.Health.Register(a.Devs.Hub.HealthCheck())
 	// The notifier ends after everything that notifies (Close).
 	notifier := db.NewNotifier(a.Pool, a.Devs.Hub.Connect, a.Devs.Hub.Dispatch, deps.Log)
-	a.Devs.Hub.Own = notifier.Own
+	a.Devs.Hub.Own, a.Devs.Hub.Lost = notifier.Own, notifier.ListenerLost
 	nctx, cancel := context.WithCancel(context.Background())
 	notified := make(chan struct{})
 	a.notifyStop = func() { cancel(); <-notified }

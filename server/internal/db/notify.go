@@ -67,9 +67,12 @@ type Notifier struct {
 
 	timeout time.Duration // of one round
 	kick    chan struct{}
-	pid     atomic.Uint32
+	// committing counts the commits whose notifications are still to come.
+	committing atomic.Int32
 
 	mu      sync.Mutex
+	pid     uint32 // of the connection; 0 while it may be another process's
+	losses  int    // counts ListenerLost
 	waiting map[note]*waitingNote
 	order   []*waitingNote
 	lost    bool // there is no connection
@@ -164,6 +167,8 @@ func (n *Notifier) commit(ctx context.Context, t *noteTx) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	n.committing.Add(1)
+	defer n.committing.Add(-1)
 	cctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	defer cancel()
 	stop := context.AfterFunc(ctx, func() { time.AfterFunc(commitGrace, cancel) })
@@ -183,7 +188,38 @@ func (n *Notifier) commit(ctx context.Context, t *noteTx) error {
 
 // Own reports whether a notification came from this notifier's connection, so
 // this process has it already.
-func (n *Notifier) Own(pid uint32) bool { return pid != 0 && n.pid.Load() == pid }
+func (n *Notifier) Own(pid uint32) bool {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return pid != 0 && n.pid == pid
+}
+
+// ListenerLost says that this process's listening connection ended, so the
+// notifier's may have too, unnoticed: after a restart of Postgres another
+// process can get its pid. Nothing is Own until the next round, which connects
+// anew. Call it before listening again.
+func (n *Notifier) ListenerLost() {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.pid = 0
+	n.losses++
+}
+
+func (n *Notifier) lossesNow() int {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.losses
+}
+
+// setPid notes the connection's pid, unless the listener was lost since the
+// count was losses.
+func (n *Notifier) setPid(pid uint32, losses int) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.losses == losses {
+		n.pid = pid
+	}
+}
 
 func (n *Notifier) add(notes []note) {
 	if len(notes) == 0 {
@@ -286,9 +322,10 @@ func (n *Notifier) setLost(lost bool) (dropped int) {
 func (n *Notifier) Run(ctx context.Context, pool *pgxpool.Pool) {
 	defer notifiers.Delete(pool)
 	var conn *pgx.Conn
+	losses := 0 // when conn was opened
 	lost := false
 	drop := func() {
-		n.pid.Store(0)
+		n.setPid(0, losses)
 		if conn != nil {
 			cctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			_ = conn.Close(cctx)
@@ -300,6 +337,10 @@ func (n *Notifier) Run(ctx context.Context, pool *pgxpool.Pool) {
 	round := func(ctx context.Context) error {
 		ctx, cancel := context.WithTimeout(ctx, n.timeout)
 		defer cancel()
+		if now := n.lossesNow(); now != losses {
+			drop()
+			losses = now
+		}
 		if conn == nil {
 			c, err := n.Connect(ctx)
 			if err != nil {
@@ -311,7 +352,7 @@ func (n *Notifier) Run(ctx context.Context, pool *pgxpool.Pool) {
 			if _, err := conn.Exec(ctx, `SET synchronous_commit = off`); err != nil {
 				return err
 			}
-			n.pid.Store(conn.PgConn().PID())
+			n.setPid(conn.PgConn().PID(), losses)
 		}
 		notes := n.take()
 		if len(notes) == 0 {
@@ -358,6 +399,11 @@ func (n *Notifier) Run(ctx context.Context, pool *pgxpool.Pool) {
 	}
 	last, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
+	// A commit gives its connection back before its notifications come here, so
+	// the pool can be closed by then.
+	for n.committing.Load() > 0 && last.Err() == nil {
+		time.Sleep(time.Millisecond)
+	}
 	for !n.empty() && round(last) == nil {
 	}
 }

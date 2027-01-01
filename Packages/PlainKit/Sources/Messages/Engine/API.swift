@@ -144,12 +144,19 @@ struct MessagesAPI: Sendable {
     /// the answer off (`PageSize.isCutOff`).
     @discardableResult
     func send(_ request: URLRequest, onCutOff: () -> Void = {}) async throws(APIError) -> (Data, Int) {
-        let data: Data, response: HTTPURLResponse
+        let (data, status, _) = try await sendTimed(request) { _ in onCutOff() }
+        return (data, status)
+    }
+
+    private func sendTimed(
+        _ request: URLRequest, forLargeRow: Bool = false, onCutOff: (any Error) -> Void
+    ) async throws(APIError) -> (Data, Int, AnswerTime) {
+        let data: Data, response: HTTPURLResponse, time: AnswerTime
         let onPost = request.httpMethod == "POST" && request.url?.path() != "/v1/history/records" ? onPost : nil
         let started = ContinuousClock.now
-        do { (data, response) = try await transport.data(for: request) } catch {
+        do { (data, response, time) = try await transport.timedData(for: request, forLargeRow: forLargeRow) } catch {
             if PageSize.isCutOff(error) {
-                onCutOff()
+                onCutOff(error)
                 onPost?(request.httpBody?.count ?? 0, nil)
             }
             throw .transport
@@ -162,7 +169,7 @@ struct MessagesAPI: Sendable {
         guard (200..<300).contains(response.statusCode) else {
             throw Self.error(status: response.statusCode, data: data, response: response)
         }
-        return (data, response.statusCode)
+        return (data, response.statusCode, time)
     }
 
     func call<Response: Decodable>(
@@ -185,18 +192,26 @@ struct MessagesAPI: Sendable {
     }
 
     /// The next page of a list read in order, with as many rows as `size` says; `size` learns from
-    /// how it went. `path` ends in `limit=`.
-    func page<Response: PagedAnswer>(_ path: String, size: PageSize, token: String?) async throws(APIError) -> Response {
+    /// how it went. `path` ends in `limit=`. `ask`: how many bytes the page may have; `pace` learns the
+    /// link's speed.
+    func page<Response: PagedAnswer>(
+        _ path: String, size: PageSize, ask: PagePace.Ask? = nil, pace: PagePace? = nil, token: String?
+    ) async throws(APIError) -> Response {
         let rows = size.rows
-        let built = try await request("GET", path + String(rows), token: token)
+        let built = try await request("GET", path + String(rows) + (ask?.bytes.map { "&bytes=\($0)" } ?? ""), token: token)
         let started = ContinuousClock.now
-        let (data, _) = try await send(built) { size.wasCutOff(asked: rows) }
+        let (data, _, time) = try await sendTimed(built, forLargeRow: size.needsTime) { error in
+            guard PageSize.isOfThePage(error) else { return size.hasNotConnected() }
+            size.wasCutOff(asked: rows, bytes: ask?.bytes)
+            if let ask { pace?.wasCutOff(ask) }
+        }
         let took = ContinuousClock.now - started
         let page: Response
         do { page = try Wire.decode(Response.self, from: data) } catch {
             throw .http(status: 0, code: "decode", body: data, retryAfter: nil)
         }
         size.arrived(rows: page.rowCount, after: took)
+        if let ask { pace?.arrived(data.count, rows: page.rowCount, to: ask, in: time) }
         return page
     }
 

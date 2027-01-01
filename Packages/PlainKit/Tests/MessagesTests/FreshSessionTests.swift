@@ -1,5 +1,6 @@
 import BrowserCore
 import Foundation
+import Network
 @testable import Messages
 import Synchronization
 import Testing
@@ -188,6 +189,43 @@ import Testing
         #expect(try await link.send() == link.sessions)
     }
 
+    /// Whatever connection the last try had, the next has its own, and the other requests keep theirs.
+    @Test func eachTryForALargeRowHasItsOwnConnection() async throws {
+        let link = Link { $0 == 2 ? .timeOut : .answer }
+        #expect(try await link.send() == 1)
+        await #expect(throws: URLError.self) { try await link.sendForLargeRow() }
+        #expect(try await link.sendForLargeRow() == 3)
+        #expect(try await link.sendForLargeRow() == 4)
+        #expect(try await link.send() == 1)
+        #expect(link.sessions == 4)
+    }
+
+    /// A server that takes the connection and never says a word, as a link that went silent.
+    @Test func aRequestWhoseConnectionNeverCameUpSaysSo() async throws {
+        let listener = try NWListener(using: .tcp, on: .any)
+        let taken = Mutex<[NWConnection]>([])
+        listener.newConnectionHandler = { connection in
+            connection.start(queue: .global())
+            taken.withLock { $0.append(connection) }
+        }
+        listener.start(queue: .global())
+        defer {
+            listener.cancel()
+            taken.withLock { $0.forEach { $0.cancel() } }
+        }
+        try await eventually("it listens") { listener.port.map { $0.rawValue > 0 } ?? false }
+        let port = try #require(listener.port).rawValue
+        var request = URLRequest(url: try #require(URL(string: "https://127.0.0.1:\(port)")))
+        request.timeoutInterval = 1
+        do {
+            _ = try await URLSessionTransport().timedData(for: request, forLargeRow: false)
+            Issue.record("answered")
+        } catch {
+            #expect(PageSize.isCutOff(error))
+            #expect(!PageSize.isOfThePage(error))
+        }
+    }
+
     /// With the pages of a list: the time-out asks for fewer rows, and quick pages in the new
     /// session bring the whole page back.
     @Test func aPageCutOffOnADeadConnectionGrowsBack() async throws {
@@ -269,6 +307,12 @@ private final class Link: Sendable {
             request.setValue(key, forHTTPHeaderField: "X-Wish")
         }
         let (data, _) = try await transport.data(for: request)
+        return try #require(Int(String(decoding: data, as: UTF8.self)))
+    }
+
+    @discardableResult
+    func sendForLargeRow() async throws -> Int {
+        let (data, _, _) = try await transport.timedData(for: URLRequest(url: Self.url), forLargeRow: true)
         return try #require(Int(String(decoding: data, as: UTF8.self)))
     }
 

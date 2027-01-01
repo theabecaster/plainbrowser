@@ -8,7 +8,8 @@ extension MessagesEngine {
     /// Read, stored and acknowledged as in front (`drainQueue`), then told as delivered. Nobody
     /// looks: nothing counts as read, no connection shows, and pictures wait (`picturesWait`). Ends
     /// by itself, at its limit from `start`, or soon after iOS cancels the wake; the next read goes
-    /// on from what is stored.
+    /// on from what is stored. At the limit with Plain in front, only the wake ends: the read there
+    /// waits for this one's page.
     func collectAway(since start: ContinuousClock.Instant) async {
         guard let s = scope, s.live, !active, !Task.isCancelled, !s.collectsAway, !updateRequired, !hasUnreadableBootState else { return }
         s.collectsAway = true
@@ -18,8 +19,11 @@ extension MessagesEngine {
         let work = Task {
             await self.collectAwayNow()
             s.collectsAway = false
+            s.collectsInFront = false
+            s.collecting = nil
             end.finish()
         }
+        s.collecting = work
         // A batch being stored does not hear the cancel. It is waited for only so long: what is not
         // committed by then comes again.
         let stop: @Sendable () -> Void = {
@@ -30,8 +34,18 @@ extension MessagesEngine {
             }
         }
         let timer = Task {
+            #if DEBUG
+            if let wait = self.awayLimitForTest { await wait() } else { try? await Task.sleep(until: limit, clock: .continuous) }
+            #else
             try? await Task.sleep(until: limit, clock: .continuous)
-            if !Task.isCancelled { stop() }
+            #endif
+            guard !Task.isCancelled else { return }
+            if self.active, s.live, s.collectsAway {
+                s.collectsInFront = true
+                end.finish()
+            } else {
+                stop()
+            }
         }
         // Its own task: a cancelled one would not wait.
         let waiting = Task { for await _ in ended {} }

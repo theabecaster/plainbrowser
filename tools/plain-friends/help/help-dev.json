@@ -17205,19 +17205,38 @@
    ]
   },
   {
-   "build": 0,
-   "order": 0,
+   "build": 2701010000,
+   "order": 2701010000,
    "version": "1.1.0",
    "lines": [
     {
      "kind": "Changed",
      "article": "read-receipts",
      "text": "The small check next to Sent now appears as soon as the message reaches their phone, even when Plain is closed there."
-    },
+    }
+   ]
+  },
+  {
+   "build": 2701010038,
+   "order": 2701010038,
+   "version": "1.1.0",
+   "lines": [
     {
      "kind": "Changed",
      "article": "photos-files",
      "text": "A photo on its way starts soft and gets clearer as it arrives, with a short line below it saying how it is going."
+    }
+   ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Changed",
+     "article": "messages",
+     "text": "On a weak connection, waiting messages now appear a few at a time within seconds."
     }
    ]
   }

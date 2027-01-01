@@ -23,6 +23,8 @@ import Testing
 
     @Test func aPageTheLinkCutsOffIsAskedForSmaller() async throws {
         let (pair, texts) = try await Self.waiting(40)
+        // A server that does not know `bytes` sends any page `limit` allows.
+        await pair.server.ignorePageBytes()
         let before = await pair.server.pageLimits(Self.queue, of: "ben").count
         await pair.server.carryRows(10, to: "ben")
         var drains = 0
@@ -38,15 +40,6 @@ import Testing
         await pair.server.carryRows(nil, to: "ben")
         #expect(await pair.ben.engine.drainQueue())
         #expect(await pair.ben.engine.queuePageRows == FixedChoices.messagesQueuePage)
-        await pair.stop()
-    }
-
-    @Test func aGoodLinkTakesOneWholePage() async throws {
-        let (pair, texts) = try await Self.waiting(40)
-        let before = await pair.server.pageLimits(Self.queue, of: "ben").count
-        #expect(await pair.ben.engine.drainQueue())
-        #expect(await pair.server.pageLimits(Self.queue, of: "ben").dropFirst(before) == [FixedChoices.messagesQueuePage])
-        #expect(await pair.ben.texts(in: pair.conversation) == texts)
         await pair.stop()
     }
 
@@ -99,6 +92,7 @@ import Testing
         try await pair.ben.engine.closeForTest()
         let store = try #require(await pair.ben.engine.store)
         try await store.write { db in try db.setEngineValue("history.cursor", Data("0".utf8)) }
+        await pair.server.ignorePageBytes()
         let before = await pair.server.pageLimits(Self.history, of: "ben").count
         await pair.server.carryRows(10, to: "ben")
         // One pass: nothing else would start the next one.

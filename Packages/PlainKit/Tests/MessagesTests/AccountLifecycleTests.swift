@@ -8300,8 +8300,9 @@ import UserNotifications
                 let phoneDevice = try #require(phoneOwn?.device)
                 await phaseServer.setProofOnReplace(true)
                 await phaseServer.endSessionsSilently(of: [phoneDevice], reason: "device_replaced")
-                await phone.engine.setActive(false)
-                await phone.engine.setActive(true)
+                // Not by a return to the front: that starts a status check of its own, and one answered
+                // after the deletion below leaves the check here nothing to ask.
+                await phone.engine.syncSettings()
                 try await eventually("phone enters signInAgain with check credential") {
                     let state = await phone.probe.account
                     return state == .signInAgain

@@ -1523,6 +1523,7 @@ final class TabObservation {
 final class PromptQueue {
     private var isBusy = false
     private var waiting: [CheckedContinuation<Void, Never>] = []
+    var hasWaiting: Bool { !waiting.isEmpty }
 
     func acquire() async {
         guard isBusy else {

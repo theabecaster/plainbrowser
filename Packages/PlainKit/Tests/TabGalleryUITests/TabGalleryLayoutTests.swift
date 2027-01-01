@@ -172,6 +172,43 @@ struct TabGalleryMetricsTests {
         #expect(phone.placement(slot: 0, offset: 0).center == phone.focusPoint)
     }
 
+    /// Every window size: a card is as high as its width and the page's shape make it, except where that
+    /// is a part of a point too high for the two rows its width was chosen for.
+    @Test(arguments: [(0, 20, 18), (3, 20, 18), (0, 20.5, 44), (3, 21 + 1.0 / 3, 30.4)] as [(Int, CGFloat, CGFloat)])
+    func twoRowsShowWhereverTheWidthWasChosenForThem(tabCount: Int, safeBottom: CGFloat, titleLineHeight: CGFloat) {
+        var lacksRows = 0, underTheBar = 0, changed = 0, cut = 0
+        for width in 320...1400 {
+            for height in 320...1400 {
+                let metrics = TabGalleryMetrics(
+                    width: CGFloat(width), height: CGFloat(height), safeTop: 24, safeBottom: safeBottom, isCompactWidth: false,
+                    titleLineHeight: titleLineHeight, bottomChrome: 68, tabCount: tabCount
+                )
+                let aspect = metrics.thumbnailAspect
+                let cardWidth = metrics.cardWidth, thumbnail = metrics.thumbnailHeight
+                let natural = (cardWidth * aspect).rounded()
+                let twoRowRoom = (metrics.contentHeight - TabGalleryMetrics.spacing) / 2 - metrics.headerHeight
+                let isPromised = twoRowRoom >= aspect
+                if isPromised, natural > twoRowRoom {
+                    cut += 1
+                    if thumbnail != natural - 1 { changed += 1 }
+                } else if thumbnail != natural {
+                    changed += 1
+                }
+                guard isPromised else { continue }
+                if metrics.rows < 2 { lacksRows += 1 }
+                guard natural > twoRowRoom else { continue }
+                let lastRow = metrics.gridPoint((metrics.centeredRows - 1) * metrics.columns)
+                let bar = CGFloat(height) - safeBottom - metrics.bottomChrome
+                // The rows' middle is a whole point: half a point of the margin over the bar at most.
+                if lastRow.y + thumbnail / 2 > bar - TabGalleryMetrics.margin + 0.5 { underTheBar += 1 }
+            }
+        }
+        #expect(lacksRows == 0)
+        #expect(underTheBar == 0)
+        #expect(changed == 0, "another size is no longer what it was")
+        #expect(cut > 0, "the sizes this is about are among them")
+    }
+
     /// Centered, and no wider than a thumbnail stays sharp.
     @Test func aSparseWideGridShowsLargerCenteredCards() {
         var wide = TabGalleryMetrics(

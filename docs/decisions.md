@@ -46,6 +46,7 @@ A new decision goes under its area, in a few sentences. When it replaces an olde
   - [How the shell and the engine meet](#how-the-shell-and-the-engine-meet)
   - [A permission answer and Clear History and Data](#a-permission-answer-and-clear-history-and-data)
   - [One permission question at a time for a site](#one-permission-question-at-a-time-for-a-site)
+  - [A question nobody answered](#a-question-nobody-answered)
   - [Sign-in: passkeys, passwords and the web-browser entitlement](#sign-in-passkeys-passwords-and-the-web-browser-entitlement)
   - [Logins survive the app being ended](#logins-survive-the-app-being-ended)
   - [Links that belong to an app](#links-that-belong-to-an-app)
@@ -740,6 +741,10 @@ The write of a permission answer carries a mark read when the prompt went up (`S
 ### One permission question at a time for a site
 
 A site has one open permission question per session (`WebViewPool.decide`). What else it asks for meanwhile waits, reads the stored answers again and asks only for what is still open, so every stored answer was given to a question that named it. A private question whose session ended is answered no.
+
+### A question nobody answered
+
+Only a tap is an answer. A page's question that ends without one (a link from another app closed it, its window went, it could not be shown) is a no for that once: the page gets the refusal, and so does what the site asked for meanwhile, so no second question opens at once. A question still in line when its page leaves the screen ends the same way. Nothing is remembered, in private tabs too, so Site Settings has no row for it, and "Open this link in another app?" does not count it as a Cancel. WebKit keeps a refusal of its own that Plain cannot take back: location until the page loads again, motion for as long as the site's data store is in use.
 
 ### Sign-in: passkeys, passwords and the web-browser entitlement
 

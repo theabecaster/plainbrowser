@@ -17292,6 +17292,18 @@
      "text": "Messages sent to you now wait up to 6 months while your phone is away. Photos, videos and files still wait 30 days."
     }
    ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "permissions",
+     "text": "A site's camera, microphone, location or motion question that closes before you answer no longer counts as a no."
+    }
+   ]
   }
  ]
 }

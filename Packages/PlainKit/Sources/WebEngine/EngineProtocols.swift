@@ -225,6 +225,8 @@ public enum ExternalOpenResult: Sendable, Equatable {
     case opened
     /// The user answered Cancel.
     case declined
+    /// The question ended with no tap on it.
+    case unanswered
     /// iOS opened nothing: no app has the scheme.
     case failed
 }
@@ -251,10 +253,12 @@ public protocol ExternalAppPresenter: AnyObject {
     func tab(_ tab: Tab, leavesPostFrameTo url: URL)
 }
 
-/// Answers are remembered through `SitePermissionStore`, so this is called once per site and
-/// permission.
+/// Answers are remembered through `SitePermissionStore`, so a site is asked once for each permission
+/// the person answers.
 public protocol PermissionPresenter: AnyObject {
-    func tab(_ tab: Tab, allow permissions: [SitePermission], forSite site: String) async -> Bool
+    /// Nil: the question ended with no tap on it. The page is refused this once, and nothing is
+    /// remembered.
+    func tab(_ tab: Tab, allow permissions: [SitePermission], forSite site: String) async -> Bool?
 }
 
 /// Features iOS has switched off for Plain.

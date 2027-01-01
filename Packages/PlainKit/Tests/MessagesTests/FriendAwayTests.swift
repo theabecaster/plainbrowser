@@ -40,6 +40,8 @@ import Testing
             try await eventually("Ben has hi") { await ben.texts(in: conversation) == ["hi"] }
             _ = await ben.send("hey", in: conversation)
             try await eventually("Ana has hey") { await ana.texts(in: conversation) == ["hi", "hey"] }
+            // Ana's word that it came goes first too: sent days later, it asks for his devices again.
+            try await receiptIsIn(for: "hey", from: ben, to: ana, in: conversation)
             let phone = try #require(await ben.engine.own).device
             let away = Away(server: server, ana: ana, ben: ben, conversation: conversation, account: account, phone: phone, time: time)
             try await eventually("nothing on its way") { await away.rows().isEmpty }

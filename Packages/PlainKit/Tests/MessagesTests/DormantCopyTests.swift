@@ -78,6 +78,8 @@ import Testing
         for text in ["one", "two"] {
             _ = await ben.send(text, in: group)
             try await eventually("Not delivered to ana") { await l.notDelivered(text) == ["ana"] }
+            // Any word from Cy makes Ben's phone read whom no copy reached: none comes after the tries.
+            try await receiptIsIn(for: text, from: ben, to: cy, in: group)
         }
         if hasPrekeyLater {
             let start = UInt64(Date().timeIntervalSince1970 * 1000) + MessagesRules.hourMs

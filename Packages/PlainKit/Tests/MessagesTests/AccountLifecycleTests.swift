@@ -526,9 +526,10 @@ import UserNotifications
         try await before.signUp(name: "ana", handle: "ana")
         let raw = try #require(try secrets.read(.session))
         let id = try #require(PendingSignOuts.id(of: raw))
+        // The crash ends its work too: none of it reaches the folder after this.
+        try await before.engine.closeForTest()
         try secrets.write(.signOutToken(id), raw)
         try PendingSignOuts.write([id], in: directory)
-        await before.engine.setActive(false)
 
         let after = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x", secrets: secrets, directory: directory, cloud: cloud)
         await after.engine.setActive(true)

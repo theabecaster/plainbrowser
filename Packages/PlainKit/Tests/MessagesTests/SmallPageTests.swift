@@ -198,7 +198,7 @@ import Testing
         #expect(results.contains(false))
         #expect(await pair.ben.texts(in: pair.conversation) == texts)
         #expect(await Set(Self.asked(pair, since: before)).count > 3, "the size did change")
-        #expect(await server.queuedEnvelopes("ben") == 0)
+        try await eventually("all acknowledged") { await server.queuedEnvelopes("ben") == 0 }
         await pair.stop()
     }
 
@@ -352,7 +352,7 @@ import Testing
         }
         #expect(await group.said() == words + ["last"])
         #expect(try await group.failures() == [])
-        #expect(await server.queuedRows(of: phone.device) == 0)
+        try await eventually("all acknowledged") { await server.queuedRows(of: phone.device) == 0 }
         await phone.stop()
     }
 

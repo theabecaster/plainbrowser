@@ -72,8 +72,7 @@ func (s *Service) pushRequest(ctx context.Context, tx pgx.Tx, conv, recipient, s
 	if err != nil || tag.RowsAffected() == 0 {
 		return err
 	}
-	_, err = tx.Exec(ctx, `SELECT pg_notify($1, '')`, chanPush)
-	return err
+	return db.Notify(ctx, tx, chanPush, "")
 }
 
 // requestSealed is what a request push carries for its own device only (`p.h`): who asks, in

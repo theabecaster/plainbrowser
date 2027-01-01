@@ -93,9 +93,9 @@ struct MessagesAPI: Sendable {
     /// Runs at each answer of Plain's server, with its request. A 5xx can come from what stands in
     /// front of it, and a redirect's end from anywhere.
     var onAnswer: (@Sendable (URLRequest) -> Void)? = nil
-    /// Told the bytes of each POST and how long it took, or that it was cut off (nil); not of a
-    /// history upload.
-    var onPost: (@Sendable (Int, Duration?) -> Void)? = nil
+    /// Told the bytes of each POST, how long it took, and how long of that it waited for its answer once
+    /// connected, or nil when it was cut off; not of a history upload.
+    var onPost: (@Sendable (Int, Duration, Duration?) -> Void)? = nil
 
     private struct ErrorHead: Decodable {
         let error: String
@@ -178,11 +178,11 @@ struct MessagesAPI: Sendable {
         } catch {
             if PageSize.isCutOff(error) {
                 onCutOff(error)
-                onPost?(request.httpBody?.count ?? 0, nil)
+                onPost?(request.httpBody?.count ?? 0, ContinuousClock.now - started, nil)
             }
             throw .transport
         }
-        onPost?(request.httpBody?.count ?? 0, ContinuousClock.now - started)
+        onPost?(request.httpBody?.count ?? 0, ContinuousClock.now - started, time.wait)
         if serverTime !== ServerTime.shared {
             serverTime.observe(response)
         }

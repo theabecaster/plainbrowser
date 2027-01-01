@@ -17346,6 +17346,18 @@
      "text": "When Plain's server is busy, your messages wait and then send by themselves."
     }
    ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Changed",
+     "article": "photos-files",
+     "text": "On a very weak connection, photos and files send faster."
+    }
+   ]
   }
  ]
 }

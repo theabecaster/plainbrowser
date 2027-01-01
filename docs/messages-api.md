@@ -1108,7 +1108,13 @@ time further off than any the server or the ladder can ask for (the device's clo
 over.
 
 An item whose whole PUT got no answer, or a 400 or 408 (a body that stood still), goes on in parts,
-and so does one the app was ended in. Finalize is asked first; on `not_uploaded` the same sealed
+and so does one the app was ended in. On a link known to be slow an item goes in parts from its
+first try, with one reserve: the last text, part or whole object of this phone took over
+`messagesSlowPost` (a text's connection set-up left out) and brought fewer than
+`messagesUploadSlowBytes` a second, or was cut off, less than `messagesUploadSpeedKept` ago, and it
+began on this network. A reserve is never asked twice for this: when
+the first slow request is the item's own reserve, it goes whole. A reserve without an answer is
+repeated as it was. After a cut, finalize is asked first; on `not_uploaded` the same sealed
 file is reserved again with `resumable`, under another key. An `upload` in the answer means an older
 server: it gets the whole PUT. The upload is kept on the phone before its first part leaves (storage
 S12.7), so every later try, also after a relaunch, begins with `GET …/parts`: `complete` is

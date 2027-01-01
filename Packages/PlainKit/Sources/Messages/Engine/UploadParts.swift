@@ -93,6 +93,60 @@ final class PartPace: Sendable {
     func forget() { seen.withLock { $0 = Seen() } }
 }
 
+/// Whether an upload starts in parts: the last text, part or whole object this phone sent was slow, not
+/// long ago and on this network. Not known is not slow: parts cost a good link round trips.
+final class UploadPace: Sendable {
+    private struct Seen {
+        var last: (isSlow: Bool, at: ContinuousClock.Instant)?
+        /// When this network, as far as is known, began.
+        var network: ContinuousClock.Instant?
+    }
+    private let slow: Duration
+    private let now: @Sendable () -> ContinuousClock.Instant
+    private let seen = Mutex(Seen())
+
+    init(slow: Duration, now: @escaping @Sendable () -> ContinuousClock.Instant = { .now }) { (self.slow, self.now) = (slow, now) }
+
+    var isSlow: Bool {
+        seen.withLock { seen in
+            guard let last = seen.last, now() - last.at < FixedChoices.messagesUploadSpeedKept else { return false }
+            return last.isSlow
+        }
+    }
+
+    /// `bytes` went up in `time`, until now, a new connection's set-up left out of a text's: that takes
+    /// seconds at 50 kbit/s too. Few bytes tell of the round trip and the server, not of the speed.
+    func sent(_ bytes: Int, in time: Duration) {
+        note(bytes, in: time, isSlow: time > slow && Double(bytes) / (time / .seconds(1)) < FixedChoices.messagesUploadSlowBytes)
+    }
+
+    /// The link cut it off after `time`. At once, it is an old connection that had ended.
+    func wasCutOff(_ bytes: Int, after time: Duration) {
+        if time > slow { note(bytes, in: time, isSlow: true) }
+    }
+
+    private func note(_ bytes: Int, in time: Duration, isSlow: Bool) {
+        guard bytes >= FixedChoices.messagesQuickPostBytes else { return }
+        let end = now()
+        seen.withLock { seen in
+            // What began on the network before says nothing of this one.
+            if let network = seen.network, end - time < network { return }
+            seen.last = (isSlow, end)
+        }
+    }
+
+    /// Another network, or it may be another.
+    func forget() {
+        let time = now()
+        seen.withLock { $0 = Seen(network: time) }
+    }
+
+    func setSlowForTest(_ isSlow: Bool) { // test seam
+        let time = now()
+        seen.withLock { $0.last = (isSlow, time) }
+    }
+}
+
 /// Which of several uploads is next: the smallest, and every few times the one that waited longest.
 struct FairPick {
     private var picks = 0
@@ -244,11 +298,14 @@ struct UploadPlaces {
         return false
     }
 
+    mutating func askAnew() { waiting = [] }
+
     mutating func end(row: Int64) { held = held.filter { $0.value.item.row != row } }
 
-    mutating func end(_ name: String) {
-        held[name] = nil
+    /// True when it held one.
+    @discardableResult mutating func end(_ name: String) -> Bool {
         waiting.removeAll { $0.name == name }
+        return held.removeValue(forKey: name) != nil
     }
 
     /// The place to take away so that one that waits fits. `idle`: those nobody is sending.

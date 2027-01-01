@@ -155,6 +155,226 @@ extension MessagesEngine {
         await s.pair.stop()
     }
 
+    // MARK: Parts from the start
+
+    private static let reserve = "POST /v1/attachments"
+
+    /// Ana sends a file that nothing cuts, after `before` told of the link.
+    private func sendUncut(slowPost: Duration = .seconds(60), before: (Pair) async throws -> Void) async throws -> Sending {
+        let pair = try await Pair.make(configureAna: { $0.slowPost = slowPost })
+        let picks = MediaTests.Picks()
+        try await media.introduce(pair)
+        await pair.server.setTakesParts(true)
+        pair.ana.engine.uploadPace.setSlowForTest(false)
+        try await before(pair)
+        let file = picks.file("a.bin", bytes: 100_000), bytes = try Data(contentsOf: file)
+        let id = await media.send([OutgoingAttachment(kind: .file, file: file, name: "a.bin")], from: pair.ana, in: pair.conversation)
+        return Sending(pair: pair, picks: picks, id: id, bytes: bytes)
+    }
+
+    @Test(.timeLimit(.minutes(2)), arguments: [true, false]) func aKnownSlowLinkGetsPartsAtOnce(isSlow: Bool) async throws {
+        let s = try await sendUncut { $0.ana.engine.uploadPace.setSlowForTest(isSlow) }
+        try await arrives(s)
+        #expect(await s.server.resumableReserves == (isSlow ? 1 : 0))
+        #expect(await s.server.count("PUT /bucket/") == (isSlow ? 0 : 1))
+        // One reserve either way; the other is the finalize.
+        #expect(await s.server.count(Self.reserve) == 2)
+        if isSlow { await checkParts(s) }
+        await s.pair.stop()
+    }
+
+    /// A text that took long is all it needs; one that only took long to connect says nothing.
+    @Test(.timeLimit(.minutes(2)), arguments: [true, false]) func aSlowTextTellsOfTheLink(isLink: Bool) async throws {
+        let s = try await sendUncut(slowPost: .seconds(1)) { pair in
+            let path = "POST /v1/bundles"
+            if isLink {
+                await pair.server.setLink("ana", roundTrip: .milliseconds(1_400), perSecond: 1_000_000)
+            } else {
+                pair.ana.engine.uploadPace.setSlowForTest(true)
+                await pair.server.hold(path)
+            }
+            _ = await pair.ana.send("hi", in: pair.conversation)
+            if !isLink {
+                try await eventually("the text is on its way") { await pair.server.waitingCount(path) >= 1 }
+                // The set-up's own time.
+                try await Task.sleep(for: .milliseconds(1_300))
+                await pair.server.release(path)
+            }
+            try await eventually("the link is known") { pair.ana.engine.uploadPace.isSlow == isLink }
+        }
+        try await arrives(s)
+        #expect(await s.server.resumableReserves == (isLink ? 1 : 0))
+        #expect(await s.server.count("PUT /bucket/") == (isLink ? 0 : 1))
+        await s.pair.stop()
+    }
+
+    /// A text the link cut off tells as much.
+    @Test(.timeLimit(.minutes(2))) func aTextThatWasCutOffTellsOfTheLink() async throws {
+        let pair = try await Pair.make(configureAna: { $0.slowPost = .zero })
+        try await media.introduce(pair)
+        pair.ana.engine.uploadPace.setSlowForTest(false)
+        await pair.server.timeOut("POST /v1/bundles", times: 100)
+        _ = await pair.ana.send("hi", in: pair.conversation)
+        try await eventually("the link is known") { pair.ana.engine.uploadPace.isSlow }
+        await pair.stop()
+    }
+
+    /// Each part tells of the link: the first is lost, the next ones are quick.
+    @Test(.timeLimit(.minutes(2))) func partsTellOfTheLink() async throws {
+        let isSlow = Mutex<[Bool]>([])
+        let s = try await sendUncut(slowPost: .zero) { pair in
+            let pace = pair.ana.engine.uploadPace
+            pace.setSlowForTest(true)
+            await pair.server.loseAnswer(Self.part, times: 1)
+            await pair.ana.engine.setPartReadForTest {
+                isSlow.withLock { $0.append(pace.isSlow) }
+                // Only the loss of this part can make it slow again.
+                if isSlow.withLock({ $0.count }) == 1 { pace.setSlowForTest(false) }
+            }
+        }
+        try await arrives(s)
+        #expect(isSlow.withLock { Array($0.prefix(3)) } == [true, true, false])
+        await s.pair.stop()
+    }
+
+    /// So does a whole object, arrived or cut.
+    @Test(.timeLimit(.minutes(2)), arguments: ["arrived", "no answer", "408"]) func aWholeUploadTellsOfTheLink(end: String) async throws {
+        let finalize = "/finalize", put = "PUT /bucket/", isCut = end != "arrived"
+        let atReserves = Mutex<[Bool]>([])
+        let s = try await sendUncut(slowPost: .zero) { pair in
+            let pace = pair.ana.engine.uploadPace
+            pace.setSlowForTest(false)
+            if end == "no answer" { await pair.server.loseAnswer(put, times: 1) }
+            if end == "408" { await pair.server.refuse(put, times: 1, status: 408, code: "RequestTimeout") }
+            await pair.server.hold(finalize)
+            // When the way is chosen.
+            await pair.server.setBeforeUploadRequest {
+                atReserves.withLock { $0.append(pace.isSlow) }
+                if atReserves.withLock({ $0.count }) == 1 { pace.setSlowForTest(!isCut) }
+            }
+        }
+        try await eventually("its finalize") { await s.server.waitingCount(finalize) == 1 }
+        if end == "408" {
+            // Nothing is there to finalize: it is reserved again.
+            #expect(atReserves.withLock { Array($0.prefix(2)) } == [false, true])
+        } else {
+            #expect(s.ana.uploadPace.isSlow == isCut)
+        }
+        await s.server.release(finalize)
+        try await arrives(s)
+        await s.pair.stop()
+    }
+
+    /// A reserve without an answer may have been taken: it is repeated under its key with the same body.
+    @Test(.timeLimit(.minutes(2)), arguments: [true, false]) func aReserveIsRepeatedAsItWas(wasSlow: Bool) async throws {
+        let places = Mutex<[Int]>([])
+        let s = try await sendUncut { pair in
+            pair.ana.engine.uploadPace.setSlowForTest(wasSlow)
+            await pair.server.loseAnswer(Self.reserve, times: 1)
+            let engine = pair.ana.engine
+            await pair.server.setBeforeUploadRequest {
+                let held = await engine.placesForTest?.held.count ?? 0
+                places.withLock { $0.append(held) }
+                engine.uploadPace.setSlowForTest(!wasSlow)
+            }
+        }
+        try await arrives(s)
+        #expect(places.withLock { $0.count } >= 2)
+        #expect(places.withLock { $0 }.allSatisfy { $0 == (wasSlow ? 1 : 0) }, "only an upload in parts has a place")
+        #expect(await s.server.attachments.count == 1)
+        #expect(await s.server.resumableReserves == (wasSlow ? 1 : 0))
+        #expect(await s.server.count("PUT /bucket/") == (wasSlow ? 0 : 1))
+        await s.pair.stop()
+    }
+
+    /// What waits for a place only because the link was slow goes up whole on the next network.
+    @Test(.timeLimit(.minutes(2))) func anotherNetworkNeedsNoPlace() async throws {
+        let pair = try await Pair.make()
+        let picks = MediaTests.Picks(), engine = pair.ana.engine
+        try await media.introduce(pair)
+        await pair.server.setTakesParts(true)
+        engine.uploadPace.forget()
+        engine.uploadPace.setSlowForTest(true)
+        await pair.server.hold(Self.part)
+        var ids: [String] = []
+        for n in 0 ..< 3 { ids.append(try await sendFile("\(n).bin", bytes: 20_000, pair, picks)) }
+        try await eventually("one waits") { await engine.placesForTest?.waiting.count == 1 }
+        engine.uploadPace.forget()
+        await engine.placesAskAnew()
+        try await eventually("it went up whole") { await pair.server.count("PUT /bucket/") == 1 }
+        await pair.server.release(Self.part)
+        for id in ids {
+            try await eventually("Ben has it", seconds: 60) { MediaTests.file(await media.item(id, on: pair.ben, in: pair.conversation)) != nil }
+        }
+        #expect(await engine.placesForTest?.held.isEmpty == true)
+        await pair.stop()
+    }
+
+    /// One that got its place when the link was quick again goes up whole, and keeps no place from others.
+    @Test(.timeLimit(.minutes(2))) func aWholeUploadHoldsNoPlace() async throws {
+        let pair = try await Pair.make()
+        let picks = MediaTests.Picks(), server = pair.server, engine = pair.ana.engine
+        try await media.introduce(pair)
+        await server.setTakesParts(true)
+        engine.uploadPace.setSlowForTest(true)
+        await server.hold(Self.part)
+        var ids: [String] = []
+        for n in 0 ..< 3 { ids.append(try await sendFile("\(n).bin", bytes: 20_000, pair, picks)) }
+        try await eventually("one waits") { await engine.placesForTest?.waiting.count == 1 }
+        let name = try #require(await engine.placesForTest?.waiting.first?.name)
+        let hadPlace = Mutex<[Bool]>([])
+        await server.setBeforeUploadRequest {
+            guard await server.reserveTimes.count == 3 else { return }
+            let isHeld = await engine.placesForTest?.held[name] != nil
+            hadPlace.withLock { $0.append(isHeld) }
+        }
+        // The parts are quick from now on.
+        await server.release(Self.part)
+        for id in ids {
+            try await eventually("Ben has it", seconds: 60) { MediaTests.file(await media.item(id, on: pair.ben, in: pair.conversation)) != nil }
+        }
+        #expect(await server.count("PUT /bucket/") == 1)
+        #expect(hadPlace.withLock { !$0.isEmpty && !$0.contains(true) })
+        await pair.stop()
+    }
+
+    @Test func aLinkIsSlowOnlyByWhatItShowedLately() {
+        let time = Mutex(ContinuousClock.now)
+        let pace = UploadPace(slow: .seconds(1)) { time.withLock { $0 } }
+        #expect(!pace.isSlow, "not known")
+        pace.sent(15, in: .seconds(3))
+        #expect(!pace.isSlow, "an acknowledgement tells nothing")
+        pace.sent(2_071, in: .milliseconds(1_400))
+        #expect(pace.isSlow, "a text at 20 kbit/s")
+        time.withLock { $0 += FixedChoices.messagesUploadSpeedKept }
+        #expect(!pace.isSlow, "too long ago")
+        pace.wasCutOff(2_071, after: .milliseconds(5))
+        #expect(!pace.isSlow, "an old connection had ended")
+        pace.wasCutOff(2_071, after: .seconds(30))
+        #expect(pace.isSlow)
+        pace.sent(2_071, in: .milliseconds(500))
+        #expect(!pace.isSlow, "the last one counts")
+        pace.sent(4_096, in: .seconds(7))
+        #expect(pace.isSlow)
+        pace.sent(6_000_000, in: .seconds(10))
+        #expect(!pace.isSlow, "long because it is large")
+        pace.sent(300_000, in: .seconds(56))
+        #expect(!pace.isSlow, "50 kbit/s")
+        pace.sent(8_192, in: .seconds(4))
+        #expect(pace.isSlow, "20 kbit/s")
+        pace.sent(4_096, in: .milliseconds(1_040))
+        #expect(!pace.isSlow, "a first part at 50 kbit/s")
+        pace.sent(4_096, in: .seconds(7))
+        pace.forget()
+        #expect(!pace.isSlow, "another network")
+        time.withLock { $0 += .seconds(20) }
+        pace.wasCutOff(4_096, after: .seconds(30))
+        pace.sent(4_096, in: .seconds(25))
+        #expect(!pace.isSlow, "they began on the network before")
+        pace.sent(4_096, in: .seconds(7))
+        #expect(pace.isSlow, "this one began on it")
+    }
+
     /// A refusal is no cut, and where nothing may be kept nothing is asked for in parts.
     @Test(.timeLimit(.minutes(2)), arguments: ["403", "in the backup"]) func otherwiseItGoesWholeAgain(why: String) async throws {
         let pair = try await Pair.make()
@@ -1315,6 +1535,42 @@ extension MessagesEngine {
             MediaTests.media(await media.item(id, on: pair.ben, in: pair.conversation)).map { $0.width > $0.height } == [true, false]
         }
         #expect(await pair.server.reserveTimes.count == 3)
+        await pair.stop()
+    }
+
+    /// The same with a second one whose reserve got no answer: it has a place and nothing on its row. The
+    /// other place is another message's, so the first would wait for ever.
+    @Test(.timeLimit(.minutes(2))) func aPlaceOfItsOwnMessageIsNotWaitedFor() async throws {
+        let rests = Flag(), over = Flag(), hold = ClockHold(bound: .seconds(60))
+        hold.set { rests.isSet && !over.isSet }
+        defer { over.set() }
+        let pair = try await Pair.make(beforeSleep: { _ in await hold.wait() })
+        let picks = MediaTests.Picks(), server = pair.server, engine = pair.ana.engine
+        try await media.introduce(pair)
+        try await allInParts(pair)
+        await server.setBeforeUploadRequest {
+            guard await server.reserveTimes.count == 2, !rests.isSet else { return }
+            rests.set()
+            await server.loseAnswer(Self.reserve, times: 1)
+        }
+        let photos = [picks.photo(1200, 900), picks.photo(900, 1200)].map { OutgoingAttachment(kind: .photo, file: $0) }
+        let id = await media.send(photos, from: pair.ana, in: pair.conversation)
+        try await eventually("the second waits with its place") { await engine.idleReservesForTest.count == 1 }
+        await server.hold(Self.part)
+        let other = try await sendFile("other.bin", bytes: 20_000, pair, picks)
+        try await eventually("the other place is taken") { await server.waitingCount(Self.part) == 1 }
+        let store = try #require(await engine.store)
+        try await store.write { db in try db.execute(sql: "UPDATE attachment SET expires_at = 1 WHERE direction = 1 AND state = 12") }
+        engine.uploadPace.setSlowForTest(true)
+        over.set()
+        try await eventually("the second goes on") {
+            (try? await store.read { db in try db.int("SELECT count(*) FROM attachment WHERE direction = 1 AND server_id IS NOT NULL AND state IN (10, 11)") }) == 2
+        }
+        await server.release(Self.part)
+        try await eventually("Ben has both", seconds: 60) {
+            MediaTests.media(await media.item(id, on: pair.ben, in: pair.conversation)).map { $0.width > $0.height } == [true, false]
+        }
+        try await eventually("and the other") { MediaTests.file(await media.item(other, on: pair.ben, in: pair.conversation)) != nil }
         await pair.stop()
     }
 

@@ -571,6 +571,27 @@ import Testing
         await w.stop()
     }
 
+    /// None of Ben's devices can take it: nothing goes to Ana's own devices alone, and Plain waits for him.
+    @Test func aFriendWhoIsAwayIsWaitedForInPlain() async throws {
+        let w = try await Self.world()
+        let phone = try #require(await w.pair.ben.engine.own).device
+        await w.pair.ben.engine.setActive(false)
+        await w.pair.server.setDormant(phone, true)
+        await w.pair.ana.engine.forgetDevicesForTest()
+        let result = await w.share.send(Self.link, to: [w.ben])
+        #expect(result.failed.map(\.reason) == [.needsPlain])
+        #expect(await w.pair.server.count("POST /v1/bundles", by: Self.sheet) == 0)
+        w.share.sendLater()
+        #expect(await w.importRecords() == 1)
+        try await eventually("it waits") { await w.pair.ana.item("look", in: w.pair.conversation)?.delivery == .waitingToSend }
+        await w.pair.server.setDormant(phone, false)
+        await w.pair.ben.engine.setActive(true)
+        try await eventually("it goes once he is back", seconds: 30) {
+            await w.pair.ben.texts(in: w.pair.conversation) == ["card:https://example.com/a:look"]
+        }
+        await w.stop()
+    }
+
     /// The server shows a key the snapshot does not pin. The extension seals nothing to it; Plain,
     /// which can ask the person, gets the record.
     @Test func aChangedKeySendsNothingFromTheSheet() async throws {

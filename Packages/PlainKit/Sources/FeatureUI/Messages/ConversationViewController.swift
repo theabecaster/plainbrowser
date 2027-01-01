@@ -1249,7 +1249,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         for id in Array(retrying.keys) {
             guard let since = retrying[id], let entry = found[id] else { continue }
             switch entry.delivery {
-            case .sending?, .waitingForAccept?:
+            case .sending?, .waitingForAccept?, .waitingToSend?:
                 retrySawSending.insert(id)
             case .failed?:
                 guard retrySawSending.contains(id), Date().timeIntervalSince(since) >= FixedChoices.messagesRetrySettle else { continue }
@@ -4670,7 +4670,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             })
         }
         if let save = saveAction(for: message) { actions.append(save) }
-        if message.canEdit, Date().timeIntervalSince(message.date) < FixedChoices.messagesEditWindow {
+        if message.canEdit, message.delivery == .waitingToSend || Date().timeIntervalSince(message.date) < FixedChoices.messagesEditWindow {
             let edit = UIAction(title: MessagesWording.edit, image: UIImage(glyph: .edit)) { [weak self] _ in
                 self?.startEdit(message)
             }

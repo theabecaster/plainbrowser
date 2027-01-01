@@ -17160,6 +17160,18 @@
      "text": "A small check next to Sent shows that your message reached their phone."
     }
    ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Changed",
+     "article": "message-not-sent",
+     "text": "A message to a friend who has been away for a long time now says \"Waiting to send\" and goes by itself when they are back."
+    }
+   ]
   }
  ]
 }

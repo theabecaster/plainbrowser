@@ -193,7 +193,7 @@ final class MessagesServiceModel: MessagesUIModel {
                 preview: summary.previewIsOwn && !preview.isEmpty ? String(localized: "You: \(preview)") : preview,
                 date: summary.lastActivity, unreadCount: summary.unreadCount,
                 isMarkedUnread: summary.isMarkedUnread, mutedUntil: summary.mutedUntil, isPinned: summary.isPinned,
-                isWaitingToSend: delivery == .sending, hasFailed: delivery == .failed, draft: summary.draft
+                isWaitingToSend: delivery == .sending || delivery == .waitingToSend, hasFailed: delivery == .failed, draft: summary.draft
             )
             row.isReadOnly = summary.isReadOnly
             row.pinOrder = summary.pinOrder
@@ -1315,6 +1315,7 @@ final class MessagesServiceModel: MessagesUIModel {
         switch delivery {
         case .sending: .sending
         case .waitingForAccept: .waitingForAccept
+        case .waitingToSend: .waitingToSend
         case .sent: .sent
         case .delivered: .delivered
         case .read: .read

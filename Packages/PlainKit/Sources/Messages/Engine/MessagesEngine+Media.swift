@@ -652,7 +652,8 @@ extension MessagesEngine {
         case placeless
         /// The same, and not before the server's time.
         case later(UInt64)
-        /// Not asked: the server's time for it (`ReserveWaits`) has not come. No try.
+        /// Not asked, as the server's time for it (`ReserveWaits`) has not come, or asked before the
+        /// server's time was over, which was cut (`timeNamed`). No try.
         case waits(UInt64)
         /// It can never go (too large, refused): "Not Delivered".
         case final(String)
@@ -1185,9 +1186,9 @@ extension MessagesEngine {
             }
             asksAgain = error.isUnknownOutcome || error.code == "idempotency_in_progress" || (error.status == 429 && open.object != nil)
             if case .http(let status, let code, _, let wait?) = error, wait > 0, status == 429 || status >= 500 {
-                let time = timeNamed(wait)
+                let (time, isCut) = timeNamed(wait, status: status)
                 await noteReserveWait(until: time, bytes: code == "quota" ? open.size : 0)
-                throw UploadError.later(time)
+                throw isCut ? UploadError.waits(time) : .later(time)
             }
             if error.isUnknownOutcome { throw UploadError.transient }
             if case .http(let status, let code, _, _) = error {
@@ -1344,10 +1345,14 @@ extension MessagesEngine {
         FixedChoices.messagesTransferRetries[step] * (1 + FixedChoices.messagesTransferJitter * (config.random() * 2 - 1))
     }
 
-    /// The server's `Retry-After`, never earlier and a little later.
-    func timeNamed(_ wait: TimeInterval) -> UInt64 {
+    /// The server's `Retry-After`, never earlier and a little later. That of a 5xx is cut as it is for
+    /// sends (`AskedWait`): a try that ends so is none, or five of them would be "Not Delivered" long
+    /// before the time the server named.
+    func timeNamed(_ wait: TimeInterval, status: Int) -> (time: UInt64, isCut: Bool) {
+        let asked = AskedWait(wait, isLimited: status >= 500)
+        if asked.time < wait { return (asked.end(now: nowMs, random: config.random()), true) }
         let most = min(wait * FixedChoices.messagesTransferJitter, FixedChoices.messagesTransferServerSpread)
-        return nowMs + UInt64((wait + most * config.random()) * 1000)
+        return (nowMs + UInt64((wait + most * config.random()) * 1000), false)
     }
 
     private func wasCutShort(since left: Int) -> Bool { !active || timesLeft != left }

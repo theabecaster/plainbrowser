@@ -292,9 +292,12 @@ import Testing
         }
     }
 
-    @Test func everyInterleavingKeepsTheListTrue() async {
+    /// A hundred seeds a case, one case after another: each case has the time limit to itself. A
+    /// walk takes thousands of main actor turns, each shared with the tests beside it.
+    @Test(.serialized, arguments: Array(stride(from: UInt64(1), through: 901, by: 100)))
+    func everyInterleavingKeepsTheListTrue(from first: UInt64) async {
         var failures: [String] = []
-        for seed in UInt64(1)...1_000 {
+        for seed in first..<first + 100 {
             if let failure = await run(seed: seed, steps: 80) {
                 failures.append(failure)
                 if failures.count >= 3 { break }

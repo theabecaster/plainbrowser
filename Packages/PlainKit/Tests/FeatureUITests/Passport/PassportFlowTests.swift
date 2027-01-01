@@ -832,18 +832,21 @@ final class RecordedMusic: PassportMusic {
     }
 
     @Test func aClosedPassportRaisesNoSystemSheet() async {
-        service.script.delay = .milliseconds(40)
         let flow = flow()
-        async let signIn: Void = flow.continueWithApple()
-        try? await Task.sleep(for: .milliseconds(10))
-        flow.closing()
-        await signIn
+        // Closed while the first call is on its way, however slow the Mac.
+        var closedAt: [String] = []
+        service.onStep = { step in
+            closedAt.append(step)
+            flow.closing()
+        }
+        await flow.continueWithApple()
+        #expect(closedAt.count == 1 && closedAt.first?.hasPrefix("appleNonce") == true)
         #expect(authorizer.log.isEmpty)
         #expect(flow.failure == nil)
         #expect(service.account == .signedOut)
         // Open again: it works.
         flow.opened()
-        service.script.delay = .zero
+        service.onStep = nil
         await flow.continueWithApple()
         #expect(authorizer.log == ["apple"])
     }
@@ -871,11 +874,14 @@ final class RecordedMusic: PassportMusic {
         let signedIn = PassportFixtureService.signedIn()
         let model = PassportFoundModel(code: PassportCode(handle: "ana"), source: .link, service: signedIn, isOnline: { true })
         await model.check()
-        signedIn.script.delay = .milliseconds(30)
-        async let result = model.act(n: nil)
-        try? await Task.sleep(for: .milliseconds(5))
-        model.dismissed()
-        #expect(await result == nil)
+        // Closed while the call is on its way, however slow the Mac.
+        var calls = 0
+        signedIn.onStep = { _ in
+            calls += 1
+            model.dismissed()
+        }
+        #expect(await model.act(n: nil) == nil)
+        #expect(calls == 1)
     }
 
     @Test func aFailedAcceptOpensNothing() async {

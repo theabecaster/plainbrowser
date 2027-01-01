@@ -18,7 +18,8 @@
 2 Packages/PlainKit/Tests/FeatureUITests/HistoryAndFavoritesModelTests.swift
 2 Packages/PlainKit/Tests/FeatureUITests/ImportModelTests.swift
 1 Packages/PlainKit/Tests/FeatureUITests/InAppNoticeCardTests.swift
-3 Packages/PlainKit/Tests/FeatureUITests/InkFillTests.swift
+2 Packages/PlainKit/Tests/FeatureUITests/InkFillCostTests.swift
+1 Packages/PlainKit/Tests/FeatureUITests/InkFillTests.swift
 1 Packages/PlainKit/Tests/FeatureUITests/MessagesNewPhoneUITests.swift
 4 Packages/PlainKit/Tests/FeatureUITests/MessagesSafetyTests.swift
 4 Packages/PlainKit/Tests/FeatureUITests/MessagesUITests.swift
@@ -27,7 +28,7 @@
 5 Packages/PlainKit/Tests/FeatureUITests/Passport/AddFriendsModelTests.swift
 2 Packages/PlainKit/Tests/FeatureUITests/Passport/PassportCardPresenceTests.swift
 3 Packages/PlainKit/Tests/FeatureUITests/Passport/PassportFlowOrderTests.swift
-8 Packages/PlainKit/Tests/FeatureUITests/Passport/PassportFlowTests.swift
+6 Packages/PlainKit/Tests/FeatureUITests/Passport/PassportFlowTests.swift
 1 Packages/PlainKit/Tests/FeatureUITests/Passport/PassportLifecycleTests.swift
 1 Packages/PlainKit/Tests/FeatureUITests/Passport/PassportNearbyTests.swift
 1 Packages/PlainKit/Tests/FeatureUITests/Passport/PassportNotificationsAskTests.swift

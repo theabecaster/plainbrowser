@@ -325,7 +325,7 @@ func modNoticesAt(t *testing.T, ms []db.Migration) int {
 // prodVersion is the migration production stands at
 // (docs/messages-prod-deploy.md §9). Move it, and productionSums, after each
 // promotion.
-const prodVersion = 53
+const prodVersion = 54
 
 // The promotion's dry run (docs/messages-prod-deploy.md §9): from production's
 // schema state every later migration applies; the old build then refuses to
@@ -798,6 +798,7 @@ var productionSums = map[int]string{
 	51: "707d3eab295dd87cf4b7b2f8c5893c970c29c5e38b1ebf7d2e77162f847fed04",
 	52: "a60517dc274f1183dba39e46720f2785998b8de2b28abdc6671db22051cd7eea",
 	53: "cacc8885c422f77bf8d943477864466196dfca287d9bee02ec7f90a6cc03bfaf",
+	54: "3a759c52903bf9a5fe52c94de88dc32becdcb7c1755b86896a726c86fbf39e8a",
 }
 
 func TestProductionMigrationsUnchanged(t *testing.T) {

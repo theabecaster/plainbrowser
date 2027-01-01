@@ -782,8 +782,8 @@ conversation whose push ref (recomputed from the snapshot's conversation ids and
 push secret) equals `r`; if none matches, it changes nothing. Otherwise it removes the delivered
 rows with that `thread-id` whose `s` ≤ `rs`, applies `aps.badge`, and returns empty content.
 
-For every other push the NSE has no history, never fetches lists and never writes, so it runs a
-reduced procedure against the trust snapshot (§14) and shows content only if every step passes;
+For every other push the NSE has no history and never writes, and it fetches no list to judge a
+push, so it runs a reduced procedure against the trust snapshot (§14) and shows content only if every step passes;
 any failure shows the passive generic "New message" with no sound:
 
 1. Steps 1 to 3 above, with the prekey from the shared Keychain. The envelope comes from the
@@ -802,7 +802,7 @@ any failure shows the passive generic "New message" with no sound:
 7. `sender_ts` is at most 7 days old (alerts expire after 7 days). Else generic.
 8. The kind is `text`, `card`, `media`, `file` or `reaction` in class `message`, or, for a filtered
    unsend push (`k` = `x`), `unsend` in class `control` with `notify` `retract`, fetched from its own queue row when the push
-   carries `f` (`messages-api.md` §6, the NSE's only fetch); the matrix holds.
+   carries `f` (`messages-api.md` §6, the only fetch of this procedure); the matrix holds.
    Other kinds are never shown.
 9. **Unsend** (filtered pushes only, notifications spec §5): the NSE removes the conversation's
    rows that show the unsent message. It rebuilds the row from `previous` only when
@@ -812,6 +812,9 @@ any failure shows the passive generic "New message" with no sound:
 10. No replay record. Accepted limit: a server that replays an old push (within rule 7's 7 days)
     can bring back a row the user dismissed, with that old text. The app runs the full procedure
     on the same envelope from its queue.
+11. **The receipt.** Once the notification is handed to iOS, a `text`, `card`, `media` or `file`
+    that passed every step is answered with a `delivered` receipt (§14 "The notification
+    extension's receipt"). A `countdown_change` is not: it shows no message.
 
 ### Sizes and limits
 
@@ -1701,7 +1704,8 @@ UTF-8 JSON:
   extension checks the `session` file before it seals and before it sends, and without device
   keys it can open or seal nothing. Blocks and revocations are also enforced by the server (no
   rows, 401), so a stale snapshot can at worst delay a refusal, never deliver past one.
-- The NSE has no freshness limit: it only displays, and can only lower what the server chose.
+- The NSE has no freshness limit for what it displays: it can only lower what the server chose. Its
+  receipt follows the rules for sealing above.
 
 ### Fail-closed rules [ext]
 
@@ -1713,6 +1717,31 @@ UTF-8 JSON:
 | Fetched device list fails any rule of §5 "A newer list" against the snapshot's pin and list (another key, lower version, same version with other bytes, a removed device, changed keys of kept devices) | — | Does not send; handoff record for the app |
 | Fetched list passes and is newer | — | Uses it for this send only; writes nothing |
 | Server answers `membership_stale`, `devices_changed` or `prekey_stale` that it cannot satisfy by the rows above | — | Does not send; handoff record for the app |
+
+### The notification extension's receipt
+
+For a message that passed every step of §8 "Opening in the NSE", the NSE seals one `delivered`
+receipt (§9) to the sender's devices and posts it to `POST /v1/bundles`, so the sender learns that
+the message arrived while the app is closed. **[ext]**
+
+1. The notification comes first: nothing of the receipt starts before iOS has it. If iOS ends the
+   extension's time, the receipt is dropped. The receipt says that the message arrived, not that it
+   was shown: a row that became the generic one while its picture loaded gets its receipt too.
+2. It seals as the Share extension does, under the same fail-closed rules: an `accepted`
+   conversation, the sender a member, not blocked and in `tofu` or `verified`, the sender's current
+   list (`GET /v1/accounts/{id}/devices`) checked against the pin. It reads the session and the
+   snapshot, the sender's `blocked` included, again right before it posts. Anything else sends
+   nothing and shows nothing.
+3. One try, within 5 s. It keeps no record and never tries again, whatever the server answers, and
+   it leaves no `session-ended` mark.
+4. One receipt at a time. Messages of one sender in one conversation that come meanwhile share the
+   next one (`targets`). At most 20 receipts a minute for each run of the extension: the server's
+   120 `control` and `self` bundles a minute (`messages-api.md` §15) are the account's, on all its
+   devices, and the app's edits, unsends and reads need their part. An app refused with
+   `rate_limited` sends the same item again after the time the server names.
+5. The app sends its own `delivered` or `read` when it takes the message in, as if there had been
+   none. A second `delivered`, from the app or from another of the account's devices, changes
+   nothing.
 
 ### Handoff records [ext, app]
 

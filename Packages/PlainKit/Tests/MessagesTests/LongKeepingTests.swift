@@ -9,6 +9,11 @@ import Testing
 extension MessagesEngine {
     var keepsLong: Bool { scope?.kept == .long }
 
+    /// A session to look at after the engine left it. Touched only on the engine.
+    struct Left: @unchecked Sendable { let s: AccountSession }
+    func sessionNow() -> Left? { scope.map(Left.init) }
+    func seesToFarKeys(_ left: Left? = nil) -> Bool { (left?.s ?? scope)?.keepsPrekeysLong == true }
+
     /// As a new start of the app.
     func forgetKeepingForTest() {
         scope?.longKeeping = nil
@@ -329,8 +334,10 @@ extension MessagesEngine {
         // Plain opens without a connection, again and again.
         await t.server.fail("/v1/queue", times: 1_000)
         for _ in 0..<2 {
+            let asked = await t.server.count("/v1/queue?")
             await t.ben.engine.setActive(true)
-            try await Task.sleep(for: .milliseconds(200))
+            // The upkeep that deletes keys comes before the queue.
+            try await eventually("it asked for the queue") { await t.server.count("/v1/queue?") > asked }
             try await t.ben.engine.closeForTest()
         }
         #expect(t.hasPrivateKey(first))
@@ -391,19 +398,24 @@ extension MessagesEngine {
         let t = try await Self.phones()
         try await eventually("26 weeks ahead") { await isFull(t) }
         try await eventually("the connect's work is done") { await t.ben.engine.connectWorks == 0 }
-        t.days(8)
-        // The week's new window is answered, the first replacement is not.
-        await t.ben.engine.maintainPrekeys()
+        // Weeks later only replacements are due: the keys of day 8 are a week old on day 15, and the
+        // window that ended on day 14 has its new one.
+        for days in [8, 6.5] {
+            t.days(days)
+            await t.ben.engine.keepPrekeysLong()
+        }
+        t.days(0.6)
         let before = await t.held()
+        #expect(before.count == 27)
         await t.server.loseAnswer(Self.upload, times: 1)
         await t.ben.engine.keepPrekeysLong()
         #expect(await t.held().map(\.pk) != before.map(\.pk), "the server took it")
         #expect(try await t.int("SELECT count(*) FROM own_prekey WHERE state = 4") == 10)
-        await t.server.refuse(Self.upload, times: 9, status: 426, code: "upgrade_required", forAccount: "ben")
+        await t.server.refuse(Self.upload, times: 9, status: 404, code: "not_found", forAccount: "ben")
         await t.ben.engine.keepPrekeysLong()
         #expect(before.allSatisfy { t.hasPrivateKey($0) })
         #expect(await t.held().allSatisfy { t.hasPrivateKey($0) }, "the server may hand out the new ones")
-        await t.server.refuse(Self.upload, times: 0, status: 426, code: "upgrade_required", forAccount: "ben")
+        await t.server.refuse(Self.upload, times: 0, status: 404, code: "not_found", forAccount: "ben")
         t.days(2)
         try await Self.reopen(t.ben)
         try await eventually("full again") { await isFull(t) }
@@ -495,7 +507,10 @@ extension MessagesEngine {
         await t.server.hold("/v1/bundles", of: "ben")
         _ = await t.ben.send("first", in: t.chat)
         try await Self.open(t.ben)
-        try await Task.sleep(for: .milliseconds(600))
+        try await eventually("the text is on its way, and the far keys' turn has come") {
+            let waits = await t.server.waitingCount("/v1/bundles"), isTurn = await t.ben.engine.seesToFarKeys()
+            return waits > 0 && isTurn
+        }
         #expect(await t.uploads().count == sent, "the text is still on its way")
         await t.server.release("/v1/bundles")
         try await eventually("sent") { await t.ben.item("first", in: t.chat)?.delivery ?? .sending >= .sent }
@@ -509,9 +524,10 @@ extension MessagesEngine {
     @Test func aSignOutInTheMiddleLeavesNoKey() async throws {
         let t = try await Self.phones(beforeBen: { await $0.hold(Self.upload) })
         try await eventually("an upload is on its way") { await t.server.waitingCount(Self.upload) >= 1 }
+        let session = await t.ben.engine.sessionNow()
         try await t.ben.engine.signOut()
         await t.server.release(Self.upload)
-        try await Task.sleep(for: .milliseconds(300))
+        try await eventually("the round ended") { await !t.ben.engine.seesToFarKeys(session) }
         #expect(try t.secrets.prekeyIDs().isEmpty)
         await t.stop()
     }

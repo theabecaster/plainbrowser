@@ -3,6 +3,7 @@ import Foundation
 @testable import Messages
 import MessagesCore
 import PlainSQLite
+import Synchronization
 import Testing
 
 /// The first open after 180 days with 5,000 rows waiting (protocol §7 rule 1, "Long keeping").
@@ -63,6 +64,12 @@ import Testing
         }
     }
 
+    private final class Looks: Sendable {
+        private let all = Mutex<(Int, Duration)>((0, .zero))
+        func add(_ took: Duration) { all.withLock { $0 = ($0.0 + 1, max($0.1, took)) } }
+        var value: (Int, Duration) { all.withLock { $0 } }
+    }
+
     @Test(.timeLimit(.minutes(5))) func fiveThousandRowsOfSixMonths() async throws {
         let t = try await LongKeepingTests.phones()
         try await eventually("26 weeks ahead") { await t.held().count == 27 }
@@ -115,15 +122,15 @@ import Testing
         // While it reads, the list moves and a chat opens.
         try await eventually("the list shows the first ones") { await t.ben.probe.conversations.contains { $0.unreadCount > 50 } }
         let first = ContinuousClock.now - began
-        var slowest = Duration.zero, looks = 0
-        while await t.server.queuedRows(of: t.device) > 0, ContinuousClock.now - began < .seconds(200) {
+        let looked = Looks()
+        try await eventually("all rows are here", seconds: 200) {
             let asked = ContinuousClock.now
             let shown = await t.ben.engine.messages(conversationID: t.chat, limit: 50).items
-            slowest = max(slowest, ContinuousClock.now - asked)
-            looks += 1
+            looked.add(ContinuousClock.now - asked)
             #expect(!shown.isEmpty)
-            try await Task.sleep(for: .milliseconds(50))
+            return await t.server.queuedRows(of: t.device) == 0
         }
+        let (looks, slowest) = looked.value
         let all = ContinuousClock.now - began
         try await eventually("connected") { await t.ben.probe.connection == .connected }
         let inChat = said.count + 1

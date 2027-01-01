@@ -284,17 +284,23 @@ func TestNotifierListenerLost(t *testing.T) {
 			e.n.ListenerLost()
 		}
 	}
-	e.run()
-	send := func(payload string, own bool) uint32 {
+	hear := func(payload string, own bool) uint32 {
 		t.Helper()
-		e.notify(e.ctx, e.pool, payload)
 		got, err := e.ear.WaitForNotification(e.ctx)
 		if err != nil || got.Payload != payload || e.n.Own(got.PID) != own {
 			t.Fatalf("%+v, %v; want %q, own %v", got, err, payload, own)
 		}
 		return got.PID
 	}
-	first := send("lost while it connects", false)
+	send := func(payload string, own bool) uint32 {
+		t.Helper()
+		e.notify(e.ctx, e.pool, payload)
+		return hear(payload, own)
+	}
+	// It waits before the first connection opens, so it goes out on that one.
+	e.notify(e.ctx, e.pool, "lost while it connects")
+	e.run()
+	first := hear("lost while it connects", false)
 	second := send("next round", true)
 	if third := send("same connection", true); first == second || second != third {
 		t.Errorf("connections %d, %d, %d", first, second, third)

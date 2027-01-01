@@ -1250,7 +1250,8 @@ test_phone_gone() {
   # The shell that waits for the agent is killed outright: the agent ends its command and itself.
   job gd device BG=2; check "desk killed: the job runs" wait_for "started gd && [[ -s $T/child.gd ]]" 30
   d=($T/hosts/fake1/tmp/plain-desk.*(N)); kill -KILL $(<$d[1]/desk)
-  check "desk killed: the phone is free only once its command and child end" eval 'until phone_free fake1; do sleep 0.1; done; job_gone gd'
+  # A process just ended answers until its parent has seen it: 2 s, far less than the 6 its agent has.
+  check "desk killed: the phone is free only once its command and child end" eval 'until phone_free fake1; do sleep 0.1; done; within "job_gone gd" 2'
   check "desk killed: the agent removes itself and its files" wait_for "phone_clean fake1" 60
   # The agent killed outright: the job ends, not with 0.
   job ga device BG=2; check "agent killed: the job runs" wait_for "started ga && [[ -s $T/child.ga ]]" 30

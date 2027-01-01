@@ -188,7 +188,7 @@ extension WebViewPool {
                 let result = await Signposts.prompt("external") { await host.tab(tab, openExternally: url, asking: true) }
                 guard let slot else { return }
                 switch result {
-                case .opened: break
+                case .opened, .unanswered: break
                 case .declined: slot.appLinks.promptGate.didCancel()
                 case .failed: self?.tellOpenFailed(slot, tab: tab)
                 }

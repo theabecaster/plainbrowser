@@ -100,6 +100,61 @@ struct PermissionQuestionTests {
         #expect(harness.host.permissionAsks.count == 1)
     }
 
+    /// The page may ask again, and gets the question again.
+    @Test(arguments: [false, true])
+    func aQuestionNobodyAnsweredIsANoForThisOnce(isPrivate: Bool) async throws {
+        let (harness, tab) = try await makeHarness(isPrivate: isPrivate)
+        defer { harness.cleanUp() }
+        try await harness.load("/a", in: tab)
+        let site = try #require(tab.url.flatMap { WebViewPool.site(of: $0) })
+        let first = ask([.camera, .microphone], site: site, in: harness, for: tab)
+        try await waitForAsks(1, in: harness)
+        harness.host.answerPermissionAsk(nil)
+        #expect(await !first.value)
+        #expect(await harness.pool.siteChoices(for: tab).permissions.answers(forSite: site).isEmpty)
+        #expect(harness.pool.rememberedPermissions(for: tab).isEmpty)
+
+        harness.host.answerAllPermissionAsks(true)
+        #expect(await harness.pool.decide([.camera, .microphone], site: site, for: tab))
+        #expect(harness.host.permissionAsks.count == 2)
+        #expect(await harness.pool.siteChoices(for: tab).permissions.answers(forSite: site) == [.camera: true, .microphone: true])
+    }
+
+    /// Or the next question would open the moment Plain closed this one.
+    @Test func aQuestionNobodyAnsweredEndsTheRequestsThatWaited() async throws {
+        let (harness, tab) = try await makeHarness()
+        defer { harness.cleanUp() }
+        let camera = ask([.camera], in: harness, for: tab)
+        try await waitForAsks(1, in: harness)
+        let both = ask([.camera, .microphone], in: harness, for: tab)
+        let motion = ask([.motion], in: harness, for: tab)
+        try await settle(afterReads: 4)
+        harness.host.answerPermissionAsk(nil)
+        #expect(await !camera.value)
+        harness.host.answerAllPermissionAsks(true)
+        #expect(await !both.value)
+        #expect(await !motion.value)
+        #expect(harness.host.permissionAsks.count == 1)
+        #expect(await store.answers(forSite: site).isEmpty)
+    }
+
+    /// The request still read the stored answers as the question ended.
+    @Test func aQuestionNobodyAnsweredEndsTheRequestsThatRead() async throws {
+        let (harness, tab) = try await makeHarness()
+        defer { harness.cleanUp() }
+        let camera = ask([.camera], in: harness, for: tab)
+        try await waitForAsks(1, in: harness)
+        await store.holdReads(of: .microphone)
+        let both = ask([.camera, .microphone], in: harness, for: tab)
+        try await waitUntilAsync("held read") { await store.heldReads == 1 }
+        harness.host.answerPermissionAsk(nil)
+        #expect(await !camera.value)
+        harness.host.answerAllPermissionAsks(true)
+        await store.releaseReads()
+        #expect(await !both.value)
+        #expect(harness.host.permissionAsks.count == 1)
+    }
+
     @Test func anotherSiteDoesNotWait() async throws {
         let (harness, tab) = try await makeHarness()
         defer { harness.cleanUp() }

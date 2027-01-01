@@ -55,7 +55,7 @@ extension BrowserViewController: EngineHost {
             String(localized: "Send the form again?"),
             message: String(localized: "This page came from a form, and loading it sends what you entered again."),
             cancel: String(localized: "Don't Send"), confirm: String(localized: "Send"), about: tab, needing: .address
-        )
+        ) ?? false
     }
 
     // MARK: JavaScriptDialogPresenter
@@ -72,7 +72,7 @@ extension BrowserViewController: EngineHost {
         await ask(
             Self.displaySite(site), message: message, cancel: String(localized: "Cancel"), confirm: String(localized: "OK"),
             about: tab, needing: Self.needs(of: site)
-        )
+        ) ?? false
     }
 
     public func tab(_ tab: Tab, prompt message: String, defaultText: String?, from site: String) async -> String? {
@@ -146,10 +146,10 @@ extension BrowserViewController: EngineHost {
 
     func openExternally(_ url: URL, asking: Bool, about tab: Tab? = nil) async -> ExternalOpenResult {
         if asking {
-            let open = await ask(
+            guard let open = await ask(
                 Self.openInAnotherAppQuestion, message: nil, cancel: String(localized: "Cancel"), confirm: String(localized: "Open"),
                 about: tab, needing: tab == nil ? .nothing : .address
-            )
+            ) else { return .unanswered }
             guard open else { return .declined }
         }
         return await UIApplication.shared.open(url) ? .opened : .failed
@@ -159,7 +159,7 @@ extension BrowserViewController: EngineHost {
 
     // MARK: PermissionPresenter
 
-    public func tab(_ tab: Tab, allow permissions: [SitePermission], forSite site: String) async -> Bool {
+    public func tab(_ tab: Tab, allow permissions: [SitePermission], forSite site: String) async -> Bool? {
         await ask(
             Self.permissionQuestion(permissions, site: Self.displaySite(site)),
             message: nil, cancel: String(localized: "Don't Allow"), confirm: String(localized: "Allow"),
@@ -198,14 +198,15 @@ extension BrowserViewController: EngineHost {
 
     private static func needs(of site: String) -> PromptNeeds { FramelessRules.namesItsSite(site) ? .nothing : .address }
 
-    private func ask(_ title: String, message: String?, cancel: String, confirm: String, about tab: Tab?, needing needs: PromptNeeds) async -> Bool {
+    /// Nil when the question ended with no tap on it.
+    private func ask(_ title: String, message: String?, cancel: String, confirm: String, about tab: Tab?, needing needs: PromptNeeds) async -> Bool? {
         await presentPrompt(about: tab, needing: needs) { finish in
             let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
             alert.addAction(UIAlertAction(title: cancel, style: .cancel) { _ in finish(false) })
             let yes = UIAlertAction(title: confirm, style: .default) { _ in finish(true) }
             alert.addAction(yes)
             alert.preferredAction = yes
-            return (alert, false)
+            return (alert, nil)
         }
     }
 
@@ -231,6 +232,8 @@ extension BrowserViewController: EngineHost {
             // The actions keep `answer` alive; when the alert is released unanswered, so is it.
             let (alert, fallback) = make { answer.resume($0) }
             answer.fallback = fallback
+            // Its page left the screen while the question waited its turn.
+            if needs == .nothing, let tab, !session.pool.isOnScreen(tab) { return answer.resume(fallback) }
             if needs != .nothing, let tab, !showAddressForQuestion(of: tab, on: origin, needing: needs) {
                 return answer.resume(fallback)
             }

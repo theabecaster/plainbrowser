@@ -121,7 +121,8 @@ extension SearchEngine {
         case notAWebURL
     }
 
-    /// The template must be an `http` or `https` URL with a host and contain `%s` at least once.
+    /// The template must be an `http` or `https` URL with a host and contain `%s` at least once, only
+    /// in its path, query or fragment: the words typed never choose the site.
     /// Custom engines take their suggestions from DuckDuckGo.
     public static func custom(name: String, template: String) throws(TemplateError) -> SearchEngine {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -132,12 +133,23 @@ extension SearchEngine {
         // Check the URL the template produces, not the template itself: `%s` is not valid
         // percent-encoding, so the raw template may not parse.
         let sample = template.replacingOccurrences(of: queryPlaceholder, with: "test")
+        let other = template.replacingOccurrences(of: queryPlaceholder, with: "other")
         guard let components = URLComponents(string: sample),
               let scheme = components.scheme?.lowercased(), scheme == "https" || scheme == "http",
-              let host = components.host, !host.isEmpty
+              let host = components.host, !host.isEmpty,
+              let site = siteAddress(sample), site == siteAddress(other)
         else { throw .notAWebURL }
 
         return SearchEngine(id: customID, name: name, template: template, suggestionSource: .duckDuckGo)
+    }
+
+    /// What comes before the path: scheme, user, password, host and port.
+    private static func siteAddress(_ address: String) -> String? {
+        guard var components = URLComponents(string: address) else { return nil }
+        components.path = ""
+        components.query = nil
+        components.fragment = nil
+        return components.string
     }
 }
 

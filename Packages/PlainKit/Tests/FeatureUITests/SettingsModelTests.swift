@@ -111,6 +111,7 @@ import Testing
     @Test func customEngineErrors() throws {
         #expect(throws: SearchEngine.TemplateError.notAWebURL) { try SettingsModel.customEngine(from: "") }
         #expect(throws: SearchEngine.TemplateError.notAWebURL) { try SettingsModel.customEngine(from: "ftp://x.example/?q=%s") }
+        #expect(throws: SearchEngine.TemplateError.notAWebURL) { try SettingsModel.customEngine(from: "%s.x.example/?q=%s") }
         #expect(throws: SearchEngine.TemplateError.missingPlaceholder) { try SettingsModel.customEngine(from: "https://x.example/") }
         #expect(try SettingsModel.customEngine(from: " http://x.example/?q=%s ").template == "http://x.example/?q=%s")
     }

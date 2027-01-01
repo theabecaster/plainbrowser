@@ -322,6 +322,19 @@ import WebKit
         try await waitUntil("the question after a load") { harness.host.externalOpens.count == 3 }
     }
 
+    @Test func aQuestionNobodyAnsweredIsNoCancel() async throws {
+        let (harness, tab) = try await makeHarness()
+        defer { harness.cleanUp() }
+        try await harness.load("/schemes", in: tab)
+        harness.host.externalResult = .unanswered
+        try await click("app", in: tab, harness, tapped: false)
+        try await waitUntil("the question") { harness.host.externalOpens.count == 1 }
+        try await click("app", in: tab, harness, tapped: false)
+        try await waitUntil("the question again") { harness.host.externalOpens.count == 2 }
+        let mayAskOnceMore = harness.pool.externalLimiter.allow(tab.id)
+        #expect(!mayAskOnceMore, "no loop of them")
+    }
+
     @Test func aFailedOpenIsToldOncePerPage() async throws {
         let (harness, tab) = try await makeHarness()
         defer { harness.cleanUp() }

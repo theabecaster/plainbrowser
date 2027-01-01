@@ -1,11 +1,15 @@
 import BrowserCore
 import Foundation
 import MessagesCore
+import Synchronization
 
 /// The network seam; tests use a scripted double.
 protocol MessagesTransport: Sendable {
     /// Throws only for a transport failure.
     func data(for request: URLRequest) async throws -> (Data, HTTPURLResponse)
+    /// The same, and how long the answer took. `forLargeRow`: it may take as long as the largest row
+    /// needs on the slowest link.
+    func timedData(for request: URLRequest, forLargeRow: Bool) async throws -> (Data, HTTPURLResponse, AnswerTime)
     /// A streamed answer: the head, then the body in chunks as they arrive.
     func stream(for request: URLRequest) async throws -> (HTTPURLResponse, AsyncThrowingStream<Data, any Error>)
     /// A longer answer throws as soon as it shows (its length header, or the byte past the limit),
@@ -24,6 +28,60 @@ protocol MessagesTransport: Sendable {
     func download(
         _ request: URLRequest, limit: Int, to destination: URL, resuming: Bool, progress: @escaping @Sendable (Double) -> Void
     ) async throws -> HTTPURLResponse
+}
+
+/// How much of an answer is here, for a caller that must know while the rest is on its way.
+final class AnswerStart: Sendable {
+    @TaskLocal static var current: AnswerStart?
+
+    private struct State {
+        /// What came by when: the first piece and the last. The time of the first one's bytes is not known.
+        var first: (bytes: Int, at: ContinuousClock.Instant)?
+        var last: (bytes: Int, at: ContinuousClock.Instant)?
+        var length = 0
+        /// When the request's time is over.
+        var end: ContinuousClock.Instant?
+        var giveUp: (@Sendable () -> Void)?
+
+        var isLate: Bool {
+            guard let first, let last, let end, last.bytes > first.bytes, last.at > first.at else { return false }
+            let left = Double(length - last.bytes) / Double(last.bytes - first.bytes)
+            return last.at + (last.at - first.at) * left > end
+        }
+    }
+
+    private let state = Mutex(State())
+
+    /// `length`: what the answer's header says, 0 or less when it says nothing.
+    func begin(length: Int64, end: ContinuousClock.Instant) {
+        guard length > 0 else { return }
+        state.withLock { ($0.length, $0.end) = (Int(clamping: length), end) }
+    }
+
+    /// `bytes`: all so far.
+    func came(_ bytes: Int, at now: ContinuousClock.Instant = .now) {
+        let giveUp = state.withLock { state in
+            if state.first == nil { state.first = (bytes, now) }
+            state.last = (bytes, now)
+            return Self.taken(&state)
+        }
+        giveUp?()
+    }
+
+    /// Calls `giveUp` once the rest cannot come before the request's time is over, as far as the
+    /// bytes here tell: now or with a later piece.
+    func ifLate(_ giveUp: (@Sendable () -> Void)?) {
+        state.withLock { state in
+            state.giveUp = giveUp
+            return Self.taken(&state)
+        }?()
+    }
+
+    private static func taken(_ state: inout State) -> (@Sendable () -> Void)? {
+        guard state.isLate else { return nil }
+        defer { state.giveUp = nil }
+        return state.giveUp
+    }
 }
 
 struct UnfitRange: Error {}
@@ -67,7 +125,21 @@ extension MessagesTransport {
     }
 }
 
+struct AnswerTime: Sendable {
+    /// From the request sent to the answer's first byte, the connection's set-up left out.
+    var wait: Duration
+    /// From the first byte to the last.
+    var transfer: Duration
+}
+
 extension MessagesTransport {
+    /// For test doubles, which know no first byte.
+    func timedData(for request: URLRequest, forLargeRow: Bool) async throws -> (Data, HTTPURLResponse, AnswerTime) {
+        let started = ContinuousClock.now
+        let (data, response) = try await data(for: request)
+        return (data, response, AnswerTime(wait: ContinuousClock.now - started, transfer: .zero))
+    }
+
     /// For test doubles, which answer from memory.
     func data(for request: URLRequest, limit: Int) async throws -> (Data, HTTPURLResponse) {
         let (data, response) = try await data(for: request)
@@ -118,10 +190,11 @@ final class URLSessionTransport: MessagesTransport {
     /// One request may run for many minutes on a slow link (a 100 MB video).
     private let transferSession: URLSession
     private let transferRouter: SessionRouter
+    private let largeRowSession: @Sendable (SessionRouter) -> URLSession
     private let longestAnswer: Int
 
     /// All for tests: `protocolClasses`, a stub in place of the network; `eachRequestSession`, called
-    /// with the configuration of each new request session; `now`, the clock of their renewal.
+    /// with the configuration of each new request session, a large row's too; `now`, the clock of their renewal.
     /// `longestAnswer`: a longer one fails as soon as it shows, for a process with little memory.
     init(
         protocolClasses: [AnyClass]? = nil, eachRequestSession: (@Sendable (URLSessionConfiguration) -> Void)? = nil,
@@ -147,6 +220,11 @@ final class URLSessionTransport: MessagesTransport {
             eachRequestSession?(request)
             return URLSession(configuration: request, delegate: router, delegateQueue: nil)
         }
+        let largeRow = configuration(resourceTimeout: FixedChoices.messagesTransferTimeout)
+        largeRowSession = { router in
+            eachRequestSession?(largeRow)
+            return URLSession(configuration: largeRow, delegate: router, delegateQueue: nil)
+        }
         let streaming = configuration(resourceTimeout: FixedChoices.messagesStreamMaxAge)
         // No byte for this long ends the stream.
         streaming.timeoutIntervalForRequest = FixedChoices.messagesStreamSilence
@@ -169,11 +247,31 @@ final class URLSessionTransport: MessagesTransport {
     }
 
     func data(for request: URLRequest, limit: Int) async throws -> (Data, HTTPURLResponse) {
-        let handler = BoundedDataHandler(limit: limit)
+        try await answer(to: request, BoundedDataHandler(limit: limit))
+    }
+
+    func timedData(for request: URLRequest, forLargeRow: Bool) async throws -> (Data, HTTPURLResponse, AnswerTime) {
+        let handler = BoundedDataHandler(limit: longestAnswer, isLong: forLargeRow), started = ContinuousClock.now
+        let (data, response) = try await answer(to: request, handler, forLargeRow: forLargeRow)
+        return (data, response, handler.time ?? AnswerTime(wait: ContinuousClock.now - started, transfer: .zero))
+    }
+
+    private func answer(
+        to request: URLRequest, _ handler: BoundedDataHandler, forLargeRow: Bool = false
+    ) async throws -> (Data, HTTPURLResponse) {
+        var request = request
+        if forLargeRow { request.timeoutInterval = FixedChoices.messagesLargeRowSilence }
         return try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { continuation in
-                let (task, router) = requests.task(with: request)
-                handler.start(task: task, router: router, continuation: continuation)
+            try await withCheckedThrowingContinuation { [request] continuation in
+                guard forLargeRow else {
+                    let (task, router) = requests.task(with: request)
+                    return handler.start(task: task, router: router, continuation: continuation)
+                }
+                // A session of its own: the last try's connection may be dead, and what it still
+                // carries of a page that was cut off goes when it closes.
+                let router = SessionRouter(), session = largeRowSession(router)
+                handler.start(task: session.dataTask(with: request), router: router, continuation: continuation)
+                session.finishTasksAndInvalidate()
             }
         } onCancel: { handler.cancel() }
     }
@@ -315,7 +413,13 @@ final class RequestSessions: @unchecked Sendable {
 private protocol TaskHandler: AnyObject, Sendable {
     func didReceive(response: URLResponse) -> URLSession.ResponseDisposition
     func didReceive(data: Data, task: URLSessionDataTask)
+    /// Before `didComplete`.
+    func didCollect(_ metrics: URLSessionTaskMetrics)
     func didComplete(task: URLSessionTask, error: (any Error)?)
+}
+
+extension TaskHandler {
+    func didCollect(_ metrics: URLSessionTaskMetrics) {}
 }
 
 private final class SessionRouter: NSObject, URLSessionDataDelegate, @unchecked Sendable {
@@ -360,13 +464,14 @@ private final class SessionRouter: NSObject, URLSessionDataDelegate, @unchecked 
         requests?.closed(session)
     }
 
-    #if DEBUG
     func urlSession(_ session: URLSession, task: URLSessionTask, didFinishCollecting metrics: URLSessionTaskMetrics) {
+        handler(for: task)?.didCollect(metrics)
+        #if DEBUG
         guard requests != nil, let last = metrics.transactionMetrics.last else { return }
         let answer = last.responseStartDate.map { String(format: "answered after %.2f s", $0.timeIntervalSince(metrics.taskInterval.start)) } ?? "no answer"
         MessagesEngine.log.debug("request: reused connection \(last.isReusedConnection), \(answer, privacy: .public)")
+        #endif
     }
-    #endif
 }
 
 private final class BoundedDataHandler: TaskHandler, @unchecked Sendable {
@@ -379,8 +484,31 @@ private final class BoundedDataHandler: TaskHandler, @unchecked Sendable {
     private var cancelled = false
     private var resumed = false
     private var continuation: CheckedContinuation<(Data, HTTPURLResponse), any Error>?
+    private var answerTime: AnswerTime?
+    private var neverConnected = false
+    /// Read where the request is made: URLSession's delegate has no task of the caller's.
+    private let answerStart = AnswerStart.current
+    /// When the session ends the request.
+    private let end: ContinuousClock.Instant
 
-    init(limit: Int) { self.limit = limit }
+    init(limit: Int, isLong: Bool = false) {
+        self.limit = limit
+        end = .now + .seconds(isLong ? FixedChoices.messagesTransferTimeout : FixedChoices.messagesRequestTimeout * 3)
+    }
+
+    var time: AnswerTime? { lock.withLock { answerTime } }
+
+    /// The system's own times: a short answer is handed over in one piece, long after its first byte.
+    func didCollect(_ metrics: URLSessionTaskMetrics) {
+        guard let last = metrics.transactionMetrics.last else { return }
+        // After a time-out no other time tells: those of the connection are missing too.
+        if last.resourceFetchType == .networkLoad, last.requestStartDate == nil { lock.withLock { neverConnected = true } }
+        guard let sent = last.requestEndDate,
+              let first = last.responseStartDate, let end = last.responseEndDate
+        else { return }
+        let time = AnswerTime(wait: .seconds(first.timeIntervalSince(sent)), transfer: .seconds(end.timeIntervalSince(first)))
+        lock.withLock { answerTime = time }
+    }
 
     func start(
         task: URLSessionDataTask, router: SessionRouter,
@@ -420,6 +548,7 @@ private final class BoundedDataHandler: TaskHandler, @unchecked Sendable {
             lock.withLock { failure = URLError(.badServerResponse) }
             return .cancel
         }
+        answerStart?.begin(length: http.expectedContentLength, end: end)
         // Countdowns count in server time.
         ServerTime.shared.observe(http)
         guard http.expectedContentLength <= Int64(limit) else {
@@ -435,16 +564,17 @@ private final class BoundedDataHandler: TaskHandler, @unchecked Sendable {
     }
 
     func didReceive(data chunk: Data, task: URLSessionDataTask) {
-        let over = lock.withLock { () -> Bool in
-            guard failure == nil else { return true }
+        let count = lock.withLock { () -> Int? in
+            guard failure == nil else { return nil }
             if chunk.count > limit - data.count {
                 failure = URLError(.dataLengthExceedsMaximum)
-                return true
+                return nil
             }
             data.append(chunk)
-            return false
+            return data.count
         }
-        if over { task.cancel() }
+        guard let count else { return task.cancel() }
+        answerStart?.came(count)
     }
 
     func didComplete(task: URLSessionTask, error: (any Error)?) {
@@ -457,6 +587,9 @@ private final class BoundedDataHandler: TaskHandler, @unchecked Sendable {
         }
         guard let continuation else { return }
         if let err = failure ?? error {
+            if let code = (err as? URLError)?.code, PageSize.isCutOff(err), lock.withLock({ neverConnected }) {
+                return continuation.resume(throwing: URLError(code, userInfo: [PageSize.neverConnectedKey: true]))
+            }
             continuation.resume(throwing: err)
             return
         }

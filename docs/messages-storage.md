@@ -1025,6 +1025,8 @@ Accepted limits:
     cancels it, and then waits at most `messagesAwayCollectSettle` for a batch being stored. What is
     stored stays, and the next read goes on there. A batch iOS freezes or ends in the middle is
     committed whole or comes again.
+  - With Plain in front when that time is over, only the wake ends. Its read goes on, since the one
+    in front waits for its page, until Plain leaves the front again.
   - Nobody looks: `delivered` receipts go, `read` and read positions never. No stream, no typing, no
     sound. Notifications stay as they are, and the icon keeps the last push's badge until Plain
     connects.

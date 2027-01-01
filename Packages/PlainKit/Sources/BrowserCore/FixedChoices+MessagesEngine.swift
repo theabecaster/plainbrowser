@@ -219,6 +219,45 @@ extension FixedChoices {
     /// A page grows only to a size that would arrive within this at the speed just seen: half the
     /// 60 s, since rows differ in size.
     public static let messagesPageRoom: Duration = .seconds(30)
+    /// The first page when the link's speed is not known: three short texts. It comes 6 s after its
+    /// first byte at 5 kbit/s; 8 KB would come close to `messagesRequestTimeout` there when the server
+    /// sends it as one TLS record. A good link then takes two requests for 200 texts, not one.
+    public static let messagesFirstPageBytes = 4_096
+    /// How long a small page waits, from its arrival, to show together with the next, so words edited or
+    /// unsent meanwhile do not flash up. The next takes one round trip on a link that is not slow; one
+    /// that fell away must not hide longer what is here.
+    public static let messagesQueuePageHold: Duration = .seconds(2)
+    /// The server's least (api §6 "Page size in bytes").
+    public static let messagesPageBytesLeast = 1_024
+    /// A page may hear nothing for this long once a row was cut off that is larger than a page: a full
+    /// TLS record takes 28 s at 5 kbit/s, twice that while the rest of the page that was cut off still
+    /// comes beside it, and it shows only when it is whole. Such a request has a session of its own with
+    /// the time of a photo (`messagesTransferTimeout`): the largest row, 44 KB, needs about 80 s alone.
+    public static let messagesLargeRowSilence: TimeInterval = 75
+    /// 200 short texts. A link that brings this within `messagesSmallPageTime` (from about 150
+    /// kbit/s) gets whole pages.
+    public static let messagesWholePageBytes = 226_000
+    /// On a slower link a page is as large as what comes in this time: texts show every few seconds,
+    /// and the silence before one that comes in one piece stays under `messagesRequestTimeout`.
+    public static let messagesSmallPageTime: Duration = .seconds(12)
+    /// A page may be this much larger when it then brings all that waits: a small rest alone would cost
+    /// a round trip more. 15 s at the least speed, still under `messagesRequestTimeout`.
+    public static let messagesLastPageRoom = 1.25
+    /// From the start of one small history page to the next: about half of the time stays free for
+    /// texts, and a phone makes at most 300 of the 600 reads an hour its account has.
+    public static let messagesHistoryPageGap: TimeInterval = 12
+    /// A history page whose connection never came up goes again this often in a row, after the
+    /// reconnect's waits: with 20 s a try that is longer than `messagesStreamSilence`, after which the
+    /// stream's reconnect starts the read.
+    public static let messagesHistoryUnreachedTries = 4
+    /// A shorter answer says nothing of the speed.
+    public static let messagesPageSpeedBytes = 2_000
+    /// A longer wait for the first byte is no round trip: a satellite needs 0.6 s.
+    public static let messagesUsualRoundTrip: Duration = .seconds(1)
+    /// The speed of the last page counts this long: the path watch tells of another network, not of a
+    /// weaker spot of the same one, and in a few minutes a person can be somewhere else. Kept too
+    /// long, a whole page can cost 60 s; forgotten too early, a good link pays one short request.
+    public static let messagesPageSpeedKept: Duration = .seconds(120)
     /// The "visible" signal's period while a conversation is on screen (api §7: a 15 s signal,
     /// repeated every 10 s).
     public static let messagesVisibleInterval: TimeInterval = 10

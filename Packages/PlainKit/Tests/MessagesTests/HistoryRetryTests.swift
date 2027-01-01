@@ -100,14 +100,12 @@ import Testing
     @Test func aBusyHistoryWriteBacksOffThenSucceeds() async throws {
         let pair = try await Pair.make()
         let store = try #require(await pair.ben.engine.store)
-        let calls = Mutex(0)
+        let sleeps = pair.sleeps, waits = Array(FixedChoices.messagesHistoryRetryBackoff.prefix(3))
         try await store.write { db in
+            // Busy until the three waits are over, not for three writes: a second read during a wait
+            // fails too, and starts no wait of its own.
             db.add(function: DatabaseFunction("plain_test_busy", argumentCount: 0) { _ in
-                let attempt = calls.withLock { count in
-                    count += 1
-                    return count
-                }
-                if attempt <= 3 { throw DatabaseError(resultCode: SQLITE_BUSY) }
+                if !sleptInOrder(waits, in: sleeps.all) { throw DatabaseError(resultCode: SQLITE_BUSY) }
                 return nil
             })
             // So only a write after the busy ones can bring it back.

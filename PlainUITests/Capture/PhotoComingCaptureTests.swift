@@ -77,12 +77,7 @@ final class PhotoComingCaptureTests: XCTestCase {
         app.terminate()
     }
 
-    private func shot(_ name: String) {
-        let still = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-        still.name = name
-        still.lifetime = .keepAlways
-        add(still)
-    }
+    private func shot(_ name: String) { attachShowingScreen(name) }
 }
 
 /// A lake under hills, drawn: fine detail (firs, ripples, windows) and calm sky, so a blur and its clearing both show.

@@ -11,8 +11,9 @@ import Testing
         try await d.int("SELECT count(*) FROM message WHERE kind = 4 AND state != 4")
     }
 
-    private func unread(_ d: TestDevice, _ chat: String) async -> Int {
-        await d.probe.conversations.first { $0.id == chat }?.unreadCount ?? 0
+    /// As stored: the list shows it a moment later.
+    private func unread(_ d: TestDevice, _ chat: String) async -> Int64? {
+        try? await d.int("SELECT unread_count FROM conversation WHERE server_id = ?", [chat])
     }
 
     private func place(_ d: TestDevice, _ id: String) async throws -> [Int64?] {
@@ -28,7 +29,7 @@ import Testing
         let chat = inGroup ? try await s.group() : s.chat
         let first = await s.ben.send("question", in: chat)
         try await eventually("ana has it") { await s.ana.item("question", in: chat) != nil }
-        let count = await unread(s.ben, chat)
+        let count = try #require(await unread(s.ben, chat))
         await s.server.hold("POST /v1/bundles", of: "ben")
         await s.damageNext()
         let id = await s.ana.send("answer", in: chat, replyTo: first)
@@ -57,7 +58,7 @@ import Testing
     @Test func aReactionGoesToItsMessage() async throws {
         let s = try await AskScene.make()
         let hi = try #require(await s.ana.item("hi", in: s.chat))
-        let count = await unread(s.ben, s.chat)
+        let count = try #require(await unread(s.ben, s.chat))
         await s.damageNext()
         try await s.ana.engine.react(emoji: "👍", messageID: hi.id, conversationID: s.chat)
         try await eventually("it is on its message") { await s.ben.item("hi", in: s.chat)?.reactions.map(\.emoji) == ["👍"] }
@@ -344,7 +345,7 @@ import Testing
     /// What the unread count is made of: a message that came back, and one that did not yet.
     @Test func aCountMadeAgainKeepsThem() async throws {
         let s = try await AskScene.make()
-        let count = await unread(s.ben, s.chat), hi = try #require(await s.ana.item("hi", in: s.chat))
+        let count = try #require(await unread(s.ben, s.chat)), hi = try #require(await s.ana.item("hi", in: s.chat))
         await s.damageNext()
         _ = await s.ana.send("back", in: s.chat)
         try await eventually("it is the message") { await s.ben.item("back", in: s.chat) != nil }

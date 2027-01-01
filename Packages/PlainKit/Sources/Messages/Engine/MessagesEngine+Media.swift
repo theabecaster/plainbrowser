@@ -1056,6 +1056,11 @@ extension MessagesEngine {
                 guard let sealedFile = open.file else { throw UploadError.transient }
                 // Another item may have been refused since this one was sealed.
                 if let time = await reserveWait(bytes: open.size) { throw UploadError.waits(time) }
+                if goesInParts, s.picturesWait {
+                    // A reserve that got no answer is repeated as it was.
+                    asksAgain = isRepeated
+                    throw UploadError.transient
+                }
                 // Files go in the 100 MiB size class: the server never learns an object is a file.
                 let reserved: Wire.AttachmentReserveAnswer = try await reserveAttachment(
                     Wire.AttachmentReserveRequest(
@@ -1203,10 +1208,11 @@ extension MessagesEngine {
     /// The answers to a finalize that say its object is no more (api §9).
     nonisolated static let objectEnded: Set<String> = ["gone", "not_found", "checksum_mismatch"]
 
-    func finalizeUpload(_ object: ID16, token: String, with api: MessagesAPI? = nil) async throws -> Wire.AttachmentFinalizeResponse {
+    func finalizeUpload(_ object: ID16, token: String, inParts: Bool = false) async throws -> Wire.AttachmentFinalizeResponse {
         if let time = await reserveWait(bytes: 0) { throw UploadError.waits(time) }
         try Task.checkCancellation()
-        return try await (api ?? self.api).call("POST", "/v1/attachments/\(object.uuidString)/finalize", token: token)
+        if inParts, scope?.picturesWait == true { throw UploadError.transient }
+        return try await (inParts ? api.ofParts : api).call("POST", "/v1/attachments/\(object.uuidString)/finalize", token: token)
     }
 
     /// Protocol §9 "Attachment ref".

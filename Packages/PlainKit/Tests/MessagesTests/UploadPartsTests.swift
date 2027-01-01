@@ -1312,6 +1312,72 @@ extension MessagesEngine {
         await pair.stop()
     }
 
+    enum TryWait: CaseIterable { case reserve, question, conflict, wholeQuestion, partRead }
+
+    /// A wake can begin at any wait of a try: before the reserve, while the server says what it has,
+    /// after a refused part, while it says whether the whole object is there, and while a part is read.
+    /// Nothing is asked after that. Opened again in the same wait, the try goes on.
+    @Test(.timeLimit(.minutes(2)), arguments: TryWait.allCases, [false, true])
+    func aBackgroundWakeCanBeginAtAnyWait(_ moment: TryWait, opensAgain: Bool) async throws {
+        let pair = try await Pair.make(), picks = MediaTests.Picks(), server = pair.server, engine = pair.ana.engine
+        try await media.introduce(pair)
+        if moment == .wholeQuestion { await server.setTakesParts(true) } else { try await allInParts(pair) }
+        let isOpen = Flag(), waits = Flag()
+        let hook: @Sendable () async -> Void = {
+            waits.set()
+            try? await eventually("let go") { isOpen.isSet }
+        }
+        let held: String? = switch moment {
+        case .reserve, .partRead: nil
+        case .question: Self.ask
+        case .conflict: Self.part
+        case .wholeQuestion: "/finalize"
+        }
+        switch moment {
+        case .reserve: await engine.setUploadSealedForTest(hook)
+        case .partRead: await engine.setPartReadForTest(hook)
+        case .question:
+            await server.loseAnswer(Self.part, times: 1)
+        case .conflict:
+            await server.refuse(Self.part, times: 1, status: 409, code: "part_conflict")
+        case .wholeQuestion:
+            await server.fail("PUT /bucket/", times: 1)
+        }
+        if let held { await server.hold(held) }
+        let id = try await sendFile("a.bin", bytes: 1000, pair, picks)
+        try await eventually("it waits") {
+            guard let held else { return waits.isSet }
+            return await server.waitingCount(held) == 1
+        }
+        let store = try #require(await engine.store)
+        let attempts = { @Sendable in try await store.read { try $0.int("SELECT attempts FROM attachment WHERE direction = 1") } }
+        let before = try await attempts()
+        await engine.setActive(false)
+        await engine.backgroundRefresh()
+        if opensAgain { await engine.setActive(true) }
+        let asked = await server.requests.filter { $0.contains("/v1/attachments") }.count
+        if let held { await server.release(held) }
+        isOpen.set()
+        if !opensAgain {
+            try await eventually("it ended") { await engine.uploadTasks.isEmpty }
+            #expect(await server.requests.filter { $0.contains("/v1/attachments") }.count == asked)
+            #expect(try await attempts() == before)
+            await engine.setUploadSealedForTest(nil)
+            await engine.setPartReadForTest(nil)
+            await engine.setActive(true)
+        }
+        try await eventually("Ben has it") { MediaTests.file(await media.item(id, on: pair.ben, in: pair.conversation)) != nil }
+        if opensAgain {
+            // The same try: no step of the ladder, and only a refused part is followed by a question.
+            #expect(try await attempts() == before)
+            #expect(await server.requests.filter { $0.hasPrefix(Self.ask) && $0.hasSuffix("/parts") }.count == ([.question, .conflict].contains(moment) ? 1 : 0))
+        }
+        #expect(await server.resumableReserves == 1)
+        #expect(await server.partLog.count == 1)
+        #expect(await engine.placesForTest?.held.isEmpty == true)
+        await pair.stop()
+    }
+
     /// The same for the next photo of a message whose first one was on its way whole.
     @Test(.timeLimit(.minutes(2))) func aBackgroundWakeStartsNoUploadInParts() async throws {
         let pair = try await Pair.make(), picks = MediaTests.Picks(), server = pair.server, engine = pair.ana.engine

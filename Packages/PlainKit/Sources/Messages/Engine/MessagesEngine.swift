@@ -1256,6 +1256,9 @@ actor MessagesEngine: MessagesBackend {
     /// Tests: called when a photo or file is sealed, before its reserve.
     var uploadSealedForTest: (@Sendable () async -> Void)? // test seam
     func setUploadSealedForTest(_ hook: (@Sendable () async -> Void)?) { uploadSealedForTest = hook } // test seam
+    /// Tests: called when a part is read from the sealed file, before it is sent.
+    var partReadForTest: (@Sendable () async -> Void)? // test seam
+    func setPartReadForTest(_ hook: (@Sendable () async -> Void)?) { partReadForTest = hook } // test seam
     /// Tests: called when a message's upload is stored as failed, before its task ends.
     var uploadFailedForTest: (@Sendable () async -> Void)? // test seam
     func setUploadFailedForTest(_ hook: (@Sendable () async -> Void)?) { uploadFailedForTest = hook } // test seam

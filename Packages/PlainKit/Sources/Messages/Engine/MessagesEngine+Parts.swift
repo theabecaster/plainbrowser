@@ -55,8 +55,6 @@ extension MessagesEngine {
             while true {
                 try Task.checkCancellation()
                 guard s.live else { throw CancellationError() }
-                // Ends the try: a background wake is for what waits in the queue.
-                if s.picturesWait { throw UploadError.transient }
                 if !isComplete, stored == nil {
                     // Twice without a part that was stored in between leads nowhere.
                     endTurn()
@@ -108,7 +106,6 @@ extension MessagesEngine {
                     turn = nil
                     turn = try await partTurn.take(left: object.size - (stored?.bytes ?? 0), after: last)
                     await letTextsGo()
-                    if s.picturesWait { throw UploadError.transient }
                     // Only now: the link may have changed while it waited.
                     guard let range = stored?.next(partPace.bytes) else { continue }
                     let answer = try await sendPart(range, of: object, from: file, token: token)
@@ -144,6 +141,7 @@ extension MessagesEngine {
         if let first = scope?.unknownUploads[object.serverID], nowMs < first + Self.unknownWaitMs { throw UploadError.waits(first + Self.unknownWaitMs) }
         if let time = await reserveWait(bytes: 0, key: Self.partWaitsKey) { throw UploadError.waits(time) }
         try Task.checkCancellation()
+        if scope?.picturesWait == true { throw UploadError.transient }
         // Its answer leaves the mark: a part or finalize can still meet the build that does not know it.
         let answer: Wire.AttachmentPartsResponse = try await api.ofParts.call("GET", "/v1/attachments/\(object.serverID)/parts", token: token)
         return answer
@@ -157,12 +155,16 @@ extension MessagesEngine {
             try input.seek(toOffset: UInt64(range.lowerBound))
             return try input.read(upToCount: range.count) ?? Data()
         }.value
+        if let hook = partReadForTest { await hook() } // test seam
         guard body.count == range.count else { throw CocoaError(.fileReadCorruptFile) }
         try Task.checkCancellation()
         var request = try await api.request("PUT", "/v1/attachments/\(object.serverID)/parts", token: token)
         request.httpBody = body
         request.timeoutInterval = partPace.timeLimit(of: body.count)
         request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        // A background wake is for what waits in the queue, and can begin at any wait before this: it
+        // is looked for right before each request.
+        if scope?.picturesWait == true { throw UploadError.transient }
         request.setValue("bytes \(range.lowerBound)-\(range.upperBound - 1)/\(object.size)", forHTTPHeaderField: "Content-Range")
         let started = ContinuousClock.now
         do {
@@ -198,7 +200,7 @@ extension MessagesEngine {
             try Task.checkCancellation()
             guard scope?.live == true else { throw CancellationError() }
             do {
-                return try await finalizeUpload(id, token: token, with: api.ofParts)
+                return try await finalizeUpload(id, token: token, inParts: true)
             } catch let error as APIError where error.code == "idempotency_in_progress" {
                 continue
             } catch let error as APIError where error.code == "not_uploaded" {

@@ -1152,6 +1152,7 @@ finalized, and needs no local file; else the first gap is sent, one part under w
 - Each try of an open upload asks first whether the friend can get it, as a whole one does. A message
   that waits for its friend holds no place and no turn.
 - In a background wake no upload starts in parts or goes on, none is finalized, and no try is counted.
+  It is looked for right before each request, so a wake that begins while a try waits ends the try there.
 - "Not Delivered" keeps the upload, so Retry goes on from the stored parts, until its end has
   passed (the `ends_at` last heard, or counted from a part stored since) or another item needs its place.
 

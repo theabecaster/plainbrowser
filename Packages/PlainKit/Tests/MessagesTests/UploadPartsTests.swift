@@ -138,6 +138,24 @@ extension MessagesEngine {
         #expect(log.reduce(0) { $0 + $1.range.count } == AttachmentCipher.sealedLength(plaintextLength: 100_000))
     }
 
+    /// Nothing is kept to be sent again while its file is on its way up, so no answer names an object
+    /// that is not whole; one that did not open comes back with its file.
+    @Test(.timeLimit(.minutes(2))) func aMessageAskedForHasAFinishedFile() async throws {
+        let s = try await send {
+            await $0.hold(Self.part)
+            await $0.damageNextMessage(to: "ben", ["ct": Base64URL.encode(Data(repeating: 7, count: 272))])
+        }
+        try await eventually("a part is on its way") { await s.server.waitingCount(Self.part) == 1 }
+        let client = try #require(ID16(uuidString: s.id)).bytes.map { String(format: "%02x", $0) }.joined()
+        #expect(try await s.int("SELECT count(*) FROM sent_record WHERE client_id = x'\(client)'") == 0)
+        #expect(try await s.int("SELECT count(*) FROM outbox WHERE state = 6") == 1)
+        await s.server.release(Self.part)
+        try await arrives(s)
+        await checkParts(s)
+        #expect(try await s.int("SELECT sum(a.answers) FROM sent_audience a WHERE a.client_id = x'\(client)'") == 1)
+        await s.pair.stop()
+    }
+
     @Test(.timeLimit(.minutes(2)), arguments: ["no answer", "400", "408"]) func aCutUploadGoesOnInParts(end: String) async throws {
         let s = try await send { server in
             guard let status = Int(end) else { return }
@@ -339,6 +357,8 @@ extension MessagesEngine {
     /// What takes a store back to before a migration.
     struct Missing: Sendable, CustomTestStringConvertible {
         let migration: String, undo: [String]
+        /// Rows that only builds with it write.
+        var clear: [String] = []
         var testDescription: String { migration }
 
         static let parts = Missing(migration: "m30.upload-parts", undo: [
@@ -350,11 +370,17 @@ extension MessagesEngine {
             "DROP INDEX held_commit_on_actor", "ALTER TABLE held_envelope DROP COLUMN membership_version",
             "CREATE INDEX held_envelope_on_conversation ON held_envelope(conversation_server_id, reason)",
         ])
+        static let askAgain = Missing(migration: "m33.ask-again", undo: [
+            "DROP TRIGGER sent_record_ad", "DROP TRIGGER sent_record_unsent", "DROP TRIGGER sent_record_renewed",
+            "DROP INDEX sent_record_on_target", "DROP INDEX sent_audience_on_asked", "DROP INDEX sent_audience_on_answered",
+            "DROP INDEX receive_failure_to_ask", "ALTER TABLE sent_audience DROP COLUMN notify",
+            "ALTER TABLE sent_audience DROP COLUMN asked_at", "ALTER TABLE sent_audience DROP COLUMN answered_at",
+        ], clear: ["DELETE FROM sent_record"])
     }
 
-    /// A phone may have any two of the last three migrations: the one it lacks is applied late, the
+    /// A phone may lack any one of these migrations and have the later ones: the one it lacks is applied late, the
     /// store is then as a new one, and the whole upload that waited goes on.
-    @Test(.timeLimit(.minutes(2)), arguments: [Missing.parts, .heldRoom])
+    @Test(.timeLimit(.minutes(2)), arguments: [Missing.parts, .heldRoom, .askAgain])
     func aStoreTakesAMigrationItLacksLate(missing: Missing) async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: "upload-late-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -394,6 +420,7 @@ extension MessagesEngine {
         let fresh = try MessagesStore.inMemory()
         let new = try await fresh.read { try schema($0) }, newColumns = try await fresh.read { try columns($0) }
         let pool = try DatabasePool(path: copy.appending(path: "messages.sqlite").path, label: "upload.late") { _ in }
+        try await pool.write { db in for sql in missing.clear { try db.execute(sql: sql) } }
         let rows = try await pool.read { try contents($0) }
         #expect(rows["attachment"]?.count == 1 && rows["outbox"]?.isEmpty == false)
         try await pool.write { db in

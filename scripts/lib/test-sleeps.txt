@@ -58,6 +58,7 @@
 4 Packages/PlainKit/Tests/MessagesTests/EngineSupport.swift
 2 Packages/PlainKit/Tests/MessagesTests/EngineTests.swift
 1 Packages/PlainKit/Tests/MessagesTests/FakeServer.swift
+1 Packages/PlainKit/Tests/MessagesTests/FriendAwayTests.swift
 2 Packages/PlainKit/Tests/MessagesTests/FriendNamesTests.swift
 5 Packages/PlainKit/Tests/MessagesTests/GroupPhotoTests.swift
 4 Packages/PlainKit/Tests/MessagesTests/GroupSeenTests.swift

@@ -104,6 +104,9 @@ import Testing
             try await eventually("looked") { await rows().first.map { $0.next > now } == true }
         }
 
+        /// Before a check that nothing happened: there is no event to wait for.
+        func quiet() async throws { try await Task.sleep(for: .milliseconds(200)) }
+
         /// He is back, and Ana opens the chat.
         func backAndOpened() async throws {
             await back()
@@ -199,7 +202,7 @@ import Testing
             await a.ana.engine.setVisible(true, conversationID: a.conversation)
             await a.ana.engine.setVisible(false, conversationID: a.conversation)
         }
-        try await Task.sleep(for: .milliseconds(200))
+        try await a.quiet()
         #expect(await a.looks() <= looked + 1)
         await a.stop()
     }
@@ -312,7 +315,7 @@ import Testing
         await a.back()
         for _ in 0..<4 {
             a.time.pass(86_400)
-            try await Task.sleep(for: .milliseconds(50))
+            try await a.quiet()
         }
         #expect(await a.looks() == looked)
         #expect(await !a.ben.texts(in: a.conversation).contains("one"))
@@ -332,7 +335,7 @@ import Testing
         let looked = await a.looks()
         for _ in 0..<4 {
             a.time.pass(86_400)
-            try await Task.sleep(for: .milliseconds(50))
+            try await a.quiet()
         }
         #expect(await a.looks() == looked)
         await a.back()
@@ -363,7 +366,7 @@ import Testing
         try await eventually("a look is under way") { await a.server.waitingCount(a.devices) == 1 }
         try await a.ana.engine.setBlocked(true, accountID: a.account.uuidString)
         await a.server.release(a.devices)
-        try await Task.sleep(for: .milliseconds(300))
+        try await a.quiet()
         #expect(await a.rows().first.map { $0.id == id && $0.waits } == true)
         #expect(await !a.posted(id))
         await a.stop()

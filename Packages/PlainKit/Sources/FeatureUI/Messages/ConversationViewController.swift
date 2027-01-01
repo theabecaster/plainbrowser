@@ -1249,7 +1249,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         for id in Array(retrying.keys) {
             guard let since = retrying[id], let entry = found[id] else { continue }
             switch entry.delivery {
-            case .sending?, .waitingForAccept?:
+            case .sending?, .waitingForAccept?, .waitingToSend?:
                 retrySawSending.insert(id)
             case .failed?:
                 guard retrySawSending.contains(id), Date().timeIntervalSince(since) >= FixedChoices.messagesRetrySettle else { continue }

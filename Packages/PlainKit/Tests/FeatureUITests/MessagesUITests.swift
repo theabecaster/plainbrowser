@@ -149,6 +149,20 @@ import Testing
         #endif
     }
 
+    /// A friend with no device to take them: the words once, under the last, and never "Delivered".
+    @Test func heldForAFriendWhoIsAwaySaysItWaitsToSend() {
+        let messages = [
+            Self.message(1, own: true, at: 0, delivery: .delivered), Self.message(2, own: true, at: 10, delivery: .waitingToSend),
+            Self.message(3, own: true, at: 20, delivery: .waitingToSend),
+        ]
+        let timeline = ChatTimeline(messages: messages, isGroup: false, now: Self.noon, calendar: Self.calendar)
+        #expect(Self.bubbles(timeline).map(\.status) == [nil, nil, .waitingTurn])
+        #if canImport(UIKit)
+        let measured = ChatMeasurer.measure(timeline.rows, width: 390, isGroup: false, fonts: ChatFonts(category: .large))
+        #expect(measured.filter { $0.id.part == .message }.map(\.footerText) == [nil, nil, "Waiting to send"])
+        #endif
+    }
+
     @MainActor @Test func aPendingRequestHoldsSendsUntilTheAccept() async throws {
         let model = MessagesFixtureModel(.pending, sendDelay: .milliseconds(5))
         let conversation = MessagesFixtureModel.Conversation.gabriela

@@ -984,7 +984,7 @@ private final class SharedValue<Value: Sendable>: Sendable {
 }
 
 /// Waits pass by themselves until `hold`; from then on only the test moves the clock.
-private final class HandTime: Sendable {
+final class HandTime: Sendable {
     let clock = TestClock()
     private let isHeld = Mutex(false)
     /// The ends of the waits that run while the test holds the clock.

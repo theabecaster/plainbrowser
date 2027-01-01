@@ -305,7 +305,7 @@ nonisolated enum ChatGalleryRules {
 /// tests.
 nonisolated enum ChatMessageMenuRules {
     enum Removal: Hashable, Sendable {
-        /// The message never left (failed, or held for an accept): nothing to undo.
+        /// The message never left (failed, or held): nothing to undo.
         case delete
         /// Within its 2 minutes: gone for everyone, a line stays in its place.
         case undoSend
@@ -316,9 +316,9 @@ nonisolated enum ChatMessageMenuRules {
     }
 
     static func removals(for message: ChatMessage, now: Date = Date()) -> [Removal] {
-        // Held until the other person accepts: it has not left, so it can be taken back for as long as it
-        // waits.
-        let held = message.isOwn && message.delivery == .waitingForAccept && message.notDeliveredTo.isEmpty
+        // Held until the other person accepts or is back: it has not left, so it can be taken back for as
+        // long as it waits.
+        let held = message.isOwn && (message.delivery == .waitingForAccept || message.delivery == .waitingToSend) && message.notDeliveredTo.isEmpty
         if message.delivery == .failed || held { return [.delete] }
         var out: [Removal] = []
         if message.canUnsend, message.isOwn, now.timeIntervalSince(message.date) < FixedChoices.messagesUnsendWindow {

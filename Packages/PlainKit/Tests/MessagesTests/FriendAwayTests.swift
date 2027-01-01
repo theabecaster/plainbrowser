@@ -1,0 +1,413 @@
+import BrowserCore
+import Foundation
+@testable import Messages
+import MessagesCore
+import PlainSQLite
+import Testing
+
+/// A chat of two with someone none of whose devices can take a message now: the message waits whole
+/// and goes by itself when they are back (docs/messages-protocol.md §7 rule 3).
+@Suite(.serialized, .timeLimit(.minutes(5))) struct FriendAwayTests {
+    /// Ana writes, Ben is away. The clock moves only by hand.
+    private struct Away: Sendable {
+        let server: FakeServer
+        let ana: TestDevice
+        let ben: TestDevice
+        let conversation: String
+        let account: ID16
+        let phone: ID16
+        let time: HandTime
+
+        static func device(_ server: FakeServer, _ time: HandTime, secrets: InMemorySecretStore = InMemorySecretStore(), directory: URL? = nil) async -> TestDevice {
+            await TestDevice.make(
+                transport: server, baseURL: Pair.base, secret: "x", secrets: secrets, directory: directory, sleep: { await time.wait($0) },
+                now: { time.clock.now }
+            )
+        }
+
+        static func make(directory: URL? = nil) async throws -> Away {
+            let server = FakeServer(), time = HandTime()
+            await server.useClock(time.clock)
+            let ana = await device(server, time, directory: directory), ben = await device(server, time)
+            for (d, name) in [(ana, "ana"), (ben, "ben")] {
+                try await d.signUp(name: name, handle: name)
+                await d.engine.setActive(true)
+                try await eventually("\(name)'s stream") { await d.probe.connection == .connected }
+            }
+            let account = try #require(ID16(uuidString: await ben.accountID))
+            let conversation = try await ana.engine.openConversation(withAccount: account.uuidString)
+            _ = await ana.send("hi", in: conversation)
+            try await eventually("Ben has hi") { await ben.texts(in: conversation) == ["hi"] }
+            _ = await ben.send("hey", in: conversation)
+            try await eventually("Ana has hey") { await ana.texts(in: conversation) == ["hi", "hey"] }
+            let phone = try #require(await ben.engine.own).device
+            let away = Away(server: server, ana: ana, ben: ben, conversation: conversation, account: account, phone: phone, time: time)
+            try await eventually("nothing on its way") { await away.rows().isEmpty }
+            await ben.engine.setActive(false)
+            await server.setDormant(phone, true)
+            await ana.engine.forgetDevicesForTest()
+            time.hold()
+            return away
+        }
+
+        var now: Int64 { Int64(time.clock.now) }
+        var devices: String { "GET /v1/accounts/\(account.uuidString)/devices" }
+        /// How often Ana's phone asked for Ben's devices.
+        func looks() async -> Int { await server.requests(forAccount: "ana").filter { $0 == devices }.count }
+        func posted(_ id: String) async -> Bool { await server.postedBundleClientIDs.contains { $0.uuidString == id } }
+
+        struct Row: Sendable {
+            let id: String, state: Int64, error: String?, next: Int64, attempts: Int64
+            var waits: Bool { error == MessagesEngine.OutboxItem.prekeyWait }
+        }
+
+        func rows() async -> [Row] {
+            let store = await ana.engine.store
+            return (try? await store?.read { db in
+                try PlainSQLite.Row.fetchAll(db, sql: "SELECT client_id, state, last_error, next_attempt_at, attempts FROM outbox WHERE kind = 0 ORDER BY id").map {
+                    Row(
+                        id: ID16($0["client_id"] as Data)?.uuidString ?? "", state: $0["state"], error: $0["last_error"], next: $0["next_attempt_at"],
+                        attempts: $0["attempts"]
+                    )
+                }
+            }) ?? []
+        }
+
+        func delivery(_ text: String) async -> MessageItem.Delivery? { await ana.item(text, in: conversation)?.delivery }
+
+        /// Ana's text, waiting for Ben.
+        @discardableResult
+        func waiting(_ text: String) async throws -> String {
+            let id = await ana.send(text, in: conversation)
+            try await eventually("\(text) waits") { await rows().first?.waits == true && rows().contains { $0.id == id } }
+            return id
+        }
+
+        /// The next look by itself, once its wait runs.
+        func passToNextLook() async throws {
+            let next = try #require(await rows().first).next
+            try await eventually("the wait for the next look runs") { time.waits(until: next) }
+            time.pass(to: next)
+        }
+
+        func back() async {
+            await server.setDormant(phone, false)
+            await ben.engine.setActive(true)
+        }
+
+        /// Ben's texts from Ana since he went away.
+        func came() async -> [String] { Array(await ben.texts(in: conversation).dropFirst(2)) }
+
+        func stop(_ others: TestDevice...) async {
+            time.release()
+            for d in [ana, ben] + others {
+                await d.engine.setActive(false)
+                await d.probe.stop()
+            }
+        }
+    }
+
+    // MARK: Waiting
+
+    @Test func theTextWaitsWholeAndSaysSo() async throws {
+        let a = try await Away.make()
+        let ids = [try await a.waiting("one"), await a.ana.send("two", in: a.conversation), await a.ana.send("three", in: a.conversation)]
+        for id in ids { #expect(await !a.posted(id), "nothing goes to this account's own devices alone") }
+        try await eventually("each says it waits") {
+            for text in ["one", "two", "three"] { guard await a.delivery(text) == .waitingToSend else { return false } }
+            return true
+        }
+        #expect(await a.ana.probe.conversations.first { $0.id == a.conversation }?.previewDelivery == .waitingToSend)
+        #expect(await a.ana.engine.sendsGoing() == false)
+        await a.back()
+        try await a.passToNextLook()
+        try await eventually("Ben has all, in order", seconds: 30) { await a.came() == ["one", "two", "three"] }
+        try await eventually("sent") { await a.delivery("three") ?? .sending >= .sent }
+        #expect(await a.server.postedBundleClientIDs.filter { ids.contains($0.uuidString) }.count == 3)
+        await a.stop()
+    }
+
+    enum Sign: String, CaseIterable, Sendable { case connect, open, envelope, devices, relaunch }
+
+    /// Each finds that Ben is back long before the next look by itself.
+    @Test(arguments: Sign.allCases) func itGoesAtASign(_ sign: Sign) async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-friend-away-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let a = try await Away.make(directory: sign == .relaunch ? directory : nil)
+        try await a.waiting("one")
+        for _ in 0..<8 {
+            let before = try #require(await a.rows().first).attempts
+            try await a.passToNextLook()
+            try await eventually("looked") { await a.rows().first.map { $0.attempts > before } == true }
+        }
+        a.time.pass(FixedChoices.messagesAwayLookGap + 1)
+        #expect(try #require(await a.rows().first).next > a.now + 60_000)
+        await a.server.setDormant(a.phone, false)
+        var ana = a.ana
+        switch sign {
+        case .connect:
+            await a.ana.engine.setActive(false)
+            await a.ana.engine.setActive(true)
+        case .open: await a.ana.engine.setVisible(true, conversationID: a.conversation)
+        case .envelope:
+            await a.ben.engine.setActive(true)
+            _ = await a.ben.send("back", in: a.conversation)
+        case .devices: _ = try await a.ana.engine.refreshDevices(a.account)
+        case .relaunch:
+            try await a.ana.engine.closeForTest()
+            await a.ana.probe.stop()
+            ana = await Away.device(a.server, a.time, secrets: a.ana.secrets, directory: directory)
+            try await eventually("Ana is back") { [ana] in await ana.probe.account.isReady }
+            await ana.engine.setActive(true)
+        }
+        await a.ben.engine.setActive(true)
+        try await eventually("Ben has it", seconds: 30) { await a.ben.texts(in: a.conversation).contains("one") }
+        await a.stop(ana)
+    }
+
+    /// A phone that is opened again and again, and a chat opened again and again.
+    @Test func manySignsMakeFewLooks() async throws {
+        let a = try await Away.make()
+        try await a.waiting("one")
+        for _ in 0..<7 {
+            let before = try #require(await a.rows().first).attempts
+            try await a.passToNextLook()
+            try await eventually("looked") { await a.rows().first.map { $0.attempts > before } == true }
+        }
+        let looked = await a.looks()
+        for _ in 0..<10 {
+            await a.ana.engine.setVisible(true, conversationID: a.conversation)
+            await a.ana.engine.setVisible(false, conversationID: a.conversation)
+        }
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(await a.looks() <= looked + 1)
+        await a.stop()
+    }
+
+    /// Five weeks with Plain open all the time, the worst there is.
+    @Test func aLongWaitCostsNextToNothing() async throws {
+        let a = try await Away.make()
+        try await a.waiting("one")
+        let start = a.now, looked = await a.looks(), posted = await a.server.postedBundleClientIDs.count
+        while a.now - start < 35 * 86_400_000 {
+            let before = try #require(await a.rows().first).attempts
+            try await a.passToNextLook()
+            try await eventually("looked") { await a.rows().first.map { $0.attempts > before } == true }
+        }
+        let count = await a.looks() - looked
+        print("MEASURE a wait of 35 days: \(count) small requests")
+        #expect(count <= 35 * 4 + 12)
+        #expect(await a.server.postedBundleClientIDs.count == posted)
+        #expect(await a.delivery("one") == .waitingToSend)
+        await a.stop()
+    }
+
+    // MARK: What goes on meanwhile
+
+    /// Ben's devices are asked for and the answer never comes: Cy's text goes.
+    @Test func anotherChatNeverWaits() async throws {
+        let a = try await Away.make()
+        a.time.release()
+        let cy = await Away.device(a.server, a.time)
+        try await cy.signUp(name: "cy", handle: "cy")
+        await cy.engine.setActive(true)
+        let other = try await a.ana.engine.openConversation(withAccount: await cy.accountID)
+        _ = await a.ana.send("hi cy", in: other)
+        try await eventually("Cy has it") { await cy.texts(in: other) == ["hi cy"] }
+        a.time.hold()
+        try await a.waiting("one")
+        await a.server.hold(a.devices, of: "ana")
+        try await a.passToNextLook()
+        try await eventually("a look is under way") { await a.server.waitingCount(a.devices) == 1 }
+        _ = await a.ana.send("now", in: other)
+        try await eventually("Cy has the next") { await cy.texts(in: other) == ["hi cy", "now"] }
+        #expect(await a.server.waitingCount(a.devices) == 1)
+        // An answer from a notification does not wait for Ben either.
+        #expect(await a.ana.engine.sendDueNow(within: 5))
+        await a.server.release(a.devices)
+        await a.stop(cy)
+    }
+
+    /// A reaction to a message Ben had before he went away is not held by the text.
+    @Test func aReactionGoesPastTheText() async throws {
+        let a = try await Away.make()
+        try await a.waiting("one")
+        _ = await a.ana.send("two", in: a.conversation)
+        let target = try #require(await a.ana.item("hey", in: a.conversation)).id
+        let posted = await a.server.postedBundleClientIDs.count
+        try await a.ana.engine.react(emoji: "👍", messageID: target, conversationID: a.conversation)
+        try await eventually("the reaction went") { await a.server.postedBundleClientIDs.count == posted + 1 }
+        #expect(await a.rows().count == 2)
+        await a.stop()
+    }
+
+    @Test func editAndUndoSendWorkWhileItWaits() async throws {
+        let a = try await Away.make()
+        let one = try await a.waiting("one")
+        _ = await a.ana.send("two", in: a.conversation)
+        try await a.ana.engine.edit(messageID: one, conversationID: a.conversation, text: "one, better")
+        let three = await a.ana.send("three", in: a.conversation)
+        try await a.ana.engine.unsend(messageID: three, conversationID: a.conversation)
+        #expect(await a.ana.texts(in: a.conversation).suffix(2) == ["one, better", "two"])
+        // Days later, a text that never left can still be taken back.
+        a.time.pass(3 * 86_400)
+        let two = try #require(await a.ana.item("two", in: a.conversation))
+        #expect(two.canUnsend)
+        try await a.ana.engine.unsend(messageID: two.id, conversationID: a.conversation)
+        await a.back()
+        await a.ana.engine.setVisible(true, conversationID: a.conversation)
+        try await eventually("Ben has the text as it is now", seconds: 30) { await a.came() == ["one, better"] }
+        try await eventually("nothing is left") { await a.rows().isEmpty }
+        #expect(await a.came() == ["one, better"])
+        await a.stop()
+    }
+
+    /// The first is taken back: the one behind it waits in its place.
+    @Test func theNextTakesItsPlace() async throws {
+        let a = try await Away.make()
+        let one = try await a.waiting("one")
+        let two = await a.ana.send("two", in: a.conversation)
+        try await a.ana.engine.unsend(messageID: one, conversationID: a.conversation)
+        try await eventually("two waits") { await a.rows().first.map { $0.id == two && $0.waits } == true }
+        #expect(await !a.posted(two))
+        await a.stop()
+    }
+
+    @Test(arguments: [true, false]) func deletingOrBlockingEndsTheLooks(deletes: Bool) async throws {
+        let a = try await Away.make()
+        try await a.waiting("one")
+        if deletes {
+            try await a.ana.engine.deleteConversation(conversationID: a.conversation)
+            try await eventually("gone") { await a.rows().isEmpty }
+        } else {
+            try await a.ana.engine.setBlocked(true, accountID: a.account.uuidString)
+        }
+        let looked = await a.looks()
+        await a.back()
+        for _ in 0..<4 {
+            a.time.pass(86_400)
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        #expect(await a.looks() == looked)
+        #expect(await !a.ben.texts(in: a.conversation).contains("one"))
+        if !deletes {
+            // Unblocked, it goes.
+            try await a.ana.engine.setBlocked(false, accountID: a.account.uuidString)
+            await a.ana.engine.setVisible(true, conversationID: a.conversation)
+            try await eventually("Ben has it", seconds: 30) { await a.came() == ["one"] }
+        }
+        await a.stop()
+    }
+
+    // MARK: Photos
+
+    @Test func aPhotoGoesUpOnlyWhenItCanGo() async throws {
+        let a = try await Away.make()
+        let media = MediaTests(), picks = MediaTests.Picks()
+        let photo = await media.send([OutgoingAttachment(kind: .photo, file: picks.photo())], text: "look", from: a.ana, in: a.conversation)
+        try await eventually("the photo waits") { await a.rows().first?.waits == true }
+        #expect(await a.server.count("POST /v1/attachments") == 0)
+        #expect(await media.item(photo, on: a.ana, in: a.conversation)?.delivery == .waitingToSend)
+        _ = await a.ana.send("after", in: a.conversation)
+        a.time.pass(40 * 86_400)
+        #expect(await a.server.count("POST /v1/attachments") == 0)
+        await a.back()
+        await a.ana.engine.setVisible(true, conversationID: a.conversation)
+        try await eventually("both, in order", seconds: 30) { await a.came() == ["media:1:look", "after"] }
+        await a.stop()
+    }
+
+    // MARK: The friend's side changes
+
+    /// Signed in on a new phone; the old one stays away.
+    @Test func aNewPhoneTakesIt() async throws {
+        let a = try await Away.make()
+        try await a.waiting("one")
+        let secrets = InMemorySecretStore()
+        try secrets.store(try #require(try a.ben.secrets.accountKey(a.account)), account: a.account)
+        a.time.release()
+        let new = await Away.device(a.server, a.time, secrets: secrets)
+        try await new.engine.signInForDevelopment(name: "ben")
+        try await eventually("the new phone is ready") { await new.probe.account.isReady }
+        await new.engine.setActive(true)
+        try await eventually("it has the text", seconds: 30) { await new.texts(in: a.conversation).contains("one") }
+        await a.stop(new)
+    }
+
+    /// A new key while it waits: the text waits for the Accept, and goes at it.
+    @Test func aChangedKeyAsksFirst() async throws {
+        let a = try await Away.make()
+        try await a.waiting("one")
+        a.time.release()
+        let new = try await Pair.replaceKey(of: "ben", on: a.server, sleep: { [time = a.time] in await time.wait($0) }, now: { [time = a.time] in time.clock.now })
+        try await eventually("held for the Accept", seconds: 30) { await a.rows().first?.state == StoredOutboxState.waiting.rawValue }
+        #expect(await !new.texts(in: a.conversation).contains("one"))
+        await a.ana.engine.acceptCandidate(a.account, verified: false)
+        try await eventually("it goes at the Accept", seconds: 30) { await new.texts(in: a.conversation).contains("one") }
+        await a.stop(new)
+    }
+
+    /// No one is left to take it: it says so, and is not shown as sent.
+    @Test func aDeletedAccountEndsTheWait() async throws {
+        let a = try await Away.make()
+        let id = try await a.waiting("one")
+        try await a.ben.engine.deleteAccount()
+        try await eventually("Ana knows") { await a.ana.engine.pin(of: a.account)?.deleted == true }
+        try await eventually("not sent", seconds: 30) { await a.delivery("one") == .failed }
+        #expect(await !a.posted(id))
+        _ = await a.ana.send("two", in: a.conversation)
+        try await eventually("nor the next") { await a.delivery("two") == .failed }
+        await a.stop()
+    }
+
+    // MARK: Long waits
+
+    /// The server takes a client id of at most 30 days (docs/messages-api.md §5): a text that waited
+    /// longer goes under a new one, with its words as they are now, and what answers it follows.
+    @Test func aTextThatWaitedForMonthsGoesUnderANewID() async throws {
+        let a = try await Away.make()
+        let one = try await a.waiting("one")
+        let two = await a.ana.send("two", in: a.conversation, replyTo: one)
+        try await a.ana.engine.edit(messageID: one, conversationID: a.conversation, text: "one, better")
+        let written = try #require(await a.ana.item("two", in: a.conversation)).sentAt
+        a.time.pass(75 * 86_400)
+        await a.back()
+        await a.ana.engine.setVisible(true, conversationID: a.conversation)
+        try await eventually("Ben has both", seconds: 30) { await a.came() == ["one, better", "two"] }
+        let posted = await a.server.postedBundleClientIDs
+        #expect(!posted.contains { [one, two].contains($0.uuidString) })
+        let got = await a.ben.engine.messages(conversationID: a.conversation, limit: 50).items.suffix(2)
+        #expect(got.last?.reply?.messageID == got.first?.id)
+        #expect(got.first?.editCount == 0)
+        try await eventually("sent here too") { await a.delivery("two") ?? .sending >= .sent }
+        #expect(await a.ana.texts(in: a.conversation).suffix(2) == ["one, better", "two"])
+        #expect(await a.ana.item("two", in: a.conversation)?.reply?.messageID == a.ana.item("one, better", in: a.conversation)?.id)
+        // The time it was written keeps its place here; Ben sees when it went.
+        #expect(await a.ana.item("two", in: a.conversation)?.sentAt == written)
+        #expect(abs((got.last?.sentAt ?? .distantPast).timeIntervalSince(Date(timeIntervalSince1970: Double(a.now) / 1000))) < 3600)
+        #expect(await a.ana.engine.messages(conversationID: a.conversation, limit: 50).items.count == 4)
+        // The old id is never used again: a handoff record of it brings nothing back.
+        await a.ana.engine.send(OutgoingMessage(text: "one"), id: one, sentAt: Date(), conversationID: a.conversation)
+        #expect(await a.ana.texts(in: a.conversation).filter { $0 == "one" }.isEmpty)
+        await a.stop()
+    }
+
+    /// The link is bad just when Ben is back: the text does not end as "Not sent" for its age.
+    @Test func aLostTryAfterALongWaitGoesAgain() async throws {
+        let a = try await Away.make()
+        try await a.waiting("one")
+        a.time.pass(20 * 86_400)
+        await a.server.fail("/v1/bundles", times: 3, of: "ana")
+        await a.back()
+        await a.ana.engine.setVisible(true, conversationID: a.conversation)
+        try await eventually("Ben has it", seconds: 30) {
+            a.time.pass(1)
+            return await a.came() == ["one"]
+        }
+        await a.stop()
+    }
+}
+
+private extension MessagesEngine {
+    func forgetDevicesForTest() { scope?.offered = [:] }
+}

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
-	"time"
 )
 
 // bytesPage is one page of the queue or the history log, with each row's own bytes.
@@ -226,7 +225,7 @@ func TestHistoryPageBytes(t *testing.T) {
 		t.Fatalf("charged %d KiB for a page of 4", n)
 	}
 
-	// While it reads, a small page holds back no more than its bytes and one large record.
+	// While it reads, nothing is counted yet.
 	charged := func() int {
 		return e.count(`SELECT coalesce(max(n), 0) FROM rate_counters WHERE kind = 'history_read_kib' AND account_id = $1`, ana.account)
 	}
@@ -244,16 +243,16 @@ func TestHistoryPageBytes(t *testing.T) {
 		defer close(done) // also when the call fails the test and ends this goroutine
 		done <- e.call("GET", path+"?after=0&limit=500&bytes=1024", d.token, nil).Status
 	}()
-	deadline := time.Now().Add(10 * time.Second)
-	for charged() == before && time.Now().Before(deadline) {
-		time.Sleep(5 * time.Millisecond)
-	}
-	held := charged() - before
+	e.eventually("the page is being read", func() bool {
+		return e.count(`SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()
+			AND wait_event_type = 'Lock' AND query LIKE '%FROM history_logs%' AND pid <> pg_backend_pid()`) > 0
+	})
+	early := charged() - before
 	if err := tx.Rollback(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if status := <-done; status != 200 || held < 1 || held > 45 {
-		t.Fatalf("%d, held %d KiB", status, held)
+	if status := <-done; status != 200 || early != 0 {
+		t.Fatalf("%d, %d KiB counted before the page was read", status, early)
 	}
 	if n := charged() - before; n < 1 || n > 2 {
 		t.Fatalf("charged %d KiB for a page of 1", n)

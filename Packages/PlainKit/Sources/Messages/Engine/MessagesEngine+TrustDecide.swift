@@ -889,6 +889,14 @@ extension MessagesEngine {
                     """,
                 arguments: [Int64(now), t.accountID.uuidString, contact]
             )
+            // Nor was the age of what waits for a group that is not here counted: who is in it is
+            // not known.
+            for table in ["held_commit", "held_envelope"] {
+                try db.execute(
+                    sql: "UPDATE \(table) SET received_at = ? WHERE NOT EXISTS (SELECT 1 FROM conversation c WHERE c.server_id = \(table).conversation_server_id)",
+                    arguments: [Int64(now)]
+                )
+            }
             return (try settleKeyChange(contact: contact, quiet: keyNotice?.quiet ?? false, nowMs: now, in: db), retry, bytes)
         }
         if let keyNotice { return (try noteSettledKeyChange(contact: contact, notice: keyNotice, nowMs: now, in: db), retry, bytes) }

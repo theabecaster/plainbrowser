@@ -3476,6 +3476,8 @@ actor MessagesEngine: MessagesBackend {
         streamTask?.cancel()
         streamTask = nil
         scope?.collecting?.cancel()
+        scope?.waitingPass?.cancel()
+        scope?.waitingPass = nil
         outboxTask?.cancel()
         outboxTask = nil
         outboxWake?.finish()

@@ -769,6 +769,17 @@ final class MessagesStore: Sendable {
             try db.execute(sql: "ALTER TABLE own_prekey ADD COLUMN taken_at INTEGER")
             try db.execute(sql: "CREATE INDEX held_envelope_on_conversation ON held_envelope(conversation_server_id, reason)")
         }
+        // What waits is counted at each row that comes to wait (S6.1), from these alone: a row's own
+        // page holds its message.
+        m.registerMigration("m32.held-room") { db in
+            try db.execute(sql: """
+                DROP INDEX IF EXISTS held_envelope_on_conversation;
+                DROP INDEX IF EXISTS held_envelope_on_sender;
+                CREATE INDEX held_envelope_on_conversation ON held_envelope(conversation_server_id, reason, sender_account);
+                CREATE INDEX held_envelope_on_sender ON held_envelope(sender_account, sender_device, client_id);
+                CREATE INDEX held_commit_on_actor ON held_commit(actor_account, conversation_server_id);
+                """)
+        }
         return m
     }
 

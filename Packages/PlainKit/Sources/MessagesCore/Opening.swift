@@ -130,7 +130,7 @@ public struct OpenedEnvelope: Equatable, Sendable {
 public enum OpenOutcome: Equatable, Sendable {
     /// Steps 4 to 10 passed. The caller commits the message and the replay record together (11).
     case accepted(OpenedEnvelope)
-    /// Stored decrypted, marked pending, up to 7 days; re-checked from step 5 when the list arrives.
+    /// Stored decrypted, marked pending; re-checked from step 5 when the list arrives.
     case unverified
     /// Stored decrypted, marked held; re-checked from step 5 after Accept.
     case held
@@ -182,6 +182,12 @@ public enum Opening {
         return true
     }
 
+    /// Step 7's other edge, checked before an envelope is held.
+    public static func isTooOld(_ header: EnvelopeHeader, nowMs: UInt64, keeping: Keeping) -> Bool {
+        let maxAge = header.envelopeClass == .ephemeral ? MessagesRules.typingMaxAgeMs : keeping.recipientMaxAgeMs
+        return header.senderTs < nowMs - min(nowMs, maxAge)
+    }
+
     /// A re-check passes `row` nil and `heldAt`; both nil is an envelope that never came from the
     /// queue. `keeping`: how long a row may have waited for this device.
     public static func check(
@@ -208,10 +214,11 @@ public enum Opening {
             guard p.isSigned(by: key) else { return .failed(.forged) }
         }
 
-        // 7. Time. `typing` has its own, shorter window (§9).
+        // 7. Time. `typing` has its own, shorter window (§9). A held envelope's age was judged when
+        // it came (`isTooOld`): what it waited for since may take any time.
         let ahead = nowMs + MessagesRules.clockSkewAheadMs
-        let maxAge = h.envelopeClass == .ephemeral ? MessagesRules.typingMaxAgeMs : keeping.recipientMaxAgeMs
-        guard h.senderTs <= ahead, h.senderTs >= nowMs - min(nowMs, maxAge) else { return .failed(.stale) }
+        let waited = heldAt != nil && h.envelopeClass != .ephemeral
+        guard h.senderTs <= ahead, waited || !isTooOld(h, nowMs: nowMs, keeping: keeping) else { return .failed(.stale) }
 
         // 8. Replay. `typing` is never recorded.
         if h.envelopeClass != .ephemeral,

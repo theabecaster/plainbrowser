@@ -31,6 +31,20 @@ struct QueueReadToEnd: Codable, Equatable, Sendable {
     var serverAt: UInt64?
 }
 
+/// How many envelopes may wait (storage S6.1).
+struct HeldRoom: Sendable {
+    static let absentGroups = HeldRoom(
+        perConversation: FixedChoices.messagesHeldEnvelopesPerConversation, perAccount: FixedChoices.messagesHeldEnvelopesPerSender,
+        whole: FixedChoices.messagesHeldEnvelopesOfAbsentGroups, headers: FixedChoices.messagesHeldMarksOfFriends
+    )
+
+    var perConversation = Int.max
+    let perAccount: Int
+    let whole: Int
+    /// Messages whose header alone waits once there is no room for more.
+    let headers: Int
+}
+
 extension AccountSession {
     /// How long rows may have waited for this device.
     var kept: Keeping { longKeeping?.kept ?? .standard }
@@ -44,6 +58,19 @@ extension AccountSession {
 
     var heldEnvelopesRoom: Int {
         kept == .standard ? FixedChoices.messagesHeldEnvelopesPerConversation : FixedChoices.messagesHeldEnvelopesPerConversationKeptLong
+    }
+
+    /// For envelopes of chats that are here whose sender is in doubt.
+    var heldForSenderRoom: HeldRoom {
+        kept == .standard
+            ? HeldRoom(
+                perAccount: FixedChoices.messagesHeldForSenderPerAccount, whole: FixedChoices.messagesHeldForSender,
+                headers: FixedChoices.messagesHeldForSenderMarks
+            )
+            : HeldRoom(
+                perAccount: FixedChoices.messagesHeldForSenderPerAccountKeptLong, whole: FixedChoices.messagesHeldForSenderKeptLong,
+                headers: FixedChoices.messagesHeldForSenderMarks
+            )
     }
 }
 

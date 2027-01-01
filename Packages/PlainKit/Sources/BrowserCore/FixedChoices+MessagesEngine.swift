@@ -321,6 +321,29 @@ extension FixedChoices {
     /// Commit rows that may wait for all conversations this phone does not hold: more than an
     /// account's groups begin at once.
     public static let messagesHeldCommitsOfAbsentGroups = 1000
+    /// Of them by one account, so no one takes the others' room: as many as one conversation may
+    /// hold on a phone with long keeping.
+    public static let messagesHeldCommitsPerActor = 400
+}
+
+extension FixedChoices {
+    /// Envelopes of one account that may wait, in conversations that are here, for its device to be
+    /// known or for its identity change to be accepted: as many as for conversations that are not
+    /// here. Past it the header alone waits, and the chat shows in its place that a message is
+    /// missing.
+    public static let messagesHeldForSenderPerAccount = 1000
+    /// The same for a phone whose queue keeps rows for 182 days: one Accept may stand before six
+    /// months of a friend's messages.
+    public static let messagesHeldForSenderPerAccountKeptLong = 6000
+    /// Of all accounts: five full ones. Accounts this person accepted have a room of this size, and
+    /// all others one of theirs.
+    public static let messagesHeldForSender = 5000
+    /// With rows of 182 days: two full ones, about 12 MB of text. Only a checked friend's new key
+    /// waits for an Accept, so more at once is not a person's use.
+    public static let messagesHeldForSenderKeptLong = 12_000
+    /// Messages whose header alone waits once that room is full, in each of the two: one more full
+    /// account.
+    public static let messagesHeldForSenderMarks = 1000
 }
 
 extension FixedChoices {

@@ -463,8 +463,12 @@ extension MessagesEngine {
     /// never judged as one of a conversation this device does not hold.
     func storedChain(of conversation: ID16) async throws -> MembershipChain? { try await buildChain(of: conversation, isForRow: true) }
 
-    private func buildChain(of conversation: ID16, isForRow: Bool) async throws -> MembershipChain? {
-        if let c = chains[conversation] { return c }
+    /// The members a conversation that can't be verified had until then, for what came before. Never
+    /// kept: it takes nothing more.
+    func closedChain(of conversation: ID16) async throws -> MembershipChain? { try await buildChain(of: conversation, isForRow: true, isClosed: true) }
+
+    private func buildChain(of conversation: ID16, isForRow: Bool, isClosed: Bool = false) async throws -> MembershipChain? {
+        if !isClosed, let c = chains[conversation] { return c }
         guard let store else { return nil }
         let loaded = try await store.read { db -> (rows: [(seq: UInt64, change: Data, received: Bool)], ingest: UInt64, state: Int64)? in
             guard let row = try Row.fetchOne(db, sql: "SELECT id, ingest_seq, state FROM conversation WHERE server_id = ?", arguments: [conversation.uuidString])
@@ -475,7 +479,7 @@ extension MessagesEngine {
             ).map { (seq: UInt64($0["seq"] as Int64), change: $0["change"] as Data, received: ($0["received"] as Int64) == 1) }
             return (rows, UInt64(row["ingest_seq"] as Int64), row["state"])
         }
-        guard let loaded, loaded.state != StoredConversationState.unverifiable.rawValue else { return nil }
+        guard let loaded, (loaded.state == StoredConversationState.unverifiable.rawValue) == isClosed else { return nil }
         let commits = loaded.rows.compactMap { row -> (seq: UInt64, commit: SignedCommit, received: Bool)? in
             guard let (c, sig) = SignedBlob.decode(row.change), let commit = try? SignedCommit(c: c, sig: sig) else { return nil }
             return (row.seq, commit, row.received)
@@ -508,6 +512,7 @@ extension MessagesEngine {
         }
         guard var chain else { return nil }
         if loaded.ingest > chain.lastRowSeq { _ = chain.admit(rowSeq: loaded.ingest) }
+        if isClosed { return chain }
         // One built without a key it needs is never kept for the queue.
         if isForRow || actors.allSatisfy({ historicalKey($0.account, $0.device) != nil }) { chains[conversation] = chain }
         return chain

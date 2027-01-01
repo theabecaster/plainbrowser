@@ -93,14 +93,9 @@ struct AskScene: Sendable {
         try await until("nothing on its way") { try await d.int("SELECT count(*) FROM outbox") == 0 }
     }
 
-    /// `eventually` with a check that may throw.
-    func until(_ what: String, seconds: Double = 30, _ check: @Sendable () async throws -> Bool) async throws {
-        let deadline = ContinuousClock.now + .seconds(seconds)
-        while ContinuousClock.now < deadline {
-            if try await check() { return }
-            try await Task.sleep(for: .milliseconds(20))
-        }
-        throw TimedOut(what: what)
+    /// `eventually` with a check that may throw: then it is not so yet.
+    func until(_ what: String, _ check: @Sendable () async throws -> Bool) async throws {
+        try await eventually(what) { (try? await check()) == true }
     }
 
     /// The next message Ben's phones get, or the one named, does not open.

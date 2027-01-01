@@ -138,6 +138,24 @@ extension MessagesEngine {
         #expect(log.reduce(0) { $0 + $1.range.count } == AttachmentCipher.sealedLength(plaintextLength: 100_000))
     }
 
+    /// Nothing is kept to be sent again while its file is on its way up, so no answer names an object
+    /// that is not whole; one that did not open comes back with its file.
+    @Test(.timeLimit(.minutes(2))) func aMessageAskedForHasAFinishedFile() async throws {
+        let s = try await send {
+            await $0.hold(Self.part)
+            await $0.damageNextMessage(to: "ben", ["ct": Base64URL.encode(Data(repeating: 7, count: 272))])
+        }
+        try await eventually("a part is on its way") { await s.server.waitingCount(Self.part) == 1 }
+        let client = try #require(ID16(uuidString: s.id)).bytes.map { String(format: "%02x", $0) }.joined()
+        #expect(try await s.int("SELECT count(*) FROM sent_record WHERE client_id = x'\(client)'") == 0)
+        #expect(try await s.int("SELECT count(*) FROM outbox WHERE state = 6") == 1)
+        await s.server.release(Self.part)
+        try await arrives(s)
+        await checkParts(s)
+        #expect(try await s.int("SELECT sum(a.answers) FROM sent_audience a WHERE a.client_id = x'\(client)'") == 1)
+        await s.pair.stop()
+    }
+
     @Test(.timeLimit(.minutes(2)), arguments: ["no answer", "400", "408"]) func aCutUploadGoesOnInParts(end: String) async throws {
         let s = try await send { server in
             guard let status = Int(end) else { return }
@@ -206,6 +224,31 @@ extension MessagesEngine {
         #expect(await s.server.resumableReserves == (isLink ? 1 : 0))
         #expect(await s.server.count("PUT /bucket/") == (isLink ? 0 : 1))
         await s.pair.stop()
+    }
+
+    /// A text that is slow beside an own upload tells nothing; the whole object or the part is held, and the
+    /// link is a good one.
+    @Test(.timeLimit(.minutes(2)), arguments: ["PUT /bucket/", part]) func aTextBesideAnUploadTellsNothing(upload: String) async throws {
+        let isWhole = upload != Self.part
+        let pair = try await Pair.make(configureAna: { $0.slowPost = .seconds(1) })
+        try await media.introduce(pair)
+        if isWhole { await pair.server.setTakesParts(true) } else { try await allInParts(pair) }
+        let pace = pair.ana.engine.uploadPace
+        pace.setSlowForTest(false)
+        await pair.server.hold(upload)
+        let id = try await sendFile("a.bin", bytes: 300_000, pair, MediaTests.Picks())
+        try await eventually("it goes up") { await pair.server.waitingCount(upload) == 1 }
+        await pair.server.setLink("ana", roundTrip: .milliseconds(1_400), perSecond: 1_000_000)
+        let hi = try #require(await pair.ana.engine.messages(conversationID: pair.conversation, limit: 50).items.first { $0.text == "hi" }?.id)
+        let sent = await pair.server.count("POST /v1/bundles")
+        try await pair.ana.engine.react(emoji: "👍", messageID: hi, conversationID: pair.conversation)
+        let store = try #require(await pair.ana.engine.store)
+        try await eventually("the reaction is sent") { (try? await store.read { try $0.int("SELECT count(*) FROM outbox WHERE kind != 0 AND state IN (1, 2)") }) == 0 }
+        #expect(await pair.server.count("POST /v1/bundles") > sent)
+        #expect(!pace.isSlow)
+        await pair.server.release(upload)
+        try await eventually("Ben has it", seconds: 60) { MediaTests.file(await media.item(id, on: pair.ben, in: pair.conversation)) != nil }
+        await pair.stop()
     }
 
     /// A text the link cut off tells as much.
@@ -373,6 +416,40 @@ extension MessagesEngine {
         #expect(!pace.isSlow, "they began on the network before")
         pace.sent(4_096, in: .seconds(7))
         #expect(pace.isSlow, "this one began on it")
+    }
+
+    /// Beside an own upload only a slow text is not heard.
+    @Test func aPaceBesideAnUpload() async {
+        let time = Mutex(ContinuousClock.now), text = 3_437, slow = Duration.seconds(2), quick = Duration.milliseconds(200)
+        func pass(_ passed: Duration) { time.withLock { $0 += passed } }
+        let pace = UploadPace(slow: .seconds(1)) { time.withLock { $0 } }
+        await pace.uploading {
+            await pace.uploading { pass(slow) }
+            pace.sent(text, in: slow, text: slow)
+            #expect(!pace.isSlow, "two were under way, and one is")
+            pace.forget()
+            pass(slow)
+            pace.sent(text, in: slow, text: slow)
+            #expect(!pace.isSlow, "another network ends no upload")
+            pace.sent(4_096, in: slow)
+            #expect(pace.isSlow, "a part that is slow")
+            pace.sent(text, in: slow, text: slow)
+            #expect(pace.isSlow, "nor does a slow text clear it")
+            pace.sent(text, in: quick, text: quick)
+            #expect(!pace.isSlow, "a quick text does")
+            pace.wasCutOff(text, after: slow)
+            #expect(pace.isSlow, "a text that was cut off")
+            pace.sent(text, in: quick, text: quick)
+        }
+        pass(.seconds(1))
+        pace.sent(text, in: slow, text: slow)
+        #expect(!pace.isSlow, "it began beside it")
+        pass(slow - .seconds(1))
+        pace.sent(text, in: slow, text: slow + .milliseconds(100))
+        #expect(!pace.isSlow, "the answer's last bytes took a little longer")
+        pass(slow)
+        pace.sent(text, in: slow, text: slow)
+        #expect(pace.isSlow, "it began after it")
     }
 
     /// A refusal is no cut, and where nothing may be kept nothing is asked for in parts.
@@ -559,6 +636,8 @@ extension MessagesEngine {
     /// What takes a store back to before a migration.
     struct Missing: Sendable, CustomTestStringConvertible {
         let migration: String, undo: [String]
+        /// Rows that only builds with it write.
+        var clear: [String] = []
         var testDescription: String { migration }
 
         static let parts = Missing(migration: "m30.upload-parts", undo: [
@@ -570,11 +649,17 @@ extension MessagesEngine {
             "DROP INDEX held_commit_on_actor", "ALTER TABLE held_envelope DROP COLUMN membership_version",
             "CREATE INDEX held_envelope_on_conversation ON held_envelope(conversation_server_id, reason)",
         ])
+        static let askAgain = Missing(migration: "m33.ask-again", undo: [
+            "DROP TRIGGER sent_record_ad", "DROP TRIGGER sent_record_unsent", "DROP TRIGGER sent_record_renewed",
+            "DROP INDEX sent_record_on_target", "DROP INDEX sent_audience_on_asked", "DROP INDEX sent_audience_on_answered",
+            "DROP INDEX receive_failure_to_ask", "ALTER TABLE sent_audience DROP COLUMN notify",
+            "ALTER TABLE sent_audience DROP COLUMN asked_at", "ALTER TABLE sent_audience DROP COLUMN answered_at",
+        ], clear: ["DELETE FROM sent_record"])
     }
 
-    /// A phone may have any two of the last three migrations: the one it lacks is applied late, the
+    /// A phone may lack any one of these migrations and have the later ones: the one it lacks is applied late, the
     /// store is then as a new one, and the whole upload that waited goes on.
-    @Test(.timeLimit(.minutes(2)), arguments: [Missing.parts, .heldRoom])
+    @Test(.timeLimit(.minutes(2)), arguments: [Missing.parts, .heldRoom, .askAgain])
     func aStoreTakesAMigrationItLacksLate(missing: Missing) async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: "upload-late-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -614,6 +699,7 @@ extension MessagesEngine {
         let fresh = try MessagesStore.inMemory()
         let new = try await fresh.read { try schema($0) }, newColumns = try await fresh.read { try columns($0) }
         let pool = try DatabasePool(path: copy.appending(path: "messages.sqlite").path, label: "upload.late") { _ in }
+        try await pool.write { db in for sql in missing.clear { try db.execute(sql: sql) } }
         let rows = try await pool.read { try contents($0) }
         #expect(rows["attachment"]?.count == 1 && rows["outbox"]?.isEmpty == false)
         try await pool.write { db in
@@ -964,7 +1050,7 @@ extension MessagesEngine {
         let over = Flag(), hold = ClockHold(bound: .seconds(60))
         hold.set { !over.isSet }
         defer { over.set() }
-        let s = try await send(before: { await $0.hold(Self.part) }, beforeSleep: { if $0 > 1_000 { await hold.wait() } })
+        let s = try await send(before: { await $0.hold(Self.part) }, beforeSleep: { if $0 > 50 { await hold.wait() } })
         try await eventually("the first part") { await s.server.waitingCount(Self.part) == 1 }
         await s.server.refuse("/finalize", times: 1, status: 503, code: "unavailable", retryAfter: 3_600)
         await s.server.release(Self.part)
@@ -985,7 +1071,7 @@ extension MessagesEngine {
         hold.set { !over.isSet }
         let s = try await send(
             before: { await $0.refuse(Self.part, times: 1, status: status, code: "unavailable", retryAfter: 3_600) },
-            beforeSleep: { if $0 > 1_000 { await hold.wait() } }
+            beforeSleep: { if $0 > 50 { await hold.wait() } }
         )
         try await eventually("refused") {
             guard await s.server.refusalsLeft(Self.part) == 0 else { return false }

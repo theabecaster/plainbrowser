@@ -297,7 +297,15 @@ import Testing
         }
         await #expect(throws: APIError.self) { _ = try await page() }
         #expect(size.rows == 25)
-        #expect(try await page().records.count == 25)
+        // The first page quick enough for 200 rows in `messagesPageRoom` brings them back. On a busy Mac
+        // one may take seconds.
+        let quick = FixedChoices.messagesPageRoom * 25 / 200
+        var took = Duration.zero
+        repeat {
+            let asked = ContinuousClock.now
+            #expect(try await page().records.count == 25)
+            took = ContinuousClock.now - asked
+        } while took > quick && size.rows == 25
         #expect(size.rows == 200)
         #expect(try await page().records.count == 200)
         #expect(link.sessions == 2)

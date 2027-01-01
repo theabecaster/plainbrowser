@@ -560,7 +560,7 @@ END;
 | `attachment.kind` | 0 photo, 1 video, 2 card image, 3 avatar (a friend's profile photo: no `message_id`; the contact's `avatar_attachment_id` is the one shown, `photo_pending_id` the one on its way; engine migration `m8.profile-photos`, docs/decisions.md "Messages: profile photos") |
 | `attachment.direction` | 0 incoming, 1 outgoing |
 | `attachment.state` | incoming: 0 remote, 1 downloading, 2 stored, 3 failed, 4 expired, 5 deleted; outgoing until accepted: 10 local, 11 uploading, 12 finalized, 14 cancelled; once accepted an outgoing row uses 0 to 5 like an incoming one (S12.4) |
-| `outbox.kind` | 0 message, 1 edit, 2 unsend, 3 reaction, 4 receipt, 5 control (membership) |
+| `outbox.kind` | 0 message, 1 edit, 2 unsend, 3 reaction, 4 receipt, 5 control (membership), 6 repair (a resend request or its answer) |
 | `outbox.state` | 0 waiting (attachments not finalized), 1 ready, 2 sealed, 3 failed, 4 expired, 5 accepted (an edit or reaction the server took; kept only as the pending drawing until its own envelope is ingested) |
 | `outbox.source` | 0 app, 1 Share extension handoff |
 
@@ -685,10 +685,17 @@ END;
     Nothing is given up for its age where the server or the store gave no answer.
   - `receive_failure`: protocol §11's failure records, and the resend-request counters for
     `undecryptable`.
-  - `sent_record`, `sent_audience`: `target_client_id` is the target of an edit, reaction or
-    unsend (NULL for a message), so erasing a message erases the records of its effects too
-    (S6.6, S6.6a); for 7 days, each sent bundle's header fields and body bytes
-    and the devices it was sealed to, with the count of resends answered (protocol §11).
+  - `sent_record`, `sent_audience`: for 7 days, what each sent bundle of class `message` was sealed
+    from (membership version and hash, reply, body bytes) and the other accounts' devices it was
+    sealed to, each with its `notify` and the count of resends answered (protocol §11). Written in
+    the transaction that stores the sealed bundle, so before its first POST; sealed again, the
+    record is the new bundle's. Control bundles are not kept: one that does not open leaves no
+    placeholder. `target_client_id` is the message a reaction is on, or the one a copy for someone
+    left out was made of (NULL for a message).
+    Triggers on `message` delete the records of a message, of its reactions and of its copies when
+    the message is deleted, unsent or goes under a new client id (S6.6, S6.6a), so no write that
+    ends a message can leave them behind. A rebind deletes them all: only the device that sealed a
+    message answers for it.
   - `conversation.request_generation`: the DM request generation from `conversation_state` rows
     (wire §8).
   - `conversation.ingest_seq`: the highest `seq` of any `envelope` or `commit` row processed for
@@ -871,14 +878,19 @@ Accepted limits:
     more than 213 days behind or 10 minutes ahead of now (opened, it would be `stale`, and its
     replay key may be gone, S13.2); (c) the claimed sender device is this device (it holds the
     content itself, in its outbox or a handoff record). The engine sends `resend_request`s by the
-    counters in the failure row (protocol §11). A message or a `resend` that later opens for the
+    counters in the failure row (protocol §11). A message, its history record or a `resend` that later opens for the
     same conversation, sender and client id fills the placeholder row in place and deletes the
-    failure row. A `resend` is applied only when its original's failure row in the resend's own
-    conversation still has its placeholder and the original has no replay key; otherwise it is dropped and writes
-    nothing. When the recovered body is not a message (an edit, reaction, unsend or other
-    kind), the placeholder is deleted and the body is applied as its S6.6 effect at the
+    failure row: its place, `counted` and the unread count stay, nothing alerts, and no evidence
+    for a report is kept. A `resend` is applied only when its original's failure row in the resend's own
+    conversation still has its placeholder, not unsent, and the original has no replay key; otherwise only its own
+    replay key is written. It and its original are one transaction. When the recovered body is not a
+    message (a reaction, `met`), the placeholder is deleted, the unread count (S6.12) is made again and the
+    body is applied as its S6.6 effect at the
     placeholder's `seq` (the original row's, not the resend's), checked like any effect
-    released late (L5), in the transaction that writes the original's replay key (a placeholder deleted with its conversation keeps its failure row without a
+    released late (L5). An edit of a placeholder is parked (S6.6) until the placeholder is filled,
+    and goes when it is unsent; an edit whose words the message has already marks it edited and
+    keeps no earlier version. Of several edits, the ones before the last stand in the list of earlier
+    versions after the newest words: the first words are not known here (a placeholder deleted with its conversation keeps its failure row without a
     message, S6.6a). After 7 days the placeholder reads "This message couldn't be opened.";
   - **`malformed`, `forged`, `stale`, `not_member`, `membership_fork`**: a `receive_failure` row
     only, no content and no replay record (a redelivery fails the same way). An envelope that
@@ -1146,7 +1158,8 @@ Accepted limits:
   `outbox.server-wait`). A connect, Retry and a relaunch leave it, and the outbox goes on by itself
   up to 1 s later, at random. A 5xx is believed for at most 60 s (`messagesServerWaitLimit`): after a
   longer time named, one send asks again 60 to 70 s later, and the others go once it got through. The refused item also keeps its own backoff when that is longer, and
-  never becomes `failed` by such an answer. A 429 holds only its own item. The acknowledgement keeps
+  never becomes `failed` by such an answer: a message held so for 10 minutes shows "Waiting to send"
+  until the wait no longer holds it. A 429 holds only its own item. The acknowledgement keeps
   a wait of its own in the same way, after a 429 too (`queue.ack-wait`).
 
   **The server is back.** An answer after a try that got none, the stream's opening, Plain's return
@@ -1173,6 +1186,22 @@ Accepted limits:
   tries anew, and one whose uploaded objects end soon goes up again. It can be edited and unsent for
   as long as it waits; an edit becomes its words, with no edit sent. A deleted account ends the
   wait: "Not Delivered", and nothing of it is uploaded.
+- **S6.16a Messages that did not open** are asked for from the device that sent them (protocol §11),
+  a moment after the queue was read to its end at a connect, or after one failed while connected
+  (`messagesAskAgainDelay`). One read finds them, by the index `receive_failure_to_ask`, which holds
+  only failures with a placeholder: an account without one pays nothing more. The counter in the
+  failure row and the request's outbox item are one transaction; a request goes for one chat and one
+  device, 20 ids at most. Its item has the kind `repair`: taken only when nothing else is due and
+  only with Plain in front, asked again before each POST whether it still holds, removed when it is
+  refused or too old, never "Not Delivered". Under a new device id (S5.4) nobody would answer for
+  what was sent to the old one: nothing of before is asked for.
+  A request that comes in marks the `sent_audience` rows it may have (`asked_at`) and nothing else.
+  Once the outbox has nothing due, the oldest mark becomes one `repair` item, `messagesAnswerGap`
+  after the one before; taking the mark, the count (`answers`, `answered_at`) and the item are one
+  transaction. The item names the kept send: its body is made when it is sealed, so an unsend or a
+  delete before that leaves nothing to send. A send is kept when it is sealed, and a photo or file is
+  sealed in once its object is whole, so an answer never names one on its way up. An answer that Plain's way to the background cut off
+  keeps its sealed bytes and goes again, the same, with Plain in front.
 - **S6.17 Receipts and read positions.** A queue batch makes one `receipt` item per sender and state
   (up to 100 messages each), and a group's `read` one for each new position. None replaces an older
   one: each names messages of its own. They are the exception to S6.16's order: they keep it among
@@ -1341,7 +1370,11 @@ Accepted limits:
   `held_envelope_on_conversation (conversation_server_id, reason, sender_account, sender_device)` and
   `held_commit_on_actor (actor_account, conversation_server_id)` count what waits without reading a
   message, and `held_envelope_on_sender` adds `sender_device, client_id` for the check that an
-  envelope waits once. `m5.key-notice`:
+  envelope waits once. `m33.ask-again`: `sent_audience.notify`, `asked_at` (a
+  request that waits for its answer) and `answered_at` (the last answer), the index
+  `sent_record_on_target`, one on each of the two times, `receive_failure_to_ask` (the failures that
+  have a placeholder, so an account without one reads nothing), and the three triggers on `message`
+  that end `sent_record` rows. `m5.key-notice`:
   `key_notice`, this device's "Ana's identity changed." row in each active conversation shared with
   a contact that moved to `changed`, placed at the conversation's `ingest_seq`; `accepted_at` set
   when the change is accepted (here or through the account's trust choice) settles it. Never sent,
@@ -1744,7 +1777,7 @@ chunks of 500 rows per write transaction, so no write blocks the writer for long
 | S13.6 Outbox | items whose client id is older than 30 days become `expired` (S6.15), but for a message that never left a chat of two (S6.14); an `accepted` edit or reaction whose own envelope never came (its queue row expired) is deleted then, with its pending drawing (limit L4) |
 | S13.7 Holds | none expire on time alone; a hold ends when its attachment is stored, terminal, or past `expires_at` (S6.4, S12.1) |
 | S13.8 Own prekeys | The private key is deleted from the Keychain, and the row set to state 2, once every queue number up to its `watermark` is at or below `queue_committed`; with long keeping also once the queue was read to its end an hour after its window; and 30 days (182 with long keeping) and 1 hour after its `not_after` at the latest (protocol §7 rule 6). Rows in state 2 are removed after `delete_by` |
-| S13.11 Held and sent | `held_envelope` rows are cleaned up by age only while their conversation is not here (S6.1); `sent_record` rows (and their audience) older than 7 days deleted |
+| S13.11 Held and sent | `held_envelope` rows are cleaned up by age only while their conversation is not here (S6.1); `sent_record` rows (and their audience) older than 7 days deleted, at each connect, 200 in a write |
 | S13.9 Handoff | as S6.22 |
 | S13.10 SQLite | Through `writeWithoutTransaction`: `PRAGMA optimize`; `checkpoint(.truncate)` (S10.4); `VACUUM` only when free pages exceed 25 % and 8 MB, in a `BGProcessingTask` with the phone charging (it needs twice the space and holds the writer). FTS5 `optimize` once a week, in a `write` |
 

@@ -181,10 +181,10 @@ enum BodyEncoder {
         return fittingPreviews(json(o))
     }
 
-    /// For an edit of a message that never left: its words, with everything else it carries, a
-    /// countdown too.
-    static func foldingEdit(in body: Data, text: String) -> Data {
-        let edited = replacingText(in: body, with: text, mentions: [])
+    /// For an edit of a message that never left, or that goes to someone again under its own id: its
+    /// words, with everything else it carries, a countdown too.
+    static func foldingEdit(in body: Data, text: String, mentions: [ID16] = [], ranges: [MentionRange] = []) -> Data {
+        let edited = replacingText(in: body, with: text, mentions: mentions, ranges: ranges)
         guard let old = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any],
               var o = (try? JSONSerialization.jsonObject(with: edited)) as? [String: Any]
         else { return edited }
@@ -214,6 +214,23 @@ enum BodyEncoder {
         var o: [String: Any] = ["t": "receipt", "state": state.rawValue, "targets": targets.map(\.uuidString)]
         if let seq { o["seq"] = NSNumber(value: seq) }
         return json(o)
+    }
+
+    static func resendRequest(targets: [ID16]) -> Data {
+        json(["t": "resend_request", "targets": targets.map(\.uuidString)])
+    }
+
+    /// The answer to one. `header` is the original's for this recipient, `sig` its signature.
+    static func resend(_ body: Data, header: EnvelopeHeader, sig: Data) -> Data {
+        var original: [String: Any] = [
+            "client_id": header.clientID.uuidString, "sender_ts": NSNumber(value: header.senderTs),
+            "membership_version": NSNumber(value: header.membershipVersion), "class": header.envelopeClass.wireName, "notify": header.notify.wireName,
+            "body_b64": Base64URL.encode(body), "sig": Base64URL.encode(sig),
+        ]
+        if let reply = header.reply {
+            original["reply"] = ["client_id": reply.clientID.uuidString, "sender_account": reply.senderAccount.uuidString]
+        }
+        return json(["t": "resend", "original": original])
     }
 
     enum ProfilePhoto: Equatable, Sendable {

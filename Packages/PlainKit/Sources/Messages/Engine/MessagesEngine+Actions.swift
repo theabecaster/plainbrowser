@@ -556,6 +556,7 @@ extension MessagesEngine {
             return c
         }
 
+        let sealedBundle = sealed.flatMap { try? Wire.decode(Wire.BundleRequest.self, from: $0) }
         enum Stored: Sendable { case unknownConversation, declined, exists, cancelled, new(conversationRow: Int64, messageID: Int64, reply: (ID16, ID16)?) }
         let sampledServerNow = sampledServerNowMs
         let plainTeam = config.plainTeam
@@ -589,6 +590,12 @@ extension MessagesEngine {
                        try db.int("SELECT 1 FROM message WHERE id = ? AND state != 4 AND card_url IS NOT NULL", [existing]) != nil,
                        try db.int("SELECT 1 FROM attachment WHERE message_id = ? AND kind = 2", [existing]) == nil {
                         try Self.insertCardImage(kept.up, w: kept.w, h: kept.h, fileName: kept.file, messageID: existing, nowMs: now, in: db)
+                    }
+                    // The copy does not name the devices, the bundle does. A share is no reply.
+                    if let sealedBundle,
+                       try db.int("SELECT 1 FROM message WHERE id = ? AND state != 4", [existing]) != nil,
+                       try db.int("SELECT 1 FROM sent_record WHERE client_id = ?", [client.bytes]) == nil {
+                        try Self.keepSent(sealedBundle, of: content(firstCard, reply: nil), kind: .message, message: existing, conversationRow: conversationRow, in: db)
                     }
                     return .exists
                 }
@@ -634,6 +641,9 @@ extension MessagesEngine {
                         sql: "UPDATE outbox SET bundle = ?, state = 2, next_attempt_at = ? WHERE client_id = ? AND state = 1",
                         arguments: [sealed, Int64(now + (answered ? UInt64(FixedChoices.messagesHandoffSettleWait * 1000) : 0)), client.bytes]
                     )
+                    if let sealedBundle {
+                        try Self.keepSent(sealedBundle, of: outgoing, kind: .message, message: messageID, conversationRow: conversationRow, in: db)
+                    }
                 }
                 if let kept = keptPicture {
                     try Self.insertCardImage(kept.up, w: kept.w, h: kept.h, fileName: kept.file, messageID: messageID, nowMs: now, in: db)

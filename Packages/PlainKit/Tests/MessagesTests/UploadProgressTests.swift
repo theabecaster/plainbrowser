@@ -131,10 +131,13 @@ import Testing
             conversationID: conversation
         )
         #expect(sent)
-        try await eventually("every item is up", seconds: 30) { await engine.transferShown[id] == FixedChoices.messagesUploadedShare }
-        let item = await engine.messages(conversationID: conversation, limit: 20).items.first { $0.id == id }
-        #expect(item?.delivery == .sending)
-        #expect(MediaTests.media(item).map(\.state) == [.ready])
+        // The last byte fills the bar, and the item is up only with the server's answer after it.
+        try await eventually("every item is up") {
+            let item = await engine.messages(conversationID: conversation, limit: 20).items.first { $0.id == id }
+            return MediaTests.media(item).map(\.state) == [.ready]
+        }
+        try await eventually("the bar is full") { await engine.transferShown[id] == FixedChoices.messagesUploadedShare }
+        #expect(await engine.messages(conversationID: conversation, limit: 20).items.first { $0.id == id }?.delivery == .sending)
         await pair.server.holdBundles(of: "ana", false)
         try await eventually("nothing is kept once it is sent", seconds: 30) { await engine.transferShown[id] == nil }
         await pair.stop()

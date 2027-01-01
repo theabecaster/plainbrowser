@@ -651,17 +651,18 @@ import Testing
     }
 
     /// The waiters time out (the work stays owed, as for a busy lock), and the late answer is ended
-    /// at once.
+    /// at once. No clock answers: the bound is over whenever the wait is.
     @Test func startPastItsBoundTimesOutAndEndsLate() async throws {
         let dir = try tempDir("start-past-bound")
         defer { try? FileManager.default.removeItem(at: dir) }
         let port = RecordingPort(root: dir)
-        port.startDelay = .milliseconds(Int(CountdownChoices.sharedLockAssertionStartMs) + 800)
+        port.manualStart = true
         let lock = CountdownEffectLock(lockDirectory: dir)
         await SharedFileLock.withAssertionPort(port) {
             await #expect(throws: CountdownEffectLock.Failure.timedOut) {
-                try await lock.withLock(key: "a:k", deadlineMs: 50) { 1 }
+                try await within("the start's bound ends the wait") { try await lock.withLock(key: "a:k", deadlineMs: 50) { 1 } }
             }
+            port.answerStarts()
             let deadline = ContinuousClock.now + .seconds(5)
             while port.events.filter({ $0.hasPrefix("end") }).isEmpty, ContinuousClock.now < deadline { await Task.yield() }
         }

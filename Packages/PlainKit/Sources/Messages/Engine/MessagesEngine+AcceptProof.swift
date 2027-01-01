@@ -74,19 +74,31 @@ extension MessagesEngine {
     ///   message of this account's (a request shows who wrote);
     /// - past the cut-over, a photo or file message in a DM without proof: its bundle carries the
     ///   keys of what was uploaded.
+    ///
+    /// A `repair` has its own conditions, asked at the same place (`mayRepair`).
     func mayPost(_ item: OutboxItem) async -> Bool {
-        let condition: String
-        switch try? Body.parse(item.content.body) {
-        case .profile? where item.kind == .control && item.content.withMessage != true: condition = waitsSQL()
-        case .media?, .file?:
-            guard acceptNeedsProof() else { return true }
-            condition = Self.unprovenSQL
-        default: return true
+        if item.kind == .repair { return await mayRepair(item) }
+        let body = try? Body.parse(item.content.body)
+        if case .profile? = body, item.kind == .control, item.content.withMessage != true {
+            return await !isWaiting(item.conversationRow, waitsSQL())
         }
-        guard let store else { return false }
+        return await !waitsForProof(body, in: item.conversationRow)
+    }
+
+    /// A photo or file for a DM without proof.
+    func waitsForProof(_ body: Body?, in conversationRow: Int64) async -> Bool {
+        switch body {
+        case .media?, .file?: if acceptNeedsProof() { await isWaiting(conversationRow, Self.unprovenSQL) } else { false }
+        default: false
+        }
+    }
+
+    /// True also when it cannot be read.
+    private func isWaiting(_ conversationRow: Int64, _ condition: String) async -> Bool {
+        guard let store else { return true }
         return (try? await store.read { db in
-            try db.int("SELECT 1 FROM conversation c WHERE c.id = ? AND c.kind = 0 AND \(condition)", [item.conversationRow]) == nil
-        }) ?? false
+            try db.int("SELECT 1 FROM conversation c WHERE c.id = ? AND c.kind = 0 AND \(condition)", [conversationRow]) != nil
+        }) ?? true
     }
 
     /// What a statement the server handed over is worth (protocol §10A "Checking one"). The

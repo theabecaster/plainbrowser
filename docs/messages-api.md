@@ -1103,7 +1103,8 @@ failure (network, 5xx, 429, `not_uploaded`, a 400, 403 or 408 of the PUT) retrie
 Retry. Each item of a message counts its own tries. A 429 or 5xx with `Retry-After` sets a time,
 that one or a little later (`messagesTransferServerSpread`), before which no reconnect, Retry or
 relaunch asks again, and no other item: it is looked at right before each reserve and finalize.
-`quota` refuses by size, so it holds only objects at least as large as the one refused. A stored
+That of a 5xx is believed for at most 60 s (`messagesServerWaitLimit`): after a longer one the item asks
+again 60 to 70 s later, and no try is counted. `quota` refuses by size, so it holds only objects at least as large as the one refused. A stored
 time further off than any the server or the ladder can ask for (the device's clock went back) is
 over.
 
@@ -1112,9 +1113,10 @@ and so does one the app was ended in. On a link known to be slow an item goes in
 first try, with one reserve: the last text, part or whole object of this phone took over
 `messagesSlowPost` (a text's connection set-up left out) and brought fewer than
 `messagesUploadSlowBytes` a second, or was cut off, less than `messagesUploadSpeedKept` ago, and it
-began on this network. A reserve is never asked twice for this: when
-the first slow request is the item's own reserve, it goes whole. A reserve without an answer is
-repeated as it was. After a cut, finalize is asked first; on `not_uploaded` the same sealed
+began on this network. A text that is slow while a part or whole object of a message is under way
+does not count: it waits for the upload's bytes on a good link too. A reserve is never asked twice
+for this: when the first slow request is the item's own reserve, it goes whole. A reserve without an
+answer is repeated as it was. After a cut, finalize is asked first; on `not_uploaded` the same sealed
 file is reserved again with `resumable`, under another key. An `upload` in the answer means an older
 server: it gets the whole PUT. The upload is kept on the phone before its first part leaves (storage
 S12.7), so every later try, also after a relaunch, begins with `GET …/parts`: `complete` is

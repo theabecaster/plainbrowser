@@ -678,6 +678,12 @@ actor FakeServer: MessagesTransport {
             row["kind"] as? String == "envelope" && row["sender_account"] as? String == id ? row["client_id"] as? String : nil
         }
     }
+    /// The same envelopes as the queue rows they came in.
+    func envelopeRows(to device: ID16, from sender: String) throws -> [Data] {
+        guard let id = accounts[sender]?.id.uuidString else { return [] }
+        return try (allRows[device] ?? []).filter { $0["kind"] as? String == "envelope" && $0["sender_account"] as? String == id }
+            .map { try JSONSerialization.data(withJSONObject: $0) }
+    }
     func loseAnswer(_ path: String, times: Int) { lostAnswers[path] = times }
     func garble(_ path: String, times: Int) { garbled[path] = times }
     private var garbled: [String: Int] = [:]
@@ -720,10 +726,14 @@ actor FakeServer: MessagesTransport {
     }
 
     /// On the streams open now, which go on.
+    /// Never above the head of a queue, or the phone's acknowledgement of it is refused (`skipNumbers`).
     func tellExpired(through place: UInt64) {
         let meta: [String: Any] = ["head": place, "expired_through": place, "retired_prekeys": [], "generation": streamConnects]
         for (_, list) in streams { for c in list.values { c.yield(event("meta", meta, id: nil)) } }
     }
+
+    /// Rows this device was never told of took the next numbers.
+    func skipNumbers(_ count: UInt64, of device: ID16) { heads[device, default: 0] += count }
 
     /// Under a new queue number.
     func replayLastEnvelope(to account: String) {
@@ -1356,10 +1366,10 @@ actor FakeServer: MessagesTransport {
         }
     }
 
-    /// The next message envelope queued for `name` carries these members instead, on the stream and
-    /// in the queue alike.
-    private var damages: [String: [String: String]] = [:]
-    func damageNextMessage(to name: String, _ members: [String: String]) { damages[name] = members }
+    /// The next message envelope queued for `name`, or for that one device of theirs, carries these
+    /// members instead, on the stream and in the queue alike.
+    private var damages: [String: (members: [String: String], device: ID16?)] = [:]
+    func damageNextMessage(to name: String, _ members: [String: String], device: ID16? = nil) { damages[name] = (members, device) }
     /// The next message envelope reaches `name`'s streams cut off; the queue has it whole.
     private var cuts: Set<String> = []
     func cutNextMessage(to name: String) { cuts.insert(name) }
@@ -1372,7 +1382,10 @@ actor FakeServer: MessagesTransport {
         row["q"] = q
         var isCut = false
         if row["class"] as? String == "message", let name = accounts.first(where: { $0.value.devices[device] != nil })?.key {
-            for (member, value) in damages.removeValue(forKey: name) ?? [:] { row[member] = value }
+            if let damage = damages[name], damage.device == nil || damage.device == device {
+                damages[name] = nil
+                for (member, value) in damage.members { row[member] = value }
+            }
             isCut = cuts.remove(name) != nil
         }
         queues[device, default: []].append(row)

@@ -112,7 +112,7 @@ import Testing
         }
         #expect(tries > 6)
         #expect(await line.rows().first?.state != 3)
-        #expect(await line.ana.item("one", in: line.ben)?.delivery == .sending)
+        #expect(await line.ana.item("one", in: line.ben)?.delivery == .waitingToSend)
         await line.server.refuse(Self.bundles, times: 0, status: 503, code: "unavailable")
         try await eventually("try \(tries + 1)") { await line.rows().first.map { $0.next > line.now } ?? true }
         if let next = await line.rows().first?.next { try await line.pass(to: next) }
@@ -150,6 +150,125 @@ import Testing
         await line.stop()
     }
 
+    /// "Sending" for ten minutes, then "Waiting to send", in the open chat and in the list, by itself.
+    @Test(arguments: [false, true]) func aTextHeldForLongSaysThatItWaits(relaunched: Bool) async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-server-wait-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        var line = try await Line.make(directory: directory)
+        await line.server.refuse(Self.bundles, times: 1_000, status: 503, code: "unavailable", retryAfter: 3_600, forAccount: "ana")
+        let start = line.now, limit = Int64(FixedChoices.messagesOutboxGiveUpAfter * 1000)
+        _ = await line.ana.send("one", in: line.ben)
+        var tries: Int64 = 0
+        func refusedAgain(_ line: Line) async throws {
+            tries += 1
+            try await eventually("try \(tries)") { [tries] in await line.rows().first?.attempts == tries }
+        }
+        try await refusedAgain(line)
+        while line.now - start + 65_000 < limit {
+            #expect(await line.ana.item("one", in: line.ben)?.delivery == .sending)
+            try await line.pass(to: try #require(await line.rows().first).next)
+            try await refusedAgain(line)
+        }
+        let young = await line.ana.send("other", in: line.cal)
+        #expect(await line.ana.item("one", in: line.ben)?.delivery == .sending)
+        try await eventually("the list") { [line] in await line.list(line.ben) == .sending }
+        let told = await line.ana.probe.changes
+        try await line.pass(to: try #require(await line.rows().first).next)
+        try await refusedAgain(line)
+        #expect(line.now - start >= limit)
+        try await eventually("the list says it") { [line] in await line.list(line.ben) == .waitingToSend }
+        try await eventually("the open chat is told") { [line] in await line.ana.probe.changes > told }
+        #expect(await line.ana.item("one", in: line.ben)?.delivery == .waitingToSend)
+        #expect(await line.ana.item("other", in: line.cal)?.delivery == .sending)
+        if relaunched {
+            line = try await line.relaunched(directory)
+            #expect(await line.ana.item("one", in: line.ben)?.delivery == .waitingToSend, "before it connects")
+            await line.ana.engine.setActive(true)
+            try await eventually("connected") { [line] in await line.ana.probe.connection == .connected }
+            try await eventually("the list says it again") { [line] in await line.list(line.ben) == .waitingToSend }
+        }
+        // While it asks again it does not go back to "Sending".
+        await line.server.hold(Self.bundles, of: "ana")
+        try await line.pass(to: try #require(await line.rows().first).next)
+        try await eventually("it asks") { [line] in await line.server.waitingCount(Self.bundles) == 1 }
+        #expect(await line.ana.item("one", in: line.ben)?.delivery == .waitingToSend)
+        await line.server.refuse(Self.bundles, times: 0, status: 503, code: "unavailable")
+        await line.server.release(Self.bundles)
+        try await eventually("all went") { [line] in await line.rows().isEmpty }
+        #expect(await line.server.postedBundleClientIDs.contains { $0.uuidString == young })
+        try await eventually("sent") { [line] in
+            let chat = await line.ana.item("one", in: line.ben)?.delivery, list = await line.list(line.ben)
+            return [.sent, .delivered, .read].contains(chat) && [.sent, .delivered, .read].contains(list)
+        }
+        await line.stop()
+    }
+
+    /// Countdown answers wait with everything else, and go in the order they were given.
+    @Test func countdownAnswersWaitAndGoInOrder() async throws {
+        let line = try await Line.make()
+        var made: [(chat: String, id: String)] = []
+        for (person, chat) in [(line.friend, line.ben), (line.other, line.cal)] {
+            let id = Identifiers.makeClientID(nowMs: UInt64(line.now)).uuidString
+            await person.engine.send(
+                OutgoingMessage(text: "I'm on", countdown: OutgoingCountdown(durationS: 600, words: "10 min", emptyText: "On in 10 min")),
+                id: id, sentAt: Date(timeIntervalSince1970: Double(line.now) / 1000), conversationID: chat
+            )
+            made.append((chat, id))
+        }
+        let asked = made
+        for (chat, id) in asked { try await eventually("Ana has it") { await line.countdown(id, on: line.ana, in: chat)?.phase == .running } }
+        try await eventually("nothing is left to send") { await line.rows().isEmpty }
+        await line.refuse(Self.bundles, wait: 40)
+        let start = line.now, posted = await line.posts
+        for (n, (chat, id)) in asked.enumerated() {
+            try await line.ana.engine.answerCountdown(n == 0 ? .going : .late, messageID: id, conversationID: chat)
+        }
+        try await eventually("refused") { await line.rows().contains { $0.attempts == 1 } }
+        let order = await line.answers()
+        #expect(order.count == 2)
+        await line.ana.engine.requeueUnanswered()
+        await line.ana.engine.wakeOutbox()
+        try await line.pass(to: start + 40_499)
+        try await nothingMoreGoes()
+        #expect(await line.posts == posted + 1)
+        try await line.pass(to: start + 40_500)
+        try await eventually("both went") { await line.rows().isEmpty }
+        let went = await line.server.postedBundleClientIDs.map(\.uuidString).filter { order.contains($0) }
+        #expect(went == [order[0], order[0], order[1]])
+        for (person, n, answer) in [(line.friend, 0, CountdownAnswer.going), (line.other, 1, .late)] {
+            try await eventually("they see the answer") {
+                await line.countdown(asked[n].id, on: person, in: asked[n].chat)?.answers.contains { !$0.person.isMe && $0.answer == answer } == true
+            }
+        }
+        await line.stop()
+    }
+
+    /// Asking for a message that did not open is a send like the others, and goes behind them.
+    @Test func askingForAMessageAgainWaitsToo() async throws {
+        let line = try await Line.make()
+        await line.server.damageNextMessage(to: "ana", ["ct": Base64URL.encode(Data(repeating: 7, count: 272))])
+        _ = await line.friend.send("lost", in: line.ben)
+        try await eventually("it did not open") { (try? await line.ana.int("SELECT count(*) FROM receive_failure")) == 1 }
+        try await eventually("nothing is left to send") { await line.rows().isEmpty }
+        await line.refuse(Self.bundles, wait: 40)
+        let start = line.now, posted = await line.posts
+        await line.ana.engine.askNow()
+        try await eventually("refused") { await line.rows().first?.attempts == 1 }
+        let asking = try await line.ana.rows("SELECT client_id FROM outbox WHERE kind = 6") { ID16(blob: $0["client_id"] as Data)?.uuidString }
+        let ask = try #require(asking.first ?? nil)
+        #expect(await line.rows().first?.next == start + 40_500)
+        let text = await line.ana.send("other", in: line.cal)
+        await line.ana.engine.wakeOutbox()
+        try await line.pass(to: start + 40_499)
+        try await nothingMoreGoes()
+        #expect(await line.posts == posted + 1)
+        try await line.pass(to: start + 40_500)
+        try await eventually("both went") { await line.rows().isEmpty }
+        #expect(await line.server.postedBundleClientIDs.map(\.uuidString).filter { [ask, text].contains($0) } == [ask, text, ask])
+        try await eventually("Ana reads it") { await line.ana.texts(in: line.ben).contains("lost") }
+        await line.stop()
+    }
+
     @Test func retryOnAnotherTextWaitsToo() async throws {
         let line = try await Line.make()
         await line.server.refuse(Self.bundles, times: 1, status: 413, code: "too_large", forAccount: "ana")
@@ -184,6 +303,37 @@ import Testing
         #expect(await line.posts == posted)
         try await line.pass(to: start + 40_500)
         try await eventually("both went") { await line.rows().isEmpty }
+        await line.stop()
+    }
+
+    /// A message that did not open at Ben's is answered behind everything else, and no sooner than the
+    /// server asks, whether the bundle or what sealing it asks for was refused.
+    @Test(arguments: [bundles, "/devices"]) func anAnswerWaitsTooAndGoesByItself(refused: String) async throws {
+        let line = try await Line.make()
+        await line.server.damageNextMessage(to: "ben", ["ct": Base64URL.encode(Data(repeating: 7, count: 272))])
+        _ = await line.ana.send("lost", in: line.ben)
+        try await eventually("sent, and not opened") {
+            let rows = await line.rows(), texts = await line.friend.texts(in: line.ben)
+            return rows.isEmpty && texts == ["hi", "<unreadable>"]
+        }
+        await line.ana.engine.forgetOfferedDevices()
+        await line.refuse(refused, wait: 40)
+        let posted = await line.posts, asks = line.now + Int64(FixedChoices.messagesAskAgainDelay * 1000)
+        try await eventually("Ben's phone is about to ask") { line.time.waits(until: asks) }
+        line.time.pass(to: asks)
+        try await eventually("refused") { await line.rows().first?.attempts == 1 }
+        let end = line.now + 40_500, tried = refused == Self.bundles ? 1 : 0
+        #expect(await line.rows().first?.next == end)
+        #expect(await line.held() == end)
+        _ = await line.ana.send("other", in: line.cal)
+        try await line.pass(to: end - 1)
+        try await nothingMoreGoes()
+        #expect(await line.posts == posted + tried)
+        #expect(await line.friend.texts(in: line.ben) == ["hi", "<unreadable>"])
+        try await line.pass(to: end)
+        try await eventually("both went") { await line.rows().isEmpty }
+        #expect(await line.posts == posted + tried + 2)
+        try await eventually("Ben has it") { await line.friend.texts(in: line.ben) == ["hi", "lost"] }
         await line.stop()
     }
 
@@ -454,6 +604,22 @@ private struct Line: Sendable {
         return (try? await store?.read { db in
             try Row.fetchAll(db, sql: "SELECT attempts, next_attempt_at, state FROM outbox WHERE state != 5 ORDER BY id").map {
                 (attempts: $0["attempts"] as Int64, next: $0["next_attempt_at"] as Int64, state: $0["state"] as Int64)
+            }
+        }) ?? []
+    }
+
+    func list(_ chat: String) async -> MessageItem.Delivery? { await ana.probe.conversations.first { $0.id == chat }?.previewDelivery }
+
+    func countdown(_ id: String, on person: TestDevice, in chat: String) async -> MessageCountdown? {
+        await person.engine.messages(conversationID: chat, limit: 50).items.first { $0.id == id }?.countdown
+    }
+
+    /// Ana's countdown answers on their way, in the outbox's order.
+    func answers() async -> [String] {
+        let store = await ana.engine.store
+        return (try? await store?.read { db in
+            try Row.fetchAll(db, sql: "SELECT client_id FROM outbox WHERE countdown_action_lc IS NOT NULL ORDER BY id").compactMap {
+                ID16(blob: $0["client_id"] as Data)?.uuidString
             }
         }) ?? []
     }

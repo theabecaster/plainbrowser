@@ -1,4 +1,4 @@
 ---
 version: 1.1.0
 ---
-- Changed photos-files: On a very weak connection, photos and files send faster.
+- Changed photos-files: When Plain's servers are busy, photos and files try again within about a minute.

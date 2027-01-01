@@ -132,9 +132,10 @@ extension MessagesEngine {
         // Countdowns are read against server time, shown on this phone's clock.
         let serverNow = serverNowMs
         let wallNow = nowMs
-        let ownAccount = own.account
+        let ownAccount = own.account, serverHolds = s.serverHoldsSends
         let lists = try? await readStore.read { db -> Lists in
             var out = Lists()
+            let isHeld = try serverHolds || db.serverWait(.bundles, now: wallNow) != nil
             // Only chats that may have a running countdown are folded for their row. The longest
             // one can run is its length plus every +5 Min; a provisional own send has no server
             // time yet.
@@ -186,6 +187,7 @@ extension MessagesEngine {
                       d.body AS draft, d.mentions AS draft_mentions,
                       (SELECT count(*) FROM member m WHERE m.conversation_id = c.id AND m.left_version IS NULL) AS members,
                       (SELECT count(*) FROM outbox o WHERE o.conversation_id = c.id AND o.kind = 0 AND o.state = 0) AS waiting,
+                      (SELECT o.created_at FROM outbox o WHERE o.message_id = m.id AND o.kind = 0 AND o.state IN (1, 2)) AS queued_at,
                       EXISTS (SELECT 1 FROM outbox o WHERE o.conversation_id = c.id AND \(Self.waitsForFriend("o"))) AS away,
                       CASE WHEN c.kind = 1 THEN (SELECT count(*) FROM message u
                         WHERE u.conversation_id = c.id AND u.mentions_me = 1 AND u.counted = 1 AND u.state = 3 AND u.seq > c.read_seq) ELSE 0 END AS unread_mentions,
@@ -324,7 +326,8 @@ extension MessagesEngine {
                     id: id, kind: isGroup ? .group : .dm, title: title, peer: peer, memberCount: Int(r["members"] as Int64), preview: preview,
                     previewIsOwn: own,
                     previewDelivery: own && hasMessage
-                        ? Self.delivery(state: r["m_state"], delivered: (r["delivered"] as Int64?) == 1, read: receiptsOn && (r["read"] as Int64?) == 1, waiting: waiting, away: (r["away"] as Int64) == 1)
+                        ? Self.delivery(state: r["m_state"], delivered: (r["delivered"] as Int64?) == 1, read: receiptsOn && (r["read"] as Int64?) == 1, waiting: waiting,
+                            away: (r["away"] as Int64) == 1 || (isHeld && Self.isLongHeld(queuedAt: r["queued_at"], now: wallNow)))
                         : nil,
                     lastActivity: Self.date(r["last_activity_at"]), unreadCount: Int(r["unread_count"] as Int64),
                     draft: (r["draft"] as String?).flatMap { $0.isEmpty ? nil : $0 },
@@ -455,7 +458,7 @@ extension MessagesEngine {
             return wallNow - min(wallNow, serverNow - serverMs)
         }
         let attachments = attachmentsFolder(), waiting = openChatWaiting
-        let waits = waitsSQL()
+        let waits = waitsSQL(), serverHolds = scope?.serverHoldsSends ?? false
         let page = try? await store.read { db -> (items: [MessageItem], hasEarlier: Bool, latestSeq: Int64, newestPage: String?) in
             guard let conversation = try Row.fetchOne(
                 db,
@@ -473,6 +476,7 @@ extension MessagesEngine {
                 isRequest: (conversation["outgoing_request"] as Int64) == 1, senderBlocked: (conversation["peer_blocked"] as Int64) == 1
             )
             let namesRemoved = mentionCards ? try String.fetchSet(db, sql: "SELECT comment_id FROM comment_mention_removed") : []
+            let isHeld = try serverHolds || db.serverWait(.bundles, now: now) != nil
             let latest: Int64 = conversation["ingest_seq"]
             let hidesMedia = (conversation["hides_media"] as Int64) == 1
             let hiddenMarks = try String.fetchSet(db, sql: "SELECT message FROM hidden_mark WHERE conversation = ?", arguments: [conversationID])
@@ -485,6 +489,7 @@ extension MessagesEngine {
                       m.card_data, m.edit_count, m.delivered, m.read, m.reply_to_id, m.reply_to_client_id, m.mentions, m.membership_version, m.author_id, m.team,
                       a.account_id, a.handle, a.display_name,
                       (SELECT o.state FROM outbox o WHERE o.message_id = m.id AND o.kind = 0) AS outbox_state,
+                      CASE WHEN m.state = 0 THEN (SELECT o.created_at FROM outbox o WHERE o.message_id = m.id AND o.kind = 0 AND o.state IN (1, 2)) END AS queued_at,
                       CASE WHEN m.state = 0 THEN EXISTS (SELECT 1 FROM outbox o WHERE o.message_id = m.id AND o.kind = 0 AND \(Self.heldByFriend("o"))) ELSE 0 END AS away
                     FROM message m JOIN contact a ON a.id = m.author_id
                     WHERE m.conversation_id = ? AND NOT (m.kind = ? AND instr(CAST(m.card_data AS TEXT), '"repeated":true') > 0)
@@ -729,7 +734,8 @@ extension MessagesEngine {
                     delivery: isMe
                         ? Self.delivery(
                             state: state.rawValue, delivered: (r["delivered"] as Int64) == 1, read: receiptsOn && (r["read"] as Int64) == 1,
-                            waiting: held || (waiting && state == .queued), away: isAway
+                            waiting: held || (waiting && state == .queued),
+                            away: isAway || (isHeld && Self.isLongHeld(queuedAt: r["queued_at"], now: now))
                         )
                         : nil,
                     notDeliveredTo: isMe ? leftOut[rowID] ?? [] : [],

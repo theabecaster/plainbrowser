@@ -198,7 +198,8 @@ import Testing
         await pair.server.carryUploads(nil, from: "ana")
         await pair.ana.engine.leftoversUpload.wasCutOff(asked: 100)
         let before = await pair.server.historyUploadSizes("ana").count
-        await pair.server.refuse("/v1/history/records", times: 1, status: status, code: code)
+        // Ben's phone uploads too, whenever it likes.
+        await pair.server.refuse("/v1/history/records", times: 1, status: status, code: code, forAccount: "ana")
         await pair.ana.engine.retryPendingSignOut()
         let went = ids.intersection(await pair.server.historyIDs("ana")).count
         let asked = await pair.server.historyUploadSizes("ana").count - before

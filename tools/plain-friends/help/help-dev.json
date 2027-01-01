@@ -17348,6 +17348,30 @@
    ]
   },
   {
+   "build": 2701011542,
+   "order": 2701011542,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Changed",
+     "article": "photos-files",
+     "text": "On a very weak connection, photos and files send faster."
+    }
+   ]
+  },
+  {
+   "build": 2701011707,
+   "order": 2701011707,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "New",
+     "article": "messages",
+     "text": "A message that couldn't be opened can now come back by itself."
+    }
+   ]
+  },
+  {
    "build": 0,
    "order": 0,
    "version": "1.1.0",
@@ -17355,7 +17379,7 @@
     {
      "kind": "Changed",
      "article": "photos-files",
-     "text": "On a very weak connection, photos and files send faster."
+     "text": "When Plain's servers are busy, photos and files try again within about a minute."
     }
    ]
   }

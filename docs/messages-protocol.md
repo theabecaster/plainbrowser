@@ -875,7 +875,7 @@ so two clients never read one signed body two ways:
 | `group_meta` | `commit` (`commit_hash` of the commit it describes, base64url); then **either** `name` ≤ 64 (the group's name; empty clears it), **or**, with no `name`, the photo: `photo` (attachment ref: a JPEG or PNG of at most 65,536 bytes) with `photo_hash` (SHA-256 of the picture's bytes, base64url), or `no_photo: true` (the group has none); a name or either of those may carry `of` (u64 ≥ 1: this body only says again what the change at that `seq` said); or `want_photo: true` (an ask for the photo; read and ignored, never sent, not kept in the history log) | `commit` MUST equal the envelope's own `membership_hash`. Else `malformed`. A body with `name` is the name and nothing else (a `photo` beside it MUST be an attachment ref and is not read); a body with neither `name`, nor `no_photo: true`, nor `want_photo: true`, nor `photo` with `photo_hash`, is `malformed`; so is `of` 0. **Any member** at the version that covers the row's `seq` may send either (before, admins only: a sender who was not an admin was `malformed`), so step 10's membership check is the whole authorization, and someone removed changes nothing after the removal. **Older builds:** a build before 2026-12-09 requires `name` and an admin: it refuses a photo body and a member's name as `malformed` (a failure record, no row, nothing shown) and keeps what it had. The photo is never a new kind: an unknown kind in class `control` shows as a message on those builds. **[app] One order for both.** The name and the photo are ordered each on its own, by the same rule. A **change** (no `of`) is ordered at its envelope's `seq`. A **repeat** (`of` set: the same word said again, to someone added, to a device that asked, before the server's copy of the photo goes) is ordered at `min(of, seq)`: where the change it repeats was, never above its own envelope. A device takes a word whose order is above the one it holds; below, it drops it. At the order it holds: for the name, the greater name stands (only a false `of` makes two); for the photo with the same `photo_hash`, only the ref is news (a device that shows the picture notes that the server holds a copy until the ref's `expires_at`, and keeps the ref it checked itself; a device that does not show it fetches under this ref, in place of one that failed or is still on its way); for the photo with another `photo_hash` (only a false `of` makes that) the greater hash stands, no photo being the least. So any two devices that get the same words end on the same name and photo, in whatever order the queue and the history log bring them. Nobody is special: any member who holds the picture may repeat it, with the order it holds. A device believes no ref's `expires_at` beyond 31 days from when it came. **What shows:** only the picture the word held names. The one before it may stay on screen while the new one is being fetched; when that fetch fails for good the device shows no photo, so devices that hold the same word show the same. A device ignores a `group_meta` for a conversation its account deleted or is no longer in, and keeps no record of it. **Lines:** a "named the group" or "changed the group photo" line shows only for a change, and only where it differs from the line before it in `seq` order (a build before 2026-12-09 says a name again without `of`: the same name adds no line). A repeat adds none. **Known limit:** `of` is a claim nobody can check. A member running changed software can send a repeat whose `of` is its own `seq`: every device takes it as the newest word, with no line. That is changing the photo or the name, which any member may do, minus the line. **No asking:** `want_photo` is read (it is not `malformed`) and ignored; no device sends it and none answers (a build of 2026-12-09 did, and it could be turned into traffic). A device that misses the picture has it with the next change, the next repeat to someone added, or the next fresh copy. **History log:** only changes are recorded (§9C); repeats and asks are not |
 | `profile` | `name` ≤ 64, `avatar` (attachment ref, optional: the photo, a JPEG or PNG of at most 65,536 bytes), `no_avatar` (bool, optional: the sender has no photo) | Names and avatars are never sent to the server in the clear by this body. One exception, outside Messages: a friend who mentions you in a public Site Comment publishes the name they see for you with the comment (and `privacy.md`, Messages). **[app]** A sender's newest name wins by the envelope's server time `at` (it comes in every shared conversation, so `seq` does not compare), whatever order the queue and the history log bring them in. The photo the same way: `avatar` is a new photo (fetched, then shown in place of the one before), `no_avatar: true` removes it, and a profile with neither says nothing about it (the photo shown stays). A recipient keeps the photo it fetched; the server's copy is needed only once. A sender sends the same ref again in that conversation while the server keeps it 7 days more, and a fresh upload after |
 | `resend_request` | `targets` (1 to 20 client ids) | §11 |
-| `resend` | `original` (`client_id`, `sender_ts`, `membership_version`, `class` and `notify` as the wire's names, e.g. `"message"`, `"normal"`; `reply` optional: `client_id`, `sender_account`; `body_b64` = the original body bytes, base64url) | §11. The only kind allowed above 15,000 bytes: up to 21,000, in bucket 32,768 (below) |
+| `resend` | `original` (`client_id`, `sender_ts`, `membership_version`, `class` and `notify` as the wire's names, e.g. `"message"`, `"normal"`; `reply` optional: `client_id`, `sender_account`; `body_b64` = the original body bytes, base64url; `sig` = 64 bytes, base64url: the sending device's signature, as §8's, over the original's `H` for this recipient, with this envelope's `prekey_id`; without it the body is malformed) | §11. The only kind allowed above 15,000 bytes: up to 21,000, in bucket 32,768 (below) |
 | `sync` | `op`: `delete_conversation` (`conversation_id`, `through_seq`: the receiving device deletes messages up to that `seq` and keeps newer ones; optional `delete_id`, a UUIDv7 naming this delete, the same as the settings record's `cleared_by` entry), `mark_unread` (`conversation_id`, `unread` bool), `prefs` (`read_receipts` bool) | Class `self` only. Keeps the account's own devices in step for actions with no server state |
 | `typing` | `on` (bool) | Class `ephemeral` only; it has no `seq`, so membership is checked against the current receive state and a mismatch is dropped silently; dropped if `sender_ts` is more than 30 s old; never recorded against replay, so a recipient also drops one whose `sender_ts` is not above the last it took from that device in that conversation. **[app]** Sent only to the other members' devices (not the account's own), only in an accepted conversation that is not a request either way, never to or from a blocked account, never to an account whose key change waits, and only while Read Receipts is on; a recipient applies the same rules before showing it. A recipient ends "typing" 10 s after the last `on`, at a `message` envelope from that account, and when its stream ends. Every failure is dropped silently: no failure record, no resend request (decisions.md, "Messages: typing indicators") |
 
@@ -1090,7 +1090,10 @@ none) and `at` when it was deleted (ms): no words. Zero padding to the smallest 
 `card`, `media`, unknown message kinds, `reaction`, `edit`, `unsend`, `receipt`, `profile`,
 `group_meta` when it is a change, `sync`; not `met`, `typing`, `resend_request`, `resend`, nor a
 `group_meta` that carries `of` or `want_photo`), from the queue or released
-from held, the device stores the record for upload. Messages stored before this rule go up once as
+from held, the device stores the record for upload. The original inside a `resend` (§11) is recorded
+as the envelope it is, under its own id, `seq` and time, with the `H` and `sig` that were checked;
+another device of the account may have recorded it with the first ones, and the record that came
+first stays. Messages stored before this rule go up once as
 snapshots, and so do the last 35 days of messages of a device that signs in again under a new
 device id (every phone does after a server restore: operations 7.4), with the place of each
 unsent one as kind 3. An unsend, a deleted conversation (by tap, `sync`, `conversation_state` or the
@@ -1577,24 +1580,39 @@ No rule looks at what the device still holds as pending.
 ### Resend requests
 
 1. A device that recorded `undecryptable` sends `resend_request` (class `control`) with the client
-   ids to the sender account's devices, at most once per id per 24 h and 3 times in all, and stops
-   after 7 days ("This message couldn't be opened.").
+   ids to the one device that sealed them (no other holds what rule 2 needs), at most once per id
+   per 24 h and 3 times in all, and stops after 7 days. The 7 days count from the failure and from
+   the client id's own time: an envelope that waited here longer (for an Accept, a list) and then
+   did not open is not asked for. Never from an account that is blocked, waits for an Accept or
+   can't be verified, nor from a device or member that is gone. At most 100 ids of one device are
+   open at a time (asked for in the last 24 h and still missing). It shows nothing and counts as nothing unsent.
 2. Every sending device keeps, for each envelope bundle it sent in the last 7 days, the set of
    device ids it sealed to (the audience). It answers a request only if: the requesting device is
    in that audience; the requester's account is not now in `changed`; the requesting device is in
    its account's current accepted list; the message is not unsent or deleted by its sender; and it
    has answered that id for that device fewer than 3 times. So a device added later, or an account
    excluded at send time, never gets earlier content through a resend request; only the sender's
-   own Accept sends an excluded account its copies (§6 rule 2).
+   own Accept sends an excluded account its copies (§6 rule 2). The request gives the id
+   and nothing else: everything in the answer is the sender's own record. A message edited since
+   goes with its words of now, as a copy for someone left out does. At most 100 answers to one
+   device and 500 to all in 24 h, one at a time and only when nothing else waits to be sent.
 3. The answer is a `resend` envelope (class `control`, `notify` `none`, new client id, the
    **current** membership version) to the requesting device only, carrying the original's client
-   id, time, version, class, `notify`, reply target and body. The recipient accepts it only for a
-   client id it holds an `undecryptable` record for that still has its placeholder message, with
-   no replay record for the original, from the same sender device (storage S6.5), runs §9's checks
-   on the inner body, stores the message under the **original** client id and time without any
-   notification (an inner body that is not a message, such as an edit or reaction, is applied as
-   that effect at the original row's `seq`, storage S6.5), then writes the original's replay
-   record.
+   id, time, version, class, `notify`, reply target and body, and the original's header signed again
+   for that device (§9 `sig`): the first signature went with the envelope that did not open. The
+   recipient accepts it only for a client id it holds an `undecryptable` record for that still has
+   its placeholder message, with no replay record for the original, from the same sender device, in
+   the same conversation, and only for class `message` (no other leaves a placeholder). It builds
+   the original's `H` itself: conversation, both accounts, both devices and `prekey_id` are those of
+   the answer's own checked header, `membership_hash` is that of its own chain at the placeholder's
+   `seq`, `body_len` and `body_hash` are those of the body it got; the client id names the
+   placeholder; only time, version, `notify` and reply target come from the answer. `sig` MUST
+   verify over that `H` with the device's key in the accepted list, the version MUST be the one at
+   that `seq` with the sender a member (§10), and §9's checks on the inner body MUST pass. Anything
+   else is passed over whole, and the placeholder stays. It stores the message under the
+   **original** client id, time and `seq` without any notification (a reaction is applied as that
+   effect at that `seq`, and the placeholder goes; storage S6.5) and writes the original's replay
+   record in the same transaction. An edit that came while the message was missing waits for it.
 
 ## 12. Reports
 

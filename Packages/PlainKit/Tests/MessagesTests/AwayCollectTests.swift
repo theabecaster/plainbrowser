@@ -132,25 +132,49 @@ import Testing
 
     /// What one wake has no time for, the next goes on with.
     @Test func aWakeOutOfTimeKeepsWhatItHas() async throws {
-        let t = try await away(limit: 2, settle: 0.5)
+        let t = try await away(settle: 0.5), ben = t.ben.engine, limit = Gate()
         // Pages of 25.
-        await t.ben.engine.useSmallerQueuePages()
+        await ben.useSmallerQueuePages()
         let texts = (1...30).map { "text \($0)" }
         try await send(texts, t)
+        await ben.setAwayLimitForTest { await limit.wait() }
+        await t.server.dropCancelledRequests()
         await t.server.hold(Self.page, of: "ben")
         let asked = await pages(t)
-        let waking = Task { await t.ben.engine.backgroundRefresh() }
+        let waking = Task { await ben.backgroundRefresh() }
         try await eventually("the first page is asked") { await t.server.waitingCount(Self.page) == 1 }
         await t.server.releaseOne(Self.page)
         try await eventually("the second page is asked") { await pages(t) == asked + 2 }
-        try await within("the wake ends in its time", seconds: 6) { await waking.value }
+        try await eventually("the first page is acknowledged") { await t.server.queuedRows(of: t.device) == 5 }
+        limit.open()
+        try await within("the wake ends at its limit") { await waking.value }
+        await ben.setAwayLimitForTest(nil)
         #expect(await t.ben.texts(in: t.chat) == ["hi"] + texts.prefix(25))
         #expect(await t.server.queuedRows(of: t.device) == 5)
         await t.server.release(Self.page)
+        // Until then another wake reads nothing.
+        try await eventually("the first wake's read is over") { await !ben.isCollectingAway }
+        #expect(await t.server.queuedRows(of: t.device) == 5)
 
         try await wake(t.ben)
         #expect(await t.ben.texts(in: t.chat) == ["hi"] + texts)
         #expect(await t.server.queuedRows(of: t.device) == 0)
+        await t.stop()
+    }
+
+    /// The limit is the clock's: nobody ends this wake, and its page never comes.
+    @Test func aWakeEndsByItself() async throws {
+        let t = try await away(limit: 0.5, settle: 0.1)
+        try await send(["one"], t)
+        await t.server.dropCancelledRequests()
+        await t.server.hold(Self.page, of: "ben")
+        let began = ContinuousClock.now
+        let waking = Task { await t.ben.engine.backgroundRefresh() }
+        try await eventually("its page is asked") { await t.server.waitingCount(Self.page) == 1 }
+        try await within("the wake ends") { await waking.value }
+        #expect(ContinuousClock.now - began >= .seconds(0.5))
+        #expect(await t.server.queuedRows(of: t.device) == 1)
+        await t.server.release(Self.page)
         await t.stop()
     }
 
@@ -159,6 +183,7 @@ import Testing
         let t = try await away(settle: 0.5)
         try await send(["one", "two"], t)
         let before = await marks(t.ben)
+        await t.server.dropCancelledRequests()
         await t.server.hold(Self.page, of: "ben")
         let waking = Task { await t.ben.engine.backgroundRefresh() }
         try await eventually("its page is on the way") { await t.server.waitingCount(Self.page) == 1 }
@@ -167,6 +192,9 @@ import Testing
         #expect(await marks(t.ben) == before)
         #expect(await t.server.queuedRows(of: t.device) == 2)
         await t.server.release(Self.page)
+        try await eventually("its read is over") { await !t.ben.engine.isCollectingAway }
+        #expect(await marks(t.ben) == before)
+        #expect(await t.server.queuedRows(of: t.device) == 2)
         try await wake(t.ben)
         #expect(await t.ben.texts(in: t.chat) == ["hi", "one", "two"])
         await t.stop()

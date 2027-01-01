@@ -392,6 +392,14 @@ final class AccountSession {
     var friendLooking = false
     var friendLookAgain = false
     var friendTimer: Task<Void, Never>?
+    /// The look for messages to ask for again that comes next (`askSoon`).
+    var asking: Task<Void, Never>?
+    /// Counts the signs that there may be one.
+    var failuresToAsk = 0
+    /// Whether someone may wait for a message sent again: true until a look finds nobody.
+    var answersMayWait = true
+    /// The next answer goes no earlier.
+    var nextAnswerAt: UInt64 = 0
     /// The prekeys last fetched for an account's devices, and when.
     var offered: [ID16: (at: UInt64, devices: [ID16: AudiencePlanner.Offered])] = [:]
 
@@ -445,6 +453,10 @@ final class AccountSession {
     var tellAsked = false
     /// The server's waits that run, each with its end (`serverWaitRuns`).
     var serverWaits: [ServerWait: UInt64] = [:]
+    /// The server's wait holds the sends, also while one of them asks again: until one ends otherwise.
+    var serverHoldsSends = false
+    /// The messages shown as "Waiting to send" for it (`outbox` rows), each with its chat.
+    var longHeld: [Int64: String] = [:]
     var tellsBatch = false
     /// The active loop's drain and a background send's never interleave.
     var draining = false
@@ -865,6 +877,8 @@ final class AccountSession {
         visibleTask = nil
         friendTimer?.cancel()
         friendTimer = nil
+        asking?.cancel()
+        asking = nil
         collecting?.cancel()
         waitingPass?.cancel()
         waitingPass = nil

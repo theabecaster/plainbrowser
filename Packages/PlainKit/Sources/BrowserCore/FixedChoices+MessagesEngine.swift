@@ -189,6 +189,23 @@ extension FixedChoices {
     /// always get through. At 5 kbit/s a receipt takes about 2 s: a text waits for that at most once
     /// in five.
     public static let messagesSendsBeforeReceipt = 5
+    /// Records of sends past their 7 days that one write removes: a send of a large group has a row
+    /// for each device, and a message someone sends waits for the write under way.
+    public static let messagesSentRecordsAtOnce = 200
+    /// Seconds from a connect, or from a message that did not open, to the request for it: what comes
+    /// together goes in one, and the account's history, read at the same time, may bring it first.
+    public static let messagesAskAgainDelay: TimeInterval = 5
+    /// Messages asked for from one device in a day: what a phone misses at once is a handful, and the
+    /// sender answers no more.
+    public static let messagesAskAgainOpen: Int64 = 100
+    /// Messages that did not open one look takes, newest first; the next connect takes more.
+    public static let messagesAskAgainAtOnce = 200
+    /// Answers to one device, and to all, in a day: what a device may ask for, and five such devices.
+    public static let messagesAnswersPerDevice: Int64 = 100
+    public static let messagesAnswersInAll: Int64 = 500
+    /// Seconds from one answer to the next: 30 a minute leave receipts and edits most of the 120
+    /// small bundles the server takes from an account.
+    public static let messagesAnswerGap: TimeInterval = 2
     /// DMs still waiting for an accept that each connect asks the server about, in case this phone
     /// missed the accept's row. The window moves on at each connect (newest first), so an older one
     /// is reached in turn.
@@ -409,9 +426,9 @@ extension FixedChoices {
     /// erase never hangs on a slow network, and what did not go is kept with the pending sign-out
     /// and sent later.
     public static let messagesSignOutFlushWait: TimeInterval = 3
-    /// A wait named by a 5xx holds every send of every chat, and what stands before the server (a proxy,
-    /// a maintenance page) may name an hour: it is believed for twice the ladder's longest wait, then
-    /// one send asks again.
+    /// A wait named by a 5xx holds every send of every chat, or every photo and file, and what stands
+    /// before the server (a proxy, a maintenance page) may name an hour: it is believed for twice the
+    /// outbox ladder's longest wait, then Plain asks again.
     public static let messagesServerWaitLimit: TimeInterval = 60
     /// A wait cut to that limit ends up to this much later, at random: the server wanted more time, so
     /// the phones refused together come back over more than `messagesOutboxReturnSpread`. Beside a

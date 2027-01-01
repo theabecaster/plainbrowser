@@ -8,7 +8,8 @@ import Testing
 /// new countdown, the system is asked for no new card, and one reminder stays. The real engine,
 /// facts and runner with the fake ActivityKit, on the sender's phone (a local card) and a
 /// recipient's (a pushed card).
-@Suite(.serialized, .timeLimit(.minutes(1))) struct CountdownReplaceInPlaceTests {
+// In a whole run the longest test takes most of a minute, and no test here measures time.
+@Suite(.serialized, .timeLimit(.minutes(2))) struct CountdownReplaceInPlaceTests {
     struct Phone {
         let device: TestDevice
         let facts: EngineCountdownFacts

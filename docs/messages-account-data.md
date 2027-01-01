@@ -170,7 +170,8 @@ record always wins over it.
 
 What is recorded: `text`, `card`, `media`, unknown message kinds, `reaction`, `edit`, `unsend`,
 `receipt`, `profile`, `group_meta` and `sync`. Not recorded: `typing` (never queued),
-`resend_request` and `resend` (repairs between two devices), `met` (shows nothing), anything that
+`resend_request` and `resend` (repairs between two devices; the message a `resend` brings is
+recorded like any other, under its own id), `met` (shows nothing), anything that
 failed to open (another own device may have opened it and recorded it), commits (the server keeps
 every commit for the conversation's life; a device fetches them, protocol §10).
 

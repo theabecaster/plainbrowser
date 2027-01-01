@@ -28,7 +28,7 @@
 5 Packages/PlainKit/Tests/FeatureUITests/Passport/AddFriendsModelTests.swift
 2 Packages/PlainKit/Tests/FeatureUITests/Passport/PassportCardPresenceTests.swift
 3 Packages/PlainKit/Tests/FeatureUITests/Passport/PassportFlowOrderTests.swift
-8 Packages/PlainKit/Tests/FeatureUITests/Passport/PassportFlowTests.swift
+6 Packages/PlainKit/Tests/FeatureUITests/Passport/PassportFlowTests.swift
 1 Packages/PlainKit/Tests/FeatureUITests/Passport/PassportLifecycleTests.swift
 1 Packages/PlainKit/Tests/FeatureUITests/Passport/PassportNearbyTests.swift
 1 Packages/PlainKit/Tests/FeatureUITests/Passport/PassportNotificationsAskTests.swift

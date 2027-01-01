@@ -49,14 +49,14 @@ import UIKit
 
     @Test func theLongestFooterWrapsAndKeepsTheMarkBesideItsLastWord() throws {
         let fonts = ChatFonts(category: .accessibilityExtraExtraExtraLarge)
-        let received = try row(message(.delivered, edited: true), fonts: fonts, width: 320)
+        let received = try row(message(.delivered, edited: true), fonts: fonts, width: 240)
         let words = try #require(received.footer), mark = try #require(received.footerMark)
         #expect(words.height > fonts.footer.lineHeight * 1.5, "two lines")
         #expect(mark.minY > words.minY + fonts.footer.lineHeight * 0.9, "the mark is on the last one")
     }
 
     /// The label draws in the plain font, which is the wider one at the largest sizes: no word is ever cut.
-    @Test(arguments: [UIContentSizeCategory.large, .accessibilityLarge, .accessibilityExtraExtraExtraLarge], [CGFloat(320), 375, 390, 402, 440])
+    @Test(arguments: [UIContentSizeCategory.large, .accessibilityLarge, .accessibilityExtraExtraExtraLarge], [CGFloat(240), 320, 375, 390, 402, 440])
     func theWordsAreNeverCut(size: UIContentSizeCategory, width: CGFloat) throws {
         let fonts = ChatFonts(category: size)
         let received = try row(message(.delivered, edited: true), fonts: fonts, width: width)
@@ -96,7 +96,8 @@ import UIKit
         }
         let split = Int((words.maxX + 1 - area.minX) * scale)
         let word = try #require(ink(image, columns: 0..<split)), glyph = try #require(ink(image, columns: split..<Int(area.width * scale)))
-        #expect(abs(glyph.bottom - word.bottom) <= 1, "\(size.rawValue): the word ends at \(word.bottom), the mark at \(glyph.bottom) px")
+        // Round letters reach a little under the baseline, seen in whole pixels only when large.
+        #expect(abs(glyph.bottom - word.bottom) <= (size.isAccessibilityCategory ? 2 : 1), "\(size.rawValue): the word ends at \(word.bottom), the mark at \(glyph.bottom) px")
         #expect(glyph.top >= word.top - 1 && Double(glyph.bottom - glyph.top) >= Double(word.bottom - word.top) * 0.75, "\(word) \(glyph)")
     }
 

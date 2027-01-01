@@ -653,7 +653,7 @@ private struct NewKey: Sendable {
             try await fillCommits(phone, FixedChoices.messagesHeldCommitsOfAbsentGroups, conversation: "'c' || (n % 50)", actor: "'s' || (n % 5)")
             await take(phone, group.invitation, try group.said("hello", by: group.first))
             #expect(try await group.waiting() == (1, isFriend ? 1 : 0))
-            #expect(try await count(phone, "held_commit", "conversation_server_id GLOB 'c*'") == Int64(FixedChoices.messagesHeldCommitsOfAbsentGroups))
+            #expect(try await count(phone, "held_commit", "actor_account LIKE 's%'") == Int64(FixedChoices.messagesHeldCommitsOfAbsentGroups))
             guard isFriend else { return }
             await phone.server.setReadable(true, group.id)
             await phone.engine.resumeHeld(from: nil)

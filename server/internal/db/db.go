@@ -122,6 +122,11 @@ func runTx(ctx context.Context, pool Beginner, opts pgx.TxOptions, fn func(pgx.T
 		_ = tx.Rollback(rctx)
 		cancel()
 	}()
+	n := notifierOf(pool)
+	notes := &noteTx{Tx: tx}
+	if n != nil {
+		tx = notes
+	}
 	if err = fn(tx); err != nil {
 		return err
 	}
@@ -131,7 +136,10 @@ func runTx(ctx context.Context, pool Beginner, opts pgx.TxOptions, fn func(pgx.T
 			return err
 		}
 	}
-	return tx.Commit(ctx)
+	if len(notes.notes) == 0 {
+		return tx.Commit(ctx)
+	}
+	return n.commit(ctx, notes)
 }
 
 // Finish runs at the end of every transaction Tx runs with a context that

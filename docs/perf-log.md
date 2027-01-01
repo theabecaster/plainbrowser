@@ -61,6 +61,7 @@ end the race is in `docs/polish-backlog.md`, "Launch".
 | Date | What | Before | After |
 |---|---|---|---|
 | 2026-12-31 | Writes to the day's shared count of history bytes, for one page | 2 | 1, and none for a page without records |
+| 2026-12-31 | Commits that hold the database's one notification lock through a disk sync, for one text | each that wakes somebody | none |
 
 ## Runs
 

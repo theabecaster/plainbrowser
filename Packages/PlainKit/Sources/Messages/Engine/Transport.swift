@@ -251,7 +251,7 @@ final class URLSessionTransport: MessagesTransport {
     }
 
     func timedData(for request: URLRequest, forLargeRow: Bool) async throws -> (Data, HTTPURLResponse, AnswerTime) {
-        let handler = BoundedDataHandler(limit: .max, isLong: forLargeRow), started = ContinuousClock.now
+        let handler = BoundedDataHandler(limit: longestAnswer, isLong: forLargeRow), started = ContinuousClock.now
         let (data, response) = try await answer(to: request, handler, forLargeRow: forLargeRow)
         return (data, response, handler.time ?? AnswerTime(wait: ContinuousClock.now - started, transfer: .zero))
     }

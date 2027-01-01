@@ -531,6 +531,7 @@ actor FakeServer: MessagesTransport {
     private(set) var bodyLimits: [String: [(bytes: Int, seconds: TimeInterval)]] = [:]
 
     func fail(_ path: String, times: Int) { failures[path] = times }
+    /// "GET /v1/queue" is a page alone: "/v1/queue" is an acknowledgement too.
     func timeOut(_ path: String, times: Int) { timeouts[path] = times }
     private(set) var accountFailures: [String: [String: Int]] = [:]
     func fail(_ path: String, times: Int, of name: String) { accountFailures[name, default: [:]][path] = times }
@@ -1105,7 +1106,7 @@ actor FakeServer: MessagesTransport {
             failures[key] = left - 1
             throw URLError(.notConnectedToInternet)
         }
-        for (key, left) in timeouts where left > 0 && path.contains(key) {
+        for (key, left) in timeouts where left > 0 && "\(method) \(path)".contains(key) {
             timeouts[key] = left - 1
             throw URLError(.timedOut)
         }

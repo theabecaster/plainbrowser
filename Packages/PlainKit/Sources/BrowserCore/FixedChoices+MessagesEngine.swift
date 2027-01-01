@@ -56,6 +56,12 @@ extension FixedChoices {
     /// The background refresh asks iOS for a wake-up at most this often. A prekey window lasts 7
     /// days and 5 are kept ahead, so a daily wake keeps a phone reachable through months unopened.
     public static let messagesBackgroundRefresh: TimeInterval = 24 * 60 * 60
+    /// How long after its start that wake still reads the queue and sends receipts. iOS gives about
+    /// 30 seconds: the rest is for the page under way and the extensions' copy.
+    public static let messagesAwayCollect: TimeInterval = 20
+    /// How long the wake then waits for a row that is being stored. One that still hangs is stored
+    /// whole later, or comes again.
+    public static let messagesAwayCollectSettle: TimeInterval = 3
 
     /// How long a request may hear nothing, and a third of what it may take in all: short enough
     /// that the outbox's own retry takes over instead of a hung request.

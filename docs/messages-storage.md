@@ -1008,6 +1008,21 @@ Accepted limits:
 
 ### Sending (the outbox)
 
+- **S6.12a A background wake** (protocol §7 rule 1, `collectAway`) reads the queue with the same
+  reader, from the stored place to the head: each page is stored, then acknowledged, then the next
+  is asked for.
+  - It asks for no more after `FixedChoices.messagesAwayCollect` from the wake's start, or when iOS
+    cancels it, and then waits at most `messagesAwayCollectSettle` for a batch being stored. What is
+    stored stays, and the next read goes on there. A batch iOS freezes or ends in the middle is
+    committed whole or comes again.
+  - Nobody looks: `delivered` receipts go, `read` and read positions never. No stream, no typing, no
+    sound. Notifications stay as they are, and the icon keeps the last push's badge until Plain
+    connects.
+  - Nothing else of a message is fetched or uploaded until Plain is opened: photos, files, card
+    pictures and friends' faces keep their waiting rows (`AccountSession.picturesWait`).
+  - Messages waiting to go go too, and the history log gets what was stored.
+  - Signed out, ended, banned, in a sign-out's quarantine, or before the phone's first unlock:
+    nothing is asked for.
 - **S6.13 Send is one transaction.** A send inserts the `message` row (state queued) and its
   `outbox` row (state `waiting` until every attachment is `finalized`, else `ready`) together, plus
   outgoing attachment rows. An unsend of the user's erases the local rows at once, in the same

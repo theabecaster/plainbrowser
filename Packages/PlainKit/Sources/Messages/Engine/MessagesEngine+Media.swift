@@ -317,7 +317,7 @@ extension MessagesEngine {
 
     /// Starts the uploads and downloads that are due, and sets a wake for the next retry.
     func kickTransfers() {
-        guard let s = scope, s.store != nil, s.token != nil, s.stored?.enrolled == true else { return }
+        guard let s = scope, !s.picturesWait, s.store != nil, s.token != nil, s.stored?.enrolled == true else { return }
         let key = s.key
         _ = Self.$bound.withValue(key) {
             Task { await self.startDueTransfers() }
@@ -1487,7 +1487,7 @@ extension MessagesEngine {
     }
 
     func startLoads(_ rows: [Int64], conversation: ID16) {
-        guard let s = scope else { return }
+        guard let s = scope, !s.picturesWait else { return }
         for row in rows where s.loadTasks[row] == nil && !s.loadQueue.contains(row) { s.loadQueue.append(row) }
         startQueuedLoads()
     }

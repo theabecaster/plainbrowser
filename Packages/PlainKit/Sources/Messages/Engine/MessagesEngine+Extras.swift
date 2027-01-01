@@ -880,6 +880,13 @@ extension MessagesEngine {
     private func downloadCardImage(messageID: Int64, conversation: ID16, retrying: Bool = false) async {
         await withSession(orElse: ()) {
             guard let s = scope else { return }
+            guard !s.picturesWait else {
+                // Without a wait of its own: the next connect fetches it (`retryWaitingCardImages`).
+                if s.cardImageRetries[messageID] == nil {
+                    s.cardImageRetries[messageID] = CardImageRetry(serverID: "", attempts: 0, notBeforeMs: 0, task: nil)
+                }
+                return
+            }
             if !retrying, let entry = s.cardImageRetries[messageID], entry.task != nil {
                 // Its wait owns it, unless an edit gave the message another picture since.
                 guard let waiting = await waitingCardImageID(messageID), waiting != entry.serverID else { return }

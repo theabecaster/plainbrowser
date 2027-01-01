@@ -584,7 +584,9 @@ u64   not_after              = not_before + 604_800_000 (7 days)
      holds. Private prekeys in the Keychain that no row records are deleted at each upkeep.
    - **Background refresh.** iOS wakes Plain about daily (`BGAppRefreshTask`,
      `FixedChoices.messagesBackgroundRefresh`) to run this rule while Plain is not opened, so a
-     phone left alone for weeks stays reachable.
+     phone left alone for weeks stays reachable. The same wake then collects what waits in the
+     queue (storage S6.12a). iOS decides when a wake comes, and sends none to an app that was
+     force-quit, or that nobody opens for long: a wake is help, never a promise.
 2. The server stores signed prekeys, refuses any whose signature, owner or window length is wrong
    or whose window overlaps an existing one of the same device (but for a replacement more than 14
    days ahead, `messages-api.md` §6 "Long keeping"), and returns for each device the

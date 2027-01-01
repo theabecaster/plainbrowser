@@ -65,6 +65,9 @@ struct MessagesEngineConfiguration: Sendable {
     var countdownJournalDirectory: URL? = nil
     /// Tests inject their own, so they never race with `ServerTime.shared`.
     var serverTime: ServerTime = .shared
+    /// How long a background wake collects, and then waits for what is being stored.
+    var awayCollectLimit: TimeInterval = FixedChoices.messagesAwayCollect
+    var awayCollectSettle: TimeInterval = FixedChoices.messagesAwayCollectSettle
     /// For its best-effort flush before the erase.
     var signOutFlushWait: TimeInterval = FixedChoices.messagesSignOutFlushWait
     /// Shortens a long countdown message for its Live Activity, on this device. Nil: the card cuts
@@ -3038,6 +3041,7 @@ actor MessagesEngine: MessagesBackend {
         await boot()
         active = value
         if value {
+            scope?.picturesWait = false
             // History stopped by a busy spell runs again; the connect's catch-up reads it.
             scope?.historyRetry.resumeInForeground()
             scope?.historyReadLimit.reset()

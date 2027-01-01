@@ -2136,10 +2136,11 @@ extension MessagesEngine {
 
     // MARK: Background (account minors: prekeys refreshed only while Plain is open)
 
-    /// A background wake: a sign-out to finish, and prekeys kept ahead. No stream, no queue. While
-    /// quarantined it does no account work: only foreground activation finishes a remembered Sign
-    /// Out.
+    /// A background wake: a sign-out to finish, prekeys kept ahead, and what waits in the queue. No
+    /// stream. While quarantined it does no account work: only foreground activation finishes a
+    /// remembered Sign Out.
     func backgroundRefresh() async {
+        let start = ContinuousClock.now
         let wasBooted = booted
         await boot()
         if signOutQuarantined { return }
@@ -2152,7 +2153,9 @@ extension MessagesEngine {
         await retryPendingSignOut()
         await withSession(orElse: ()) {
             guard let session, session.enrolled, !session.invalid, !session.banned, store != nil else { return }
+            // First: a phone without prekeys gets no messages at all.
             await maintainPrekeys()
+            await collectAway(since: start)
             // The Share sheet's list, fresh for when Plain was not opened in a while.
             await writeTrustSnapshotIfNeeded(force: true)
         }

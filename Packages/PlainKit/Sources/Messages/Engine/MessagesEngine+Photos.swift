@@ -327,6 +327,11 @@ extension MessagesEngine {
     /// then dropped.
     func fetchProfilePhoto(_ id: Int64) async {
         guard let s = scope, let startStore = s.store, let token = s.token else { return }
+        guard !s.picturesWait else {
+            // The next connect looks for it, however short ago the last look was.
+            s.photoCheckAt = nil
+            return
+        }
         let sessionKey = s.key
         let now = nowMs
         struct Stored: Sendable {

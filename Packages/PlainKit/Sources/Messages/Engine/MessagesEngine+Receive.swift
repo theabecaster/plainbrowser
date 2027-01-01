@@ -488,6 +488,8 @@ extension MessagesEngine {
 
     /// Blocks made on another phone may have been among the expired rows: the list is read again.
     private func syncBlocksAfterExpiry() {
+        // iOS may end a wake before the answer: the next connect then reads them.
+        if !active { blocksSyncOwed = true }
         if let s = scope, s.live, let token = s.token { Task { await self.syncBlocks(token: token) } }
     }
 

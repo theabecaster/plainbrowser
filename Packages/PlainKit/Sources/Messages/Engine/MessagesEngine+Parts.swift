@@ -168,8 +168,10 @@ extension MessagesEngine {
         request.setValue("bytes \(range.lowerBound)-\(range.upperBound - 1)/\(object.size)", forHTTPHeaderField: "Content-Range")
         let started = ContinuousClock.now
         do {
-            let (data, _) = try await api.ofParts.send(request) { @Sendable [uploadPace] in
-                uploadPace.wasCutOff(body.count, after: ContinuousClock.now - started)
+            let (data, _) = try await uploadPace.uploading {
+                try await api.ofParts.send(request) { @Sendable [uploadPace] in
+                    uploadPace.wasCutOff(body.count, after: ContinuousClock.now - started)
+                }
             }
             guard let answer = try? Wire.decode(Wire.AttachmentPartResponse.self, from: data) else { throw APIError.transport }
             partPace.stored(body.count, in: ContinuousClock.now - started)

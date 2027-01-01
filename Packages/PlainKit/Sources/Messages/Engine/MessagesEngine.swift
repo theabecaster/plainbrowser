@@ -380,6 +380,7 @@ actor MessagesEngine: MessagesBackend {
     let linkPace: LinkPace
     nonisolated let pagePace = PagePace()
     let partPace = PartPace()
+    nonisolated let uploadPace: UploadPace
     let partTurn = PartTurn()
     let api: MessagesAPI
     /// The live session's, for answers, which come in outside the actor.
@@ -2017,6 +2018,8 @@ actor MessagesEngine: MessagesBackend {
         liveReach = Mutex(first.reach)
         let pace = LinkPace(slow: config.slowPost)
         linkPace = pace
+        let uploadPace = UploadPace(slow: config.slowPost)
+        self.uploadPace = uploadPace
         api = MessagesAPI(
             baseURL: config.baseURL ?? config.server.apiBaseURL,
             clientHeader: config.clientHeader,
@@ -2037,7 +2040,10 @@ actor MessagesEngine: MessagesBackend {
                     }
                 }
             },
-            onPost: { pace.posted($0, in: $1) }
+            onPost: { bytes, time, wait in
+                pace.posted(bytes, in: wait == nil ? nil : time)
+                if let wait { uploadPace.sent(bytes, in: wait) } else { uploadPace.wasCutOff(bytes, after: time) }
+            }
         )
         countdownEffectsStore = CountdownAccountEffectsStore(storeDirectory: config.directory)
         countdownIntakeJournal = config.countdownJournalDirectory.map { CountdownIntakeJournal(directory: $0) }

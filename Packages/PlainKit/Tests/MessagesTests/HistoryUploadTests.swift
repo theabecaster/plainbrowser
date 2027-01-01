@@ -431,6 +431,15 @@ import Testing
         _ = await pair.ana.engine.linkPace.takeSlow()
         path.change()
         try await eventually("the next upload is to be small") { await pair.ana.engine.linkPace.takeSlow() }
+        pair.ana.engine.uploadPace.setSlowForTest(true)
+        #expect(pair.ana.engine.uploadPace.isSlow)
+        path.change()
+        try await eventually("the next photo goes whole") { !pair.ana.engine.uploadPace.isSlow }
+        // Nobody watched the network meanwhile.
+        await pair.ana.engine.setActive(false)
+        pair.ana.engine.uploadPace.setSlowForTest(true)
+        await pair.ana.engine.setActive(true)
+        try await eventually("nor after Plain was away") { !pair.ana.engine.uploadPace.isSlow }
         await pair.stop()
     }
 

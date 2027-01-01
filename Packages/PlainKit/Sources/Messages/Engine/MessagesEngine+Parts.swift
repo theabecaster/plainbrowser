@@ -168,9 +168,12 @@ extension MessagesEngine {
         request.setValue("bytes \(range.lowerBound)-\(range.upperBound - 1)/\(object.size)", forHTTPHeaderField: "Content-Range")
         let started = ContinuousClock.now
         do {
-            let (data, _) = try await api.ofParts.send(request)
+            let (data, _) = try await api.ofParts.send(request) { @Sendable [uploadPace] in
+                uploadPace.wasCutOff(body.count, after: ContinuousClock.now - started)
+            }
             guard let answer = try? Wire.decode(Wire.AttachmentPartResponse.self, from: data) else { throw APIError.transport }
             partPace.stored(body.count, in: ContinuousClock.now - started)
+            uploadPace.sent(body.count, in: ContinuousClock.now - started)
             return answer
         } catch let error as APIError {
             switch error {
@@ -280,6 +283,13 @@ extension MessagesEngine {
         UploadPlaces.Item(
             name: item.fileName, row: item.id, size: AttachmentCipher.sealedLength(plaintextLength: Int(item.size)), message: message, client: client
         )
+    }
+
+    /// On another network those that wait for a place may go up whole.
+    func placesAskAnew() {
+        guard let s = scope, !s.places.waiting.isEmpty else { return }
+        s.places.askAnew()
+        kickTransfers()
     }
 
     /// Before the item is sealed and reserved. Without a free place it throws, and the item starts again

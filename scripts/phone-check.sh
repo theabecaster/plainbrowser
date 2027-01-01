@@ -86,7 +86,7 @@ fi
 rm -rf $OUT/phone-check.xcresult
 bounded 480 xcodebuild -project Plain.xcodeproj -scheme Plain -configuration Debug -destination "id=$PLAIN_DEVICE" \
   -derivedDataPath build/phone-check-debug -allowProvisioningUpdates -allowProvisioningDeviceRegistration \
-  PLAIN_BUNDLE_SUFFIX=.dev "PLAIN_DISPLAY_SUFFIX= Dev" -enableCodeCoverage NO \
+  PLAIN_BUNDLE_SUFFIX=.dev "PLAIN_DISPLAY_SUFFIX= Dev" -enableCodeCoverage NO -collect-test-diagnostics never \
   test ${TESTS/#/-only-testing:} -resultBundlePath $OUT/phone-check.xcresult > $OUT/xcodebuild.log 2>&1
 rc=$?
 grep -hE "^PHONECHECK|^PHONEMOTION" $OUT/xcodebuild.log | sort -u > $OUT/evidence.txt

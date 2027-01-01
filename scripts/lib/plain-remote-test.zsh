@@ -1344,8 +1344,10 @@ test_own_tmp() {
   job sk mac1 BG=1; check "shell killed: the job runs" wait_for "started sk && [[ -s $T/child.sk && \$(tmps fake1) == 2 ]]" 30
   d=($t1/pjob<->(N/)); d=${d[1]##*/pjob}
   mkdir -p $c1/pjob$d $t1/pjob$$ $t1/pjob999998 $t1/pjob999997 $t1/plain-x; ln -s $t1/plain-x $t1/pjob999996
-  : >$t1/pjob999997.job; : >$t1/pjob999996.job; print 999999 >$t1/pjob$$.job; mkdir $t1/pjob999995
-  perl -e 'setpgrp(0, 0); sleep 300' & g=$!; print $g >$T/child.g; print $g >$t1/pjob999995.job
+  print plain-job - >$t1/pjob999997.job; print plain-job - >$t1/pjob999996.job; print plain-job 999999 >$t1/pjob$$.job; mkdir $t1/pjob999995
+  # Not notes of ours: other words, and a link to one.
+  mkdir $t1/pjob999994 $t1/pjob999993; print hello there >$t1/pjob999994.job; print plain-job 999999 >$t1/other; ln -s $t1/other $t1/pjob999993.job
+  perl -e 'setpgrp(0, 0); sleep 300' & g=$!; print $g >$T/child.g; print plain-job $g >$t1/pjob999995.job
   touch -t $(date -v-1d +%Y%m%d%H%M.%S) $t1/*(N) $c1/*(N); touch $t1/pjob999997.job
   kill -KILL $d
   check "shell killed: the command ends" wait_for "finished sk && job_gone sk" 60
@@ -1354,7 +1356,7 @@ test_own_tmp() {
   kill $g; wait $g 2>/dev/null
   go n2; job n2 mac1; wait_for "finished n2" 60
   check "then its folders and note go with the next job" eval "[[ ! -e $t1/pjob$d && ! -e $c1/pjob$d && ! -e $t1/pjob$d.job && ! -e $t1/pjob999995 ]]"
-  check "a live job's and a fresh one with no command stay, and what is not ours" eval "[[ -d $t1/pjob$$ && -d $t1/pjob999997 && -d $t1/pjob999998 && -d $t1/plain-x && -L $t1/pjob999996 ]]"
+  check "a live job's and a fresh one with no command stay, and what is not ours" eval "[[ -d $t1/pjob$$ && -d $t1/pjob999997 && -d $t1/pjob999998 && -d $t1/pjob999994 && -d $t1/pjob999993 && -d $t1/plain-x && -L $t1/pjob999996 ]]"
   # A phone job keeps the temp folder of the desktop session.
   phone_env test-1 duo-1 mac1
   go ph; job ph device 'PRE=print -r -- "[$DIRHELPER_USER_DIR_SUFFIX]" >'$T/env.ph

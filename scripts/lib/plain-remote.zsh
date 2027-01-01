@@ -675,12 +675,19 @@ sweep() {
 # TMPDIR and, for Foundation, which asks the system, the suffix the system puts behind the user temp
 # and cache folders (Apple documents it nowhere; without it tests write where they did before). A
 # phone job has none: its command is not under this shell. docs/development.md, "Test Macs".
-# A file beside the folder, pjob<pid>.job, says it is ours and holds the process group of the command:
-# without one nothing is ever removed. Its folders go before it does.
+# A note beside the folder, pjob<pid>.job ("plain-job <process group of the command, - before it runs>"),
+# says it is ours: without one nothing is ever removed. Its folders go before it does.
 # $1 the number. Tests leave folders they made read-only.
+note() {
+  w="" g=""
+  [ -f "$1" ] && [ ! -L "$1" ] && [ -O "$1" ] && { read -r w g <"$1"; } 2>/dev/null
+  [ "$w" = plain-job ] && case $g in -) ;; ""|*[!0-9]*) return 1 ;; esac
+}
+# Whole or not at all: on a full disk the note before it stays.
+put_note() { echo "plain-job $1" >"$tb/pjob$$.new" && mv -f "$tb/pjob$$.new" "$tb/pjob$$.job" && return 0; rm -f "$tb/pjob$$.new"; return 1; }
 drop_tmp() {
   case $1 in ""|*[!0-9]*) return 1 ;; esac
-  [ -f "$tb/pjob$1.job" ] && [ -O "$tb/pjob$1.job" ] || return 1
+  note "$tb/pjob$1.job" || return 1
   for f in "$cb/pjob$1" "$tb/pjob$1"; do
     [ -d "$f" ] && [ ! -L "$f" ] && [ -O "$f" ] || continue
     rm -rf "$f" 2>/dev/null
@@ -700,16 +707,15 @@ make_tmp() {
   # Those of jobs killed with everything around them: their shell and their command are gone (one
   # with no command noted yet: 10 minutes old).
   for m in "$tb"/pjob*.job; do
-    [ -f "$m" ] || continue
-    n=${m##*/pjob}; n=${n%.job}; g=""
+    note "$m" || continue
+    n=${m##*/pjob}; n=${n%.job}
     [ "$n" != $$ ] && kill -0 "$n" 2>/dev/null && continue
-    { read -r g <"$m"; } 2>/dev/null
-    if [ -n "$g" ]; then kill -0 -"$g" 2>/dev/null && continue
+    if [ "$g" != - ]; then kill -0 -"$g" 2>/dev/null && continue
     elif [ "$n" != $$ ] && [ -z "$(find "$m" -mmin +10 2>/dev/null)" ]; then continue; fi
     drop_tmp "$n"
   done
   # A folder or file of that name still there is not ours to use.
-  if [ ! -e "$tb/pjob$$.job" ] && [ ! -e "$tb/pjob$$" ] && [ ! -e "$cb/pjob$$" ] && : >"$tb/pjob$$.job" && mkdir -m 700 "$tb/pjob$$"; then
+  if [ ! -e "$tb/pjob$$.job" ] && [ ! -e "$tb/pjob$$" ] && [ ! -e "$cb/pjob$$" ] && mkdir -m 700 "$tb/pjob$$" && { put_note - || { rmdir "$tb/pjob$$"; false; }; }; then
     mytmp=pjob$$
     export TMPDIR="$tb/$mytmp/" DIRHELPER_USER_DIR_SUFFIX=$mytmp
   else echo "plain-remote: no temp folder of its own for this job" >&2; fi
@@ -757,7 +763,7 @@ if [ -n "$watch" ] && [ -n "$dog" ]; then
   [ -n "$desk" ] && set -- /bin/zsh -fc "$desk" desk "$cmd" "$dog" "$agent" "$kill_wait"
   exec 3<&0
   perl -e "setpgrp(0, 0); exec @ARGV or exit 127" "$@" </dev/null 3<&- & jp=$!
-  [ -n "$mytmp" ] && echo "$jp" >"$tb/$mytmp.job"
+  [ -n "$mytmp" ] && put_note "$jp"
   plain_kill=$kill_wait perl -e "$dog" "$jp" "$watch" <&3 3<&- & dp=$!
   exec 3<&-
   wait "$jp"; r=$?
@@ -851,8 +857,9 @@ waiton+=($hosts)
 # Takes this Mac out of the hosts this job waits for once it is closed, with its ticket and mark.
 leave_closed() {
   [[ $host != actions ]] && (( ${waiton[(Ie)local]} )) && closed || return 0
+  rm -f $qtmp/plain-queue/local/$ticket ${colock:+$colock.line/$ticket}
+  (( ${marked[(Ie)local]} )) && rm -f $qtmp/plain-priority.$lane
   waiton=(${waiton:#local}) ticketed=(${ticketed:#local}) marked=(${marked:#local})
-  rm -f $qtmp/plain-queue/local/$ticket $qtmp/plain-priority.$lane ${colock:+$colock.line/$ticket}
   (( ${#waiton} )) && return 0
   echo "plain-remote: this Mac is closed, use auto:${build_alias[1]:-mac1}" >&2; exit 75
 }
@@ -1160,6 +1167,8 @@ while true; do
     (( ${ticketed[(Ie)$h]} )) || ticketed+=($h)
     ask_gate $h
     [[ $v == go ]] || continue
+    # Closed while the gate was asked.
+    if [[ $h == local ]]; then leave_closed; (( ${waiton[(Ie)local]} )) || continue; fi
     # PLAIN_REMOTE_WAIT is the latest start: a go after it starts nothing (give_up says so).
     (( wait_limit && EPOCHSECONDS - queued >= wait_limit )) && break
     if [[ $h == local ]]; then

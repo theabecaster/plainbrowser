@@ -435,7 +435,7 @@ struct TestAccount {
 
         // Deletion at the watermark, with no clock; and the hard limit.
         let p1 = id(1), p2 = id(2), p3 = id(3)
-        let mine: [(id: ID16, notAfter: UInt64)] = [(p1, now), (p2, now), (p3, now - MessagesRules.prekeyHardDeleteMs)]
+        let mine: [(id: ID16, notAfter: UInt64)] = [(p1, now), (p2, now), (p3, now - Keeping.standard.prekeyHardDeleteMs)]
         let retired: [(id: ID16, watermark: UInt64)] = [(p1, 17), (p2, 18)]
         #expect(PrekeyRules.deletable(held: mine, retired: retired, queueCommitted: 17, nowMs: now) == [p1, p3])
         #expect(PrekeyRules.deletable(held: mine, retired: retired, queueCommitted: 16, nowMs: now - 1) == [])

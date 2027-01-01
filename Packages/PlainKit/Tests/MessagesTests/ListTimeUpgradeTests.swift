@@ -30,7 +30,7 @@ import Testing
         "chat_delete.conversation", "chat_delete.delete_id", "chat_delete.through",
         // m27's tables (its backfill notes every message to read for codes).
         "package_mention.key", "package_mention.message_id", "package_mention.conversation_id", "package_mention.sort_key",
-        "package_mention_todo.message_id",
+        "package_mention_todo.message_id", "own_prekey.taken_at",
     ]
 
     private static func contents(_ db: Database, skip: Set<String> = []) throws -> [String: [String]] {
@@ -117,7 +117,7 @@ import Testing
         }
         print("UPGRADE times before \(before.times), after \(after.times), order \(after.order)")
 
-        #expect(after.applied == before.applied + ["m25.empty-chat-list-time", "m26.friends-and-deletes", "m27.package-mentions", "m28.reaction-evidence", "m29.queue-count"])
+        #expect(after.applied == before.applied + ["m25.empty-chat-list-time", "m26.friends-and-deletes", "m27.package-mentions", "m28.reaction-evidence", "m29.queue-count", "m31.long-keeping"])
         // Cat's and Dan's go back to when they were made; the others stay.
         for (id, t) in after.times { #expect(t.list == after.expected[id], "chat \(id)") }
         for id in wrong { #expect(after.times[id]?.list == before.times[id]?.made, "chat \(id)") }

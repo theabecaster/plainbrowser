@@ -409,6 +409,8 @@ extension MessagesEngine {
             defer { queueDrains -= 1 }
             var asked: UInt64?
             var hasWaited = false
+            var readAt: UInt64 = 0, readServerAt: UInt64?
+            await loadKeeping(s)
             if s.queueResetOwed { await resetQueueCursor() }
             while !Task.isCancelled {
                 let resets = s.queueResets
@@ -423,6 +425,8 @@ extension MessagesEngine {
                 }
                 asked = cursor
                 let page: Wire.QueuePage
+                let began = ContinuousClock.now
+                readAt = nowMs
                 do {
                     page = try await api.page("/v1/queue?after=\(cursor)&limit=", size: s.queuePage, token: token)
                 } catch {
@@ -437,6 +441,9 @@ extension MessagesEngine {
                     }
                     return false
                 }
+                // When it was asked for: a row that came to the queue since may not be in it.
+                let took = UInt64(max(0, (ContinuousClock.now - began) / .milliseconds(1)))
+                readServerAt = sampledServerNowMs.map { $0 - min($0, took) }
                 // A page fetched as one account is never written into another's store.
                 guard s.live, s.token == token, startStore.sameLease(s.store) else { return false }
                 // As `ack_ahead`: the queue started again below this place (a restore). Taken for
@@ -471,6 +478,7 @@ extension MessagesEngine {
                 if page.rows.isEmpty || (page.rows.last?.q ?? 0) >= page.head { break }
             }
             guard !Task.isCancelled, s.live, s.token == token, startStore.sameLease(s.store) else { return false }
+            await noteQueueReadToEnd(at: readAt, serverAt: readServerAt, s)
             await recordQueueReadCompletion(accountTag: drainAccountTag, readLc: drainReadLc, reachedHead: true, in: startStore.base)
             queueCaughtUpOnce = true
             queueDrainsCompleted += 1
@@ -779,8 +787,10 @@ extension MessagesEngine {
                                   !hasCommitsAhead(candidateChain, through: waiting[e.conversationID] ?? 0, before: e.seq) {
                             let rk = ReplayKey(senderAccount: e.senderAccount, senderDevice: e.senderDevice, clientID: e.clientID)
                             let outcome = Opening.check(
-                                plaintext, row: e.fields, own: own.named(ownShownName), prekeyID: prekeyID, nowMs: now,
-                                context: OpeningState(pin: s.trust[e.senderAccount], replayed: batchReplays.contains(rk), chain: candidateChain, nowMs: now)
+                                plaintext, row: e.fields, own: own.named(ownShownName), prekeyID: prekeyID, nowMs: now, keeping: s.kept,
+                                context: OpeningState(
+                                    pin: s.trust[e.senderAccount], replayed: batchReplays.contains(rk), chain: candidateChain, removalClockMs: s.removalClockMs(now)
+                                )
                             )
                             switch outcome {
                             case .accepted(let opened):
@@ -1290,7 +1300,7 @@ extension MessagesEngine {
         let actor = commit.commit.actorAccount, device = commit.commit.actorDevice
         _ = await pin(of: actor)
         // The key of the moment, each time: an identity change can arrive during any fetch below.
-        func actorKey() -> Bytes32? { trust[actor]?.commitActorKey(device, queue: place, nowMs: now) }
+        func actorKey() -> Bytes32? { trust[actor]?.commitActorKey(device, queue: place, nowMs: scope?.removalClockMs(now) ?? now) }
         func apply() -> CommitRowOutcome { chain.applyCommitRow(commit, seq: seq, actorKey: actorKey(), admitted: admitted) }
         func askForActorsList() async throws(APIError) {
             do { try await refreshDevices(actor) } catch { guard error.isFinalRefusal else { throw error } }
@@ -1355,7 +1365,7 @@ extension MessagesEngine {
         let now = nowMs
         let actor = commit.commit.actorAccount
         let blob = SignedBlob.encode(commit.c, commit.sig)
-        let limit = FixedChoices.messagesHeldCommitsPerConversation
+        let limit = scope?.heldCommitsRoom ?? FixedChoices.messagesHeldCommitsPerConversation
         try await store.write { db in
             let conversation = row.conversationID.uuidString
             // Rule 3 first: a row at or below a `seq` already taken is refused, as if applied now.
@@ -1672,14 +1682,14 @@ extension MessagesEngine {
         let pin: ContactTrust?
         let replayed: Bool
         let chain: MembershipChain?
-        let nowMs: UInt64
+        let removalClockMs: UInt64
         /// Of a held envelope; nil for a row taken now.
         var heldAt: QueuePlace?
         /// From another phone of this account: it counts whatever this phone knows of the chat.
         var isOwnDelete = false
 
         func senderDevice(account: ID16, device: ID16, queue: UInt64?) -> SenderDeviceLookup {
-            pin?.senderDevice(device, queue: heldAt ?? queue.map(QueuePlace.arriving), nowMs: nowMs) ?? .unknown
+            pin?.senderDevice(device, queue: heldAt ?? queue.map(QueuePlace.arriving), nowMs: removalClockMs) ?? .unknown
         }
 
         func hasReplay(_ key: ReplayKey) -> Bool { replayed }
@@ -1747,7 +1757,7 @@ extension MessagesEngine {
                 try db.int("SELECT count(*) FROM held_envelope WHERE conversation_server_id = ? AND reason = 2", [conversation.uuidString])
             } ?? 0) ?? 0
             guard s.live else { return nil }
-            guard held < Int64(FixedChoices.messagesHeldEnvelopesPerConversation) else {
+            guard held < Int64(s.heldEnvelopesRoom) else {
                 try await recordFailure(row, result: 0, placeholder: row.envelopeClass == .message && sender != own.account)
                 return conversation
             }
@@ -1776,7 +1786,7 @@ extension MessagesEngine {
                         try await recordFailure(row, result: 1, placeholder: false)
                         return nil
                     }
-                    guard held < Int64(FixedChoices.messagesHeldEnvelopesPerConversation) else {
+                    guard held < Int64(s.heldEnvelopesRoom) else {
                         try await recordFailure(row, result: 0, placeholder: row.envelopeClass == .message && sender != own.account)
                         return conversation
                     }
@@ -1789,8 +1799,8 @@ extension MessagesEngine {
 
         func check() -> OpenOutcome {
             Opening.check(
-                plaintext, row: row.fields, own: own.named(ownShownName), prekeyID: prekeyID, nowMs: now,
-                context: OpeningState(pin: s.trust[sender], replayed: replayed, chain: chain, nowMs: now, isOwnDelete: isOwnDelete)
+                plaintext, row: row.fields, own: own.named(ownShownName), prekeyID: prekeyID, nowMs: now, keeping: s.kept,
+                context: OpeningState(pin: s.trust[sender], replayed: replayed, chain: chain, removalClockMs: s.removalClockMs(now), isOwnDelete: isOwnDelete)
             )
         }
         var outcome = check()
@@ -2140,6 +2150,7 @@ extension MessagesEngine {
 
     /// `resumeHeld` from inside queue processing.
     func resumeHeldNow(from account: ID16?) async {
+        if let s = scope { await loadKeeping(s) }
         let moved = await resumeHeldCommits()
         if let account {
             await recheckHeld(.sender(account))
@@ -2431,8 +2442,10 @@ extension MessagesEngine {
             // of this moment: an identity change can arrive while its commits are fetched.
             func check(_ chain: MembershipChain?) -> OpenOutcome {
                 Opening.check(
-                    p, row: nil, heldAt: Opening.Place(q: held.place.number, seq: held.seq), own: own.named(ownShownName), prekeyID: h.prekeyID, nowMs: now,
-                    context: OpeningState(pin: s.trust[account], replayed: replayed, chain: chain, nowMs: now, heldAt: held.place, isOwnDelete: isOwnDelete)
+                    p, row: nil, heldAt: Opening.Place(q: held.place.number, seq: held.seq), own: own.named(ownShownName), prekeyID: h.prekeyID, nowMs: now, keeping: s.kept,
+                    context: OpeningState(
+                        pin: s.trust[account], replayed: replayed, chain: chain, removalClockMs: s.removalClockMs(now), heldAt: held.place, isOwnDelete: isOwnDelete
+                    )
                 )
             }
             let leavesPlace = h.envelopeClass == .message && account != own.account

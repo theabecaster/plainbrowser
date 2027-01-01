@@ -662,6 +662,15 @@ final class AccountSession {
     var blocksRetry: Task<Void, Never>?
     /// One at a time: a second would take the first's new keys for orphans.
     var prekeyUpkeep = false
+    /// Read from the store once (`loadKeeping`); nil with `keepingLoaded` is a device that was told
+    /// nothing.
+    var longKeeping: LongKeeping?
+    var queueReadToEnd: QueueReadToEnd?
+    var keepingLoaded = false
+    /// A far-key round is under way.
+    var keepsPrekeysLong = false
+    /// The server refused far keys: none are sent before this time of its clock.
+    var prekeysRestUntil: UInt64?
     /// The last share-profile check, held until its `add`.
     var staged: [String: MessagesEngine.StagedCheck] = [:]
     /// A second tap does not act twice.

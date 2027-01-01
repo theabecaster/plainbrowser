@@ -547,7 +547,7 @@ END;
 |---|---|
 | `contact.state` | 0 known (seen in a request or group), 1 accepted, 2 blocked, 3 deleted account (messages kept, protocol §10) |
 | `contact.key_state` | 0 `tofu`, 1 `verified`, 2 `changed` (protocol §5, §6) |
-| `own_prekey.state` | 0 active, 1 retired by the server (its `watermark` set), 2 private key deleted, 3 pending: signed and stored, not yet taken by the server (engine migration `m4.pending_prekeys` adds `signed_pk` and `signed_sig`, the bytes it is sent with; protocol §7 rule 1) |
+| `own_prekey.state` | 0 active, 1 retired by the server (its `watermark` set), 2 private key deleted, 3 pending: signed and stored, not yet taken by the server (engine migration `m4.pending_prekeys` adds `signed_pk` and `signed_sig`, the bytes it is sent with; they stay once it is taken, to ask again for long keeping), 4 replacing: as 3, beside the key it is to replace (`m31.long-keeping` adds `taken_at`, the server's time when it took the key); protocol §7 rule 1 |
 | `held_envelope.reason` | 0 `unverified` (pending), 1 `held` (contact `changed`), 2 behind a `held_commit` of its conversation (`m4.trust`), 3 its conversation is not here, 4 the same, its header alone |
 | `receive_failure.result` | 0 `undecryptable`, 1 `malformed`, 2 `forged`, 3 `stale`, 4 `not_member`, 5 `membership_fork` |
 | `conversation.kind` | 0 direct, 1 group |
@@ -634,7 +634,9 @@ END;
     (protocol §5 "Verification over time").
   - `peer_prekey`: the signed prekeys last fetched, the current and the next window.
     `own_prekey`: this device's windows; `watermark` and `retired_at` from the queue page;
-    `delete_by` = `not_after` + 30 days + 1 hour (protocol §7 rule 6).
+    `delete_by` = `not_after` + 30 days + 1 hour, or 182 days with long keeping (protocol §7 rule 6).
+    `engine_value` "prekeys.long" holds what the server said of long keeping and to which device;
+    "queue.read-to-end" when the queue was last read to its end.
   - `membership_change`: the receive chain and, with `received` 0, commits validated ahead of
     their queue row (the send state, `conversation.send_version`). `change` is the commit `C` and
     its `sig`; `seq` is the commit's. A DM may hold several create commits (protocol §10 rule 9),
@@ -642,7 +644,9 @@ END;
   - `held_envelope`: decrypted envelopes that wait for a device list (`unverified`), for the
     user's Accept (`held`), behind a commit that waits, or for their conversation to begin, with
     their queue number and `seq` for the re-check. The re-check runs at that place: the queue
-    number for the sender's device, the `seq` for the membership version. For conversations that
+    number for the sender's device, the `seq` for the membership version. A conversation that is
+    here holds at most 64 commits and 1,000 envelopes behind them; 400 and 6,000 on a device with long
+    keeping, whose queue may bring six months of a group at once. For conversations that
     are not here they are at most 1,000 for each conversation, 1,000 for each sender and 5,000 in
     all, and wait 30 days; past that the row is a `not_member` failure (`FixedChoices`). Waiting
     messages of friends have a room of their own, with the same limits inside: the accounts in
@@ -741,7 +745,7 @@ Rules:
 Why they hold:
 
 - I2: an envelope's effect and its key commit together (R1), and step 8 refuses a key that
-  exists. Keys live 61 days, and an envelope older than that is `stale` (protocol §11).
+  exists. Keys live 213 days, and an envelope older than that is `stale` on every device (protocol §11).
 - I3: a deleted message was stored by ingest (its key exists), or was this account's own (R4
   writes its key), so its envelope is `duplicate` and its handoff record is discarded. An
   envelope this device never stored arrives at or below `cleared_seq` and stops at the gate, or
@@ -759,7 +763,7 @@ Accepted limits:
   device apply anything twice, bring back anything deleted or unsent, or store content its author
   did not sign.
 - **L2 The server can delay.** An authentic envelope this device never committed can be delivered
-  late, up to 61 days, and is then new. It is shown with its sender's time. This includes a
+  late, up to 61 days (213 with long keeping), and is then new. It is shown with its sender's time. This includes a
   message that was only ever a placeholder here ("Waiting for this message.") deleted with its
   conversation: the device never held its content, so if it opens later, above `cleared_seq`,
   it is new. The placeholder itself and a `resend` for it do not return (S6.5).
@@ -835,7 +839,7 @@ Accepted limits:
     device (a consumed or deleted message redelivered after its prekey went must not return,
     R4; any device, because a rebind changes this device's id and R4's keys carry the id of
     the time; the check reads keys and writes none); (b) the client id's own time (UUIDv7) is
-    more than 61 days behind or 10 minutes ahead of now (opened, it would be `stale`, and its
+    more than 213 days behind or 10 minutes ahead of now (opened, it would be `stale`, and its
     replay key may be gone, S13.2); (c) the claimed sender device is this device (it holds the
     content itself, in its outbox or a handoff record). The engine sends `resend_request`s by the
     counters in the failure row (protocol §11). A message or a `resend` that later opens for the
@@ -1086,7 +1090,7 @@ Accepted limits:
   its `seq` and takes the record away in the copy's transaction (S6.18); an answer that comes after
   the copy queues no second one, and a history snapshot of it is not applied and leaves the log. A
   record not marked goes with the answer, the own copy or the message's row. At most
-  `messagesUnansweredSends` are kept, the oldest not marked going first, each for 61 days as a
+  `messagesUnansweredSends` are kept, the oldest not marked going first, each for 213 days as a
   replay key. A value that does not read, or holds an impossible time, is an empty list. Sign-out
   removes the records and the replay keys with the store; deleting the conversation here takes its
   records and leaves the keys (L3); a delete from another device leaves both, and the unsend goes. A
@@ -1215,7 +1219,7 @@ Accepted limits:
   holds the lock through these steps:
   1. **Consumed?** The record is consumed when a `message` of this account with that client id
      exists (a placeholder, kind 4, does not count: step 3 fills it in place, as S6.5 does), or the replay key (this account, this device, that client id) exists (R1: its copy
-     was ingested, or its message was deleted, R4), or its client id is more than 61 days old
+     was ingested, or its message was deleted, R4), or its client id is more than 213 days old
      (its key may be gone). A consumed record is never imported. If the message exists, is not
      unsent (state 4), and the record has `bundle.bin`, its `sent_record` and `sent_audience`
      rows are inserted if missing (the copy does not name the other recipient devices). Then
@@ -1667,13 +1671,13 @@ chunks of 500 rows per write transaction, so no write blocks the writer for long
 | Step | Rule |
 |---|---|
 | S13.1 Files | Files in `Attachments/` or `Outgoing/` that no `attachment.file_name` references, older than 1 hour and not being installed, deleted; `.tmp` files older than 1 hour deleted; S12.5's pending removals |
-| S13.2 Replay records | `DELETE FROM replay WHERE sent_at < now − 61 days − 10 minutes`. Safe because the protocol refuses timestamps more than 61 days behind (protocol §11: 30 days of accepted age, 30 in the queue, 1 of margin), and a handoff record that old is never imported (S6.21), so a deleted record can never be needed |
-| S13.3 Parked effects, failure records, unanswered sends | `outbox.unanswered` records older than 61 days dropped; `pending_effect` with `sent_at` older than 61 days deleted (its target can no longer arrive); `receive_failure` rows older than 61 days deleted |
+| S13.2 Replay records | `DELETE FROM replay WHERE sent_at < now − 213 days − 10 minutes`. Safe because no device takes timestamps more than 213 days behind (protocol §11: 30 days of accepted age, 182 in the queue, 1 of margin), and a handoff record that old is never imported (S6.21), so a deleted record can never be needed |
+| S13.3 Parked effects, failure records, unanswered sends | `outbox.unanswered` records older than 213 days dropped; `pending_effect` parked longer than 213 days ago deleted (its target can no longer arrive, nor be accepted); `receive_failure` rows older than 213 days deleted |
 | S13.4 Evidence | `message_evidence` past `keep_until` deleted |
 | S13.5 Attachments | `remote` and `failed` past `expires_at` become `expired` |
 | S13.6 Outbox | items whose client id is older than 30 days become `expired` (S6.15), but for a message that never left a chat of two (S6.14); an `accepted` edit or reaction whose own envelope never came (its queue row expired) is deleted then, with its pending drawing (limit L4) |
 | S13.7 Holds | none expire on time alone; a hold ends when its attachment is stored, terminal, or past `expires_at` (S6.4, S12.1) |
-| S13.8 Own prekeys | The private key is deleted from the Keychain, and the row set to state 2, once every queue number up to its `watermark` is at or below `queue_committed`, and at `delete_by` at the latest (protocol §7 rule 6). Rows in state 2 are removed after `delete_by` |
+| S13.8 Own prekeys | The private key is deleted from the Keychain, and the row set to state 2, once every queue number up to its `watermark` is at or below `queue_committed`; with long keeping also once the queue was read to its end an hour after its window; and 30 days (182 with long keeping) and 1 hour after its `not_after` at the latest (protocol §7 rule 6). Rows in state 2 are removed after `delete_by` |
 | S13.11 Held and sent | `held_envelope` rows are cleaned up by age only while their conversation is not here (S6.1); `sent_record` rows (and their audience) older than 7 days deleted |
 | S13.9 Handoff | as S6.22 |
 | S13.10 SQLite | Through `writeWithoutTransaction`: `PRAGMA optimize`; `checkpoint(.truncate)` (S10.4); `VACUUM` only when free pages exceed 25 % and 8 MB, in a `BGProcessingTask` with the phone charging (it needs twice the space and holds the writer). FTS5 `optimize` once a week, in a `write` |
@@ -1717,7 +1721,7 @@ chunks of 500 rows per write transaction, so no write blocks the writer for long
 | Page | 200 messages | S9.3 |
 | List first load | 100 conversations | S9.3 |
 | Search results | 50 | S10.3 |
-| Replay records, failure records, parked effects | 61 days by sender time, plus 10 minutes | S13.2, S13.3 |
+| Replay records, failure records, parked effects | 213 days by sender time, plus 10 minutes | S13.2, S13.3 |
 | Held `unverified` envelopes | until their device is known | S6.1 |
 | Sent records for resends | 7 days | S13.11 |
 | Evidence | 30 days | S13.4 |

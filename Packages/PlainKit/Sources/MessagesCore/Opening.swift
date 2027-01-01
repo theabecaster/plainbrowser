@@ -60,7 +60,7 @@ public struct ReplayKey: Hashable, Sendable {
         self.clientID = clientID
     }
 
-    /// Kept 61 days from the id's own time: an older envelope is `stale` before the record could be
+    /// Kept 213 days from the id's own time: an older envelope is `stale` before the record could be
     /// missed (storage I2).
     public func isExpired(nowMs: UInt64) -> Bool {
         guard let ts = Identifiers.clientIDTimestamp(clientID) else { return true }
@@ -183,10 +183,10 @@ public enum Opening {
     }
 
     /// A re-check passes `row` nil and `heldAt`; both nil is an envelope that never came from the
-    /// queue.
+    /// queue. `keeping`: how long a row may have waited for this device.
     public static func check(
         _ p: EnvelopePlaintext, row: QueueRowFields?, heldAt: Place? = nil, own: OwnIdentity, prekeyID: ID16, nowMs: UInt64,
-        context: some OpeningContext
+        keeping: Keeping = .standard, context: some OpeningContext
     ) -> OpenOutcome {
         let h = p.header
         let place = row.map { Place(q: $0.q, seq: $0.seq) } ?? heldAt
@@ -210,7 +210,7 @@ public enum Opening {
 
         // 7. Time. `typing` has its own, shorter window (§9).
         let ahead = nowMs + MessagesRules.clockSkewAheadMs
-        let maxAge = h.envelopeClass == .ephemeral ? MessagesRules.typingMaxAgeMs : MessagesRules.recipientMaxAgeMs
+        let maxAge = h.envelopeClass == .ephemeral ? MessagesRules.typingMaxAgeMs : keeping.recipientMaxAgeMs
         guard h.senderTs <= ahead, h.senderTs >= nowMs - min(nowMs, maxAge) else { return .failed(.stale) }
 
         // 8. Replay. `typing` is never recorded.

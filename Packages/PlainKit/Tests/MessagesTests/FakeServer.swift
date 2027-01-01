@@ -223,6 +223,83 @@ actor FakeServer: MessagesTransport {
     func setPrekeys(_ name: String, _ device: ID16, _ prekeys: [SignedPrekey]) {
         accounts[name]?.devices[device] = prekeys.map { ["pk": Base64URL.encode($0.pk), "sig": Base64URL.encode($0.sig)] }
     }
+    /// Long keeping (api §6). Off: a server that does not know `keep_long`.
+    private(set) var keepsLong = false
+    func setKeepsLong(_ on: Bool) { keepsLong = on }
+    private(set) var longDevices: Set<ID16> = []
+    struct PrekeyUpload: Sendable {
+        let account: String, keepLong: Bool, keys: [SignedPrekey], taken: Bool
+    }
+    /// Every upload that reached the server, in order, refused ones too.
+    private(set) var prekeyUploads: [PrekeyUpload] = []
+    func prekeyUploads(of name: String) -> [PrekeyUpload] { prekeyUploads.filter { $0.account == name } }
+    private var prekeyStoredAt: [Data: UInt64] = [:]
+    private var refusesReplacements = false
+    func refuseReplacements(_ on: Bool) { refusesReplacements = on }
+    private var watermarks: [ID16: [ID16: UInt64]] = [:]
+    private static let dayMs: UInt64 = 86_400_000
+
+    /// The keys held for windows that have not ended, in order.
+    func liveWindows(_ name: String, _ device: ID16) -> [SignedPrekey] {
+        let now = nowMs()
+        return (accounts[name]?.devices[device] ?? []).compactMap(Self.prekey).filter { $0.prekey.notAfter > now }.sorted { $0.prekey.notBefore < $1.prekey.notBefore }
+    }
+
+    private func offered(_ prekeys: [[String: Any]]) -> [[String: Any]] {
+        let now = nowMs()
+        let held = prekeys.filter { raw in Self.prekey(raw).map { $0.prekey.notAfter > now } ?? true }
+        let sorted = (held.isEmpty ? prekeys : held).sorted { (Self.prekey($0)?.prekey.notBefore ?? 0) < (Self.prekey($1)?.prekey.notBefore ?? 0) }
+        return Array(sorted.prefix(2))
+    }
+
+    /// Before each new row and each page: a key whose window ended gets the last place that can be
+    /// sealed to it. Only with long keeping here: the other tests never saw a list.
+    private func markEndedKeys(_ device: ID16) -> [SignedPrekey] {
+        guard keepsLong, let account = accounts.values.first(where: { $0.devices[device] != nil }) else { return [] }
+        let now = nowMs()
+        let ended = (account.devices[device] ?? []).compactMap(Self.prekey).filter { $0.prekey.notAfter + 600_000 <= now }
+        for p in ended where watermarks[device]?[p.prekey.prekeyID] == nil { watermarks[device, default: [:]][p.prekey.prekeyID] = heads[device] ?? 0 }
+        return ended
+    }
+
+    private var namesNoRetired = false
+    /// A server whose pages never name a retired key.
+    func setNamesNoRetired(_ on: Bool) { namesNoRetired = on }
+
+    private func retired(_ device: ID16, acked: UInt64) -> [[String: Any]] {
+        let now = nowMs()
+        return markEndedKeys(device).compactMap { p -> [String: Any]? in
+            let days = (now - p.prekey.notAfter) / Self.dayMs, mark = watermarks[device]?[p.prekey.prekeyID] ?? 0
+            guard !namesNoRetired, days < 31 || (days < 183 && longDevices.contains(device) && mark > acked) else { return nil }
+            return ["prekey_id": Base64URL.encode(p.prekey.prekeyID.bytes), "watermark": mark]
+        }
+    }
+
+    /// Protocol §7 rule 2: stored whole or not at all. An identical prekey is a no-op; another one
+    /// over a held window is refused, but for a key far ahead and a day old of a device that asks.
+    private func takePrekeys(_ raws: [[String: Any]], long: Bool, device: ID16, held: [[String: Any]]) -> (held: [[String: Any]], code: String?) {
+        let now = nowMs()
+        var out = held, stored = prekeyStoredAt
+        for raw in raws {
+            guard let new = Self.prekey(raw) else { return (held, "malformed") }
+            if out.contains(where: { Self.prekey($0)?.pk == new.pk }) { continue }
+            if let at = out.firstIndex(where: { raw in
+                guard let o = Self.prekey(raw) else { return false }
+                return o.prekey.notBefore < new.prekey.notAfter && new.prekey.notBefore < o.prekey.notAfter
+            }) {
+                guard long, !refusesReplacements, let old = Self.prekey(out[at]), old.prekey.notBefore == new.prekey.notBefore,
+                      new.prekey.notBefore > now + 14 * Self.dayMs, (stored[old.pk] ?? 0) + Self.dayMs <= now
+                else { return (held, "bad_window") }
+                out.remove(at: at)
+            }
+            out.append(raw)
+            stored[new.pk] = now
+        }
+        if long, out.compactMap(Self.prekey).filter({ $0.prekey.notAfter > now }).count > 27 { return (held, "bad_window") }
+        prekeyStoredAt = stored
+        return (out, nil)
+    }
+
     func hasCurrentPrekey(_ name: String, _ device: ID16) -> Bool {
         let now = nowMs()
         return (accounts[name]?.devices[device] ?? []).contains { raw in Self.prekey(raw).map { $0.prekey.notBefore <= now && now < $0.prekey.notAfter } ?? false }
@@ -1154,6 +1231,7 @@ actor FakeServer: MessagesTransport {
     func cutNextMessage(to name: String) { cuts.insert(name) }
 
     private func enqueue(_ row: [String: Any], to device: ID16) {
+        _ = markEndedKeys(device)
         let q = (heads[device] ?? 0) + 1
         heads[device] = q
         var row = row
@@ -1458,38 +1536,33 @@ actor FakeServer: MessagesTransport {
             if profileEvents { publish("profile", ["revision": current + 1], to: otherDevices(of: session.name, except: session.device)) }
             return (200, ["revision": current + 1])
         case ("POST", "devices") where path == "/v1/devices/me/prekeys":
-            // Protocol §7 rule 2: an identical prekey is a no-op; another one over a held window is
-            // refused.
             guard let device = session.device else { return error(403, "device_required") }
-            var held = me.devices[device] ?? []
-            for raw in body["prekeys"] as? [[String: Any]] ?? [] {
-                guard let new = Self.prekey(raw) else { return error(400, "malformed") }
-                if held.contains(where: { Self.prekey($0)?.pk == new.pk }) { continue }
-                let overlaps = held.contains { old in
-                    guard let o = Self.prekey(old) else { return false }
-                    return o.prekey.notBefore < new.prekey.notAfter && new.prekey.notBefore < o.prekey.notAfter
-                }
-                if overlaps { return error(400, "bad_window") }
-                held.append(raw)
-            }
+            let raws = body["prekeys"] as? [[String: Any]] ?? [], asks = body["keep_long"] as? Bool ?? false
+            guard (1...10).contains(raws.count) else { return error(400, "malformed") }
+            let (held, code) = takePrekeys(raws, long: asks && keepsLong, device: device, held: me.devices[device] ?? [])
+            prekeyUploads.append(PrekeyUpload(account: session.name, keepLong: asks, keys: raws.compactMap(Self.prekey), taken: code == nil))
+            if let code { return error(400, code) }
             me.devices[device] = held
             accounts[session.name] = me
-            return (200, ["windows_ahead": 5])
+            guard asks, keepsLong else {
+                longDevices.remove(device)
+                return (200, ["windows_ahead": 5])
+            }
+            longDevices.insert(device)
+            return (200, ["windows_ahead": liveWindows(session.name, device).count, "row_life_s": 15_724_800])
         case ("PUT", "devices") where path == "/v1/devices/me/push":
             if let raw = request.httpBody { pushRegistrations.append(raw) }
             return (204, nil)
         case ("PUT", "devices"), ("POST", "auth"): return (204, nil)
         case ("GET", "accounts") where parts.count == 4 && parts[3] == "devices":
             guard let id = ID16(uuidString: parts[2]), let name = byID[id], let a = accounts[name] else { return error(404, "not_found") }
-            let now = nowMs()
             return (200, [
                 "account_id": a.id.uuidString, "handle": a.handle as Any? ?? NSNull(), "deleted": false,
                 "list": hiddenLists.contains(a.id) ? NSNull() : (shownBehind.contains(a.id) ? behind[a.id] : nil) ?? a.list as Any? ?? NSNull(),
                 "devices": a.devices.map { device, prekeys -> [String: Any] in
                     // The current window's prekey and the next; ended ones only where nothing else is held.
-                    let held = prekeys.filter { raw in Self.prekey(raw).map { $0.prekey.notAfter > now } ?? true }
                     let out = signedOut.contains(device)
-                    return ["device_id": device.uuidString, "dormant": out, "signed_out": out, "prekeys": out ? [] : Array((held.isEmpty ? prekeys : held).prefix(2))]
+                    return ["device_id": device.uuidString, "dormant": out, "signed_out": out, "prekeys": out ? [] : offered(prekeys)]
                 },
             ])
         case ("GET", "accounts") where parts.count == 5 && parts[3] == "devices" && parts[4] == "history":
@@ -1558,7 +1631,7 @@ actor FakeServer: MessagesTransport {
                 rows = Array(rows[...last])
                 return (200, ["rows": rows, "head": rows[last]["q"] ?? 0, "expired_through": expired[device] ?? 0, "retired_prekeys": []])
             }
-            return (200, ["rows": rows, "head": heads[device] ?? 0, "expired_through": expired[device] ?? 0, "retired_prekeys": []])
+            return (200, ["rows": rows, "head": heads[device] ?? 0, "expired_through": expired[device] ?? 0, "retired_prekeys": retired(device, acked: after)])
         case ("POST", "attachments") where parts.count == 2:
             let idempotencyKey = session.name + (request.value(forHTTPHeaderField: "Idempotency-Key") ?? UUID().uuidString)
             if let first = reserveAnswers[idempotencyKey] {
@@ -1631,7 +1704,7 @@ actor FakeServer: MessagesTransport {
                     "error": "devices_changed", "message": "",
                     "accounts": [[
                         "account_id": account.uuidString, "list": list,
-                        "devices": a.devices.map { d, p in ["device_id": d.uuidString, "dormant": false, "prekeys": Array(p.prefix(2))] },
+                        "devices": a.devices.map { d, p in ["device_id": d.uuidString, "dormant": false, "prekeys": offered(p)] },
                     ]],
                 ])
             }

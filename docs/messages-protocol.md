@@ -214,7 +214,8 @@ Removal takes effect at a place in the queue, not at the moment a device hears o
 - A list learned out of band (first contact, a 409, a fetch) is used for **sending** at once. Its
   removals are `pending` for **receiving** until the matching `device_list` row arrives, which
   sets `removed_at_q`; a pending removal becomes final 30 days after it was learned (queue rows
-  live 30 days).
+  live 30 days). With long keeping (§7 rule 1) rows wait longer, so it becomes final only once the
+  device has also read its queue to the end since it learned it, and 182 days after at the latest.
 - An envelope at queue number `q` from device `D` verifies against `D`'s key if `D` is or was in an
   accepted list of the sender and either was never removed, is `pending`, or has `removed_at_q` >
   `q`. The server's ordering (above) puts every envelope `D` legitimately sent before its row.
@@ -575,12 +576,18 @@ u64   not_after              = not_before + 604_800_000 (7 days)
      Prekeys that wait long are made anew: about once a week the device replaces those whose window
      starts more than 15 days ahead, with new keys for the same windows, and deletes an old private
      key only once the server has answered the upload that replaces it. Without the yes it keeps 5.
+     Every upload asks, and a week without one asks by itself. The first 5 windows are seen to
+     before the connect, as for every device; the rest after it, behind texts that wait. What was
+     promised once is kept for: a yes taken back ends new far windows, and no key or row before its
+     time. While the answer to an ask is not known, the device keeps keys as with a yes.
    - **Pending before upload**. New prekeys are recorded first, with
      their signed bytes, as pending (storage `own_prekey.state` 3). An upload without an answer
      is retried with the same bytes, which the server takes as a no-op (rule 2's identical
      prekey), never with new keys for windows the server may already hold (refused as
      overlapping until those windows pass, up to 35 days without refresh). A final refusal drops
-     the pending keys. An enrollment keeps its prekeys with the session until its answer is
+     the pending keys. A key that is to replace another waits beside it (state 4), and its batch is
+     sent again whole: the server stores an upload whole or not at all, so a refusal drops the new
+     keys and leaves the old ones, for another week. An enrollment keeps its prekeys with the session until its answer is
      known, so an enrollment accepted while its answer was lost records the prekeys the server
      holds. Private prekeys in the Keychain that no row records are deleted at each upkeep.
    - **Background refresh.** iOS wakes Plain about daily (`BGAppRefreshTask`,
@@ -1101,7 +1108,7 @@ applied as an envelope from the queue, without the queue cursor, the queue's own
 receipts, read position or notification. Others' messages count as unread past the account's read
 position (`GET /v1/unread` `reads`, read before the pass recounts), the same on every device. The
 replay record is written, so the queue's copy later is a duplicate. A receipt or card edit whose
-message is not here yet waits for it; parked effects go 61 days after they were parked. A snapshot
+message is not here yet waits for it; parked effects go 213 days after they were parked. A snapshot
 creates a message that is missing, with its reactions, counted like any message from the log; on
 one that is here it adds only what is newer (Delivered and Read, an edit past the last applied
 `seq`, a person's newer reaction); an edit at
@@ -1503,15 +1510,16 @@ Limits, none claimed closed:
 
 ### Replay records [recipient]
 
-Kept per device: `(sender_account, sender_device, client_id)` for 61 days (213 with long keeping), in the same transaction
+Kept per device: `(sender_account, sender_device, client_id)` for 213 days, in the same transaction
 as the message, even if the message is later deleted or unsent. It is the one idempotency key: an
 envelope whose record exists is `duplicate` and changes nothing, whoever sent it. A device writes
 no record when it sends. It writes one when it commits an envelope from its queue (step 11), and
 when a client id of its own account stops naming a message on it (the message is deleted, or a
 Retry gives it a new id; storage R4 is the complete rule), so a late copy cannot bring the
-message back. 61 days = 30 days the server
-accepts an old client id (`messages-api.md` §5) + 30 days a row may wait in the queue + 1 day of
-margin. With long keeping a row may wait 182 days, so the same sum is 213 days.
+message back. 213 days = 30 days the server
+accepts an old client id (`messages-api.md` §5) + 182 days a row may wait in the queue with long
+keeping + 1 day of margin. A device without it takes nothing older than 61 days (30 + 30 + 1) and
+keeps its records as long as any other.
 
 The server keeps its own dedup key `(sender_account, sender_device, client_id)` for 37 days
 (30 days of accepted age + 7 of margin). **[server]**
@@ -1803,13 +1811,15 @@ reason.
 | `maxBodyBytes` | 15,000; 21,000 for `resend` |
 | `maxTextScalars` | 4,000 |
 | `prekeyWindow` | 7 days |
-| `prekeyWindowsAhead` | 5; 27 with long keeping |
+| `prekeyWindows` | 5; 27 with long keeping |
+| `prekeyReplaceAhead`, `prekeyReplaceAge` | 15 days, 7 days (long keeping, §7 rule 1) |
 | `prekeyGrace` | 10 min (server acceptance before `not_before` and after `not_after`, until retirement) |
 | `prekeyHardDelete` | `not_after` + 30 days (182 with long keeping) + 1 hour; otherwise deletion follows the watermark (§7 rule 6) |
 | `clockSkewAhead` | 10 min |
 | `submitMaxAge` | 30 days (server) |
 | `queueTTL` | 30 days; 182 with long keeping (server) |
-| `recipientMaxAge`, `replayRecordTTL` | 61 days; 213 with long keeping |
+| `recipientMaxAge` | 61 days; 213 with long keeping |
+| `replayRecordTTL` | 213 days |
 | `serverDedupTTL` | 37 days |
 | `resendRequestsPerMessage` | 3, 24 h apart, within 7 days |
 | `editWindow`, `maxEdits` | 15 min, 5 |

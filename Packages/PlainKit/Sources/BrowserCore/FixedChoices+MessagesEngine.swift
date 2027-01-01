@@ -250,6 +250,8 @@ extension FixedChoices {
     /// Commit rows one conversation may hold while they wait for their actor's key. More than this
     /// is a server filling the device, and the conversation then says it can't be verified.
     public static let messagesHeldCommitsPerConversation = 64
+    /// The same for a phone whose queue keeps rows for 182 days: as many a month.
+    public static let messagesHeldCommitsPerConversationKeptLong = 400
     /// How long a commit row waits for its actor's key: the 30 days a removal learned out of
     /// band takes to become final (protocol §5). Past it the conversation can't be verified.
     public static let messagesHeldCommitMaxAge: TimeInterval = 30 * 86_400
@@ -260,6 +262,9 @@ extension FixedChoices {
     /// this the server is filling the device, and the rest show as messages that couldn't be
     /// opened.
     public static let messagesHeldEnvelopesPerConversation = 1000
+    /// The same for a phone whose queue keeps rows for 182 days: as many a month, about 6 MB of
+    /// text.
+    public static let messagesHeldEnvelopesPerConversationKeptLong = 6000
 }
 
 extension FixedChoices {
@@ -291,9 +296,9 @@ extension FixedChoices {
     /// closed first.
     public static let messagesHistoryUploadDelay: TimeInterval = 3
     /// A parked effect (an edit, reaction or receipt whose message is not here) is dropped this
-    /// long after it was parked: its target can then no longer arrive from the queue (30 days of
-    /// accepted age, 30 in the queue, 1 of margin).
-    public static let messagesParkedEffectLife: TimeInterval = 61 * 86_400
+    /// long after it was parked: no message is opened later than that, from the queue or after an
+    /// Accept it waited for (30 days of accepted age, 182 in the queue, 1 of margin).
+    public static let messagesParkedEffectLife: TimeInterval = 213 * 86_400
     /// A phone that signs in again under a new device id sends its messages from this long back to
     /// the history log once more as snapshots: a server restore goes back at most 34 days
     /// (`restore_too_old`), so these cover every record it can have lost.

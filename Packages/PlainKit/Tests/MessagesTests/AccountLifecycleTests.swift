@@ -230,6 +230,12 @@ import UserNotifications
             let a = await ana.probe.connection, b = await pair.ben.probe.connection
             return a == .connected && b == .connected
         }
+        // So are the first questions for long keeping.
+        try await eventually("the connects' work is done") {
+            let a = await ana.engine.connectWorks, b = await pair.ben.engine.connectWorks
+            return a == 0 && b == 0
+        }
+        let before = await pair.server.count("/v1/devices/me/prekeys")
         let orphan = PrekeyPrivate()
         try ana.secrets.store(orphan)
         // Eight days on: one window is due.
@@ -240,10 +246,10 @@ import UserNotifications
         #expect(pending >= 1)
         await ana.engine.maintainPrekeys()
         #expect(try await pendingPrekeys(ana) == 0)
-        #expect(await pair.server.count("/v1/devices/me/prekeys") == 2)
+        #expect(await pair.server.count("/v1/devices/me/prekeys") == before + 2)
         #expect(try ana.secrets.read(.prekey(orphan.prekeyID)) == nil)
         await ana.engine.maintainPrekeys()
-        #expect(await pair.server.count("/v1/devices/me/prekeys") == 2)
+        #expect(await pair.server.count("/v1/devices/me/prekeys") == before + 2)
         await pair.stop()
     }
 

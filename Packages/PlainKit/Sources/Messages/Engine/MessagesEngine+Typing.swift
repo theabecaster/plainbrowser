@@ -290,7 +290,7 @@ extension MessagesEngine {
         func check() -> OpenOutcome {
             Opening.check(
                 plaintext, row: nil, own: own, prekeyID: prekey.prekeyID, nowMs: now,
-                context: OpeningState(pin: trust[sender], replayed: false, chain: chain, nowMs: now)
+                context: OpeningState(pin: trust[sender], replayed: false, chain: chain, removalClockMs: now)
             )
         }
         var outcome = check()

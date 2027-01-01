@@ -194,7 +194,7 @@ import Testing
         // (d) not made twice; (c) own device; (b) too old; (a) already a message; (e) at or below the cutoff.
         #expect({ !l.ingestUndecryptable(claimedSender: ben, claimedDevice: benDevice, clientID: m, seq: 6, nowMs: now) }())
         #expect({ !l.ingestUndecryptable(claimedSender: me, claimedDevice: myDevice, clientID: cid(2), seq: 7, nowMs: now) }())
-        #expect({ !l.ingestUndecryptable(claimedSender: ben, claimedDevice: benDevice, clientID: cid(3, at: now - 62 * 86_400_000), seq: 8, nowMs: now) }())
+        #expect({ !l.ingestUndecryptable(claimedSender: ben, claimedDevice: benDevice, clientID: cid(3, at: now - 214 * 86_400_000), seq: 8, nowMs: now) }())
         #expect({ !l.ingestUndecryptable(claimedSender: ben, claimedDevice: benDevice, clientID: id(7), seq: 8, nowMs: now) }())
         _ = l.ingest(bens(cid(4), seq: 9, text("here")))
         #expect({ !l.ingestUndecryptable(claimedSender: ben, claimedDevice: id(0x29), clientID: cid(4), seq: 10, nowMs: now) }())

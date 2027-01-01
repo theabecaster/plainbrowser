@@ -763,6 +763,12 @@ final class MessagesStore: Sendable {
                     """)
             }
         }
+        // Long keeping (S13.2): a far key is replaced a week after the server took it, and a chat
+        // may hold six times as much, which is counted at each row it holds.
+        m.registerMigration("m31.long-keeping") { db in
+            try db.execute(sql: "ALTER TABLE own_prekey ADD COLUMN taken_at INTEGER")
+            try db.execute(sql: "CREATE INDEX held_envelope_on_conversation ON held_envelope(conversation_server_id, reason)")
+        }
         return m
     }
 

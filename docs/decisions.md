@@ -2177,6 +2177,8 @@ Unsend and Delete erase the message's records, and the server never stores those
 - Prekeys are saved before they are uploaded, and a retry sends the same bytes.
 - Sign Out works offline. The data goes at once, and the token is kept alone until the server confirms (`PendingSignOuts`).
 - A daily background refresh keeps prekeys ahead, so a phone that is not opened for weeks stays reachable.
+- A phone asks the server to keep its messages for 26 weeks and then holds keys for as many. Keys for weeks far ahead are made after the connect and replaced every week, so they never hold up a text and a copied phone does not hold them for long.
+- What the server promised once is kept for, also when it takes the promise back or its answer was lost: a key deleted too early loses a message for good, one kept too long costs nothing that matters.
 
 ### Messages: account lifecycle edges
 

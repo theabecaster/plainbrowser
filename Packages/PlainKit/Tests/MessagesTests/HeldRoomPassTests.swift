@@ -26,13 +26,17 @@ extension MessagesEngine {
     fileprivate func forgetPins() { scope?.trust = TrustCache() }
 
     /// What is asked for from now on waits in line behind `gate`.
-    fileprivate func holdLine(until gate: Gate) {
+    fileprivate func holdLine(until gate: Gate) -> Task<Void, Never> {
         let previous = scope?.processGate
-        scope?.processGate = Task {
+        let held = Task {
             await previous?.value
             await gate.wait()
         }
+        scope?.processGate = held
+        return held
     }
+
+    fileprivate func isLast(_ task: Task<Void, Never>) -> Bool { scope?.processGate == task }
 }
 
 private actor Gate {
@@ -562,10 +566,9 @@ extension HeldRoomTests {
             await phone.server.show(group.lists, of: group.ana)
             _ = try await phone.engine.refreshDevices(group.ana)
             let gate = Gate()
-            await phone.engine.holdLine(until: gate)
+            let held = await phone.engine.holdLine(until: gate)
             await phone.engine.resumeWaitingChats(isConnected: true)
-            // Long enough to be in line; if it is not yet, it finds the other store from its start.
-            try await Task.sleep(for: .milliseconds(100))
+            try await eventually("the pass is in line") { await !phone.engine.isLast(held) }
             await phone.engine.changeStoreForTest()
             await gate.open()
             try await eventually("no pass runs") { await !phone.engine.isPassing }

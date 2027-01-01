@@ -17103,6 +17103,23 @@
    ]
   },
   {
+   "build": 2612311932,
+   "order": 2612311932,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "message-not-sent",
+     "text": "In a group, \"Not delivered\" stays until your message has gone out, and it goes by itself if that friend is back within 7 days."
+    },
+    {
+     "kind": "Fixed",
+     "article": "messages",
+     "text": "Messages reach a friend's new phone more reliably when your phones' clocks differ."
+    }
+   ]
+  },
+  {
    "build": 0,
    "order": 0,
    "version": "1.1.0",

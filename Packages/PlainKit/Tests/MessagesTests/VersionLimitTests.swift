@@ -83,7 +83,7 @@ import Testing
     }
 
     /// An envelope Ben's phone already holds, as `holdEnvelope` stores it.
-    private func hold(_ made: Made, _ g: Group, reason: Int64) async throws {
+    private func hold(_ made: Made, _ g: Group, reason: Int64, seq: Int64 = 50) async throws {
         let header = made.header, h = header.encoded()
         let sig = try made.key.signing.sign(Envelope.signedBytes(header: h))
         let bytes = SignedBlob.encode(h, SignedBlob.encode(made.body, sig))
@@ -93,10 +93,10 @@ import Testing
             try db.execute(
                 sql: """
                     INSERT INTO held_envelope (queue_number, seq, conversation_server_id, sender_account, sender_device, client_id, reason, plaintext, received_at, server_at)
-                    VALUES (1, 50, ?, ?, ?, ?, ?, ?, ?, ?)
+                    VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                 arguments: [
-                    header.conversationID.uuidString, header.senderAccount.uuidString, header.senderDevice.uuidString,
+                    seq, header.conversationID.uuidString, header.senderAccount.uuidString, header.senderDevice.uuidString,
                     header.clientID.bytes, reason, bytes, at, at,
                 ]
             )
@@ -413,5 +413,139 @@ import Testing
         await ana2.engine.setActive(false)
         await ana2.probe.stop()
         await pair.stop()
+    }
+
+    // MARK: A later version that only a waiting envelope names
+
+    /// A commit of Ana's after the group's first, shown only by `GET .../commits`. Returns its `seq` too.
+    private func laterCommit(_ g: Group, isForged: Bool = false) async throws -> (commit: SignedCommit, seq: Int64) {
+        let state = try #require(await g.ben.engine.chain(of: g.id)).receiveState
+        let ana = try #require(await g.pair.ana.engine.own), ben = try #require(await g.ben.engine.own).account
+        let commit = try SignedCommit(
+            signing: Commit(
+                conversationID: g.id, kind: .group, predVersion: state.version, predHash: state.hash, op: .promote,
+                actorAccount: ana.account, actorDevice: ana.device, issuedAt: g.pair.clock.now, targets: [ben],
+                members: state.members.map { Member(account: $0.account, role: .admin) }
+            ), with: isForged ? DeviceKey() : try #require(try g.pair.ana.secrets.deviceKey())
+        )
+        await g.pair.server.showCommit(g.id, commit)
+        return (commit, Int64(try #require(await g.pair.server.seq(of: g.id))))
+    }
+
+    /// A row is judged by the version that covers its `seq`, also where only an envelope that waits
+    /// names that version.
+    @Test(arguments: [0, 1, 3]) func aRowIsJudgedByTheVersionAWaitingEnvelopeNames(_ reason: Int64) async throws {
+        let g = try await group()
+        try await g.ben.engine.closeForTest()
+        let old = try await made(g, version: 1, text: "old")
+        let later = try await laterCommit(g)
+        try await hold(try await made(g, version: 2, hash: later.commit.commitHash, text: "waits"), g, reason: reason, seq: later.seq + 1)
+        let current = try await made(g, version: 2, hash: later.commit.commitHash, text: "current")
+        let asked = await g.asked()
+        for next in [old, current] { await g.pair.server.injectNext(g.id, next.row, to: "ben") }
+        #expect(await g.ben.engine.drainQueue())
+        let texts = await g.ben.texts(in: g.text).filter { !$0.hasPrefix("<") }, failures = await g.failures(), asks = await g.asked() - asked
+        #expect(texts == ["before", "current"])
+        #expect(failures == [4])
+        #expect(asks == 1)
+        #expect(await g.ben.engine.chain(of: g.id)?.receiveState.version == 2)
+        await g.pair.stop()
+    }
+
+    /// A commit that does not verify is no reason to judge by the version before it.
+    @Test func aCommitThatDoesNotVerifyRefusesTheRowAlone() async throws {
+        let g = try await group()
+        try await g.ben.engine.closeForTest()
+        let old = try await made(g, version: 1, text: "old")
+        let later = try await laterCommit(g, isForged: true)
+        try await hold(try await made(g, version: 2, hash: later.commit.commitHash), g, reason: 0, seq: later.seq + 1)
+        await g.pair.server.injectNext(g.id, old.row, to: "ben")
+        #expect(await g.ben.engine.drainQueue())
+        let texts = await g.ben.texts(in: g.text), failures = await g.failures()
+        #expect(texts.last == "before")
+        #expect(failures == [5])
+        #expect(await g.ben.engine.chain(of: g.id)?.unverifiable == false)
+        await g.pair.stop()
+    }
+
+    /// The same for two that wait: the first is not judged before the version the second names is here.
+    @Test func aWaitingEnvelopeIsJudgedByTheVersionAnotherNames() async throws {
+        let g = try await group()
+        try await g.ben.engine.closeForTest()
+        let old = try await made(g, version: 1, text: "old")
+        let later = try await laterCommit(g)
+        try await hold(old, g, reason: 0, seq: later.seq + 1)
+        try await hold(try await made(g, version: 2, hash: later.commit.commitHash, text: "current"), g, reason: 0, seq: later.seq + 2)
+        let asked = await g.asked()
+        await g.ben.engine.resumeHeld(from: nil)
+        #expect(await g.held() == 0)
+        let texts = await g.ben.texts(in: g.text).filter { !$0.hasPrefix("<") }, failures = await g.failures(), asks = await g.asked() - asked
+        #expect(texts == ["before", "current"])
+        #expect(failures == [4])
+        #expect(asks == 1)
+        await g.pair.stop()
+    }
+
+    /// One from before the commit keeps the version it was sent at.
+    @Test func anEnvelopeFromBeforeTheCommitIsStillOpened() async throws {
+        let g = try await group()
+        try await g.ben.engine.closeForTest()
+        let old = try await made(g, version: 1, text: "old")
+        await g.pair.server.injectNext(g.id, old.row, to: "ben")
+        let later = try await laterCommit(g)
+        try await hold(try await made(g, version: 2, hash: later.commit.commitHash), g, reason: 0, seq: later.seq + 1)
+        #expect(await g.ben.engine.drainQueue())
+        #expect(await g.ben.texts(in: g.text).last == "old")
+        #expect(await g.failures().isEmpty)
+        await g.ben.engine.resumeHeld(from: nil)
+        #expect(await g.held() == 0)
+        #expect(await g.ben.texts(in: g.text).last == "far")
+        await g.pair.stop()
+    }
+
+    /// The server refuses the commits, or has none that new: the rows are judged by the version here,
+    /// and the question is asked once.
+    @Test(arguments: [200, 400, 403, 404]) func aVersionNoOneHasHoldsNothing(_ status: Int) async throws {
+        let g = try await group()
+        try await g.ben.engine.closeForTest()
+        try await hold(try await made(g, version: 9), g, reason: 0)
+        let codes = [400: "malformed", 403: "forbidden", 404: "not_found"]
+        if let code = codes[status] { await refuseCommits(g, status: status, code: code) }
+        let asked = await g.asked()
+        try await g.send(["after 1", "after 2"])
+        #expect(await g.ben.engine.drainQueue())
+        let texts = await g.ben.texts(in: g.text), asks = await g.asked() - asked
+        #expect(texts.suffix(3) == ["before", "after 1", "after 2"])
+        #expect(asks == 1)
+        #expect(await g.failures().isEmpty)
+        await g.pair.stop()
+    }
+
+    /// An answer that may pass: the row waits for the next one.
+    @Test func aRowWaitsWhileTheNamedCommitsCannotBeRead() async throws {
+        let g = try await group()
+        try await g.ben.engine.closeForTest()
+        try await hold(try await made(g, version: 2), g, reason: 0)
+        await refuseCommits(g, status: 503, code: "unavailable")
+        try await g.send(["after"])
+        #expect(await g.ben.engine.drainQueue() == false)
+        #expect(await g.ben.texts(in: g.text).last == "before")
+        await refuseCommits(g, status: 503, code: "unavailable", times: 0)
+        #expect(await g.ben.engine.drainQueue())
+        #expect(await g.ben.texts(in: g.text).last == "after")
+        await g.pair.stop()
+    }
+
+    /// A version past the limit is no version: nothing is asked.
+    @Test func aWaitingVersionPastTheLimitIsNotAskedFor() async throws {
+        let g = try await group()
+        try await g.ben.engine.closeForTest()
+        try await hold(try await made(g, version: .max), g, reason: 0)
+        let asked = await g.asked()
+        try await g.send(["after"])
+        #expect(await g.ben.engine.drainQueue())
+        #expect(await g.ben.texts(in: g.text).last == "after")
+        #expect(await g.asked() == asked)
+        await g.pair.stop()
     }
 }

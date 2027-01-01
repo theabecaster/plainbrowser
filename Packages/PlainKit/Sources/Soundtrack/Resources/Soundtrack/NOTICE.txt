@@ -4,6 +4,9 @@ Plain intro soundtrack
 The music clips in this folder were composed for Plain and rendered from recordings of real
 instruments. Only the rendered audio ships; no sample library is included in Plain.
 
+CC BY 4.0 below is the Creative Commons Attribution 4.0 International license:
+  https://creativecommons.org/licenses/by/4.0/
+
 Instruments
 -----------
 

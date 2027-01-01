@@ -526,8 +526,9 @@ func notice(sources: [FetchedSource], converter: String) -> String {
         EasyList and EasyPrivacy. Every list also carries the exception rules of all three.
 
         The generated files are distributed under GPL-3.0-or-later, the GPL option of the EasyList
-        dual license, which is compatible with Plain's AGPL-3.0-only license. The attributions
-        below are kept as the source licenses require.
+        dual license, which is compatible with Plain's AGPL-3.0-only license. The text of the GPL,
+        version 3, is in GPL-3.0.txt in this folder. The attributions below are kept as the source
+        licenses require.
 
 
         """

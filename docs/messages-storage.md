@@ -1234,7 +1234,8 @@ Accepted limits:
   actor device is not trusted at its queue place waits there, acknowledged, until the actor's list
   or an Accept; later rows of its conversation wait behind it); `message_exclusion` (the accounts
   a sent message left out, with what was sent, for "Not delivered to Ana" and the copy after
-  Accept). All three only add, so the write floor stays. `m5.key-notice`:
+  Accept; `copy_client_id` with no `copy_seq` and no `outbox` row is a copy that found no device,
+  made again when that account has one). All three only add, so the write floor stays. `m5.key-notice`:
   `key_notice`, this device's "Ana's identity changed." row in each active conversation shared with
   a contact that moved to `changed`, placed at the conversation's `ingest_seq`; `accepted_at` set
   when the change is accepted (here or through the account's trust choice) settles it. Never sent,

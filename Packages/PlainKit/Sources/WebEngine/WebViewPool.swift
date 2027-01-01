@@ -2664,7 +2664,7 @@ extension WebViewPool {
                       rules.countingToken(for: self.controller) == token, let tab = self.tab
                 else { return }
                 var trackers = tab.blockedTrackers
-                let new = trackers.add(found)
+                let new = trackers.add(found, onPageHost: pageHost)
                 tab.set(\.blockedTrackers, trackers)
                 self.keepTrackers(trackers, token: token)
                 if !new.isEmpty { tab.onTrackersBlocked?(pageHost, new, blockedAt) }

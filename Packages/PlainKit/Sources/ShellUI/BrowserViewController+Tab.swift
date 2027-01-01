@@ -1256,7 +1256,7 @@ extension BrowserViewController {
         }
         toggle.accessibilityIdentifier = "menu.blocking"
         return [desktop, toggle] + openedPageMenuItems(for: tab, url: url, host: host, blocking: blocking)
-            + privacyReportMenuItems(for: tab, blocking: blocking) + cookies
+            + privacyReportMenuItems(for: tab, url: url, blocking: blocking) + cookies
             + darkPagesMenuItems(for: tab, shown: darkPages)
     }
 
@@ -1276,26 +1276,28 @@ extension BrowserViewController {
         return [item]
     }
 
-    /// Shown once Plain blocked a tracker on this page.
-    private func privacyReportMenuItems(for tab: Tab, blocking: Bool) -> [UIMenuElement] {
-        let count = tab.blockedTrackers.count
-        guard blocking, count > 0 else { return [] }
+    /// Shown once Plain blocked a tracker on this page. Until a load commits, and once it failed, the
+    /// trackers are still the page's before. An open menu keeps the report it was built with.
+    private func privacyReportMenuItems(for tab: Tab, url: URL, blocking: Bool) -> [UIMenuElement] {
+        let trackers = tab.blockedTrackers
+        let count = trackers.count
+        guard blocking, count > 0, tab.loadError == nil, tab.savedURL == url, let site = trackers.pageHost.map(Self.siteName)
+        else { return [] }
+        let page = PageTrackersReport(site: site, trackers: trackers.sorted, isPrivate: tab.isPrivate)
         let item = UIAction(
             title: String(localized: "Privacy Report"), subtitle: String(localized: "\(count) trackers blocked"),
             image: UIImage(systemName: "checkmark.shield")
         ) { [weak self, weak tab] _ in
-            guard let self, let tab else { return }
-            self.showPagePrivacyReport(for: tab)
+            guard let self, tab != nil else { return }
+            self.showPagePrivacyReport(page)
         }
         item.accessibilityIdentifier = "menu.privacyReport"
         return [item]
     }
 
-    func showPagePrivacyReport(for tab: Tab) {
-        let site = tab.url?.host().map(Self.siteName) ?? ""
-        let page = PageTrackersReport(site: site, trackers: tab.blockedTrackers.sorted, isPrivate: tab.isPrivate)
+    private func showPagePrivacyReport(_ page: PageTrackersReport) {
         present(
-            sheets.pagePrivacyReport(page, showsLast30Days: !tab.isPrivate) { [weak self] in self?.closeSheet() },
+            sheets.pagePrivacyReport(page, showsLast30Days: !page.isPrivate) { [weak self] in self?.closeSheet() },
             signpost: Signposts.privacyReportOpen
         )
     }

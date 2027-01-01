@@ -157,10 +157,11 @@ import Testing
 
     @Test func pageTrackersCountDomainsNotLoads() {
         var page = PageTrackers()
-        let first = page.add([BlockedTracker(tracker: "a.example", host: "x.a.example"), BlockedTracker(tracker: "a.example", host: "y.a.example")])
+        let first = page.add([BlockedTracker(tracker: "a.example", host: "x.a.example"), BlockedTracker(tracker: "a.example", host: "y.a.example")], onPageHost: "p.test")
         #expect(first == ["a.example"])
-        #expect(page.add([BlockedTracker(tracker: "a.example", host: "x.a.example")]).isEmpty)
+        #expect(page.add([BlockedTracker(tracker: "a.example", host: "x.a.example")], onPageHost: "p.test").isEmpty)
         #expect(page.count == 1)
+        #expect(page.pageHost == "p.test")
         #expect(page.sorted.first?.hosts == ["x.a.example", "y.a.example"])
     }
 

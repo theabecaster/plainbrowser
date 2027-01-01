@@ -100,9 +100,11 @@ import WebKit
         #expect(Set(asked.map { URL(string: $0.url)!.path() }) == ["/tracker.gif", "/tracker.js"])
         #expect(Set(asked.compactMap(\.resourceType)) == ["image", "script"])
         #expect(reported == ["tracker.test"])
+        #expect(tab.blockedTrackers.pageHost == harness.server.url("/page").host())
 
         try await harness.load("/plain", in: tab)
         #expect(tab.blockedTrackers.count == 0)
+        #expect(tab.blockedTrackers.pageHost == nil)
     }
 
     /// It loads nothing again, so its script reports what it reported before.
@@ -126,6 +128,7 @@ import WebKit
         let restored = try await harness.evaluate("window.restored === true", in: tab) as? Bool
         #expect(restored == true, "the page came back from the back-forward cache")
         try await waitUntil("the count again") { tab.blockedTrackers.count == 1 }
+        #expect(tab.blockedTrackers.pageHost == page.host())
         // The 30 days already have it.
         #expect(reported == ["tracker.test"])
     }

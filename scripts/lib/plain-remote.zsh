@@ -715,6 +715,7 @@ make_tmp() {
     drop_tmp "$n"
   done
   # A folder or file of that name still there is not ours to use.
+  # Made here, always before anything asks for it: one the system makes itself can never be deleted.
   if [ ! -e "$tb/pjob$$.job" ] && [ ! -e "$tb/pjob$$" ] && [ ! -e "$cb/pjob$$" ] && mkdir -m 700 "$tb/pjob$$" && { put_note - || { rmdir "$tb/pjob$$"; false; }; }; then
     mytmp=pjob$$
     export TMPDIR="$tb/$mytmp/" DIRHELPER_USER_DIR_SUFFIX=$mytmp

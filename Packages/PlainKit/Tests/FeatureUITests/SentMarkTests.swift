@@ -55,6 +55,18 @@ import UIKit
         #expect(mark.minY > words.minY + fonts.footer.lineHeight * 0.9, "the mark is on the last one")
     }
 
+    /// The label draws in the plain font, which is the wider one at the largest sizes: no word is ever cut.
+    @Test(arguments: [UIContentSizeCategory.large, .accessibilityLarge, .accessibilityExtraExtraExtraLarge], [CGFloat(320), 375, 390, 402, 440])
+    func theWordsAreNeverCut(size: UIContentSizeCategory, width: CGFloat) throws {
+        let fonts = ChatFonts(category: size)
+        let received = try row(message(.delivered, edited: true), fonts: fonts, width: width)
+        let cell = ChatMessageCell(frame: CGRect(x: 0, y: 0, width: width, height: received.height))
+        cell.configure(received, fonts: fonts, pictures: ChatPictures())
+        let words = try shown(cell).words
+        let needed = words.sizeThatFits(CGSize(width: words.bounds.width, height: .greatestFiniteMagnitude))
+        #expect(needed.height <= words.bounds.height + 0.5 && needed.width <= words.bounds.width + 0.5, "\(needed) in \(words.bounds.size)")
+    }
+
     /// Drawn, at every text size: the mark stands on the word's baseline and is no taller than its capital.
     @Test(arguments: [
         UIContentSizeCategory.extraSmall, .small, .medium, .large, .extraLarge, .extraExtraLarge, .extraExtraExtraLarge, .accessibilityMedium,

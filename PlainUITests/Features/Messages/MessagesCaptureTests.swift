@@ -460,15 +460,12 @@ final class MessagesCaptureTests: XCTestCase {
             pause(1.5)
             shot("sent-mark-\(name)")
             if name == "dm" {
-                let field = app.textViews["chat.composer.field"].firstMatch
-                field.tap()
-                field.typeText(" safe")
-                pause(1)
+                // The draft that waits in the field. Nothing asks for the screen while the mark draws in: each
+                // look at it holds the app's main thread, and a recording shows the stroke jump.
                 print("SENT-MARK send \(Date().timeIntervalSince1970)")
                 app.buttons["chat.composer.send"].firstMatch.tap()
-                XCTAssertTrue(own.matching(arrived).matching(NSPredicate(format: "label CONTAINS %@", " safe")).firstMatch.waitFor(timeout: 10))
-                print("SENT-MARK received \(Date().timeIntervalSince1970)")
-                pause(1.5)
+                pause(4)
+                XCTAssertTrue(own.matching(arrived).matching(NSPredicate(format: "label CONTAINS %@", "home ok")).firstMatch.exists)
                 shot("sent-mark-after-send")
             }
             app.terminate()

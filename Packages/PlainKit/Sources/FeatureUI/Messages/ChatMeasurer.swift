@@ -616,6 +616,13 @@ nonisolated enum ChatMeasurer {
         ).height)
     }
 
+    /// Room for the footer in either of its fonts: the strong one is the wider at most text sizes, the plain one
+    /// at the largest, where iOS scales the two apart.
+    private static func footerSize(_ text: String, fonts: ChatFonts) -> CGSize {
+        let strong = (text as NSString).size(withAttributes: fonts.footerStrongAttrs), plain = (text as NSString).size(withAttributes: fonts.footerAttrs)
+        return CGSize(width: max(strong.width, plain.width), height: max(strong.height, plain.height))
+    }
+
     static func size(of text: NSAttributedString, width: CGFloat) -> CGSize {
         let rect = text.boundingRect(
             with: CGSize(width: width, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil
@@ -1121,7 +1128,7 @@ nonisolated enum ChatMeasurer {
             footerParts = []
             layout.footerEdits = false
             layout.footerIsSendRow = true
-            let row = ceil((MessagesWording.sent as NSString).size(withAttributes: fonts.footerStrongAttrs).height)
+            let row = ceil(footerSize(MessagesWording.sent, fonts: fonts).height)
             let wide = (layout.media ?? layout.bubble)?.width ?? 0
             let height = CGFloat(FixedChoices.messagesSendingBarHeight)
             let frame = place(CGSize(width: wide, height: row), at: y + 3)
@@ -1133,12 +1140,13 @@ nonisolated enum ChatMeasurer {
         }
         if !footerParts.isEmpty || layout.footerWaits {
             let text = footerParts.joined(separator: " · ")
-            let size = text.isEmpty ? CGSize(width: 0, height: fonts.footerStrong.lineHeight) : (text as NSString).size(withAttributes: fonts.footerStrongAttrs)
+            let size = text.isEmpty ? CGSize(width: 0, height: fonts.footerStrong.lineHeight) : footerSize(text, fonts: fonts)
             let glyph = layout.footerWaits ? ChatRowLayout.footerGlyphSide(fonts) + (text.isEmpty ? 0 : ChatRowLayout.footerGlyphGap) : 0
             let mark = keepsMark ? fonts.receivedMark.size : .zero, markRoom = keepsMark ? ceil(mark.width) + ChatRowLayout.footerGlyphGap : 0
             let room = width - leading - margin - glyph - markRoom
             // Too long for one line (large text): it wraps. An action is never cut.
-            let footerHeight = size.width + 12 > room ? height(of: text, attributes: fonts.footerStrongAttrs, width: room) : ceil(size.height)
+            let footerHeight = size.width + 12 > room
+                ? max(height(of: text, attributes: fonts.footerStrongAttrs, width: room), height(of: text, attributes: fonts.footerAttrs, width: room)) : ceil(size.height)
             let footerSize = CGSize(width: min(ceil(size.width) + 12, room) + glyph, height: footerHeight)
             var frame = place(footerSize, at: y + 3)
             if !own { frame.origin.x += insets.left }

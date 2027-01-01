@@ -306,12 +306,12 @@ The test Macs run several lanes at once: load averages of 50 to 400 are normal. 
 test that passes on a quiet Mac and fails there is broken, not unlucky. The patterns that broke,
 and what replaced them:
 
-- **A capped number of tests at a time.** Swift Testing starts every test of a target together, and
-  nearly all of ours share the main actor: each step then waits for hundreds of others, and the
-  product's own time limits run out. `scripts/test.sh` runs one per core, at most 8, on macOS and on
-  the simulator (`PLAIN_TEST_WIDTH` changes it); a bare `swift test` has no cap. "passed after 60
-  seconds" in the log counts the wait for a place: a test's own time is in the result bundle
-  (`xcresulttool get test-results tests`).
+- **A capped number of tests at a time.** Swift Testing starts every test of a target together.
+  FeatureUITests share the main actor: each step then waits for hundreds of others, and the
+  product's own time limits run out. `scripts/test.sh` runs one per core, at most 8
+  (`PLAIN_TEST_WIDTH` changes it): every target on the simulator, FeatureUITests on macOS, in a run
+  of their own. A bare `swift test` has no cap. "passed after 60 seconds" in the log counts the wait
+  for a place: a test's own time is in the result bundle (`xcresulttool get test-results tests`).
 - **A long walk is many cases, not one test.** A time limit counts per case, and on the simulator one
   that runs out ends the process with the tests beside it. Split the seeds into `arguments` with
   `.serialized` (`PassportNamesPropertyTests`).

@@ -61,12 +61,14 @@ if (( ui && ! planned && ! ${#only} )) && [[ $pkg_ios != (none|all) ]]; then
 fi
 [[ -f PlainUITests/$plan.xctestplan ]] || { print -u2 "test.sh: no plan PlainUITests/$plan.xctestplan"; exit 2; }
 (( slow )) && export PLAIN_SLOW_TESTS=1 TEST_RUNNER_PLAIN_SLOW_TESTS=1
-# Swift Testing starts every test of a target at once by default. They share one main actor, so the
-# product's own time limits run out in tests with no fault. One per core, at most 8, on the Mac (the
-# bare name) and on the simulator (TEST_RUNNER_).
+# Swift Testing starts every test of a target at once by default. FeatureUITests share one main
+# actor, so the product's own time limits run out in tests with no fault; WebEngine's web views and
+# servers starve each other. One per core, at most 8: every target on the simulator (TEST_RUNNER_),
+# and FeatureUITests alone on the Mac, where MessagesTests mostly wait and take half as long again
+# under it.
 cores=$(sysctl -n hw.ncpu)
-export SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=${PLAIN_TEST_WIDTH:-$(( cores < 8 ? cores : 8 ))}
-export TEST_RUNNER_SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=$SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH
+test_width=${PLAIN_TEST_WIDTH:-$(( cores < 8 ? cores : 8 ))}
+export TEST_RUNNER_SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=$test_width
 
 typeset -A TYPES=(
   duo  "com.apple.CoreSimulator.SimDeviceType.iPhone-Duo com.apple.CoreSimulator.SimRuntime.iOS-27-2-iPhone19-4"
@@ -272,7 +274,16 @@ if [[ $swift != none ]]; then
   fi
   # Clean every swift*.xml up front so a stale swift-cost*.xml never enters the main run's glob.
   rm -f build/test/swift*.xml(N) build/test/swift-list.log build/test/swift-cost-list.log
-  run_swift_tests "swift test${filter_pat:+ ($swift)}" swift "$filter_pat" "$cost_pat"
+  # FeatureUITests go in a run of their own, with a limit on tests at a time (`test_width`).
+  capped=FeatureUITests
+  if [[ $swift == $capped ]]; then
+    SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=$test_width run_swift_tests "swift test ($swift)" swift "$filter_pat" "$cost_pat"
+  elif [[ $swift == all ]] || (( ${swift_targets[(Ie)$capped]} )); then
+    run_swift_tests "swift test ($swift, without $capped)" swift "$filter_pat" "${cost_pat:+$cost_pat|}^$capped\\."
+    SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=$test_width run_swift_tests "swift test ($capped)" swift-capped "^$capped\\." "$cost_pat"
+  else
+    run_swift_tests "swift test ($swift)" swift "$filter_pat" "$cost_pat"
+  fi
   if [[ -n $cost_pat ]]; then
     # Cost suites behind #if os(iOS) / canImport(UIKit) compile to nothing on macOS: skip when none are listed.
     if swift_list build/test/swift-cost-list.txt build/test/swift-cost-list.log \

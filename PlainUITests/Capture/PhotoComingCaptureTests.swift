@@ -37,7 +37,7 @@ final class PhotoComingCaptureTests: XCTestCase {
         try play("stall,album") { _, elapsed in
             guard let next = left.first, elapsed >= next.0 else { return left.isEmpty }
             left.removeFirst()
-            shot(next.1)
+            self.shot(next.1)
             return left.isEmpty
         }
     }

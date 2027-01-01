@@ -62,7 +62,12 @@ import WebKit
 extension WebViewPool {
     /// What the tab shows ends here, whatever WebKit does.
     func stopAsked(in tab: Tab) {
-        guard let slot = slot(for: tab), !tab.showsPostFrame, slot.webView.isLoading else { return }
+        guard let slot = slot(for: tab), !tab.showsPostFrame else { return }
+        // WebKit may report no end for a load stopped before its start.
+        if slot.settingsLoad != nil, !slot.isNavigationProvisional || !slot.hasSettings(of: slot.provisionalNavigation) {
+            restorePageSettings(of: slot)
+        }
+        guard slot.webView.isLoading else { return }
         slot.stop.asked(
             unstartedURL: slot.isNavigationProvisional ? nil : slot.webView.url,
             check: Task { [weak self, weak slot] in
@@ -85,8 +90,8 @@ extension WebViewPool {
             if slot.webView.backForwardList.currentItem == nil { tab.set(\.url, nil) }
             return
         }
-        // The rules and the scheme were set for the page that never came.
-        reapplyContentRules(for: tab, mainFrameURL: page)
+        // The settings and the scheme were set for the page that never came.
+        restorePageSettings(of: slot)
         applyInterfaceStyle(to: slot.webView, site: NavigationRules.siteKey(for: page), isPrivate: tab.isPrivate)
         // A form's result is never asked for again, not even for a moment, and nothing is asked for
         // behind the private lock. Whatever the person loads next ends the stopped load.

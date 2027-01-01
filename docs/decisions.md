@@ -932,7 +932,7 @@ Names must match exactly, and a signed address is never changed. Links and redir
 
 ### Downloads and names
 
-A download never takes a name that another row holds. Delete File removes only the file the row was made for, checked by its file number, so a different file at that path is safe. A navigation that becomes a download gives the page its own content rules back.
+A download never takes a name that another row holds. Delete File removes only the file the row was made for, checked by its file number, so a different file at that path is safe. A navigation that ends without a page (stopped, failed, a download, an answer with no page, taken by an app) leaves the page on screen its own content rules and user agent.
 
 ## Appearance, paper and shared surfaces
 

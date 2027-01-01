@@ -454,6 +454,12 @@ extension FixedChoices {
     /// An upload or download that fails for the network tries again on this ladder (seconds)
     /// and on each reconnect; an upload past its last step marks the message Not Delivered.
     public static let messagesTransferRetries: [TimeInterval] = [2, 10, 30, 120, 600]
+    /// Each of those waits is moved by up to this share either way, as a reconnect's: the phones an
+    /// outage held do not all ask in the same second.
+    public static let messagesTransferJitter = 0.2
+    /// A time the server named is never cut short: up to the same share comes on top, and at most this
+    /// much, so a wait of hours stays what the server said.
+    public static let messagesTransferServerSpread: TimeInterval = 30
     /// A download that got this much further than ever before starts that ladder over, so on a link
     /// that keeps breaking it goes on as long as it gets anywhere: 4 KB is 7 s at 5 kbit/s.
     public static let messagesDownloadStep = 4096

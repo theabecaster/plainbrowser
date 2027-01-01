@@ -211,7 +211,7 @@ extension MessagesEngine {
         if case .noLocalToken = error { return .stopped }
         guard scope?.live == true, case .http(let status, let code, _, let wait) = error else { return .transient }
         if status == 429 || status >= 500, let wait, wait > 0 {
-            let time = nowMs + UInt64(wait * 1000)
+            let time = timeNamed(wait)
             await noteReserveWait(until: time, bytes: 0, key: waitsKey)
             return .later(time)
         }
@@ -441,7 +441,7 @@ extension MessagesEngine {
             if case .noLocalToken = error { return false }
             // Not taken: the server was busy.
             if case .http(let status, _, _, let wait?) = error, wait > 0, status == 429 || status >= 500 {
-                let time = nowMs + UInt64(wait * 1000)
+                let time = timeNamed(wait)
                 await noteReserveWait(until: time, bytes: 0, key: Self.partWaitsKey)
                 if s.live { wakeTransfers(at: time) }
                 return false

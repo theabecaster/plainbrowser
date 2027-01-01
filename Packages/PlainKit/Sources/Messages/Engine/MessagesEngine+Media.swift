@@ -762,8 +762,7 @@ extension MessagesEngine {
                 if Task.isCancelled || !s.live { return }
                 // The bar starts again at this item.
                 if s.transferShown[messageID] != nil { s.transferShown[messageID] = 0 }
-                let wait = FixedChoices.messagesTransferRetries.first ?? 0
-                await rest(item, message: message, messageID: messageID, attempts: item.attempts, until: nowMs + UInt64(wait * 1000))
+                await rest(item, message: message, messageID: messageID, attempts: item.attempts, until: nowMs + UInt64(transferWait(0) * 1000))
                 return
             } catch UploadError.placeless {
                 guard !Task.isCancelled, s.live else { return }
@@ -1145,7 +1144,7 @@ extension MessagesEngine {
             }
             asksAgain = error.isUnknownOutcome || error.code == "idempotency_in_progress" || (error.status == 429 && open.object != nil)
             if case .http(let status, let code, _, let wait?) = error, wait > 0, status == 429 || status >= 500 {
-                let time = nowMs + UInt64(wait * 1000)
+                let time = timeNamed(wait)
                 await noteReserveWait(until: time, bytes: code == "quota" ? open.size : 0)
                 throw UploadError.later(time)
             }
@@ -1277,7 +1276,7 @@ extension MessagesEngine {
             }
             return
         }
-        await rest(item, message: message, messageID: messageID, attempts: Int64(attempts), until: max(nowMs + UInt64(ladder[attempts - 1] * 1000), notBefore), isCut: isCut, counts: true)
+        await rest(item, message: message, messageID: messageID, attempts: Int64(attempts), until: max(nowMs + UInt64(transferWait(attempts - 1) * 1000), notBefore), isCut: isCut, counts: true)
     }
 
     private func rest(_ item: UploadItem, message: Int64, messageID: String, attempts: Int64, until next: UInt64, isCut: Bool = false, counts: Bool = false) async {
@@ -1296,6 +1295,17 @@ extension MessagesEngine {
         if counts, stored != nil, let reach { noteCounted(reach, of: item.id) }
         // The bar waits where it stood: the next try goes on from there.
         wakeTransfers(at: next)
+    }
+
+    /// A step of the ladder, moved a little either way.
+    func transferWait(_ step: Int) -> TimeInterval {
+        FixedChoices.messagesTransferRetries[step] * (1 + FixedChoices.messagesTransferJitter * (config.random() * 2 - 1))
+    }
+
+    /// The server's `Retry-After`, never earlier and a little later.
+    func timeNamed(_ wait: TimeInterval) -> UInt64 {
+        let most = min(wait * FixedChoices.messagesTransferJitter, FixedChoices.messagesTransferServerSpread)
+        return nowMs + UInt64((wait + most * config.random()) * 1000)
     }
 
     private func wasCutShort(since left: Int) -> Bool { !active || timesLeft != left }
@@ -2043,7 +2053,7 @@ extension MessagesEngine {
         let auto = auto || byItself && scope?.openChatLoads[row] == nil
         // An open chat's video has one try less (`syncOpenChatLoads`): none is promised that never comes.
         let isSpent = Int(attempts) + (auto ? 0 : 1) >= ladder.count
-        let next = (auto || byItself) && !isSpent ? nowMs + UInt64(ladder[Int(attempts)] * 1000) : nil
+        let next = (auto || byItself) && !isSpent ? nowMs + UInt64(transferWait(Int(attempts)) * 1000) : nil
         await finish(.remote, nil, nil, next, moved && next != nil, next == nil && (auto || byItself))
         await sweepIncoming()
     }

@@ -1096,12 +1096,14 @@ finalize without an answer or whose answer could not be stored, finalize is aske
 start the item over within the same try. The sealed files kept for that are at most
 `messagesOpenReservesMaxBytes`. An item whose object ends within `messagesUploadedObjectMargin` when
 the message's body is written is uploaded again. A transient failure (network, 5xx, 429,
-`not_uploaded`, a 400, 403 or 408 of the PUT) retries on `FixedChoices.messagesTransferRetries` and on each reconnect; past it the
-message shows "Not Delivered" with Retry. Each item of a message counts its own tries. A 429 or 5xx
-with `Retry-After` sets a time before which no reconnect, Retry or relaunch asks again, and no other
-item: it is looked at right before each reserve and finalize. `quota` refuses by size, so it holds
-only objects at least as large as the one refused. A stored time further off than any the server or
-the ladder can ask for (the device's clock went back) is over.
+`not_uploaded`, a 400, 403 or 408 of the PUT) retries on `FixedChoices.messagesTransferRetries`,
+each wait moved by up to 20 % either way (`messagesTransferJitter`), and on each reconnect; past it
+the message shows "Not Delivered" with Retry. Each item of a message counts its own tries. A 429 or
+5xx with `Retry-After` sets a time, that one or a little later (`messagesTransferServerSpread`),
+before which no reconnect, Retry or relaunch asks again, and no other item: it is looked at right
+before each reserve and finalize. `quota` refuses by size, so it holds only objects at least as
+large as the one refused. A stored time further off than any the server or the ladder can ask for
+(the device's clock went back) is over.
 
 An item whose whole PUT got no answer, or a 400 or 408 (a body that stood still), goes on in parts, and
 so does one the app was ended in. Finalize is asked first; on `not_uploaded` the same sealed file is

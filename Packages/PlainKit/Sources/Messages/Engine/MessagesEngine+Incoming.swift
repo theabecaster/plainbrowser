@@ -265,9 +265,9 @@ extension MessagesEngine {
                 file = try await fetchSealed(object, token: token)
             } catch let error as URLError {
                 guard error.code != .cancelled, error.code != .dataLengthExceedsMaximum, active, scope?.live == true,
-                      gotFurther(object), let wait = FixedChoices.messagesTransferRetries.first
+                      gotFurther(object)
                 else { throw error }
-                await config.sleep(wait)
+                await config.sleep(transferWait(0))
                 continue
             } catch is CancellationError {
                 throw URLError(.cancelled)

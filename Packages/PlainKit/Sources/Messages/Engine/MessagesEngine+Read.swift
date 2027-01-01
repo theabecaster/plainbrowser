@@ -122,6 +122,7 @@ extension MessagesEngine {
             var friends: [Friend] = []
             var blocked: Set<String> = []
             var unsent = 0
+            var hasLoss = false
             var photos: [(account: String, file: String)] = []
             /// Changed contacts with an active conversation that has no waiting row yet.
             var keyRowMissing: Set<String> = []
@@ -150,6 +151,7 @@ extension MessagesEngine {
             let receiptsOn = try Self.readReceiptsOn(db)
             out.blocked = try String.fetchSet(db, sql: "SELECT account_id FROM block")
             out.quickReactions = try Self.quickReactions(in: db, nowMs: wallNow)
+            out.hasLoss = try Self.showsLoss(in: db)
             out.unsent = Int(try db.int("SELECT count(*) FROM outbox WHERE kind = 0 AND state IN (0, 1, 2, 6)") ?? 0)
             out.photos = try Row.fetchAll(
                 db,
@@ -412,6 +414,7 @@ extension MessagesEngine {
         emit(.friends(lists.friends))
         emit(.blocked(lists.blocked))
         emit(.unsentCount(lists.unsent))
+        emit(.loss(lists.hasLoss))
         emitQuickReactions(lists.quickReactions, in: s)
         publishPhotos(friends: lists.photos)
         if let key = s.trust[own.account]?.pinnedKey { emit(.codeFingerprint(SafetyNumber.codeFingerprint(accountKey: key))) }

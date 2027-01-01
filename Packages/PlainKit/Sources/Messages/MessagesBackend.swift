@@ -61,6 +61,8 @@ enum MessagesBackendEvent: Sendable {
     case setupProblem(SetupProblem?)
     /// This device holds the account key a scan brought (Sign Out asks before it forgets it).
     case joinedKey(Bool)
+    /// Messages for this device are gone for good, and the person was not told yet.
+    case loss(Bool)
     /// The quick reactions' row for the account now (`ReactionUses.quickRow`).
     case quickReactions(QuickReactions)
 }
@@ -131,11 +133,13 @@ protocol MessagesBackend: Sendable {
     /// Keep Waiting: setup runs again, waiting for the account key once more.
     func retrySetup() async
     func clearSessionEnd() async
+    /// The list's line about messages that are gone was read: it never comes back for that loss.
+    func lossSeen() async
     /// "Sign in again" reached another account (`.differentAccount`): erase this device's data
     /// and continue with it, or keep the device as it was.
     func confirmAccountSwitch() async throws
     func cancelAccountSwitch() async
-    /// iOS woke Plain in the background: prekeys and a pending sign-out, nothing else.
+    /// iOS woke Plain in the background: prekeys, what waits in the queue and a pending sign-out.
     func backgroundRefresh() async
 
     // Use Another Device.

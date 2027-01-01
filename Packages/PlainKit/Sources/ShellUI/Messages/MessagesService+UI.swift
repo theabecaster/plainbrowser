@@ -315,6 +315,8 @@ final class MessagesServiceModel: MessagesUIModel {
     var joinAvailable: Bool { service.joinAvailability != .none }
     var pendingJoinIsPad: Bool? { service.account.isReady ? service.pendingJoins.first?.isPad : nil }
     var setupProblemIsOffline: Bool? { service.setupProblem.map { $0 == .offline } }
+    var hasLoss: Bool { service.hasLoss && service.account.isReady }
+    func lossSeen() { service.lossSeen() }
     func refreshJoins() {
         if service.account.isReady { service.refreshLiveJoins() } else { service.refreshJoinAvailability() }
     }

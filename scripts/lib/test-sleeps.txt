@@ -48,6 +48,7 @@
 11 Packages/PlainKit/Tests/MessagesTests/AccountDataTests.swift
 3 Packages/PlainKit/Tests/MessagesTests/AccountLifecycleTests.swift
 2 Packages/PlainKit/Tests/MessagesTests/AckBesideTests.swift
+1 Packages/PlainKit/Tests/MessagesTests/AwayCollectTests.swift
 1 Packages/PlainKit/Tests/MessagesTests/CardBuilderPlatformTests.swift
 1 Packages/PlainKit/Tests/MessagesTests/CountdownEffectFakes.swift
 3 Packages/PlainKit/Tests/MessagesTests/CountdownEffectsIntegrationTests.swift

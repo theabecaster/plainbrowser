@@ -396,6 +396,8 @@ nonisolated enum MessagesWording {
     static func sendToName(_ name: String) -> String { String(localized: "Send to \(name)") }
     static func sentTo(_ name: String) -> String { String(localized: "Sent to \(name)") }
 
+    static var loss: String { String(localized: "Some messages sent while you were away are no longer available.") }
+
     static func connection(_ connection: ChatConnection) -> String? {
         switch connection {
         case .online: nil

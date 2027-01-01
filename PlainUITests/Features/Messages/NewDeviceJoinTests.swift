@@ -262,7 +262,7 @@ final class NewDeviceJoinCaptureTests: XCTestCase {
     }
 
     func testCapture4List() throws {
-        for scenario in ["setup-join", "join-row"] {
+        for scenario in ["setup-join", "join-row", "loss"] {
             let app = XCUIApplication.introSeen()
             app.launchArguments += ["-PlainMessagesDesign", scenario, "-PlainMessagesOpen", "list"]
             app.launch()

@@ -548,6 +548,12 @@ final class AccountSession {
     /// When the last pass over expiring and owed photos ran.
     var photoCheckAt: UInt64?
 
+    /// A background wake reads the queue (`collectAway`).
+    var collectsAway = false
+    /// From a wake's start until Plain is opened: nothing is up- or downloaded for messages. The
+    /// rows wait in the store, and a wake's seconds go to the texts.
+    var picturesWait = false
+
     // Account data (docs/messages-account-data.md): the keys, the settings record as last applied,
     // and the loops that keep the settings and the history log in step.
     var dataKeys: AccountData.Keys?

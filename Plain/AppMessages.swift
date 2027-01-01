@@ -599,7 +599,7 @@ final class CommentMentionSceneHistory {
 }
 
 /// Background wakes that refresh prekeys (without them friends can't write once Plain stays closed
-/// for weeks) and finish an offline sign-out. No stream, no queue, no UI.
+/// for weeks), collect what waits in the queue and finish an offline sign-out. No stream, no UI.
 enum MessagesBackgroundRefresh {
     static var identifier: String { (Bundle.main.bundleIdentifier ?? "dev.abrahamgonzalez.plainbrowser") + ".messages-refresh" }
 

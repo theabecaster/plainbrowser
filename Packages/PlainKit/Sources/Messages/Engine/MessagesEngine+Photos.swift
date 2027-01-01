@@ -110,7 +110,13 @@ extension MessagesEngine {
             }
             return false
         }
-        if needsUpload == true, let s = scope {
+        if needsUpload == true, let s = scope, s.picturesWait {
+            // Owed: the check at the next connect sends it.
+            s.photoCheckAt = nil
+            await store.attempt("messages.profileOwed") { db -> Void in
+                try db.execute(sql: "UPDATE conversation SET profile_sent = 2 WHERE server_id = ?", arguments: [conversation.uuidString])
+            }
+        } else if needsUpload == true, let s = scope {
             if !s.photoUploadQueue.contains(conversation) { s.photoUploadQueue.append(conversation) }
             if withMessage { s.photoUploadsWithMessage.insert(conversation) }
             if !s.photoUploading {
@@ -327,6 +333,11 @@ extension MessagesEngine {
     /// then dropped.
     func fetchProfilePhoto(_ id: Int64) async {
         guard let s = scope, let startStore = s.store, let token = s.token else { return }
+        guard !s.picturesWait else {
+            // The next connect looks for it, however short ago the last look was.
+            s.photoCheckAt = nil
+            return
+        }
         let sessionKey = s.key
         let now = nowMs
         struct Stored: Sendable {

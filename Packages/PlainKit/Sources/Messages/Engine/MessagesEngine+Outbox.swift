@@ -252,7 +252,7 @@ extension MessagesEngine {
     /// others means nothing, and on a slow link each one holds a text up for seconds.
     ///
     /// One drain runs at a time; a call while one runs makes it look again.
-    private func drainOutbox() async {
+    func drainOutbox() async {
         // Photos and files go up before their message can.
         kickTransfers()
         if outboxResting {

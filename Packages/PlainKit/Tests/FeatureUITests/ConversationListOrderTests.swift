@@ -82,6 +82,20 @@ import UIKit
         #expect(isCapsule(), "dark: radius \(cell.field.layer.cornerRadius), height \(cell.field.bounds.height)")
     }
 
+    /// At the largest text a long line wraps beside its symbol, never under it.
+    @Test func aLongLineKeepsClearOfItsSymbol() throws {
+        let cell = ListLineCell(frame: CGRect(x: 0, y: 0, width: 375, height: 400))
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 375, height: 800))
+        window.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge
+        window.addSubview(cell)
+        cell.show(symbol: "exclamationmark.bubble", text: MessagesWording.loss, isAction: false, identifier: "line")
+        cell.layoutIfNeeded()
+        let row = try #require(cell.contentView.subviews.compactMap { $0 as? UIStackView }.first)
+        let symbol = try #require(row.arrangedSubviews.first as? UIImageView)
+        #expect(symbol.bounds.width >= symbol.intrinsicContentSize.width - 0.5)
+        #expect(symbol.frame.maxX <= row.arrangedSubviews[1].frame.minX)
+    }
+
     // MARK: Stale off-window & incremental refresh
 
     #if DEBUG
@@ -103,6 +117,35 @@ import UIKit
         window.isHidden = true
         window.rootViewController = nil
         CATransaction.flush()
+    }
+
+    private static func show(_ controller: UIViewController, in window: UIWindow) async {
+        window.rootViewController = controller
+        window.makeKeyAndVisible()
+        controller.view.layoutIfNeeded()
+        await flushMain()
+    }
+
+    /// The line about messages that are gone leads the chats. A passing look leaves it; read, it goes
+    /// with the list, also for the next list.
+    @Test func theLossLineGoesOnceItWasRead() async {
+        let model = MessagesFixtureModel(.loss)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        defer { Self.tearDownWindow(window) }
+        let passing = ConversationListViewController(model: model, host: StubListHost())
+        await Self.show(passing, in: window)
+        #expect(Array(passing.snapshotItemsForTest.prefix(2)) == [.search, .loss])
+        await Self.show(UIViewController(), in: window)
+        #expect(model.hasLoss, "a passing look does not put it away")
+
+        let list = ConversationListViewController(model: model, host: StubListHost())
+        list.lossRead = .zero
+        await Self.show(list, in: window)
+        #expect(list.snapshotItemsForTest.contains(.loss), "it stays while the list is there")
+        await Self.show(UIViewController(), in: window)
+        #expect(!model.hasLoss)
+        await Self.show(list, in: window)
+        #expect(!list.snapshotItemsForTest.contains(.loss))
     }
 
     /// The list ticks only while a running countdown is on screen, and the row gives the time back

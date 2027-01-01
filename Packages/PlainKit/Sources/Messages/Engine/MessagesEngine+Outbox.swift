@@ -211,15 +211,20 @@ extension MessagesEngine {
         }) ?? false
     }
 
+    /// A text is being sent or would go now, and the outbox works.
+    func isTextFirst(_ s: AccountSession, store: SessionStore) async -> Bool {
+        guard s.draining || (s.outboxWoken && s.outboxTask != nil) else { return false }
+        if s.isSending { return true }
+        return await isTextDue(in: store)
+    }
+
     /// Whether a history upload has to let a text go first. Only while the outbox works: a drain that
     /// stopped at an error can leave a due item, and history would wait for it for ever.
     func holdsHistory(_ s: AccountSession, store: SessionStore) async -> Bool {
         guard s.draining || (s.outboxWoken && s.outboxTask != nil) else { return false }
         // Before the read: a drain that ends meanwhile asks for the upload.
         s.historyHeld = true
-        var holds = s.isSending
-        if !holds { holds = await isTextDue(in: store) }
-        guard holds else {
+        guard await isTextFirst(s, store: store) else {
             s.historyHeld = false
             return false
         }

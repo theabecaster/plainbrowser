@@ -2,6 +2,7 @@
 import BrowserCore
 import Foundation
 import ImageIO
+import Synchronization
 import Testing
 import UIKit
 import UniformTypeIdentifiers
@@ -313,8 +314,18 @@ import UniformTypeIdentifiers
         #expect(sent == 0 && composer.text == "https://example.com/a" && composer.attachments.count == 1)
     }
 
-    private nonisolated static func comesToNothing(_ held: Held, _ load: PickLoad) async -> Bool {
-        (try? await ChatAttachmentPicking.mediaDraft(from: held.provider, load: load)) == nil
+    /// Plain's copies of a picture this size.
+    private static func copies(_ size: CGSize) -> Int {
+        let folder = ChatAttachmentPicking.folder
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+        return names.count { name in
+            let files = (try? FileManager.default.contentsOfDirectory(atPath: folder.appending(path: name).path)) ?? []
+            return files.contains { UIImage(contentsOfFile: folder.appending(path: name).appending(path: $0).path)?.size == size }
+        }
+    }
+
+    private nonisolated static func draft(_ held: Held, _ load: PickLoad = PickLoad()) async -> ChatAttachmentDraft? {
+        try? await ChatAttachmentPicking.mediaDraft(from: held.provider, load: load)
     }
 
     /// The tray and the person hear nothing of it.
@@ -322,17 +333,12 @@ import UniformTypeIdentifiers
         // As the picker reads it: no folder of it stays.
         let held = Held()
         let load = PickLoad()
-        let reading = Task { await Self.comesToNothing(held, load) }
+        let reading = Task { await Self.draft(held, load) }
         let done = try #require(await held.whenAsked())
         load.cancel()
         done(Self.png(77, 33), nil)
-        #expect(await reading.value)
-        let folder = ChatAttachmentPicking.folder
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
-        #expect(!names.contains { name in
-            let files = (try? FileManager.default.contentsOfDirectory(atPath: folder.appending(path: name).path)) ?? []
-            return files.contains { UIImage(contentsOfFile: folder.appending(path: name).appending(path: $0).path)?.size == CGSize(width: 77, height: 33) }
-        })
+        #expect(await reading.value == nil)
+        #expect(Self.copies(CGSize(width: 77, height: 33)) == 0)
 
         // One the tray had no room for, beside one it took.
         let picking = ChatAttachmentPicking()
@@ -354,6 +360,97 @@ import UniformTypeIdentifiers
         var arrivals = came.makeAsyncIterator()
         #expect(await arrivals.next() == places[1])
         #expect(!said)
+    }
+
+    /// Calls each handler several times before the load returns, as a file or as data only, its place
+    /// gone after the first call or not.
+    private final class Repeating: NSItemProvider, @unchecked Sendable {
+        private let file: URL?, data: Data, load: PickLoad, cancels: Bool, atOnce: Bool
+
+        init(_ data: Data, file: URL?, load: PickLoad, cancels: Bool, atOnce: Bool) {
+            (self.data, self.file, self.load, self.cancels, self.atOnce) = (data, file, load, cancels, atOnce)
+            super.init()
+            registerDataRepresentation(forTypeIdentifier: UTType.png.identifier, visibility: .all) { _ in nil }
+        }
+
+        private func answer(cancels: Bool, _ call: @Sendable () -> Void) -> Progress {
+            let step: @Sendable (Int) -> Void = { [load] in if $0 == 1, cancels { load.cancel() } else { call() } }
+            if atOnce { DispatchQueue.concurrentPerform(iterations: 8, execute: step) } else { (0 ..< 3).forEach(step) }
+            return Progress(totalUnitCount: 1)
+        }
+
+        override func loadFileRepresentation(
+            forTypeIdentifier typeIdentifier: String, completionHandler: @escaping @Sendable (URL?, (any Error)?) -> Void
+        ) -> Progress {
+            answer(cancels: cancels && file != nil) { [file] in completionHandler(file, nil) }
+        }
+
+        override func loadDataRepresentation(
+            forTypeIdentifier typeIdentifier: String, completionHandler: @escaping @Sendable (Data?, (any Error)?) -> Void
+        ) -> Progress {
+            answer(cancels: cancels) { [data] in completionHandler(data, nil) }
+        }
+    }
+
+    /// The first answer counts, and only it is copied.
+    @Test(arguments: [false, true], [false, true]) func aPhotoHandedOverTwiceIsTakenOnce(cancels: Bool, atOnce: Bool) async throws {
+        let size = CGSize(width: 71, height: 37), data = Self.png(71, 37)
+        let file = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).png")
+        try data.write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        for source in [file, nil] {
+            for _ in 0 ..< (atOnce ? 20 : 1) {
+                let load = PickLoad()
+                let provider = Repeating(data, file: source, load: load, cancels: cancels, atOnce: atOnce)
+                let draft = try? await ChatAttachmentPicking.mediaDraft(from: provider, load: load)
+                #expect((draft == nil) == cancels)
+                #expect(Self.copies(size) == (cancels ? 0 : 1))
+                if let draft { Self.remove([draft]) }
+            }
+        }
+    }
+
+    /// iOS itself calls the handler twice when a load is cancelled just as its data comes, mostly with
+    /// many at once. Each provider's second load waits behind those calls.
+    @Test(.timeLimit(.minutes(1))) func photosWhosePlacesGoAsTheyComeAreDropped() async {
+        let size = CGSize(width: 73, height: 39), data = Self.png(73, 39)
+        await withTaskGroup(of: ChatAttachmentDraft?.self) { group in
+            for _ in 0 ..< 100 {
+                group.addTask {
+                    let held = Held(), load = PickLoad()
+                    async let first = Self.draft(held, load)
+                    await held.whenAsked()?(data, nil)
+                    load.cancel()
+                    let came = await first
+                    async let second = Self.draft(held)
+                    await held.whenAsked()?(Data("not a picture".utf8), nil)
+                    #expect(await second == nil)
+                    return came
+                }
+            }
+            // One that was read before the cancel reached it is the caller's.
+            for await draft in group { Self.remove(draft.map { [$0] } ?? []) }
+        }
+        #expect(Self.copies(size) == 0)
+    }
+
+    /// As data, as text and as an address.
+    @Test(.timeLimit(.minutes(1))) func wordsHandedOverTwiceAreReadOnce() async {
+        func twice(_ type: UTType, _ words: String, onlyAfter skipped: Int = 0) -> NSItemProvider {
+            let provider = NSItemProvider(), asks = Mutex(0)
+            provider.registerDataRepresentation(forTypeIdentifier: type.identifier, visibility: .all) { done in
+                let ask = asks.withLock { $0 += 1; return $0 }
+                for _ in 0 ..< 2 { done(ask > skipped ? Data(words.utf8) : nil, nil) }
+                return nil
+            }
+            return provider
+        }
+        for _ in 0 ..< 20 {
+            let words = await ChatAttachmentPicking.words(from: [
+                twice(.utf8PlainText, "One"), twice(.utf8PlainText, "Two", onlyAfter: 1), twice(.url, "https://example.com/a"),
+            ])
+            #expect(words == "One\nTwo\nhttps://example.com/a")
+        }
     }
 
     @Test func otherKindsAndNothingDoNothing() async throws {

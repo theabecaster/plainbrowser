@@ -1,3 +1,4 @@
+import BrowserCore
 import Foundation
 import PlainSQLite
 @testable import Messages
@@ -544,6 +545,24 @@ import Testing
         var unsized = URLRequest(url: url)
         unsized.setValue("1", forHTTPHeaderField: "X-No-Length")
         await #expect(throws: URLError.self) { _ = try await transport.data(for: unsized, limit: 1000) }
+    }
+
+    /// A page too long for this process fails its read. It says nothing of the link, so the next page
+    /// is not asked for smaller, and nothing asks again by itself.
+    @Test func aPageStopsAtTheLongestAnswer() async throws {
+        let transport = URLSessionTransport(protocolClasses: [BigBody.self], longestAnswer: 1000)
+        let api = MessagesAPI(baseURL: try #require(URL(string: "https://fake.invalid")), clientHeader: "test", transport: transport)
+        let size = PageSize(whole: FixedChoices.messagesQueuePage), pace = PagePace(), ask = pace.queuePage
+        do {
+            let _: Wire.QueuePage = try await api.page("/v1/queue?after=0&limit=", size: size, ask: ask, pace: pace, token: "t")
+            Issue.record("it was taken")
+        } catch {
+            if case .transport = error {} else { Issue.record("\(error)") }
+        }
+        #expect(size.rows == FixedChoices.messagesQueuePage)
+        #expect(!size.needsTime)
+        #expect(size.neverConnected == 0)
+        #expect(pace.queuePage.bytes == ask.bytes)
     }
 
     /// Progress is throttled, but the first and the last value always come. A body with another

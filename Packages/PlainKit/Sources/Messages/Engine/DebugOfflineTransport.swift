@@ -18,6 +18,11 @@ final class DebugOfflineTransport: MessagesTransport {
         return try await base.data(for: request)
     }
 
+    func timedData(for request: URLRequest, forLargeRow: Bool) async throws -> (Data, HTTPURLResponse, AnswerTime) {
+        try check()
+        return try await base.timedData(for: request, forLargeRow: forLargeRow)
+    }
+
     func data(for request: URLRequest, limit: Int) async throws -> (Data, HTTPURLResponse) {
         try check()
         return try await base.data(for: request, limit: limit)

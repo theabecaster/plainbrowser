@@ -501,8 +501,10 @@ extension FixedChoices {
     /// After the server had no room for a part, the next few are at most this large: it keeps a share
     /// of its room for these.
     public static let messagesPartCrowdedBytes = 64 << 10
-    /// The server puts an upload together within seconds; asked for that long, then on the ladder.
-    public static let messagesPartsFinalWaits: [TimeInterval] = [1, 2, 5, 5, 5, 5, 5]
+    /// The server puts an upload together within seconds, 100 MB in under 10. Each pause is time the bar
+    /// stands full for nothing, so they are as short as the server allows (it names 1 s) for longer than
+    /// that, then grow; after half a minute the ladder takes over.
+    public static let messagesPartsFinalWaits: [TimeInterval] = Array(repeating: 1, count: 15) + [2, 3, 5, 5]
     /// An open upload the server does not know is asked for once more after this long: while the
     /// server is replaced by a new one, some requests meet the old one.
     public static let messagesPartsUnknownWait: TimeInterval = 120

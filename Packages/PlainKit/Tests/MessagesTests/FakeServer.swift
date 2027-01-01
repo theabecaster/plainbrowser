@@ -1823,7 +1823,7 @@ actor FakeServer: MessagesTransport {
                 guard a.isWhole else { return error(409, "not_uploaded") }
                 if assemblyAsks > 0 {
                     assemblyAsks -= 1
-                    return error(409, "idempotency_in_progress")
+                    return (409, ["error": "idempotency_in_progress", "message": "", "retry_after_s": 1])
                 }
                 let whole = a.parts.sorted { $0.key < $1.key }.reduce(into: Data()) { $0 += $1.value }
                 guard Crypto.sha256(whole).raw.base64EncodedString() == a.sha256 else {

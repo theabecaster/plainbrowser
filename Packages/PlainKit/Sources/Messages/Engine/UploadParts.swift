@@ -269,6 +269,8 @@ struct UploadReach: Sendable {
     var counted: Int
     /// When the server ends it without a new part: as it named it, or as counted from a part since.
     var ends: UInt64
+    /// The server puts it together, and wants no finalize before.
+    var finalAfter: UInt64?
 
     /// The end after a part that was stored `now` and made it `bytes` of `size` (api §9 "Parts").
     static func end(bytes: Int, of size: Int, now: UInt64) -> UInt64 {

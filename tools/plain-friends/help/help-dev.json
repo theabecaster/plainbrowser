@@ -17322,6 +17322,18 @@
      "text": "A photo, video or file whose upload is cut off goes on from where it stopped instead of starting over."
     }
    ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Changed",
+     "article": "photos-files",
+     "text": "A photo, video or file whose upload was cut off finishes sooner once its bar is full."
+    }
+   ]
   }
  ]
 }

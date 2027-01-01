@@ -183,7 +183,7 @@ Packages/PlainKit/Sources/Messages/Engine/MessagesEngine+Photos.swift	avatar-\(�
 Packages/PlainKit/Sources/Messages/Engine/API.swift	&bytes=\(…)	URL query
 Packages/PlainKit/Sources/Messages/Engine/MessagesEngine+Receive.swift	&through=\(…)	URL query
 Packages/PlainKit/Sources/Messages/Engine/MessagesEngine+Receive.swift	conversation_server_id = ?	SQL
-Packages/PlainKit/Sources/Messages/Engine/MessagesEngine+Receive.swift	reason = 2	SQL
+Packages/PlainKit/Sources/Messages/Engine/MessagesEngine+Receive.swift	reason IN (2, \(…))	SQL
 Packages/PlainKit/Sources/Messages/Engine/MessagesEngine+Receive.swift	sender_account = ?	SQL
 Packages/PlainKit/Sources/Messages/Engine/MessagesEngine.swift	Attachments	folder name on disk
 Packages/PlainKit/Sources/Messages/Engine/MessagesEngine.swift	messages.leftovers dropped foreign file	log text, folder names, URL queries and SQL, never shown

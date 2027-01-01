@@ -243,6 +243,32 @@ import Testing
         await line.stop()
     }
 
+    /// Asking for a message that did not open is a send like the others, and goes behind them.
+    @Test func askingForAMessageAgainWaitsToo() async throws {
+        let line = try await Line.make()
+        await line.server.damageNextMessage(to: "ana", ["ct": Base64URL.encode(Data(repeating: 7, count: 272))])
+        _ = await line.friend.send("lost", in: line.ben)
+        try await eventually("it did not open") { (try? await line.ana.int("SELECT count(*) FROM receive_failure")) == 1 }
+        try await eventually("nothing is left to send") { await line.rows().isEmpty }
+        await line.refuse(Self.bundles, wait: 40)
+        let start = line.now, posted = await line.posts
+        await line.ana.engine.askNow()
+        try await eventually("refused") { await line.rows().first?.attempts == 1 }
+        let asking = try await line.ana.rows("SELECT client_id FROM outbox WHERE kind = 6") { ID16(blob: $0["client_id"] as Data)?.uuidString }
+        let ask = try #require(asking.first ?? nil)
+        #expect(await line.rows().first?.next == start + 40_500)
+        let text = await line.ana.send("other", in: line.cal)
+        await line.ana.engine.wakeOutbox()
+        try await line.pass(to: start + 40_499)
+        try await nothingMoreGoes()
+        #expect(await line.posts == posted + 1)
+        try await line.pass(to: start + 40_500)
+        try await eventually("both went") { await line.rows().isEmpty }
+        #expect(await line.server.postedBundleClientIDs.map(\.uuidString).filter { [ask, text].contains($0) } == [ask, text, ask])
+        try await eventually("Ana reads it") { await line.ana.texts(in: line.ben).contains("lost") }
+        await line.stop()
+    }
+
     @Test func retryOnAnotherTextWaitsToo() async throws {
         let line = try await Line.make()
         await line.server.refuse(Self.bundles, times: 1, status: 413, code: "too_large", forAccount: "ana")

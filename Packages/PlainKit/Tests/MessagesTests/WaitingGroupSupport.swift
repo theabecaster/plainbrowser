@@ -33,6 +33,7 @@ actor WaitingServer: MessagesTransport {
     private var areCommitsHeld = false
     private var waitingForCommits: [CheckedContinuation<Void, Never>] = []
     private(set) var commitsAsked = 0
+    private var commitsAnswered = Int.max
 
     func show(_ shown: [SignedDeviceList], of account: ID16) { lists[account] = shown }
     func show(_ group: Group, _ id: ID16) { groups[id] = group }
@@ -50,6 +51,11 @@ actor WaitingServer: MessagesTransport {
             waitingForCommits = []
         }
     }
+    /// After so many more, `GET .../commits` gets no answer. Nil: answered again.
+    func answerCommits(_ times: Int?) { commitsAnswered = times ?? .max }
+    /// The server never shows this commit.
+    func withhold(_ version: UInt64, of id: ID16) { groups[id]?.commits.removeAll { $0.commit.commit.newVersion == version } }
+
     /// A path that ends so gets this status with no code of the server's. Nil: answered again.
     func refuse(_ end: String, _ status: Int?) { refusals[end] = status }
     /// The server does not have the account: 404 `not_found`.
@@ -65,6 +71,8 @@ actor WaitingServer: MessagesTransport {
         }
         if path.hasSuffix("/commits") {
             commitsAsked += 1
+            guard commitsAnswered > 0 else { throw URLError(.timedOut) }
+            commitsAnswered -= 1
             if areCommitsHeld { await withCheckedContinuation { waitingForCommits.append($0) } }
         }
         if let answer = answer(request) {
@@ -129,13 +137,13 @@ struct WaitingPhone: Sendable {
     let directory: URL
     var engine: MessagesEngine { me.engine }
 
-    static func make(hold: Duration = FixedChoices.messagesQueuePageHold) async throws -> WaitingPhone {
+    static func make(hold: Duration = FixedChoices.messagesQueuePageHold, shared: MessagesSharedFiles? = nil) async throws -> WaitingPhone {
         let server = WaitingServer(), clock = TestClock()
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("waiting-\(UUID().uuidString)")
         let me = await TestDevice.make(
             transport: server, baseURL: Pair.base, secret: "x", directory: directory,
             // The engine's own waits, shortened: no check waits by it.
-            sleep: { _ in try? await Task.sleep(for: .milliseconds(5)) }, now: { clock.now }, configure: { $0.queuePageHold = hold }
+            sleep: { _ in try? await Task.sleep(for: .milliseconds(5)) }, now: { clock.now }, shared: shared, configure: { $0.queuePageHold = hold }
         )
         try await me.signUp(name: "ben", handle: "ben")
         try await me.engine.closeForTest()

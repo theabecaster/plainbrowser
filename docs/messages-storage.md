@@ -665,13 +665,21 @@ END;
     failure. Those days do not end while a commit of it waits or any contact that is not deleted is
     `changed`, whose Accept may begin it, and they start again at an Accept. In a conversation that can't be verified
     nothing new waits but the account's own delete; what came before and waits for its sender is
-    judged by its last good members. An envelope from a device that was removed before its place can
-    never open: it goes at the age of step 7.
+    judged by its last good members, which the closing write stores. Where a commit before the
+    closing one is not to be had, those members say nothing of a later row: what has a `seq` after
+    the last commit that verified goes with the conversation. An envelope from a device that was
+    removed before its place can never open: it goes at the age of step 7.
     A row whose wait changes (its commit came, its sender waits for an Accept) stays and counts in
-    the other room, also where that is full; no account counts for more than its share of it. At start and at each connect the queue is read first,
-    and what waits is gone through behind that, a conversation at a time. One with no room left
-    behind a commit is gone through before its next row, once for each connect. A commit whose try
-    got no answer is not given up for its age.
+    the other room, also where that is full; no account counts for more than its share of it. One
+    that waited behind a commit and whose sender's device is unknown has that sender's list asked
+    for, once a pass.
+    At start and at each connect the queue is read first, and what waits is gone through behind
+    that, a conversation at a time; connects during that pass are served by one more. Before a row
+    is refused or cut to its header for want of room, what fills the room is gone through, once for
+    each read of the queue: the conversation's, or all of it for the rooms by account. Where that
+    got no answer and the room is still full, the batch ends as with a lost connection and the row
+    stays in the queue; after 10 such tries in a row the row is refused, so the queue goes on.
+    Nothing is given up for its age where the server or the store gave no answer.
   - `receive_failure`: protocol §11's failure records, and the resend-request counters for
     `undecryptable`.
   - `sent_record`, `sent_audience`: `target_client_id` is the target of an edit, reaction or
@@ -878,7 +886,8 @@ Accepted limits:
     whoever sent it (R1);
   - **`unverified` or `held`**: a `held_envelope` row with the decrypted bytes, its queue number
     and `seq`, within its room (S6.1); no replay record yet. One too old for step 7 is `stale` now,
-    and its age is not checked again. It is re-checked from step 5, at its own queue number and
+    and its age is not checked again. A row without `membership_version` was stored unjudged: its
+    re-check judges it by the time it came, or by the server's where an Accept moved that. It is re-checked from step 5, at its own queue number and
     `seq`, when the list arrives, the user accepts or its conversation begins, and then ends as
     one of the other outcomes, with the same failure row. A re-check that failed only for the moment
     (no network, a full disk) leaves it waiting; one whose values the store refuses for good ends as

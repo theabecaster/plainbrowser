@@ -7,14 +7,14 @@ import Testing
 
 extension MessagesEngine {
     /// As after a server that granted 182 days.
-    fileprivate func keepLongForTest() {
+    func keepLongForTest() {
         guard let own = scope?.own else { return }
         scope?.longKeeping = LongKeeping(device: own.device.uuidString, grantedMs: MessagesRules.longQueueTTLMs, promisedMs: MessagesRules.longQueueTTLMs)
     }
 }
 
 /// A new phone with a new account key, which waits for an Accept.
-private struct NewKey: Sendable {
+struct NewKey: Sendable {
     let phone = WaitingDevice()
     let list: SignedDeviceList
 
@@ -39,25 +39,25 @@ private struct NewKey: Sendable {
 /// What waits in the store for its sender has a limit, and nothing that can still be opened is lost
 /// to it or to time (messages-protocol.md §11, messages-storage.md S6.1, S6.5).
 @Suite(.serialized, .timeLimit(.minutes(4))) struct HeldRoomTests {
-    private func with(_ body: (WaitingPhone) async throws -> Void) async throws {
+    func with(_ body: (WaitingPhone) async throws -> Void) async throws {
         let phone = try await WaitingPhone.make()
         try await body(phone)
         await phone.stop()
     }
 
-    private func take(_ phone: WaitingPhone, _ rows: [String: any Sendable]...) async {
+    func take(_ phone: WaitingPhone, _ rows: [String: any Sendable]...) async {
         for row in rows { await phone.give(row) }
         #expect(await phone.engine.drainQueue())
     }
 
-    private let days: Double = 86_400
+    let days: Double = 86_400
 
-    private func count(_ phone: WaitingPhone, _ table: String, _ condition: String) async throws -> Int64 {
+    func count(_ phone: WaitingPhone, _ table: String, _ condition: String) async throws -> Int64 {
         try await phone.int("SELECT count(*) FROM \(table) WHERE \(condition)") ?? -1
     }
 
     /// `count` envelopes that wait, of `sender` and in `conversation` (SQL, `n` counts them).
-    private func fill(
+    func fill(
         _ phone: WaitingPhone, _ count: Int, conversation: String, sender: String, reason: String = "n % 2", mark: String = "i"
     ) async throws {
         try await phone.execute("""
@@ -67,7 +67,7 @@ private struct NewKey: Sendable {
             """)
     }
 
-    private func fillCommits(_ phone: WaitingPhone, _ count: Int, conversation: String, actor: String) async throws {
+    func fillCommits(_ phone: WaitingPhone, _ count: Int, conversation: String, actor: String) async throws {
         try await phone.execute("""
             WITH RECURSIVE k(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM k WHERE n < \(count))
             INSERT INTO held_commit (queue_number, seq, conversation_server_id, actor_account, change, received_at)
@@ -75,7 +75,7 @@ private struct NewKey: Sendable {
             """)
     }
 
-    private func befriend(_ phone: WaitingPhone, _ account: ID16) async throws {
+    func befriend(_ phone: WaitingPhone, _ account: ID16) async throws {
         try await phone.execute("INSERT INTO friend (account_id, handle) VALUES ('\(account.uuidString)', 'ana')")
     }
 
@@ -649,11 +649,14 @@ private struct NewKey: Sendable {
     @Test(arguments: [false, true]) func aFriendsInvitationHasItsOwnRoom(_ isFriend: Bool) async throws {
         try await with { phone in
             var group = try await WaitingGroup(phone, isReadable: false)
+            // The first of its rows waits for the group to be readable, and the others behind it.
+            let blocker = try await WaitingGroup(phone, isReadable: false)
             if isFriend { try await befriend(phone, group.ana) }
-            try await fillCommits(phone, FixedChoices.messagesHeldCommitsOfAbsentGroups, conversation: "'c' || (n % 50)", actor: "'s' || (n % 5)")
+            await take(phone, blocker.invitation)
+            try await fillCommits(phone, FixedChoices.messagesHeldCommitsOfAbsentGroups - 1, conversation: "'\(blocker.text)'", actor: "'s' || (n % 5)")
             await take(phone, group.invitation, try group.said("hello", by: group.first))
             #expect(try await group.waiting() == (1, isFriend ? 1 : 0))
-            #expect(try await count(phone, "held_commit", "actor_account LIKE 's%'") == Int64(FixedChoices.messagesHeldCommitsOfAbsentGroups))
+            #expect(try await count(phone, "held_commit", "actor_account LIKE 's%'") == Int64(FixedChoices.messagesHeldCommitsOfAbsentGroups) - 1)
             guard isFriend else { return }
             await phone.server.setReadable(true, group.id)
             await phone.engine.resumeHeld(from: nil)
@@ -670,7 +673,9 @@ private struct NewKey: Sendable {
                 try await phone.execute("INSERT INTO friend (account_id, handle) VALUES ('\(other.ana.uuidString)', 'cat')")
             }
             let share = FixedChoices.messagesHeldCommitsPerActor
-            try await fillCommits(phone, share, conversation: "'c' || (n % 50)", actor: "'\(group.ana.uuidString)'")
+            let blocker = try await WaitingGroup(phone, isReadable: false, by: (group.ana, group.first))
+            await take(phone, blocker.invitation)
+            try await fillCommits(phone, share - 1, conversation: "'\(blocker.text)'", actor: "'\(group.ana.uuidString)'")
             await take(phone, group.invitation, other.invitation)
             #expect(try await group.waiting().commits == 0)
             #expect(try await other.waiting().commits == 1)
@@ -729,11 +734,11 @@ private struct NewKey: Sendable {
 }
 
 extension MessagesEngine {
-    fileprivate func forgetChain(_ conversation: ID16) { chains[conversation] = nil }
+    func forgetChain(_ conversation: ID16) { chains[conversation] = nil }
 }
 
 extension WaitingGroup {
-    fileprivate mutating func text(_ words: String, from account: ID16, _ device: WaitingDevice) throws -> [String: any Sendable] {
+    mutating func text(_ words: String, from account: ID16, _ device: WaitingDevice) throws -> [String: any Sendable] {
         try envelope(Data(#"{"t":"text","text":"\#(words)","mentions":[]}"#.utf8), .message, .normal, from: account, device)
     }
 }

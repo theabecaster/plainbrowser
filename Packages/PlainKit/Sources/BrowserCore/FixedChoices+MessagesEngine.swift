@@ -344,6 +344,10 @@ extension FixedChoices {
     /// Messages whose header alone waits once that room is full, in each of the two: one more full
     /// account.
     public static let messagesHeldForSenderMarks = 1000
+    /// How often in a row a full room may get no answer before the next row is refused for it: about
+    /// three minutes of connects, so one account the server cannot answer for does not hold the
+    /// queue for good.
+    public static let messagesFullRoomTries = 10
 }
 
 extension FixedChoices {

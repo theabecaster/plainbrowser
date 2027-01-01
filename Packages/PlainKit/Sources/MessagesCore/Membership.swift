@@ -255,14 +255,13 @@ public struct MembershipChain: Equatable, Sendable {
 
     /// Rule 4: the commits a device missed, validated in order. A gap is not a fork. Every
     /// recovered commit precedes `rowSeq`, the row that showed the gap. False: the conversation is
-    /// unverifiable.
+    /// unverifiable, and its last members are those of the last commit that verified.
     public mutating func fillGap(_ commits: [Fetched], before rowSeq: UInt64, actorKey: ActorKey) -> Bool {
         guard !unverifiable, kind == .group else { return false }
-        var entries = receive
         for f in commits.sorted(by: { $0.commit.commit.newVersion < $1.commit.commit.newVersion }) {
-            let last = entries[entries.count - 1]
+            let last = receive[receive.count - 1]
             if f.commit.commit.newVersion <= last.state.version {
-                guard entries.contains(where: { $0.hash == f.commit.commitHash }) else {
+                guard receive.contains(where: { $0.hash == f.commit.commitHash }) else {
                     unverifiable = true
                     return false
                 }
@@ -281,9 +280,8 @@ public struct MembershipChain: Equatable, Sendable {
                 }
                 ahead.removeFirst()
             }
-            entries.append(Entry(commit: f.commit, hash: f.commit.commitHash, seq: f.seq, state: Self.state(f.commit)))
+            receive.append(Entry(commit: f.commit, hash: f.commit.commitHash, seq: f.seq, state: Self.state(f.commit)))
         }
-        receive = entries
         return true
     }
 

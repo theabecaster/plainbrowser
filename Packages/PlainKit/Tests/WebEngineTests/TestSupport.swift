@@ -69,6 +69,7 @@ final class FakeHost: EngineHost {
     var closeRequests: [Tab] = []
     var keepsCrashing: [Tab] = []
     var alerts: [String] = []
+    var promptDefaults: [String?] = []
     var confirmAnswer = true
     var promptAnswer: String? = "typed"
     var credential: URLCredential?
@@ -115,6 +116,7 @@ final class FakeHost: EngineHost {
 
     func tab(_ tab: Tab, prompt message: String, defaultText: String?, from site: String) async -> String? {
         alerts.append(message)
+        promptDefaults.append(defaultText)
         return promptAnswer
     }
 

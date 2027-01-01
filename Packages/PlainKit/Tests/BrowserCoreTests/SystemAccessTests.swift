@@ -32,9 +32,10 @@ import Testing
         #expect(location?.message == "Location is off for Plain")
     }
 
+    /// Plain's page in Settings has no switch for them: the line says where, with no button.
     @Test func locationServicesOffForThePhone() {
         let notice = SystemAccessRules.notice(for: [.location], access: states([.location: .servicesOff]))
-        #expect(notice == SystemAccessNotice(message: "Location Services are off", opensSettings: true))
+        #expect(notice == SystemAccessNotice(message: "Location Services are off. Turn them on in Settings.", opensSettings: false))
     }
 
     @Test func screenTimeExplainsWithoutAButton() {
@@ -124,10 +125,10 @@ import Testing
         #expect(SystemAccessRules.siteValue(remembered: false, system: .allowed) == .notAllowed)
         #expect(SystemAccessRules.siteValue(remembered: true, system: .notDetermined) == .allowed)
         #expect(SystemAccessRules.siteValue(remembered: true, system: .denied) == .offInSettings)
-        #expect(SystemAccessRules.siteValue(remembered: false, system: .servicesOff) == .offInSettings)
+        #expect(SystemAccessRules.siteValue(remembered: false, system: .servicesOff)?.label == "Location Services are off")
         #expect(SystemAccessRules.siteValue(remembered: true, system: .restricted) == .notAllowedOnPhone)
         #expect(SystemAccessRules.siteValue(remembered: nil, askedWhileOff: true, system: .denied) == .offInSettings)
-        #expect(SystemAccessRules.siteValue(remembered: nil, askedWhileOff: true, system: .servicesOff) == .offInSettings)
+        #expect(SystemAccessRules.siteValue(remembered: nil, askedWhileOff: true, system: .servicesOff)?.label == "Location Services are off")
         #expect(SystemAccessRules.siteValue(remembered: nil, askedWhileOff: true, system: .restricted) == .notAllowedOnPhone)
         #expect(SystemAccessRules.siteValue(remembered: nil, askedWhileOff: true, system: .allowed) == nil, "on again: it asks again")
         #expect(SitePermissionValue.allowed.label == "Allowed")

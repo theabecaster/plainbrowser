@@ -478,6 +478,11 @@ public enum FixedChoices {
     /// lands on one of these, so a site's remembered zoom always matches a step.
     public static let pageZoomSteps: [Double] = [0.5, 0.75, 0.85, 1.0, 1.15, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0]
 
+    /// The most UTF-16 units of a page dialog's text, and of its default answer: iOS lays the whole
+    /// text out on the main thread before the dialog shows. Several screens of text, far above any
+    /// honest dialog.
+    public static let dialogTextLimit = 10_000
+
     // MARK: Desktop or mobile across the fold
 
     /// Open, the page switches to the desktop site; closed, to the mobile site, reloading in place

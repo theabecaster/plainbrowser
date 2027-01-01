@@ -92,6 +92,11 @@ import Testing
             try await s.reconnect(s.ben)
             #expect(try await s.ben.int("SELECT count(*) FROM pending_effect") == 1)
             #expect(try await placeholders(s.ben) == 1)
+            // Both in one write: a quit after it leaves no edit to count again.
+            await s.ben.engine.setApplyAfterCommit {
+                let waits = try? await s.ben.int("SELECT count(*) FROM pending_effect"), missing = try? await s.ben.int("SELECT count(*) FROM message WHERE kind = 4")
+                #expect(waits == missing)
+            }
             await s.server.release("POST /v1/bundles")
         } else {
             // Edited, and its edit not here yet when the answer is.
@@ -285,23 +290,48 @@ import Testing
         let id = await s.ana.send("old", in: s.chat), client = try #require(ID16(uuidString: id))
         try await eventually("ben has it") { await s.ben.item("old", in: s.chat) != nil }
         if !remembersIt { try await s.ben.run("DELETE FROM replay WHERE client_id = ?", [client.bytes]) }
-        let place = try await place(s.ben, id)
-        let body = BodyEncoder.text("new"), key = try #require(await s.ana.engine.deviceKey)
-        var header = try #require(try await s.headers(to: s.ben, from: "ana").first { $0.clientID == client })
-        header.bodyLen = UInt32(body.count)
-        header.bodyHash = Crypto.sha256(body)
-        let opened = OpenedEnvelope(
-            plaintext: EnvelopePlaintext(
-                header: header, headerBytes: header.encoded(), body: body, sig: try Envelope.sign(header: header.encoded(), with: key), bucket: 512
-            ),
-            body: try Body.parse(body), notify: .normal
-        )
-        let fields = Wire.EnvelopeFields(
-            q: 0, seq: UInt64(try #require(place[0])), at: UInt64(try #require(place[1])), conversationID: header.conversationID, header: header
-        )
+        let (opened, fields) = try await s.sentAgain(client, try await place(s.ben, id), text: "new")
         try await s.ben.engine.applyBody(opened, fields: fields, heldID: nil, history: .init(recordID: Data(repeating: 1, count: 32)))
         #expect(await s.ben.texts(in: s.chat) == ["hello", "hi", "old"])
         #expect(await s.ben.item("old", in: s.chat)?.editCount == 0)
+        await s.stop()
+    }
+
+    /// The message itself comes after its unsend: its words go nowhere, the history included.
+    @Test func whatWasUnsentLeavesNoWordsInTheHistory() async throws {
+        let s = try await AskScene.make()
+        await s.server.hold("POST /v1/bundles", of: "ben")
+        let id = try await s.lost("old", in: s.chat), client = try #require(ID16(uuidString: id))
+        try await s.quiet(s.ana)
+        let place = try await place(s.ben, id)
+        try await s.ana.engine.unsend(messageID: id, conversationID: s.chat)
+        try await eventually("unsent") { await s.ben.texts(in: s.chat) == ["hello", "hi", "<unsent>"] }
+        try await s.until("the history is up") { try await s.ben.int("SELECT count(*) FROM history_out") == 0 }
+        await s.server.hold("/v1/history/", of: "ben")
+        let (opened, fields) = try await s.sentAgain(client, place, text: "old")
+        try await s.ben.engine.applyBody(opened, fields: fields, heldID: 9_999)
+        #expect(await s.ben.texts(in: s.chat) == ["hello", "hi", "<unsent>"])
+        #expect(try await s.ben.int("SELECT count(*) FROM history_out") == 0)
+        #expect(try await s.ben.int("SELECT count(*) FROM history_forget") ?? 0 > 0)
+        await s.server.release("/v1/history/")
+        await s.server.release("POST /v1/bundles")
+        await s.stop()
+    }
+
+    /// What the unread count is made of: a message that came back, and one that did not yet.
+    @Test func aCountMadeAgainKeepsThem() async throws {
+        let s = try await AskScene.make()
+        let count = await unread(s.ben, s.chat), hi = try #require(await s.ana.item("hi", in: s.chat))
+        await s.damageNext()
+        _ = await s.ana.send("back", in: s.chat)
+        try await eventually("it is the message") { await s.ben.item("back", in: s.chat) != nil }
+        try await s.keepNothing()
+        _ = try await s.lost("gone", in: s.chat)
+        try await s.ana.run("DROP TRIGGER keep_nothing")
+        await s.damageNext()
+        try await s.ana.engine.react(emoji: "👍", messageID: hi.id, conversationID: s.chat)
+        try await eventually("it is on its message") { await s.ben.item("hi", in: s.chat)?.reactions.map(\.emoji) == ["👍"] }
+        try await eventually("two to read") { await unread(s.ben, s.chat) == count + 2 }
         await s.stop()
     }
 }

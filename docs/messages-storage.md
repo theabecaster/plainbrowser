@@ -883,12 +883,13 @@ Accepted limits:
     for a report is kept. A `resend` is applied only when its original's failure row in the resend's own
     conversation still has its placeholder, not unsent, and the original has no replay key; otherwise only its own
     replay key is written. It and its original are one transaction. When the recovered body is not a
-    message (a reaction, `met`), the placeholder is deleted, the unread count is made again and the
+    message (a reaction, `met`), the placeholder is deleted, the unread count (S6.12) is made again and the
     body is applied as its S6.6 effect at the
     placeholder's `seq` (the original row's, not the resend's), checked like any effect
     released late (L5). An edit of a placeholder is parked (S6.6) until the placeholder is filled,
     and goes when it is unsent; an edit whose words the message has already marks it edited and
-    keeps no earlier version (a placeholder deleted with its conversation keeps its failure row without a
+    keeps no earlier version. Of several edits, the ones before the last stand in the list of earlier
+    versions after the newest words: the first words are not known here (a placeholder deleted with its conversation keeps its failure row without a
     message, S6.6a). After 7 days the placeholder reads "This message couldn't be opened.";
   - **`malformed`, `forged`, `stale`, `not_member`, `membership_fork`**: a `receive_failure` row
     only, no content and no replay record (a redelivery fails the same way). An envelope that

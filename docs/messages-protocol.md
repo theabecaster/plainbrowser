@@ -1584,8 +1584,8 @@ No rule looks at what the device still holds as pending.
    per 24 h and 3 times in all, and stops after 7 days. The 7 days count from the failure and from
    the client id's own time: an envelope that waited here longer (for an Accept, a list) and then
    did not open is not asked for. Never from an account that is blocked, waits for an Accept or
-   can't be verified, nor from a device or member that is gone. At most 100 ids of one device in
-   24 h. It shows nothing and counts as nothing unsent.
+   can't be verified, nor from a device or member that is gone. At most 100 ids of one device are
+   open at a time (asked for in the last 24 h and still missing). It shows nothing and counts as nothing unsent.
 2. Every sending device keeps, for each envelope bundle it sent in the last 7 days, the set of
    device ids it sealed to (the audience). It answers a request only if: the requesting device is
    in that audience; the requester's account is not now in `changed`; the requesting device is in

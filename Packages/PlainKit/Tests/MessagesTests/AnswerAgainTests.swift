@@ -195,6 +195,8 @@ import Testing
         #expect(await s.ana.engine.sendDueNow(within: 1))
         #expect(try await s.ana.int("SELECT count(*) FROM outbox WHERE kind = 6") == 1)
         #expect(try await answers(s, to: s.ben).isEmpty)
+        // As after a start: nobody's list is read yet.
+        await s.ana.engine.dropPins()
         await s.server.release("POST /v1/bundles")
         try await s.online(s.ana)
         try await s.quiet()

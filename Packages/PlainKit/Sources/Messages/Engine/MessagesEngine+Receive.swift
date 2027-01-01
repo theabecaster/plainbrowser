@@ -2504,12 +2504,13 @@ extension MessagesEngine {
                 let author = try db.contactID(row.senderAccount, nowMs: now)
                 try db.execute(
                     sql: """
-                        INSERT OR IGNORE INTO message (conversation_id, author_id, client_id, seq, sort_key, membership_version, sent_at, server_at, kind, state)
-                        VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?)
+                        INSERT OR IGNORE INTO message (conversation_id, author_id, client_id, seq, sort_key, membership_version, sent_at, server_at, kind, state, counted,
+                          author_device)
+                        VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, 1, ?)
                         """,
                     arguments: [
                         conversation, author, row.clientID.bytes, Int64(row.seq), Int64(row.seq), Int64(row.at), Int64(row.at),
-                        StoredMessageKind.undecryptable.rawValue, StoredMessageState.received.rawValue,
+                        StoredMessageKind.undecryptable.rawValue, StoredMessageState.received.rawValue, row.senderDevice.uuidString,
                     ]
                 )
                 if db.changesCount > 0 {

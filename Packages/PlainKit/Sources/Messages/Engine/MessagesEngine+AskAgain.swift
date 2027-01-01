@@ -152,6 +152,8 @@ extension MessagesEngine {
         guard s.live, store.sameLease(s.store), !asks.isEmpty else { return }
         // Lost, the next connect asks.
         let isQueued = await store.attempt("messages.ask") { [asks] db -> Void in
+            // One that could not go for a day goes first; the next connect asks for the rest.
+            guard try db.int("SELECT 1 FROM outbox WHERE kind = ? AND created_at <= ?", [StoredOutboxKind.repair.rawValue, Self.rested(now)]) == nil else { return }
             for (sender, clients) in asks {
                 guard let row = try db.conversationRowID(sender.conversation) else { continue }
                 let counted = try clients.filter { try Self.countRequest($0, from: sender, nowMs: now, in: db) }
@@ -198,15 +200,16 @@ extension MessagesEngine {
           AND f.resend_requests < ? AND coalesce(f.last_request_at, 0) <= ?
           AND m.kind = 4 AND m.state != 4 AND c.state = 0 AND c.outgoing_request = 0
           AND NOT EXISTS (SELECT 1 FROM block b WHERE b.account_id = f.sender_account)
+          AND NOT EXISTS (SELECT 1 FROM contact k WHERE k.account_id = f.sender_account AND k.key_state = 2)
         ORDER BY f.at DESC LIMIT ?
         """
 
     private nonisolated static func unopened(nowMs: UInt64, in db: Database) throws -> [Unopened] {
-        let since = nowMs - min(nowMs, MessagesRules.resendRequestWindowMs)
+        let since = asked(since: nowMs)
         let rows = try Row.fetchAll(
             db, sql: unopenedSQL,
             arguments: [
-                Int64(since), ID16(hi: since << 16, lo: 0).bytes, MessagesRules.resendRequestsPerMessage, rested(nowMs),
+                since.at, since.client.bytes, MessagesRules.resendRequestsPerMessage, rested(nowMs),
                 FixedChoices.messagesAskAgainAtOnce,
             ]
         )
@@ -219,7 +222,7 @@ extension MessagesEngine {
                 SELECT sender_device, count(*) AS n FROM receive_failure
                 WHERE result = 0 AND message_id IS NOT NULL AND at > ? AND last_request_at > ? GROUP BY sender_device
                 """,
-            arguments: [Int64(since), rested(nowMs)]
+            arguments: [since.at, rested(nowMs)]
         ) { open[r["sender_device"]] = r["n"] }
         return rows.compactMap { r in
             let name: String = r["sender_device"]
@@ -395,6 +398,17 @@ extension MessagesEngine {
         ).map { Placeholder(seq: UInt64($0["seq"] as Int64), at: UInt64($0["server_at"] as Int64)) }
     }
 
+    /// The row of the placeholder this envelope left.
+    nonisolated static func placeholder(of f: Wire.EnvelopeFields, in db: Database) throws -> Int64? {
+        try db.int(
+            """
+            SELECT m.id FROM receive_failure f JOIN message m ON m.id = f.message_id
+            WHERE f.conversation_server_id = ? AND f.sender_account = ? AND f.sender_device = ? AND f.client_id = ? AND m.kind = 4 AND m.state != 4
+            """,
+            [f.conversationID.uuidString, f.senderAccount.uuidString, f.senderDevice.uuidString, f.clientID.bytes]
+        )
+    }
+
     nonisolated static func dropFailure(_ f: Wire.EnvelopeFields, in db: Database) throws {
         try db.execute(
             sql: "DELETE FROM receive_failure WHERE conversation_server_id = ? AND sender_account = ? AND sender_device = ? AND client_id = ?",
@@ -407,7 +421,7 @@ extension MessagesEngine {
     /// accounts, the devices and the prekey are the answer's own, which was checked, the group's hash
     /// is this phone's chain's, the body's that of the body it got. Only the sender's device could
     /// have signed that.
-    func recover(_ original: Body.ResendOriginal, from carrier: EnvelopeHeader) async throws -> PreparedApply? {
+    func recover(_ original: Body.ResendOriginal, from carrier: EnvelopeHeader) async throws -> Recovered? {
         guard let s = scope, let store = s.store, let own = s.own, carrier.senderAccount != own.account, original.envelopeClass == .message else { return nil }
         var header = carrier
         header.envelopeClass = .message
@@ -430,14 +444,34 @@ extension MessagesEngine {
         guard case .member = chain.check(version: header.membershipVersion, hash: covering.hash, sender: header.senderAccount, seq: place.seq) else { return nil }
         let bytes = header.encoded()
         guard let key = currentActorKey(header.senderAccount, header.senderDevice), Envelope.isSigned(header: bytes, sig: original.sig, by: key) else { return nil }
-        return prepareApplyBody(
+        let context = applyContext(
+            own: own, keys: accountDataKeys(), countdownAccountTag: CountdownAccountTag.make(account: own.account, readingFrom: config.secrets)
+        )
+        let apply = Self.makePreparedApply(
             // It alerts nobody.
             OpenedEnvelope(
                 plaintext: EnvelopePlaintext(header: header, headerBytes: bytes, body: original.body, sig: original.sig, bucket: MessagesRules.paddingBuckets[0]),
                 body: body, notify: .none, mentionRanges: MessageMentions.ranges(inBody: json)
             ),
-            fields: Wire.EnvelopeFields(q: 0, seq: place.seq, at: place.at, conversationID: header.conversationID, header: header), heldID: Self.recoveredID
+            fields: Wire.EnvelopeFields(q: 0, seq: place.seq, at: place.at, conversationID: header.conversationID, header: header), heldID: Self.recoveredID,
+            context: context
         )
+        return Recovered(apply: apply, context: context)
+    }
+
+    struct Recovered: Sendable {
+        let apply: PreparedApply
+        let context: ApplyContext
+    }
+
+    /// With the edits that waited for it, so none of them counts twice after a quit.
+    nonisolated static func takeIn(_ recovered: Recovered, in db: Database) throws -> [(PreparedApply, ApplyResult)] {
+        let apply = recovered.apply
+        guard try openPlaceholder(apply.fields, in: db) != nil else { return [] }
+        var result = try apply.write(db)
+        let parked = result.parked
+        result.parked = []
+        return [(apply, result)] + (try applyParkedInTransaction(parked, conversation: apply.fields.conversationID, context: recovered.context, in: db))
     }
 
     // MARK: Both ways
@@ -451,26 +485,43 @@ extension MessagesEngine {
     /// Asked before each POST: what changed since it was queued ends it.
     func mayRepair(_ item: OutboxItem) async -> Bool {
         guard let store, let account = item.content.toAccount.flatMap(ID16.init(uuidString:)),
-              let device = item.content.toDevice.flatMap(ID16.init(uuidString:)), isRepairable(account, device),
-              let isBlocked = try? await store.read({ db in try Self.isBlocked(account, in: db) }), !isBlocked
+              let device = item.content.toDevice.flatMap(ID16.init(uuidString:))
+        else { return false }
+        // One sealed before a start: nothing has read the person's list yet.
+        await loadPins([account])
+        guard let own, let chain = await chain(of: item.conversation), chain.sendRefusal(for: own.account) == nil,
+              chain.sendState.role(of: account) != nil
         else { return false }
         if let client = item.content.resend.flatMap(ID16.init(uuidString:)) {
-            guard let kept = try? await store.read({ db in try Self.kept(client, for: device, in: db) }) else { return false }
-            return mayAnswer(kept, to: account, isCounted: true)
+            guard let body = try? await store.read({ db in try Self.kept(client, for: device, in: db)?.body }),
+                  await !waitsForProof(body, in: item.conversationRow),
+                  // Last, so nothing is unsent or blocked between this and the POST.
+                  let kept = try? await store.read({ db in try Self.isBlocked(account, in: db) ? nil : Self.kept(client, for: device, in: db) })
+            else { return false }
+            return isRepairable(account, device) && mayAnswer(kept, to: account, isCounted: true)
         }
         guard case .resendRequest(let targets)? = try? Body.parse(item.content.body) else { return false }
-        return (try? await store.read { db in
-            return try targets.contains { client in
+        let since = Self.asked(since: nowMs)
+        guard targets.allSatisfy({ $0 > since.client }) else { return false }
+        let isMissing = (try? await store.read { db in
+            try !Self.isBlocked(account, in: db) && targets.contains { client in
                 try db.int(
                     """
                     SELECT 1 FROM receive_failure f JOIN message m ON m.id = f.message_id
                     WHERE f.conversation_server_id = ? AND f.sender_account = ? AND f.sender_device = ? AND f.client_id = ?
-                      AND m.kind = 4 AND m.state != 4
+                      AND f.at > ? AND m.kind = 4 AND m.state != 4
                     """,
-                    [item.conversation.uuidString, account.uuidString, device.uuidString, client.bytes]
+                    [item.conversation.uuidString, account.uuidString, device.uuidString, client.bytes, since.at]
                 ) != nil
             }
         }) ?? false
+        return isMissing && isRepairable(account, device)
+    }
+
+    /// Seven days count from the failure and from the time the client id begins with.
+    private nonisolated static func asked(since nowMs: UInt64) -> (at: Int64, client: ID16) {
+        let since = nowMs - min(nowMs, MessagesRules.resendRequestWindowMs)
+        return (Int64(since), ID16(hi: since << 16, lo: 0))
     }
 
     private nonisolated static func isBlocked(_ account: ID16, in db: Database) throws -> Bool {
@@ -498,8 +549,10 @@ extension MessagesEngine {
         else { throw SealRefusal.cannotSend("no_prekey") }
         var content = item.content
         if let client = content.resend.flatMap(ID16.init(uuidString:)) {
-            guard let store = self.store, let kept = try? await store.read({ db in try Self.kept(client, for: target.device, in: db) }),
-                  let body = Self.answer(kept, conversation: item.conversation, to: target, own: own, deviceKey: deviceKey)
+            guard let store = self.store else { throw SealRefusal.stopped }
+            let kept: KeptSend?
+            do { kept = try await store.read { db in try Self.kept(client, for: target.device, in: db) } } catch { throw SealRefusal.notNow }
+            guard let kept, let body = Self.answer(kept, conversation: item.conversation, to: target, own: own, deviceKey: deviceKey)
             else { throw SealRefusal.cannotSend("not_kept") }
             content.body = body
         }

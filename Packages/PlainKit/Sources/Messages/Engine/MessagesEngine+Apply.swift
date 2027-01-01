@@ -67,15 +67,20 @@ extension MessagesEngine {
             opened, fields: fields, heldID: heldID, history: history, keys: preloadedKeys, replayTarget: replayTarget
         ) else { return }
         let isRow = heldID == nil && history == nil
-        let recovered: PreparedApply? = if case .resend(let original) = opened.body, history == nil { try await recover(original, from: opened.header) } else { nil }
-        let (result, original) = try await store.write { db -> (ApplyResult, ApplyResult?) in
+        let recovered: Recovered? = if case .resend(let original) = opened.body, history == nil { try await recover(original, from: opened.header) } else { nil }
+        let (result, taken) = try await store.write { db -> (ApplyResult, [(PreparedApply, ApplyResult)]) in
             if isRow { try self.checkQueuePosition() }
-            let result = try prepared.write(db)
-            guard let recovered, try Self.openPlaceholder(recovered.fields, in: db) != nil else { return (result, nil) }
-            return (result, try recovered.write(db))
+            return (try prepared.write(db), try recovered.map { try Self.takeIn($0, in: db) } ?? [])
         }
         await finishApplyBody(prepared, result: result, emitCommitted: true)
-        if let recovered, let original { await finishApplyBody(recovered, result: original, emitCommitted: true) }
+        for (one, result) in taken { await finishApplyBody(one, result: result, emitCommitted: true) }
+    }
+
+    func applyContext(own: OwnIdentity, keys: AccountData.Keys?, countdownAccountTag: String?) -> ApplyContext {
+        ApplyContext(
+            own: own, ownShownName: ownShownName, now: nowMs, waits: waitsSQL(), keys: keys, countdownAccountTag: countdownAccountTag,
+            plainTeam: config.plainTeam, plainTeamKey: config.plainTeamKey, teamLogGate: teamLogGate
+        )
     }
 
     /// The database write of `applyBody`, so callers can combine local-only rows into one
@@ -91,17 +96,7 @@ extension MessagesEngine {
         } else {
             CountdownAccountTag.make(account: own.account, readingFrom: config.secrets)
         }
-        let context = ApplyContext(
-            own: own,
-            ownShownName: ownShownName,
-            now: nowMs,
-            waits: waitsSQL(),
-            keys: preloadedKeys ?? accountDataKeys(),
-            countdownAccountTag: tag,
-            plainTeam: config.plainTeam,
-            plainTeamKey: config.plainTeamKey,
-            teamLogGate: teamLogGate
-        )
+        let context = applyContext(own: own, keys: preloadedKeys ?? accountDataKeys(), countdownAccountTag: tag)
         return Self.makePreparedApply(opened, fields: fields, heldID: heldID, history: history, context: context, replayTarget: replayTarget)
     }
 
@@ -313,11 +308,9 @@ extension MessagesEngine {
 
             /// Whole now, and no message: nothing stands at its place.
             func dropPlaceholder() throws {
-                guard !fromMe, let row = try target(fields.clientID, author: fields.senderAccount),
-                      (row["kind"] as Int64) == StoredMessageKind.undecryptable.rawValue
-                else { return }
+                guard !fromMe, let row = try Self.placeholder(of: fields, in: db) else { return }
                 try Self.dropFailure(fields, in: db)
-                try db.execute(sql: "DELETE FROM message WHERE id = ?", arguments: [row["id"] as Int64])
+                try db.execute(sql: "DELETE FROM message WHERE id = ?", arguments: [row])
                 try Self.recountUnread(conversationID, in: db)
                 try Self.relist(conversationID, in: db)
                 result.removed[fields.conversationID, default: []].append(fields.clientID)
@@ -430,14 +423,14 @@ extension MessagesEngine {
                     try db.execute(
                         sql: """
                             UPDATE message SET kind = ?, body = ?, card_url = ?, card_title = ?, card_caption = ?, card_author = ?, card_data = ?,
-                              sent_at = ?, membership_version = ?, author_device = ?, mentions = ?,
+                              sent_at = ?, membership_version = ?, author_device = ?, mentions = ?, counted = ?,
                               reply_to_id = ?, reply_to_author_id = ?, reply_to_client_id = ? WHERE id = ?
                             """,
                         arguments: [
                             kind.rawValue, text, card?.url, card?.title ?? mediaTitle, card?.caption, card?.author, cardExtras.flatMap { try? JSONEncoder().encode($0) },
                             Int64(header.senderTs), Int64(header.membershipVersion), fields.senderDevice.uuidString,
                             try Self.storedMentions(received, words: text, sender: fields.senderAccount, conversationRow: conversationID, in: db),
-                            replyID, replyAuthor, header.reply?.clientID.bytes, existing["id"] as Int64,
+                            !fromMe, replyID, replyAuthor, header.reply?.clientID.bytes, existing["id"] as Int64,
                         ]
                     )
                     result.loads += try Self.insertIncoming(body, messageID: existing["id"], nowMs: now, in: db)
@@ -478,13 +471,14 @@ extension MessagesEngine {
                 }
                 if let existing {
                     // An unsent message's words back in the log (a copy uploaded late, after the
-                    // server stopped remembering its forgotten id): forgotten again.
-                    if history != nil, (existing["state"] as Int64) == StoredMessageState.unsent.rawValue, (existing["seq"] as Int64?) != nil {
+                    // server stopped remembering its forgotten id), or here only now, after the
+                    // unsend: forgotten again.
+                    if (existing["state"] as Int64) == StoredMessageState.unsent.rawValue, (existing["seq"] as Int64?) != nil {
                         result.forget.append(ForgetTarget(
                             conversation: fields.conversationID, seq: fields.seq, author: fields.senderAccount, device: fields.senderDevice,
                             client: fields.clientID
                         ))
-                        return result
+                        if history != nil { return result }
                     }
                     // The own message's self copy, or a repeat: only its place becomes known.
                     let id: Int64 = existing["id"]
@@ -858,11 +852,6 @@ extension MessagesEngine {
                     device: (message["author_device"] as String?).flatMap(ID16.init(uuidString:)), client: targetClient
                 ))
                 try Self.eraseMessage(message["id"], in: db)
-                // An edit that waited for its words.
-                try db.execute(
-                    sql: "DELETE FROM pending_effect WHERE conversation_id = ? AND target_author_id = ? AND target_client_id = ?",
-                    arguments: [conversationID, author, targetClient.bytes]
-                )
                 // On any countdown row, so the one-running-per-chat rule knows whether the unsend
                 // came before or after a later countdown. The smallest seq makes duplicate
                 // deliveries deterministic.
@@ -1563,6 +1552,14 @@ extension MessagesEngine {
         try db.execute(sql: "DELETE FROM message_edit WHERE message_id = ?", arguments: [id])
         try db.execute(sql: "DELETE FROM message_evidence WHERE message_id = ?", arguments: [id])
         try db.execute(sql: "DELETE FROM attachment WHERE message_id = ?", arguments: [id])
+        // An edit that waited for a placeholder's words.
+        try db.execute(
+            sql: """
+                DELETE FROM pending_effect WHERE (conversation_id, target_author_id, target_client_id)
+                  = (SELECT conversation_id, author_id, client_id FROM message WHERE id = ?)
+                """,
+            arguments: [id]
+        )
         // What was kept to copy to someone the message left out goes with it.
         try db.execute(sql: "UPDATE message_exclusion SET content = NULL, delivered = 1 WHERE message_id = ?", arguments: [id])
         // A countdown card's short text goes with the words it was made from.

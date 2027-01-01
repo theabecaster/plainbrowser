@@ -134,8 +134,8 @@ struct AskScene: Sendable {
             let seq = try (db.int("SELECT max(seq) FROM message") ?? 0) + 1
             try db.execute(
                 sql: """
-                    INSERT INTO message (conversation_id, author_id, client_id, seq, sort_key, membership_version, sent_at, server_at, kind, state)
-                    VALUES (?, ?, ?, ?, ?, 0, ?, ?, 4, 1)
+                    INSERT INTO message (conversation_id, author_id, client_id, seq, sort_key, membership_version, sent_at, server_at, kind, state, counted)
+                    VALUES (?, ?, ?, ?, ?, 0, ?, ?, 4, 3, 1)
                     """,
                 arguments: [row, try db.contactID(account, nowMs: UInt64(now)), client.bytes, seq, seq, now, now]
             )
@@ -185,6 +185,27 @@ struct AskScene: Sendable {
         await ana.engine.wakeOutbox()
     }
 
+    /// A message of Ana's at this place (`seq` and server time), as Ben's phone opens it.
+    func sentAgain(_ client: ID16, _ place: [Int64?], text: String) async throws -> (OpenedEnvelope, Wire.EnvelopeFields) {
+        let own = try #require(await ana.engine.own), to = try #require(await ben.engine.own), key = try #require(await ana.engine.deviceKey)
+        let conversation = try #require(ID16(uuidString: chat)), body = BodyEncoder.text(text)
+        let state = try #require(await ana.engine.chain(of: conversation)).sendState
+        let header = EnvelopeHeader(
+            envelopeClass: .message, notify: .normal, conversationID: conversation, membershipVersion: state.version, membershipHash: state.hash,
+            senderAccount: own.account, senderDevice: own.device, recipientAccount: to.account, recipientDevice: to.device, prekeyID: .random(),
+            clientID: client, senderTs: try #require(Identifiers.clientIDTimestamp(client)), reply: nil, bodyLen: UInt32(body.count),
+            bodyHash: Crypto.sha256(body)
+        )
+        let plaintext = EnvelopePlaintext(
+            header: header, headerBytes: header.encoded(), body: body, sig: try Envelope.sign(header: header.encoded(), with: key), bucket: 512
+        )
+        let seq = try #require(place[0]), at = try #require(place[1])
+        return (
+            OpenedEnvelope(plaintext: plaintext, body: try Body.parse(body), notify: .normal),
+            Wire.EnvelopeFields(q: 0, seq: UInt64(seq), at: UInt64(at), conversationID: conversation, header: header)
+        )
+    }
+
     /// What `device` was sent by `sender`'s phones and can open, in order.
     func bodies(to device: TestDevice, from sender: String) async throws -> [Body] {
         try await plaintexts(to: device, from: sender).map { try Body.parse($0.body) }
@@ -230,6 +251,7 @@ struct AskScene: Sendable {
 extension MessagesEngine {
     /// As a request that came in does.
     func noteAsked() { scope?.answersMayWait = true }
+    func dropPins() { scope?.trust = TrustCache() }
 }
 
 extension TestDevice {

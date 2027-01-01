@@ -49,6 +49,21 @@ extension AppDatabase {
         return try await writer.read { db in try PrivacyReportRows.summary(now: now, in: db) }
     }
 
+    /// One value now and one after every change to the report's rows, from any window or writer.
+    /// Ends when the consuming task is cancelled.
+    public func privacyReportChanges() -> AsyncStream<Void> {
+        let observation = writer.observe(tracking: [Schema.trackerBlock], removeDuplicates: false) { _ in true }
+        return AsyncStream(bufferingPolicy: .bufferingNewest(1)) { continuation in
+            let task = Task {
+                do {
+                    for try await _ in observation { continuation.yield() }
+                } catch {}
+                continuation.finish()
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+
     public func recordBlockedTrackers(_ trackers: [String], onHost host: String, at date: Date = Date()) async {
         await historyRecorder.recordTrackers(trackers, site: PrivacyReportSite.name(forHost: host), at: date)
     }

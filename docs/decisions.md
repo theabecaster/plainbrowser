@@ -698,7 +698,7 @@ Plain counts blocked trackers per page and for 30 days. WebKit tells apps nothin
 
 A tracker is a domain, not a load or a company. The index is made from the compiled lists by `tools/blocklists`, and tests fail when the two drift apart. Private tabs count in memory only. Host names wrap anywhere without a hyphen (`HostWrapping`), because a hyphen makes another host.
 
-The page sends its failed loads in batches, and a batch counts from its first failed load (`Slot.blockedAt`), so a clear made before it arrives covers it.
+The page sends its failed loads in batches, and a batch counts from its first failed load (`Slot.blockedAt`), so a clear made before it arrives covers it. The last 30 days on screen follow the stored rows, so a clear in another window shows at once.
 
 ### Web engine: tab tiers, handlers and seams
 

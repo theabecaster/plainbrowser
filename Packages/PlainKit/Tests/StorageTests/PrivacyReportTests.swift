@@ -1,6 +1,7 @@
 import BrowserCore
 import Foundation
 import PlainSQLite
+import PlainTestSupport
 @testable import Storage
 import Testing
 
@@ -85,6 +86,23 @@ import Testing
         await recorder.recordTrackers(["other.example"], site: "other.test", at: blocked)
         await recorder.flush()
         #expect(try await rows(database) == 1)
+    }
+
+    /// Each write waits for the value before it, so a burst folded into one hides nothing.
+    @Test func changesFollowEveryWriteToTheReport() async throws {
+        let database = try AppDatabase.inMemory()
+        let changes = StreamCollector(database.privacyReportChanges())
+        #expect(await changes.has(1), "one when it starts")
+        try await database.apply([
+            .trackers(["a.example"], site: "news.test", at: t0), .trackers(["a.example"], site: "shop.test", at: t0),
+        ])
+        #expect(await changes.has(2))
+        try await database.deleteHistory(for: URL(string: "https://news.test/story")!)
+        #expect(await changes.has(3), "a page deleted from History")
+        try await database.clearHistory(since: nil)
+        #expect(await changes.has(4), "a clear")
+        changes.cancel()
+        #expect(await changes.ended())
     }
 
     @Test func recordsThroughTheDatabaseWithTheSiteName() async throws {

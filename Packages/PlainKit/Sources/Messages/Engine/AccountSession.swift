@@ -526,6 +526,7 @@ final class AccountSession {
     var actsBeingStored = 0
     /// Made when first needed, removed on retire.
     var stagingFolder: URL?
+    /// The rows of the last run are marked in this session's store.
     var transfersRecovered = false
     /// The rows of a run that died are being marked: nothing starts from them yet.
     var recoveringTransfers = false

@@ -19,6 +19,17 @@ extension MessagesEngine {
         scope?.places = UploadPlaces()
         scope?.transfersRecovered = false
     }
+    fileprivate var isMarkingForTest: Bool { scope?.recoveringTransfers == true }
+    /// As while a sign-out is made up for: another lease of the same file for a while.
+    fileprivate func lendStoreForTest() -> (store: SessionStore?, marked: Bool) {
+        let own = (current.store, current.transfersRecovered)
+        current.store = own.0.map { SessionStore(base: $0.base) }
+        return own
+    }
+    fileprivate func takeBackForTest(_ own: (store: SessionStore?, marked: Bool)) {
+        current.store?.lease.revoke()
+        takeBack(own.store, transfersMarked: own.marked)
+    }
     fileprivate var isGrantingForTest: Bool { scope?.grantingPlaces.isRunning == true }
     /// Sealed objects on the phone: kept ones, and those of a reserve.
     fileprivate func sealedForTest() -> Int {
@@ -259,7 +270,7 @@ extension MessagesEngine {
         }
         try await eventually("the writer is busy") { isBusy.isSet }
         let first = Task { await s.ana.startDueTransfers() }
-        try await eventually("the marking waits") { await s.ana.transfersRecovered }
+        try await eventually("the marking waits") { await s.ana.isMarkingForTest }
         await s.ana.startDueTransfers()
         #expect(await s.ana.uploadTasks.isEmpty)
         gate.signal()
@@ -273,6 +284,55 @@ extension MessagesEngine {
         await checkParts(s)
         #expect(await s.server.resumableReserves == 1)
         #expect(await s.server.count("PUT /bucket/") == 1)
+        await s.pair.stop()
+    }
+
+    /// Another lease has the session's place for a while: its marking, or one that ended meanwhile, is
+    /// none of the session's own store.
+    @Test(.timeLimit(.minutes(2)), arguments: ["during the marking", "before it"]) func aStoreThatWasLentOutIsMarked(lent: String) async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "upload-lent-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let s = try await send(folder: folder) { server in
+            await server.fail("PUT /bucket/", times: 0)
+            await server.hold("PUT /bucket/")
+        }
+        try await eventually("on its way") { await s.server.waitingCount("PUT /bucket/") == 1 }
+        await s.server.dropCancelledRequests()
+        await s.ana.stopTransfers()
+        let store = try #require(await s.ana.store)
+        await s.ana.forgetTransfersForTest()
+        if lent == "before it" {
+            // Not begun yet: the lent one begins it, whole, and ends in the middle.
+            try await store.write { try $0.execute(sql: "UPDATE attachment SET state = 10 WHERE direction = 1") }
+            let own = await s.ana.lendStoreForTest()
+            await s.ana.startDueTransfers()
+            try await eventually("begun on the lent one") { await s.server.count("PUT /bucket/") == 2 }
+            await s.ana.takeBackForTest(own)
+            await s.ana.stopTransfers()
+            await s.server.release("PUT /bucket/")
+        } else {
+            await s.server.release("PUT /bucket/")
+            let isBusy = Flag(), gate = DispatchSemaphore(value: 0)
+            let busy = Task {
+                try await store.write { _ in
+                    isBusy.set()
+                    _ = gate.wait(timeout: .now() + 20)
+                }
+            }
+            try await eventually("the writer is busy") { isBusy.isSet }
+            let first = Task { await s.ana.startDueTransfers() }
+            try await eventually("the marking waits") { await s.ana.isMarkingForTest }
+            let own = await s.ana.lendStoreForTest()
+            gate.signal()
+            try await busy.value
+            await first.value
+            await s.ana.takeBackForTest(own)
+        }
+        await s.ana.startDueTransfers()
+        try await arrives(s)
+        await checkParts(s)
+        #expect(await s.server.resumableReserves == 1)
+        #expect(await s.server.count("PUT /bucket/") == (lent == "before it" ? 2 : 1))
         await s.pair.stop()
     }
 

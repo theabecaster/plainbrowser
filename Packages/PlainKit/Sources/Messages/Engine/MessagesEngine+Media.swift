@@ -324,6 +324,16 @@ extension MessagesEngine {
         }
     }
 
+    /// The session has its own store again after another was in its place.
+    /// - Parameter marked: whether its rows were marked before. What the other one marked or began counts only there.
+    func takeBack(_ store: SessionStore?, transfersMarked marked: Bool) {
+        current.store = store
+        guard !marked else { return }
+        current.transfersRecovered = false
+        current.places.isReady = false
+        kickTransfers()
+    }
+
     nonisolated static func sweepTransfersFolder(
         _ folder: URL,
         now: Date = Date(),
@@ -346,7 +356,6 @@ extension MessagesEngine {
             // A run that died mid-transfer: its rows try again, and what it left goes. Not stored:
             // tried again after a rest, and nothing starts before it (a row left loading would
             // never load, and a cut upload would go up whole again).
-            s.transfersRecovered = true
             s.recoveringTransfers = true
             let found = await startStore.attempt("messages.recoverTransfers", { db -> [UploadPlaces.Item] in
                 try db.execute(sql: "UPDATE attachment SET state = 0 WHERE state = 1")
@@ -366,8 +375,7 @@ extension MessagesEngine {
                 }
             })
             s.recoveringTransfers = false
-            if found == nil { s.transfersRecovered = false }
-            // A store opened anew meanwhile has rows of its own to mark, and its kick was left to this one.
+            // A store opened anew or lent out meanwhile is not marked, and its kick was left to this one.
             guard startStore.sameLease(s.store) else {
                 kickTransfers()
                 return
@@ -376,6 +384,7 @@ extension MessagesEngine {
                 wakeTransfers(at: nowMs + UInt64(FixedChoices.messagesWriteRetryDelay * 1000))
                 return
             }
+            s.transfersRecovered = true
             // Before anything new gets one.
             for item in open { s.places.hold(item) }
             s.places.isReady = true

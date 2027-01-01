@@ -151,6 +151,8 @@ const (
 	challengeLife     = 5 * time.Minute
 	unboundLife       = 24 * time.Hour
 	boundLife         = 90 * 24 * time.Hour
+	longLife          = 365 * 24 * time.Hour // a bound session whose device keeps long
+	endedLife         = 90 * 24 * time.Hour
 	slideAfter        = 24 * time.Hour
 	reauthLife        = 5 * time.Minute
 	maxSessions       = 10

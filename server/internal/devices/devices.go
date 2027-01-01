@@ -66,6 +66,9 @@ type Service struct {
 	Stream   StreamConfig
 	// History caps the history log's size (zero: the defaults, history_log.go).
 	History HistoryCaps
+	// Queue caps what a queue kept long holds past 30 days (zero: the defaults,
+	// queue.go).
+	Queue QueueCaps
 	// Broadcast manages channels and sends on them. Nil: Push's, when it
 	// implements apns.Broadcaster.
 	Broadcast apns.Broadcaster
@@ -547,7 +550,7 @@ func (s *Service) publish(ctx context.Context, tx pgx.Tx, p publication, now tim
 	// The enrolling device's prekeys.
 	if p.kind != publishUpdate {
 		dev, _ := l.Device(p.deviceID)
-		if _, err := s.storePrekeys(ctx, tx, account, dev, l.Version, p.prekeys, now); err != nil {
+		if _, err := s.storePrekeys(ctx, tx, account, dev, l.Version, p.prekeys, false, now); err != nil {
 			return 0, err
 		}
 	}
@@ -693,8 +696,9 @@ func (s *Service) enqueueHeads(ctx context.Context, tx pgx.Tx, account, device i
 // storePrekeys checks and stores signed prekeys of one device (protocol §7 rule
 // 2): signature, owner, the 7-day window, no overlap with another stored
 // window. An identical prekey is a no-op. It returns how many windows lie
-// ahead.
-func (s *Service) storePrekeys(ctx context.Context, tx pgx.Tx, account ids.ID, dev protocol.Device, listVersion uint64, prekeys []SignedPrekey, now time.Time) (int, error) {
+// ahead. A device that keeps long holds at most maxLongWindows, and its key for
+// a window more than replaceAhead away takes the stored one's place.
+func (s *Service) storePrekeys(ctx context.Context, tx pgx.Tx, account ids.ID, dev protocol.Device, listVersion uint64, prekeys []SignedPrekey, long bool, now time.Time) (int, error) {
 	if len(prekeys) < 1 || len(prekeys) > maxPrekeyUpload {
 		return 0, httpx.ErrMalformed
 	}
@@ -738,16 +742,31 @@ func (s *Service) storePrekeys(ctx context.Context, tx pgx.Tx, account ids.ID, d
 			return 0, err
 		}
 		if overlaps {
-			return 0, errBadWindow
+			if !long || int64(pk.NotBefore) <= now.Add(replaceAhead).UnixMilli() {
+				return 0, errBadWindow
+			}
+			// Nothing waits under a key this far ahead: bundles may not use it yet.
+			tag, err := tx.Exec(ctx, `DELETE FROM prekeys WHERE device_id = $1 AND not_before = $2 AND not_after = $3
+				AND retired_at IS NULL AND (stored_at IS NULL OR stored_at <= $4)`,
+				dev.ID, int64(pk.NotBefore), int64(pk.NotAfter), now.Add(-replaceAge))
+			if err != nil {
+				return 0, err
+			}
+			if tag.RowsAffected() != 1 {
+				return 0, errBadWindow
+			}
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO prekeys (device_id, prekey_id, account_id, pk, sig, not_before, not_after)
-			VALUES ($1, $2, $3, $4, $5, $6, $7)`, dev.ID, id[:], account, []byte(sp.PK), []byte(sp.Sig), int64(pk.NotBefore), int64(pk.NotAfter)); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO prekeys (device_id, prekey_id, account_id, pk, sig, not_before, not_after, stored_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`, dev.ID, id[:], account, []byte(sp.PK), []byte(sp.Sig), int64(pk.NotBefore), int64(pk.NotAfter), now); err != nil {
 			return 0, err
 		}
 	}
 	var ahead int
 	err := tx.QueryRow(ctx, `SELECT count(*) FROM prekeys WHERE device_id = $1 AND retired_at IS NULL AND not_after > $2`,
 		dev.ID, now.UnixMilli()).Scan(&ahead)
+	if err == nil && long && ahead > maxLongWindows {
+		return 0, errBadWindow
+	}
 	return ahead, err
 }
 
@@ -817,8 +836,9 @@ func (s *Service) enqueue(ctx context.Context, tx pgx.Tx, devices []ids.ID, row 
 
 // enqueueItem is one per-device body for enqueueMany.
 type enqueueItem struct {
-	Device ids.ID
-	Body   map[string]any
+	Device      ids.ID
+	Body        map[string]any
+	FromRequest bool // of a group the device's account holds as a request
 }
 
 // enqueueMany appends one row with a per-device body to each distinct device's
@@ -832,6 +852,7 @@ func (s *Service) enqueueMany(ctx context.Context, tx pgx.Tx, meta Row, items []
 	sort.Slice(sorted, func(i, j int) bool { return string(sorted[i].Device[:]) < string(sorted[j].Device[:]) })
 	devs := make([]ids.ID, len(sorted))
 	bodies := make([]string, len(sorted))
+	requests := make([]bool, len(sorted))
 	for i, it := range sorted {
 		raw, err := json.Marshal(it.Body)
 		if err != nil {
@@ -839,19 +860,20 @@ func (s *Service) enqueueMany(ctx context.Context, tx pgx.Tx, meta Row, items []
 		}
 		devs[i] = it.Device
 		bodies[i] = string(raw)
+		requests[i] = it.FromRequest
 	}
 	if _, err := tx.Exec(ctx, `SELECT 1 FROM device_queues WHERE device_id = ANY($1) ORDER BY device_id FOR UPDATE`, devs); err != nil {
 		return nil, err
 	}
 	rows, err := tx.Query(ctx, `WITH pairs AS (
-			SELECT device_id, body FROM unnest($1::uuid[], $2::text[]) AS t(device_id, body)),
+			SELECT device_id, body, from_request FROM unnest($1::uuid[], $2::text[], $8::boolean[]) AS t(device_id, body, from_request)),
 		n AS (
 			UPDATE device_queues dq SET last_q = dq.last_q + 1 FROM pairs p
-			WHERE dq.device_id = p.device_id RETURNING dq.device_id, dq.last_q, p.body)
-		INSERT INTO queue_rows (device_id, q, kind, at, conversation_id, seq, sender_account, body)
-		SELECT device_id, last_q, $3, $4, $5, $6, $7, body::jsonb FROM n
+			WHERE dq.device_id = p.device_id RETURNING dq.device_id, dq.last_q, p.body, p.from_request)
+		INSERT INTO queue_rows (device_id, q, kind, at, conversation_id, seq, sender_account, body, from_request)
+		SELECT device_id, last_q, $3, $4, $5, $6, $7, body::jsonb, from_request FROM n
 		RETURNING device_id, q`,
-		devs, bodies, meta.Kind, meta.At, meta.Conversation, meta.Seq, meta.Sender)
+		devs, bodies, meta.Kind, meta.At, meta.Conversation, meta.Seq, meta.Sender, requests)
 	if err != nil {
 		return nil, err
 	}

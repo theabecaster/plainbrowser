@@ -46,10 +46,11 @@ Plain is fast, native and feature-rich, with no trade-off between them, and its 
   off for Plain", "Saving to Photos is off for Plain") with Settings, which opens Plain's page in
   the Settings app; on the error page, "Cellular data is off for Plain." with Open Settings. A
   site's request is explained once per site until the switch changes; Save Image and Dictate, the
-  user's own actions, every time. Screen Time's limits are explained with no button, since Plain's page can't
-  change them. Never an alert, never a dead button, never a repeated nag; silent where nothing
+  user's own actions, every time. Screen Time's limits and Location Services off for the whole iPhone
+  are explained with no button, since Plain's page can't change them. Never an alert, never a dead button, never a repeated nag; silent where nothing
   wanted is blocked (Spotlight, Handoff, Siri, Low Power Mode). Site Settings lists the
-  permissions a site asked for with their value, "Off in Settings" included.
+  permissions a site asked for with their value, "Off in Settings" included; one Plain's page can't
+  change is dimmed.
 - **Context menus on links, tabs and favorites:** a link's menu (`LinkMenuRules`): Open in New Tab, Open in Private Tab (web links on a regular page), Open in Background, Open in Other Pane (with a second pane on screen), Open in New Window (where the system takes another window); Copy Link, Share; Download File (web links); and on an image, Save Image and Copy Image. A tab card's menu: Open in Other Pane where a split can show, Copy Link, Share, then the close items below. A favorite's long press: Edit Favorites (renaming and order are in the editor). No menu pins a tab.
 - **The close items, in one order on every tab menu:** Close Tab (or a split's Close for each half), then Close N Other Tabs, then (the tabs button only) Close All N Tabs, in the menu's last section, destructive. Close Other Tabs is on the tabs menu, a switcher card's, a strip tab's, a sidebar row's and a split entry's menu, and ⌥⌘W; it closes the rest of that tab's list (its mode and profile; a split partner and pinned tabs stay).
 - **The pill's lead word:** the resting pill says one quiet word before the host, in the

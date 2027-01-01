@@ -925,6 +925,8 @@ public final class WebViewPool {
     ///   no row names the tab. Private tabs keep nothing.
     public func close(_ tab: Tab, keepingSavedState: Bool = false) {
         let keep = keepingSavedState && !tab.isPrivate && tabStates != nil
+        // Closed before a capture of the page it went on to was stored.
+        let hasOldPicture = tab.thumbnailPage?.isOther(than: tab.shownPage) == true
         tab.appLinkHold = nil
         dropAskedLoad(in: tab)
         restPostFrame(of: tab)
@@ -939,7 +941,7 @@ public final class WebViewPool {
         tab.restoration = nil
         tab.tier = .discarded
         tab.pool = nil
-        if keep {
+        if keep, !hasOldPicture {
             thumbnails.forget(tab.id)
         } else {
             thumbnails.remove(tab.id)
@@ -1031,9 +1033,7 @@ public final class WebViewPool {
         guard !tab.isDetached else { return }
         // Under a post frame the tab's own web view is not what the tab shows.
         if slot.webView.isBlockedByScreenTime || tab.showsPostFrame {
-            thumbnails.remove(tab.id)
-            // The gallery keeps its own copy of the card's image until the revision moves.
-            tab.thumbnailRevision += 1
+            thumbnails.drop(for: tab)
         } else {
             thumbnails.capture(slot.webView, for: tab, isCovered: slot.ground != nil)
         }

@@ -740,7 +740,7 @@ extension BrowserViewController {
                 self?.swapPanes()
             }
             swap.accessibilityIdentifier = "menu.swapPanes"
-            let close = UIAction(title: String(localized: "Close Pane"), image: UIImage(systemName: "rectangle.portrait.badge.xmark")) { [weak self] _ in
+            let close = UIAction(title: String(localized: "Close Pane"), image: UIImage(systemName: "xmark.rectangle.portrait")) { [weak self] _ in
                 self?.closeFocusedPane()
             }
             close.accessibilityIdentifier = "menu.closePane"

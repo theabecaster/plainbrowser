@@ -26,6 +26,10 @@ final class AddressCorrectionState {
     var offline: (tab: UUID, typed: TypedAddress?)?
     /// The failed load that could go again, while the person was flying the lost page: it waits for their tap.
     var ready: BrowserViewController.LostPageID?
+    /// The candidates that have an address. Tests answer in its place.
+    var lookUp: @Sendable ([String]) async -> Set<String> = {
+        await HostLookup.resolving($0, timeout: FixedChoices.correctionLookupTimeout)
+    }
     /// Made on first use: most sessions never show it.
     private(set) var madeView: DidYouMeanView?
 
@@ -88,16 +92,18 @@ extension BrowserViewController {
         let interval = signposter.beginInterval(Signposts.addressCorrection)
         // History stays out of a private tab.
         let isPrivate = tab.isPrivate, profile = tab.profileID, data = self.data
-        let failure = tab.loadFailures
+        let failure = tab.loadFailures, lookUp = corrections.lookUp
         corrections.checks[tab.id] = Task { [weak self, weak tab] in
             let known = isPrivate ? [] : await data.knownHosts(profile: profile)
-            let outcome = await Task.detached(priority: .userInitiated) {
-                let candidates = HostCorrection.candidates(for: host, known: known)
-                let resolving = await HostLookup.resolving(
-                    candidates.map(\.host), timeout: FixedChoices.correctionLookupTimeout
-                )
-                return HostCorrection.outcome(for: candidates, resolving: resolving, isPublicName: isPublic)
-            }.value
+            var outcome = HostCorrection.Outcome.showError
+            // Gone while History was read: no name can be found, and `apply` says so.
+            if access.isOnline {
+                outcome = await Task.detached(priority: .userInitiated) {
+                    let candidates = HostCorrection.candidates(for: host, known: known)
+                    let resolving = await lookUp(candidates.map(\.host))
+                    return HostCorrection.outcome(for: candidates, resolving: resolving, isPublicName: isPublic)
+                }.value
+            }
             guard !Task.isCancelled, let self, let tab, self.engineUI.corrections.checks[tab.id] != nil else {
                 signposter.endInterval(Signposts.addressCorrection, interval, "cancelled")
                 return

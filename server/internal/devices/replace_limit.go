@@ -101,7 +101,7 @@ func provesRunStart(ctx context.Context, tx pgx.Tx, account ids.ID, ended []stri
 	}
 	rows, err := tx.Query(ctx, `SELECT token_hash FROM ended_sessions
 		WHERE account_id = $1 AND reason = $2 AND bound AND ended_at = $3 AND ended_at > $4`,
-		account, auth.EndReplaced, *start, now.Add(-auth.BoundLife))
+		account, auth.EndReplaced, *start, now.Add(-auth.EndedLife))
 	if err != nil {
 		return false, err
 	}

@@ -26,12 +26,18 @@ public final class ThumbnailService {
     /// Tabs whose thumbnail was removed: no picture until a new capture stores one, even while the
     /// file's deletion is still queued (a read meanwhile would bring the old one back).
     private var removed: Set<UUID> = []
+    /// The page of each capture not answered yet.
+    private var capturing: [UUID: ShownPage] = [:]
 
     /// Test hook: called on the main thread after a capture's file is written, with the time the
     /// main thread waited for the snapshot and the off-main encode-and-write time.
     var onStored: ((UUID, _ snapshot: Duration, _ encodeAndWrite: Duration) -> Void)?
     /// Test hook: keep a snapshot of one flat color (WebKit never draws in a test window).
     var keepsFlatSnapshots = false
+    /// Test hook: takes the snapshot in WebKit's place, to answer late or not at all.
+    var takesSnapshot: ((_ done: @escaping (UIImage?) -> Void) -> Void)?
+    /// Test hook.
+    var replyTimeout = EngineChoices.webKitReplyTimeout
 
     init(directory: URL) {
         self.directory = directory
@@ -45,17 +51,14 @@ public final class ThumbnailService {
     /// - Parameter isCovered: the tab's own ground still lies over the page, which has painted
     ///   nothing (`PageGround`): a picture would show the paper alone.
     func capture(_ webView: WKWebView, for tab: Tab, isCovered: Bool = false) {
-        guard webView.url != nil, webView.bounds.width > 0 else { return }
+        let page = tab.shownPage
+        guard webView.url != nil, webView.bounds.width > 0 else { return keepNothing(but: page, for: tab) }
         // A page not laid out again for its view's new width yet would show its old, narrower
         // layout beside a blank band. The card keeps the picture it has.
         let laidOut = webView.scrollView.contentSize.width
-        guard laidOut == 0 || laidOut >= webView.bounds.width - 1 else { return }
+        guard laidOut == 0 || laidOut >= webView.bounds.width - 1 else { return keepNothing(but: page, for: tab) }
         // Known without a picture: the paper's grain can pass for a page's content.
-        if isCovered {
-            remove(tab.id)
-            tab.thumbnailRevision += 1
-            return
-        }
+        if isCovered { return drop(for: tab) }
         let configuration = WKSnapshotConfiguration()
         // WebKit multiplies `snapshotWidth` by the screen scale; aim for a fixed pixel density.
         let scale = max(1, webView.traitCollection.displayScale)
@@ -72,40 +75,60 @@ public final class ThumbnailService {
         let id = tab.id
         let isPrivate = tab.isPrivate
         let generation = bump(id)
+        capturing[id] = page
         let signposter = Signposts.signposter
         let interval = signposter.beginInterval(Signposts.tabSnapshot, id: signposter.makeSignpostID())
         let started = ContinuousClock.now
         // Started now, while the view is still in the window: a snapshot of a removed view falls
         // back to a slow, large software render. A frozen page may never answer.
-        callWithWebKitTimeout(fallback: nil) { done in
+        callWithWebKitTimeout(fallback: nil, timeout: replyTimeout) { done in
+            if let takesSnapshot { return takesSnapshot(done) }
             webView.takeSnapshot(with: configuration) { image, _ in done(image) }
         } completion: { [weak self, weak tab, weak webView] (image: UIImage?) in
             signposter.endInterval(Signposts.tabSnapshot, interval)
             let snapshotTime = ContinuousClock.now - started
-            guard let self, self.generations[id] == generation else { return }
+            guard let self, let tab, self.generations[id] == generation else { return }
             // A Screen Time limit that began meanwhile covers the page: the picture would show it,
             // and so would the card's last one.
-            if webView?.isBlockedByScreenTime == true {
-                self.remove(id)
-                tab?.thumbnailRevision += 1
-                return
+            if webView?.isBlockedByScreenTime == true { return self.drop(for: tab) }
+            guard let image else {
+                self.capturing[id] = nil
+                return self.keepNothing(but: tab.shownPage, for: tab)
             }
-            guard let image else { return }
             Task { [weak self, weak tab] in
                 // A page that left the screen before WebKit drew it snapshots as one flat color: it
                 // is no picture of the page, and the card draws the tab's site instead. Checked off
                 // the main thread.
                 let isBlank = await Self.isFlat(image)
-                guard let self, self.generations[id] == generation else { return }
-                if isBlank, !self.keepsFlatSnapshots {
-                    self.remove(id)
-                    tab?.thumbnailRevision += 1
-                    return
-                }
+                guard let self, let tab, self.generations[id] == generation else { return }
+                self.capturing[id] = nil
+                if isBlank, !self.keepsFlatSnapshots { return self.drop(for: tab) }
+                // The tab went on to another page meanwhile.
+                let shown = tab.shownPage
+                guard !page.isOther(than: shown) else { return self.keepNothing(but: shown, for: tab) }
                 self.store(image, for: id, generation: generation, isPrivate: isPrivate, snapshotTime: snapshotTime)
-                tab?.thumbnailRevision += 1
+                tab.thumbnailPage = page
+                tab.thumbnailRevision += 1
             }
         }
+    }
+
+    /// No picture came: the stored one stays only if it is of `page`, which the tab shows.
+    private func keepNothing(but page: ShownPage, for tab: Tab) {
+        // A capture of this page still on its way decides (a split's page, pictured before its
+        // pane widens).
+        if let coming = capturing[tab.id], !coming.isOther(than: page) { return }
+        guard let stored = tab.thumbnailPage else { return }
+        if stored.isOther(than: page) { return drop(for: tab) }
+        // The page may have been loaded again since: its next own address is still this page's.
+        if page.url != nil { tab.thumbnailPage = page }
+    }
+
+    /// The gallery keeps its own copy of the card's image until the revision moves.
+    func drop(for tab: Tab) {
+        remove(tab.id)
+        tab.thumbnailPage = nil
+        tab.thumbnailRevision += 1
     }
 
     private func store(_ image: UIImage, for id: UUID, generation: Int, isPrivate: Bool, snapshotTime: Duration) {
@@ -173,6 +196,8 @@ public final class ThumbnailService {
         if left <= 0, let number = readNumbers.removeValue(forKey: id), current == number {
             generations[id] = nil
         }
+        // A capture stored meanwhile is newer than the file read.
+        if let newer = cache.object(forKey: id as NSUUID) { return newer }
         guard let image = read, current == generation else { return nil }
         cache.setObject(image, forKey: id as NSUUID, cost: Self.cost(of: image))
         return image
@@ -180,6 +205,7 @@ public final class ThumbnailService {
 
     func remove(_ id: UUID) {
         removed.insert(id)
+        capturing[id] = nil
         let generation = bump(id)
         cache.removeObject(forKey: id as NSUUID)
         let url = fileURL(for: id)
@@ -200,6 +226,7 @@ public final class ThumbnailService {
     /// number and is dropped.
     func forget(_ id: UUID) {
         generations[id] = nil
+        capturing[id] = nil
         cache.removeObject(forKey: id as NSUUID)
     }
 
@@ -210,7 +237,7 @@ public final class ThumbnailService {
     }
 
     /// Tests: the tabs it keeps a number or a removal for.
-    var trackedTabs: Int { Set(generations.keys).union(removed).union(readers.keys).union(readNumbers.keys).count }
+    var trackedTabs: Int { Set(generations.keys).union(removed).union(readers.keys).union(readNumbers.keys).union(capturing.keys).count }
 
     /// Tests: every file write and delete queued so far has run.
     func fileWorkSettled() async { await fileWork?.value }

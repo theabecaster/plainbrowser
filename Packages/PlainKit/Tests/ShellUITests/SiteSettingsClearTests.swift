@@ -143,6 +143,37 @@ import WebEngine
         }
     }
 
+    /// Settings' clear, and History's with any time range.
+    @Test func everyClearDropsTheSiteTheDarkPagesCardWasLeftOn() async throws {
+        let database = try AppDatabase.inMemory()
+        try await withDefaults { defaults in
+            let suggestions = DarkPagesSuggestionStore(defaults: defaults)
+            let history = ShellHistoryStore(database: database, settle: {}, suggestions: suggestions)
+            var clearer = LiveBrowsingDataClearer(database: database, settle: {}, notices: NotificationCenter())
+            clearer.suggestions = suggestions
+            clearer.clearCommentMentions = { true }
+
+            for start in [Date.now.addingTimeInterval(-3_600), nil] {
+                suggestions.state = .ignored(site: "a.example", session: 2)
+                try await history.clearHistory(since: start)
+                #expect(suggestions.state == .ignored(site: "", session: 2))
+            }
+            suggestions.state = .ignored(site: "a.example", session: 2)
+            try await clearer.clearHistoryAndData()
+            #expect(suggestions.state == .ignored(site: "", session: 2))
+
+            suggestions.state = .declined
+            try await history.clearHistory(since: nil)
+            try await clearer.clearHistoryAndData()
+            #expect(suggestions.state == .declined, "an answer is not browsing")
+
+            suggestions.state = .ignored(site: "a.example", session: 2)
+            try await database.writer.write { db in try db.execute(sql: "DROP TABLE \"\(Schema.favicon)\"") }
+            await #expect(throws: (any Error).self) { try await clearer.clearHistoryAndData() }
+            #expect(suggestions.state == .ignored(site: "", session: 2), "a clear that failed after the history went")
+        }
+    }
+
     /// The choice stays in memory and is written once Storage takes writes again (`ChoiceWrites`).
     @Test func aPopupChoiceThatFailsToWriteGoesAgain() async throws {
         let database = try AppDatabase.inMemory()

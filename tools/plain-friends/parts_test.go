@@ -95,8 +95,15 @@ func TestPartsSlowAndCutBodies(t *testing.T) {
 		n           int
 		err         error
 	}
-	got := make(chan seen, 1)
+	got := make(chan seen, 8)
+	var parts atomic.Int64
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Other programs on the machine may look at a port that opens: only a part counts.
+		if r.Method != http.MethodPut || r.URL.Path != "/v1/attachments/"+(proto.ID{}).String()+"/parts" {
+			http.NotFound(w, r)
+			return
+		}
+		parts.Add(1)
 		start, s := time.Now(), seen{}
 		b := make([]byte, 4096)
 		for {
@@ -132,6 +139,9 @@ func TestPartsSlowAndCutBodies(t *testing.T) {
 	}
 	if s := <-got; s.err == nil || s.n < 256 || s.n > 320 {
 		t.Errorf("cut: %+v", s)
+	}
+	if parts.Load() != 2 || n.Load() != 2 {
+		t.Errorf("%d parts arrived of %d sent, not 2", parts.Load(), n.Load())
 	}
 }
 

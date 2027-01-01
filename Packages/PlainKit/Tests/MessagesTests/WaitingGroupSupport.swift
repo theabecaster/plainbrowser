@@ -1,3 +1,4 @@
+import BrowserCore
 import Foundation
 @testable import Messages
 @testable import MessagesCore
@@ -103,13 +104,13 @@ struct WaitingPhone: Sendable {
     let directory: URL
     var engine: MessagesEngine { me.engine }
 
-    static func make() async throws -> WaitingPhone {
+    static func make(hold: Duration = FixedChoices.messagesQueuePageHold) async throws -> WaitingPhone {
         let server = WaitingServer(), clock = TestClock()
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("waiting-\(UUID().uuidString)")
         let me = await TestDevice.make(
             transport: server, baseURL: Pair.base, secret: "x", directory: directory,
             // The engine's own waits, shortened: no check waits by it.
-            sleep: { _ in try? await Task.sleep(for: .milliseconds(5)) }, now: { clock.now }
+            sleep: { _ in try? await Task.sleep(for: .milliseconds(5)) }, now: { clock.now }, configure: { $0.queuePageHold = hold }
         )
         try await me.signUp(name: "ben", handle: "ben")
         try await me.engine.closeForTest()

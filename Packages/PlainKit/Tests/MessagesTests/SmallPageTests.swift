@@ -353,6 +353,58 @@ import Testing
         await phone.stop()
     }
 
+    /// Messages of a friend for a group that is not here, the last three with room for their header only.
+    /// On a good link two pages are one batch. Each waits once, also when the queue begins again, and
+    /// counts as stored with its page.
+    @Test(arguments: [good, weak]) func whatWaitsForItsGroupIsAcknowledgedWithItsPage(link: Double) async throws {
+        let phone = try await WaitingPhone.make(hold: .seconds(60))
+        let server = phone.server.base, ben = phone.engine
+        await server.setLink("ben", perSecond: link)
+        await ben.setActiveForTest()
+        var group = try await WaitingGroup(phone)
+        try await phone.execute("INSERT INTO friend (account_id, handle) VALUES ('\(group.ana.uuidString)', 'ana')")
+        try await phone.execute("""
+            WITH RECURSIVE k(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM k WHERE n < \(FixedChoices.messagesHeldEnvelopesPerSender - 3))
+            INSERT INTO held_envelope (queue_number, seq, conversation_server_id, sender_account, sender_device, client_id, reason, plaintext, received_at)
+            SELECT 1, 1, 'c' || n, '\(group.ana.uuidString)', 'd', CAST('i' || n AS BLOB), 3, x'00', \(phone.clock.now) FROM k
+            """)
+        let words = (0..<6).map { "text \($0)" }
+        var rows: [[String: any Sendable]] = []
+        for text in words { rows.append(try group.said(text, by: group.first)) }
+        let sent = group
+        for isAgain in [false, true] {
+            if isAgain { await phone.beginQueueAnew() }
+            ben.pagePace.forget()
+            let place = await ben.committedQueue(), acked = await server.ackPlaces["ben"]
+            await server.hold(Self.ask, of: "ben")
+            for row in rows { await phone.give(row) }
+            let drain = Task { await ben.drainQueue() }
+            try await eventually("the first page is asked") { await server.waitingCount(Self.ask) == 1 }
+            await server.releaseNext(Self.ask)
+            try await eventually("the second is asked") { await server.waitingCount(Self.ask) == 1 }
+            if link == Self.good {
+                #expect(await ben.heldQueuePages == 1)
+                #expect(await ben.committedQueue() == place)
+                #expect(await server.ackPlaces["ben"] == acked)
+            } else {
+                try await eventually("the first page is stored") { await ben.committedQueue() > place }
+            }
+            await server.release(Self.ask)
+            #expect(await drain.value)
+            #expect(await ben.committedQueue() == place + 6)
+            #expect(try await sent.waiting().envelopes == 6)
+            #expect(try await phone.int("SELECT count(*) FROM held_envelope WHERE reason = 4") == 3)
+            try await eventually("acknowledged") { await server.queuedRows(of: phone.device) == 0 }
+        }
+        await phone.give(group.invitation)
+        #expect(await ben.drainQueue())
+        #expect(try await group.waiting() == (0, 0))
+        #expect(await Array(group.said().prefix(3)) == Array(words.prefix(3)))
+        // Each of the other three shows that a message is missing.
+        #expect(try await group.failures() == [0, 0, 0])
+        await phone.stop()
+    }
+
     @Test func anotherNetworkForgetsTheSpeed() async throws {
         let (returns, change) = AsyncStream<Void>.makeStream()
         let pair = try await Pair.make(configureAna: { $0.networkReturns = { returns } })

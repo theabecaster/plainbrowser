@@ -34,6 +34,7 @@ actor Probe {
     private(set) var joinCode = JoinCodeState.idle
     private(set) var joinCodes: [JoinCodeState] = []
     private(set) var pendingJoins: [PendingJoin] = []
+    private(set) var hasLoss = false
     private weak var engine: MessagesEngine?
     private var task: Task<Void, Never>?
 
@@ -76,6 +77,7 @@ actor Probe {
             joinCode = v
             joinCodes.append(v)
         case .pendingJoins(let v): pendingJoins = v
+        case .loss(let v): hasLoss = v
         default: break
         }
     }

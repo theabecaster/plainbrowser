@@ -13953,6 +13953,16 @@
         }
       }
     },
+    "Some messages sent while you were away are no longer available." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Algunos mensajes enviados mientras no estabas ya no están disponibles."
+          }
+        }
+      }
+    },
     "Someone" : {
       "localizations" : {
         "es" : {

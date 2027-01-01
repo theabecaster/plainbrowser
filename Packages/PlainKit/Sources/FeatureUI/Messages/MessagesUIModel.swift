@@ -707,6 +707,9 @@ public protocol MessagesUIModel: ChatGalleryModel {
     var pendingJoinIsPad: Bool? { get }
     /// Setup is not moving: true offline, false the server unreachable, nil it moves.
     var setupProblemIsOffline: Bool? { get }
+    /// Messages sent while this phone was away are gone for good, and nobody has read so yet.
+    var hasLoss: Bool { get }
+    func lossSeen()
     /// The list came on screen: the codes other devices show, and whether a scan can work.
     func refreshJoins()
     /// The list came on screen: what its rows show that is read only for it.
@@ -898,6 +901,8 @@ extension MessagesUIModel {
     public var joinAvailable: Bool { false }
     public var pendingJoinIsPad: Bool? { nil }
     public var setupProblemIsOffline: Bool? { nil }
+    public var hasLoss: Bool { false }
+    public func lossSeen() {}
     public func refreshJoins() {}
     public func listAppears() {}
     public var requested: [ChatPerson] { [] }

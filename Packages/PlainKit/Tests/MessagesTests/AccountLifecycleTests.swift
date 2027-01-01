@@ -12482,6 +12482,8 @@ import UserNotifications
                 #expect(joined == false)
             case .quickReactions(let row):
                 #expect(row == .defaults)
+            case .loss(let hasLoss):
+                #expect(!hasLoss)
             case .connection(let conn):
                 #expect(conn == .offline)
             case .setupStep(let step):

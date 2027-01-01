@@ -287,7 +287,8 @@ phone does not hold (a restore to a point before the account replaced its key), 
 the account key again (§6) on top of the server's head; contacts accept once more. Contacts whose chain it leaves see the fork
 rule above. Friends see "Ana added a device." and "Ana removed a device." Accepted limit:
 envelopes sealed to the old device id that the phone had not yet processed are gone with its
-queue; the list shows "Some messages could not be delivered." once.
+queue; the list shows "Some messages sent while you were away are no longer available." once, when
+the phone had been away for more than a day (storage S6.12b).
 
 ### Removing a device (revocation)
 
@@ -584,7 +585,9 @@ u64   not_after              = not_before + 604_800_000 (7 days)
      holds. Private prekeys in the Keychain that no row records are deleted at each upkeep.
    - **Background refresh.** iOS wakes Plain about daily (`BGAppRefreshTask`,
      `FixedChoices.messagesBackgroundRefresh`) to run this rule while Plain is not opened, so a
-     phone left alone for weeks stays reachable.
+     phone left alone for weeks stays reachable. The same wake then collects what waits in the
+     queue (storage S6.12a). iOS decides when a wake comes, and sends none to an app that was
+     force-quit, or that nobody opens for long: a wake is help, never a promise.
 2. The server stores signed prekeys, refuses any whose signature, owner or window length is wrong
    or whose window overlaps an existing one of the same device (but for a replacement more than 14
    days ahead, `messages-api.md` §6 "Long keeping"), and returns for each device the

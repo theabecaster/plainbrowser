@@ -629,7 +629,8 @@ Rules:
    unavailable; after a transient failure (network, 5xx) it is fetched again.
 3. **[app]** The device may treat `q` as processed without a row only when `q` ≤
    `expired_through`. If `expired_through` exceeds its last processed `q`, the list shows "Some
-   messages could not be delivered." once, and membership chains recover from their gap on the next
+   messages sent while you were away are no longer available." once, unless another device of the
+   account was there (storage S6.12b), and membership chains recover from their gap on the next
    `commit` row (protocol §10 rule 4).
 4. **[server]** Unacknowledged rows are deleted 30 days after insert (182 with "Long keeping");
    all of a revoked or signed-out device's rows at once.

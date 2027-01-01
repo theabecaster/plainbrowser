@@ -449,6 +449,32 @@ final class MessagesCaptureTests: XCTestCase {
         app.terminate()
     }
 
+    /// "Sent" with its mark in a DM, in a group and after "Edited"; then a send, from no line to the mark (`--record`).
+    func testCaptureSentMark() throws {
+        let arrived = NSPredicate(format: "label CONTAINS %@", L("Delivered"))
+        for (scenario, index, name) in [("standard", 1, "group"), ("delivery", 7, "edited"), ("standard", 2, "dm")] {
+            let app = launch(scenario: scenario, open: "conversation:\(index)")
+            XCTAssertTrue(app.descendants(matching: .any)["chat.conversation"].firstMatch.waitFor(timeout: 30), name)
+            let own = app.descendants(matching: .any).matching(identifier: "chat.bubble.own")
+            XCTAssertTrue(own.matching(arrived).firstMatch.waitFor(timeout: 10), "\(name): the mark is spoken")
+            pause(1.5)
+            shot("sent-mark-\(name)")
+            if name == "dm" {
+                let field = app.textViews["chat.composer.field"].firstMatch
+                field.tap()
+                field.typeText(" safe")
+                pause(1)
+                print("SENT-MARK send \(Date().timeIntervalSince1970)")
+                app.buttons["chat.composer.send"].firstMatch.tap()
+                XCTAssertTrue(own.matching(arrived).matching(NSPredicate(format: "label CONTAINS %@", " safe")).firstMatch.waitFor(timeout: 10))
+                print("SENT-MARK received \(Date().timeIntervalSince1970)")
+                pause(1.5)
+                shot("sent-mark-after-send")
+            }
+            app.terminate()
+        }
+    }
+
     /// It offers Retry and Delete on the message.
     func testCapture12FailedTap() throws {
         let app = launch(scenario: "delivery", open: "list")

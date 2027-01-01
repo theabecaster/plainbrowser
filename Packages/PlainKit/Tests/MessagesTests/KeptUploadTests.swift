@@ -185,6 +185,8 @@ extension MessagesEngine {
     /// The upload of a row that went, or that another took the place of, is noted in the same write.
     @Test(arguments: [10, 11]) func anOpenUploadThatEndsIsNoted(state: Int) async throws {
         let w = try await waiting()
+        // A note goes once the server heard of it, which any look at the transfers may ask.
+        await w.pair.server.hold("DELETE /v1/attachments/")
         let first = try await w.keep().object.serverID
         try await w.write("UPDATE attachment SET state = ? WHERE id = ?", [state, w.row])
         #expect(try await w.ended().isEmpty)

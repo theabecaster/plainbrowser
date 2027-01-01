@@ -1288,7 +1288,8 @@ extension MessagesEngine {
         var ids: [String] = []
         for n in 0 ..< 3 { ids.append(try await sendFile("\(n).bin", bytes: 20_000, pair, picks)) }
         try await eventually("one waits") { await pair.ana.engine.placesForTest?.waiting.count == 1 }
-        #expect(await pair.server.resumableReserves == 2)
+        // A place is taken before its reserve is asked for.
+        try await eventually("the other two are reserved") { await pair.server.resumableReserves == 2 }
         for id in ids.prefix(2) { await pair.ana.engine.deleteLocally(messageID: id, conversationID: pair.conversation) }
         await pair.server.release(Self.part)
         let third = ids[2]
@@ -1498,7 +1499,8 @@ extension MessagesEngine {
         try await eventually("both have a place") { await engine.placesForTest?.held.count == 2 }
         try await eventually("a part") { await pair.server.waitingCount(Self.part) == 1 }
         let kept = try #require(await engine.sendingFolder())
-        #expect(try FileManager.default.contentsOfDirectory(atPath: kept.path).count == 2)
+        // A place is taken before its reserve is asked for.
+        try await eventually("both are kept") { (try? FileManager.default.contentsOfDirectory(atPath: kept.path).count) == 2 }
 
         try await engine.closeForTest()
         _ = await engine.store?.wipeLog()

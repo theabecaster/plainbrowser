@@ -127,10 +127,11 @@ can't tell. Tests that fold the Duo themselves (through Device Hub) don't ask th
 
 A software keyboard that XCUITest sees while no field in Plain holds the focus is the simulator's,
 not Plain's. On a Mac with no real keyboard attached (the test Macs; this Mac has one, and its
-simulators hide the software keyboard), XCUITest's long press draws one over the context menu, and
-the menu and the lifted message move up for it. A real phone shows none. Check on the phone before
-calling it a bug. The iPhone Duo's simulator (its own runtime) draws it on this Mac too, where
-the iPhone 17 on this Mac shows none.
+simulators hide the software keyboard), it comes with a context menu, a message's and a list row's
+alike, and the menu and the lifted item move up for it. A hold where there is no menu brings none.
+UIKit's menu places it: no first responder, and nothing of Plain's in the call stack. A real phone
+shows none. Check on the phone before calling it a bug. The iPhone Duo's simulator (its own runtime)
+draws it on this Mac too, where the iPhone 17 on this Mac shows none.
 
 The hold tests (`MessageHoldTests`, `CountdownHoldTests`) check it right after the press
 (`skipForTheSimulatorsKeyboard`): a keyboard with a field in focus fails, and a keyboard with none

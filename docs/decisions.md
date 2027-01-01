@@ -1539,6 +1539,7 @@ A profile has its own tabs, archive, history, favorites and website data store. 
 
 - Personal is the first profile. It uses the default data store and the main database, and it cannot be deleted.
 - Every other profile's history and favorites are in a database of their own, so deleting the folder deletes everything.
+- Each of those databases gets its daily maintenance after it opens, never opened for it alone: a profile not opened that day is due the next time. Removing the profile ends a maintenance still waiting.
 - WebKit will not remove a data store still in use, so the removal is tried again, and once more at the next launch.
 
 ### The window's profile changes only by an explicit pick

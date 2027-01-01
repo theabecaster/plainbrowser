@@ -35,6 +35,9 @@ const (
 	// the queue's 30-day row life and the app's 35-day snapshot re-upload
 	// window. Older ones go first when an account reaches historyForgetCap.
 	historyForgetKeep = 90 * 24 * time.Hour
+	// historyForgetKeepLong is the same past a row life of 182 days, for an
+	// account with a device that keeps long.
+	historyForgetKeepLong = longRowLife + 35*24*time.Hour
 	// historyRowOverhead is what a record costs on disk beside its blob (tuple,
 	// ids and index entries), so the caps hold real space. Migration 0020
 	// charges stored rows the same.
@@ -451,7 +454,7 @@ func (s *Service) HandleHistoryGet(w http.ResponseWriter, r *http.Request) error
 // HandleHistoryForget is POST /v1/history/forget {"ids": [...]}: the records go
 // and their ids are not stored again. It always deletes: forgotten ids are
 // bounded per account, and at the bound the ones forgotten more than
-// historyForgetKeep ago make room; if none are that old, only the refusal of a
+// historyForgetKeep (or historyForgetKeepLong) ago make room; if none are that old, only the refusal of a
 // late re-upload is lost for the new ids, and the app forgets such a copy again
 // when it sees it.
 func (s *Service) HandleHistoryForget(w http.ResponseWriter, r *http.Request) error {
@@ -491,8 +494,9 @@ func (s *Service) HandleHistoryForget(w http.ResponseWriter, r *http.Request) er
 		}
 		if forgotten+int64(len(list)) > historyForgetCap {
 			// At the bound: the oldest ids, past every re-upload window, make room.
-			tag, err := tx.Exec(ctx, `DELETE FROM history_forgotten WHERE account_id = $1 AND forgotten_at < $2`,
-				sess.Account, now.Add(-historyForgetKeep))
+			tag, err := tx.Exec(ctx, `DELETE FROM history_forgotten WHERE account_id = $1 AND forgotten_at < CASE WHEN EXISTS (
+					SELECT 1 FROM device_queues WHERE account_id = $1 AND keep_long) THEN $3::timestamptz ELSE $2::timestamptz END`,
+				sess.Account, now.Add(-historyForgetKeep), now.Add(-historyForgetKeepLong))
 			if err != nil {
 				return err
 			}

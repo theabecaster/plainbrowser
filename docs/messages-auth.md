@@ -848,7 +848,7 @@ Reserved list (compared after the rule-6 mapping too): `about`, `abuse`, `accoun
 | State | Created by | Lifetime | May call |
 |---|---|---|---|
 | Unbound | Any sign-in or sign-up | 24 hours from creation, not sliding | Account, handle, methods, sign-out, delete, the protocol's identity and device-enrollment endpoints, reads of its own account's device list and history (wire §3), and its own joins (wire §4D: register, cancel, read the answer, `can_join`) |
-| Bound | The protocol's device enrollment | 90 days sliding (§7.3) | Everything its account state allows |
+| Bound | The protocol's device enrollment | 90 days sliding, 365 when its device keeps long (§7.3) | Everything its account state allows |
 
 - Any other endpoint answers `device_required` (403) for an unbound session, and
   `handle_required` (403) for an account in `pending_handle`.
@@ -874,7 +874,9 @@ Reserved list (compared after the rule-6 mapping too): `about`, `abuse`, `accoun
   revoked" in moderation's ban means this, plus the device routing moderation describes. Test B1.
 - Sliding expiry: when `last_seen_at` is more than 24 hours old, the request also runs `UPDATE
   sessions SET last_seen_at = now(), expires_at = now() + interval '90 days' WHERE id = $1`. So a
-  bound session expires between 89 and 90 days after its last use. No absolute maximum.
+  bound session expires between 89 and 90 days after its last use. No absolute maximum. The
+  session of a device that keeps long (wire §6) gets 365 days in place of 90, when the device asks
+  and at each slide, and 90 again when it stops asking.
 - **Open event streams.** Revoking a session sends `NOTIFY session_revoked, '<session id>'` in
   the revoking transaction. A process holding a stream for that session closes it on receipt.
   Because a notification can be lost, each stream also rechecks its session against Postgres
@@ -907,7 +909,7 @@ it; a 426 (this build is too old) keeps the token pending until an updated build
 | Apple `consent-revoked` or `account-delete` | Every session with `auth_method` = `apple` |
 | A sign-in method removed (§5.5) | Every session created by that method, except the remover's |
 
-| Unbound for 24 hours, or bound and idle for 90 days | That session (expired rows are deleted by the hourly `expire_auth` job, operations 5.4) |
+| Unbound for 24 hours, or bound and idle for 90 days (365 when its device keeps long, §7.3) | That session (expired rows are deleted by the hourly `expire_auth` job, operations 5.4) |
 | A database restore (operations 7.4) | All, of every account |
 
 Each session stores `auth_method`: `apple`, or `passkey:<credential row id>`, the method that
@@ -950,7 +952,7 @@ instead of a bare "Sign in again".
   the account key included, and the signed-out Passport says "Your account was deleted from
   another device." `device_replaced` and `device_removed` keep the phone's data and show the
   reason on "Sign in again".
-- Rows hold only the token hash and live as long as a session can (90 days); the daily
+- Rows hold only the token hash and live 90 days; the daily
   `expire_ended_sessions` job deletes older ones. Plain session expiry and Sign Out record no
   reason. Test `TestReplaceAfterSignInAndTheReason`, `TestRemovedAndDeletedReasons`.
 - **A deletion reaches a phone at "Sign in again".** A row that a

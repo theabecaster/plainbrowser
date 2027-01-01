@@ -45,15 +45,17 @@ const (
 	replaceAge = 24 * time.Hour
 
 	longQueueRows  = 50_000
-	longQueueBytes = 64 << 20
+	longQueueBytes = 64 << 20 // twice that for all rows
+	longQueueAll   = 500_000
 	// queueRowOverhead is about what a row takes beside its body.
 	queueRowOverhead = 100
 )
 
-// QueueCaps is the most a queue kept long holds while its first row is past
-// queueRowLife: rows other than void, and bytes as stored. Zero values mean the
-// defaults.
-type QueueCaps struct{ Rows, Bytes int64 }
+// QueueCaps is the most a queue kept long holds past queueRowLife: envelopes and
+// their bytes as stored, and all rows, in twice the bytes. Zero values mean the
+// defaults. Commits and void rows have only the second limit: a stranger's
+// group can bring many, and they may not take the place of friends' messages.
+type QueueCaps struct{ Rows, Bytes, All int64 }
 
 // retiredListed is the condition on prekeys p and the device's queue q for an
 // entry of retired_prekeys. cutoff and longCutoff are the parameters holding the
@@ -351,64 +353,83 @@ func (s *Service) ExpireQueue(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	// One queue's failure does not keep the others' rows.
+	var failed []error
 	for _, d := range due {
-		if err := s.withQueue(ctx, d, func(tx pgx.Tx, head int64, long bool) error {
+		failed = append(failed, s.withQueue(ctx, d, func(tx pgx.Tx, head int64, long bool) error {
 			life := queueRowLife
 			if long {
 				life = longRowLife
 			}
 			return expireThrough(ctx, tx, d, head, now.Add(-life))
-		}); err != nil {
-			return err
-		}
+		}))
 	}
-	return nil
+	return errors.Join(failed...)
 }
 
+// fromStrangers is the condition on queue_rows r of device $1 for a message past
+// the time $2 of a group its account held as a request and has not accepted.
+const fromStrangers = `r.device_id = $1 AND r.at < $2 AND r.kind = 'envelope' AND r.from_request AND NOT EXISTS (
+		SELECT 1 FROM device_queues q JOIN conversation_members m ON m.account_id = q.account_id
+		WHERE q.device_id = $1 AND m.conversation_id = r.conversation_id AND m.state = 'accepted')`
+
 // TrimLongQueues is the trim_long_queues job (operations 5.4, wire §6 "Long
-// keeping"): among the rows past queueRowLife of a device that keeps long, the
-// messages of groups its account has not accepted become void, then the oldest
-// rows go until the queue is within QueueCaps.
+// keeping"): among the rows past queueRowLife of a device that keeps long,
+// strangers' messages in groups become void, then the oldest rows go until the
+// rest is within QueueCaps.
 func (s *Service) TrimLongQueues(ctx context.Context) error {
 	cutoff := s.now().Add(-queueRowLife)
-	caps := s.Queue
-	if caps.Rows <= 0 {
-		caps.Rows = longQueueRows
-	}
-	if caps.Bytes <= 0 {
-		caps.Bytes = longQueueBytes
-	}
 	due, err := s.queues(ctx, `SELECT q.device_id FROM device_queues q CROSS JOIN LATERAL (
 			SELECT at FROM queue_rows WHERE device_id = q.device_id ORDER BY q LIMIT 1) first
 		WHERE q.keep_long AND q.last_q > greatest(q.acked_through, q.expired_through) AND first.at < $1`, cutoff)
 	if err != nil {
 		return err
 	}
+	var failed []error
 	for _, d := range due {
-		if err := s.withQueue(ctx, d, func(tx pgx.Tx, _ int64, long bool) error {
-			if !long {
-				return nil
-			}
-			if _, err := tx.Exec(ctx, `UPDATE queue_rows SET kind = 'void', body = '{}'::jsonb, conversation_id = NULL, seq = NULL, sender_account = NULL
-				WHERE device_id = $1 AND kind = 'envelope' AND at < $2 AND conversation_id IN (
-					SELECT m.conversation_id FROM conversation_members m JOIN conversations c ON c.id = m.conversation_id AND c.kind = 'group'
-					WHERE m.state = 'request' AND m.account_id = (SELECT account_id FROM device_queues WHERE device_id = $1))`, d, cutoff); err != nil {
-				return err
-			}
-			// The newest row at which the queue, counted from its end, is over.
-			var over *int64
-			if err := tx.QueryRow(ctx, `SELECT max(q) FROM (SELECT q,
-						count(*) FILTER (WHERE kind <> 'void') OVER w AS n, sum(pg_column_size(body) + $4::bigint) OVER w AS bytes
-					FROM queue_rows WHERE device_id = $1 WINDOW w AS (ORDER BY q DESC ROWS UNBOUNDED PRECEDING)) r
-				WHERE n > $2 OR bytes > $3::bigint`, d, caps.Rows, caps.Bytes, queueRowOverhead).Scan(&over); err != nil || over == nil {
-				return err
-			}
-			return expireThrough(ctx, tx, d, *over, cutoff)
+		failed = append(failed, s.trimQueue(ctx, d, cutoff))
+	}
+	return errors.Join(failed...)
+}
+
+// trimQueue is TrimLongQueues for one device. Its reads go without lock 5, so a
+// queue within its limits is never held.
+func (s *Service) trimQueue(ctx context.Context, device ids.ID, cutoff time.Time) error {
+	var strangers bool
+	if err := s.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM queue_rows r WHERE `+fromStrangers+`)`, device, cutoff).Scan(&strangers); err != nil {
+		return err
+	}
+	if strangers {
+		if err := s.withQueue(ctx, device, func(tx pgx.Tx, _ int64, _ bool) error {
+			_, err := tx.Exec(ctx, `UPDATE queue_rows r SET kind = 'void', body = '{}'::jsonb, conversation_id = NULL, seq = NULL, sender_account = NULL
+				WHERE `+fromStrangers, device, cutoff)
+			return err
 		}); err != nil {
 			return err
 		}
 	}
-	return nil
+	limit := func(v, def int64) int64 {
+		if v > 0 {
+			return v
+		}
+		return def
+	}
+	// The newest row at which the rows past cutoff, counted from the newest, are
+	// over a limit. It stays right while the device reads on: that takes the
+	// oldest rows, and new ones are young.
+	var over *int64
+	if err := s.Pool.QueryRow(ctx, `SELECT max(q) FROM (SELECT q,
+				count(*) FILTER (WHERE kind = 'envelope') OVER w AS n,
+				sum(pg_column_size(body) + $6::bigint) FILTER (WHERE kind = 'envelope') OVER w AS bytes,
+				count(*) OVER w AS every, sum(pg_column_size(body) + $6::bigint) OVER w AS every_bytes
+			FROM queue_rows WHERE device_id = $1 AND at < $2 WINDOW w AS (ORDER BY q DESC ROWS UNBOUNDED PRECEDING)) r
+		WHERE n > $3 OR bytes > $4::bigint OR every > $5 OR every_bytes > 2 * $4::bigint`, device, cutoff,
+		limit(s.Queue.Rows, longQueueRows), limit(s.Queue.Bytes, longQueueBytes), limit(s.Queue.All, longQueueAll), queueRowOverhead).Scan(&over); err != nil || over == nil {
+		return err
+	}
+	return s.withQueue(ctx, device, func(tx pgx.Tx, _ int64, _ bool) error {
+		return expireThrough(ctx, tx, device, *over, cutoff)
+	})
 }
 
 func (s *Service) queues(ctx context.Context, query string, args ...any) ([]ids.ID, error) {
@@ -439,7 +460,7 @@ func (s *Service) withQueue(ctx context.Context, device ids.ID, fn func(tx pgx.T
 // first row of cutoff or later, and raises expired_through to the last of them.
 func expireThrough(ctx context.Context, tx pgx.Tx, device ids.ID, through int64, cutoff time.Time) error {
 	var firstYoung *int64
-	if err := tx.QueryRow(ctx, `SELECT min(q) FROM queue_rows WHERE device_id = $1 AND at >= $2`, device, cutoff).Scan(&firstYoung); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT min(q) FROM queue_rows WHERE device_id = $1 AND q <= $3 AND at >= $2`, device, cutoff, through).Scan(&firstYoung); err != nil {
 		return err
 	}
 	if firstYoung != nil {

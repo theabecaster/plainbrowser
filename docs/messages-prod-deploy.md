@@ -208,7 +208,7 @@ Production deploys the `server-prod` branch.
 
 4. **Long keeping: the same order** (0054; `docs/messages-api.md` §6 "Long keeping"). No app that
    sends `keep_long` goes out before the build with 0054 serves production and the build before it
-   has stopped: that one's `expire_queue` deletes every row past 30 days. 0054 adds two columns
+   has stopped: that one's `expire_queue` deletes every row past 30 days. 0054 adds three columns
    without rewriting or scanning a table.
 
 ### What a deploy does

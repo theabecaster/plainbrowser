@@ -746,7 +746,7 @@ In this order; the first failure decides (§11 says what each failure does):
    `unverified`. Contact in `changed` and the device is in the candidate list:
    `held`.
 6. Verify `sig` over `S` with that device key. Failure: `forged`.
-7. Time: `sender_ts` ≤ now + 10 min and ≥ now − 61 days. Failure: `stale`.
+7. Time: `sender_ts` ≤ now + 10 min and ≥ now − 61 days (213 with long keeping, §11). Failure: `stale`.
 8. Replay: `(sender_account, sender_device, client_id)` not already recorded. Failure:
    `duplicate`.
 9. The body parses under §9's JSON rules; kind, class and `notify` are in the matrix above;
@@ -1495,7 +1495,7 @@ Limits, none claimed closed:
 
 ### Replay records [recipient]
 
-Kept per device: `(sender_account, sender_device, client_id)` for 61 days, in the same transaction
+Kept per device: `(sender_account, sender_device, client_id)` for 61 days (213 with long keeping), in the same transaction
 as the message, even if the message is later deleted or unsent. It is the one idempotency key: an
 envelope whose record exists is `duplicate` and changes nothing, whoever sent it. A device writes
 no record when it sends. It writes one when it commits an envelope from its queue (step 11), and
@@ -1513,7 +1513,7 @@ The server keeps its own dedup key `(sender_account, sender_device, client_id)` 
 | Check | Who | Window |
 |---|---|---|
 | `client_id` time vs server time at submit | server | not more than 10 min ahead, not more than 30 days behind (410 `expired`) |
-| `sender_ts` vs recipient clock | recipient | not more than 10 min ahead, not more than 61 days behind |
+| `sender_ts` vs recipient clock | recipient | not more than 10 min ahead, not more than 61 days behind (213 with long keeping) |
 | Device list, prekey and commit `issued_at` / windows | server | ± 10 min |
 | `typing` | recipient | not more than 30 s old |
 

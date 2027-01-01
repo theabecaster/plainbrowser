@@ -136,7 +136,7 @@ even if the client never retries. Reports that the account filed or that name it
 
 ### 5.2 Unsend
 
-The server does nothing special. An unsend is a `control` envelope with the 30-day life of any
+The server does nothing special. An unsend is a `control` envelope with the life of any
 other (plan section 9); queued copies of the original are delivered with it and the device
 applies both (storage). The wire's `retract_seq` only recounts unread.
 
@@ -163,7 +163,7 @@ last_error)`. The rules marked with a spec are that spec's; this table is the ru
 | `finish_deletes` | 10 min, and at once after a Delete Account | 5.1: the reconcile, then the fan-out, which sets `notified_at` |
 | `reconcile_bans` | 1 h | Writes a banned account's missing tombstone rows (every tag of its sign-in methods, what its ban wrote), never removes one; it brings back rows the tag-only key lost before migration 0044 (moderation 7.5). A deleted account's rows are left: its object may be a stale one of an earlier ban. Makes each `banned/` object agree with the database (the truth outside a restore) where it records the ban: a live account's missing or stale object is written again (its time, rule, and its tombstones' and methods' tags), the object of a live account that is not banned is removed, and a deleted account with tombstones gets a lost object written again, or the tombstone tags an object lacks added to it (a restore rebuilds tombstones from the objects). A deleted account with no tombstones is never touched: its object may be the ban's only record (`auth/banreconcile.go`; moderation-cli "Known residual") |
 | `expire_queue` | 10 min | Unacknowledged queue rows after 30 days, 182 for a device that keeps long, by the wire's contiguous-prefix rule (wire §6). It reads the first row of each queue, so its cost follows the queues, not the rows that wait |
-| `trim_long_queues` | 1 day | For devices that keep long, among rows past 30 days: envelopes of groups held as a request become `void`, then the oldest rows past the limits go (wire §6 "Long keeping") |
+| `trim_long_queues` | 1 day | For devices that keep long, among rows past 30 days: envelopes that came from a group held as a request, still not accepted, become `void`, then the oldest rows past the limits go (wire §6 "Long keeping") |
 | `expire_push` | 1 h | `push_jobs` done more than 24 hours ago; `visible` past `expires_at` |
 | `expire_auth` | 1 h | Auth's expired sessions, challenges, nonces, signup tickets, held handles, 30-day `pending_handle` accounts (auth) |
 | `expire_keys` | 1 day | Dedup keys after 37 days; idempotency keys after 24 hours; `unread_items` after 30 days (wire §7); `rate_counters` after 2 days; upload counters after 7 days; `deletion_list` rows after 35 days |

@@ -228,6 +228,11 @@ func TestLongKeepSession(t *testing.T) {
 		e.run("expire_auth")
 		e.queue(tok, 0)
 	}
+	// Each time it asks, the session has the long life again.
+	e.exec(`UPDATE sessions SET expires_at = $2 WHERE device_id = $1`, d.id, e.clock.Now().Add(90*day))
+	e.want(e.uploadLong(d, e.storedKeys(d)[:1]), 200, "")
+	e.clock.Advance(364 * day)
+	e.queue(tok, 0)
 	e.clock.Advance(365*day + time.Second)
 	e.want(e.call("GET", "/v1/queue", tok, nil), 401, "session_invalid")
 	e.run("expire_auth")
@@ -284,37 +289,48 @@ func TestLongKeepReplacesFarKeys(t *testing.T) {
 	}
 	// A late copy of the older upload does not bring a replaced key back.
 	check("a replaced key", e.uploadLong(d, first[3:13]), 400, "bad_window")
-	// A text sealed to a replaced key is refused with the current ones.
+	// In that window, a text sealed to the replaced key is refused, and one
+	// sealed to the new key goes.
+	e.clock.Advance(5*week - 24*time.Hour)
 	raw, _ := enc.DecodeString(first[5]["pk"].(string))
 	old, _ := protocol.ParsePrekey(raw)
 	to := append(e.targets(btok, ben.account), target{account: ana.account, device: d.id, prekey: old.ID()})
 	e.want(e.call("POST", "/v1/bundles", btok, e.newDraft(ben.account, c.id, 1, c.hash, protocol.ClassMessage, protocol.NotifyNormal, to).wire()), 409, "prekey_stale")
 	c.say(ben, btok, protocol.NotifyNormal)
-	// A week on there is room for one more.
-	e.clock.Advance(week)
-	r = e.want(e.uploadLong(d, window(27, 1)), 200, "")
+	// Five windows have ended: there is room for five more, and no sixth.
+	check("a 28th window later", e.uploadLong(d, window(27, 6)), 400, "bad_window")
+	r = e.want(e.uploadLong(d, window(27, 5)), 200, "")
 	if r.Body["windows_ahead"] != float64(27) {
 		t.Fatalf("%v", r.Body)
 	}
 }
 
-// Past 30 days a queue holds so many rows and bytes; the oldest go first, and
-// never one younger than 30 days.
+// A queue holds so many rows and bytes past 30 days; the oldest go first.
+// Younger rows neither go nor take their place.
 func TestLongKeepQueueCaps(t *testing.T) {
 	e := newDeviceEnv(t)
 	e.gateOff()
 	_, ad, _ := e.longPerson("ana")
 
+	put := func(d *device, n int) {
+		e.put(d.id, n)
+		e.exec(`UPDATE queue_rows SET kind = 'envelope' WHERE device_id = $1`, d.id)
+	}
 	e.app.Devs.Queue = devices.QueueCaps{Rows: 10}
-	e.put(ad.id, 8)
+	put(ad, 8)
 	e.clock.Advance(10 * day)
-	e.put(ad.id, 8)
+	put(ad, 8)
 	e.clock.Advance(20*day - time.Minute)
 	e.run("trim_long_queues")
 	if got := queueNumbers(e.queue(ad.token, 0)); len(got) != 16 {
 		t.Fatalf("a row younger than 30 days went: %v", got)
 	}
 	e.clock.Advance(2 * time.Minute)
+	e.run("trim_long_queues")
+	if got := queueNumbers(e.queue(ad.token, 0)); len(got) != 16 {
+		t.Fatalf("8 rows past 30 days, 8 younger: %v", got)
+	}
+	e.clock.Advance(10 * day)
 	e.run("trim_long_queues")
 	page := e.queue(ad.token, 0)
 	if got := queueNumbers(page); len(got) != 10 || got[0] != 7 || page.Body["expired_through"] != float64(6) {
@@ -329,7 +345,7 @@ func TestLongKeepQueueCaps(t *testing.T) {
 	// Bytes: what a row takes, 100 more for each row; what was read no longer
 	// counts.
 	e.want(e.call("POST", "/v1/queue/ack", ad.token, map[string]any{"through": 16}), 200, "")
-	e.put(ad.id, 3) // 17 to 19
+	put(ad, 3) // 17 to 19
 	size := e.count(`SELECT pg_column_size(body) + 100 FROM queue_rows WHERE device_id = $1 AND q = 17`, ad.id)
 	e.app.Devs.Queue = devices.QueueCaps{Bytes: int64(3 * size)}
 	e.clock.Advance(31 * day)
@@ -337,17 +353,35 @@ func TestLongKeepQueueCaps(t *testing.T) {
 	if got := queueNumbers(e.queue(ad.token, 0)); !slices.Equal(got, []int{17, 18, 19}) {
 		t.Fatalf("3 rows in 3 rows' bytes: %v", got)
 	}
-	e.put(ad.id, 1)
+	put(ad, 1)
+	e.run("trim_long_queues")
+	if got := queueNumbers(e.queue(ad.token, 0)); !slices.Equal(got, []int{17, 18, 19, 20}) {
+		t.Fatalf("a young row took an old one's place: %v", got)
+	}
+	e.clock.Advance(31 * day)
 	e.run("trim_long_queues")
 	if got := queueNumbers(e.queue(ad.token, 0)); !slices.Equal(got, []int{18, 19, 20}) {
 		t.Fatalf("one row more than the bytes: %v", got)
+	}
+	// Other rows take no message's place until all rows pass twice the bytes.
+	e.put(ad.id, 3) // 21 to 23
+	e.clock.Advance(31 * day)
+	e.run("trim_long_queues")
+	if got := queueNumbers(e.queue(ad.token, 0)); !slices.Equal(got, []int{18, 19, 20, 21, 22, 23}) {
+		t.Fatalf("3 messages and 3 other rows: %v", got)
+	}
+	e.put(ad.id, 1)
+	e.clock.Advance(31 * day)
+	e.run("trim_long_queues")
+	if got := queueNumbers(e.queue(ad.token, 0)); !slices.Equal(got, []int{19, 20, 21, 22, 23, 24}) {
+		t.Fatalf("7 rows in 6 rows' bytes: %v", got)
 	}
 
 	// A device that did not ask is not trimmed.
 	ben, _, btok := e.signUp("ben")
 	bd := ben.first(btok)
 	e.app.Devs.Queue = devices.QueueCaps{Rows: 1}
-	e.put(bd.id, 3)
+	put(bd, 3)
 	e.clock.Advance(31 * day)
 	e.run("trim_long_queues")
 	if got := queueNumbers(e.queue(btok, 0)); len(got) != 3 {
@@ -404,11 +438,57 @@ func TestLongKeepGroupOfStrangers(t *testing.T) {
 	if void != 3 || kept[friends.id.String()] != 1 || kept[request.id.String()] != 1 || kept[group.id.String()] != 1 {
 		t.Fatalf("%d void, kept %v", void, kept)
 	}
-	// A void row takes no friend's place.
-	e.app.Devs.Queue = devices.QueueCaps{Rows: int64(len(rows) - void)}
+	// Nothing else takes a friend's place: no void row, no commit, no young text
+	// of the strangers'.
+	old := len(rows) - 1
+	e.app.Devs.Queue = devices.QueueCaps{Rows: 2}
 	e.run("trim_long_queues")
 	if got := rowsOf(e.queue(ad.token, 0)); len(got) != len(rows) {
 		t.Fatalf("%d of %d rows after the trim", len(got), len(rows))
+	}
+	// All rows past 30 days have a limit too, void ones included.
+	e.app.Devs.Queue = devices.QueueCaps{All: int64(old - 1)}
+	e.run("trim_long_queues")
+	if got := rowsOf(e.queue(ad.token, 0)); len(got) != len(rows)-1 {
+		t.Fatalf("%d of %d rows after the trim of all", len(got), len(rows))
+	}
+}
+
+// Whether a group's text is a stranger's is decided when it comes: one from a
+// group the account was in stays after strangers add it again, and removing the
+// account does not save a stranger's. Accepting the group does.
+func TestLongKeepGroupMembershipChanges(t *testing.T) {
+	e := newDeviceEnv(t)
+	e.gateOff()
+	ana, ad, _ := e.longPerson("ana")
+	ben, bd, _ := e.longPerson("ben")
+	dot, dd, _ := e.longPerson("dot")
+	e.friends(ana, ben)
+	text := func(by *person, d *device) ids.ID {
+		t.Helper()
+		g, r := e.group(d, by, ana)
+		e.want(r, 200, "")
+		g.say(by, d.token, protocol.NotifyNormal)
+		return g.id
+	}
+	again, left := text(ben, bd), text(ben, bd)
+	removed, accepted := text(dot, dd), text(dot, dd)
+	state := `UPDATE conversation_members SET state = $3 WHERE conversation_id = $1 AND account_id = $2`
+	gone := `DELETE FROM conversation_members WHERE conversation_id = $1 AND account_id = $2`
+	e.exec(state, again, ana.account, "request")
+	e.exec(gone, left, ana.account)
+	e.exec(gone, removed, ana.account)
+	e.exec(state, accepted, ana.account, "accepted")
+	e.clock.Advance(31 * day)
+	e.run("trim_long_queues")
+	kept := map[string]bool{}
+	for _, row := range rowsOf(e.queue(ad.token, 0)) {
+		if row["kind"] == "envelope" {
+			kept[row["conversation_id"].(string)] = true
+		}
+	}
+	if len(kept) != 3 || kept[removed.String()] {
+		t.Fatalf("kept %v; want %s, %s and %s", kept, again, left, accepted)
 	}
 }
 

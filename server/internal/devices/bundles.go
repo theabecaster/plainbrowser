@@ -532,7 +532,8 @@ func (s *Service) accept(ctx context.Context, tx pgx.Tx, sess *auth.Session, c *
 			notify = protocol.NotifyNormal
 		}
 		items = append(items, enqueueItem{
-			Device: e.Device,
+			Device:      e.Device,
+			FromRequest: c.Kind == "group" && plan.request[owner[e.Device]],
 			Body: map[string]any{
 				"sender_device": device, "client_id": b.ClientID, "class": classNames[e.Class], "notify": notifyNames[notify],
 				"retract_seq": b.retract, "prekey_id": B64(e.Prekey[:]), "enc": B64(e.Enc[:]), "ct": B64(e.CT),

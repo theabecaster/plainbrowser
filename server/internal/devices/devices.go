@@ -836,8 +836,9 @@ func (s *Service) enqueue(ctx context.Context, tx pgx.Tx, devices []ids.ID, row 
 
 // enqueueItem is one per-device body for enqueueMany.
 type enqueueItem struct {
-	Device ids.ID
-	Body   map[string]any
+	Device      ids.ID
+	Body        map[string]any
+	FromRequest bool // of a group the device's account holds as a request
 }
 
 // enqueueMany appends one row with a per-device body to each distinct device's
@@ -851,6 +852,7 @@ func (s *Service) enqueueMany(ctx context.Context, tx pgx.Tx, meta Row, items []
 	sort.Slice(sorted, func(i, j int) bool { return string(sorted[i].Device[:]) < string(sorted[j].Device[:]) })
 	devs := make([]ids.ID, len(sorted))
 	bodies := make([]string, len(sorted))
+	requests := make([]bool, len(sorted))
 	for i, it := range sorted {
 		raw, err := json.Marshal(it.Body)
 		if err != nil {
@@ -858,19 +860,20 @@ func (s *Service) enqueueMany(ctx context.Context, tx pgx.Tx, meta Row, items []
 		}
 		devs[i] = it.Device
 		bodies[i] = string(raw)
+		requests[i] = it.FromRequest
 	}
 	if _, err := tx.Exec(ctx, `SELECT 1 FROM device_queues WHERE device_id = ANY($1) ORDER BY device_id FOR UPDATE`, devs); err != nil {
 		return nil, err
 	}
 	rows, err := tx.Query(ctx, `WITH pairs AS (
-			SELECT device_id, body FROM unnest($1::uuid[], $2::text[]) AS t(device_id, body)),
+			SELECT device_id, body, from_request FROM unnest($1::uuid[], $2::text[], $8::boolean[]) AS t(device_id, body, from_request)),
 		n AS (
 			UPDATE device_queues dq SET last_q = dq.last_q + 1 FROM pairs p
-			WHERE dq.device_id = p.device_id RETURNING dq.device_id, dq.last_q, p.body)
-		INSERT INTO queue_rows (device_id, q, kind, at, conversation_id, seq, sender_account, body)
-		SELECT device_id, last_q, $3, $4, $5, $6, $7, body::jsonb FROM n
+			WHERE dq.device_id = p.device_id RETURNING dq.device_id, dq.last_q, p.body, p.from_request)
+		INSERT INTO queue_rows (device_id, q, kind, at, conversation_id, seq, sender_account, body, from_request)
+		SELECT device_id, last_q, $3, $4, $5, $6, $7, body::jsonb, from_request FROM n
 		RETURNING device_id, q`,
-		devs, bodies, meta.Kind, meta.At, meta.Conversation, meta.Seq, meta.Sender)
+		devs, bodies, meta.Kind, meta.At, meta.Conversation, meta.Seq, meta.Sender, requests)
 	if err != nil {
 		return nil, err
 	}

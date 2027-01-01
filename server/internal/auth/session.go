@@ -322,13 +322,16 @@ func MoveSession(ctx context.Context, tx pgx.Tx, session, device ids.ID, now tim
 }
 
 // KeepLong gives a bound session the life of a device that keeps long, or the
-// usual one again, in the transaction that changes the device.
-func KeepLong(ctx context.Context, tx pgx.Tx, session ids.ID, long bool, now time.Time) error {
-	life := boundLife
+// usual one again. Not in the transaction that changes the device: that one
+// holds the identity lock, which a sign-out takes after the session's row. It
+// counts as a use, so a slide that read the device before cannot undo it.
+func (s *Service) KeepLong(ctx context.Context, sess *Session, long bool) error {
+	now, life := s.now(), boundLife
 	if long {
 		life = longLife
 	}
-	_, err := tx.Exec(ctx, `UPDATE sessions SET expires_at = $2 WHERE id = $1`, session, now.Add(life))
+	_, err := s.Pool.Exec(ctx, `UPDATE sessions SET last_seen_at = $3, expires_at = $4 WHERE id = $1 AND device_id = $2`,
+		sess.ID, sess.Device, now, now.Add(life))
 	return err
 }
 

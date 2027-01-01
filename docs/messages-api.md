@@ -659,10 +659,11 @@ For a device that asked, and until it is signed out or removed:
   the stored one is at least 24 hours old; otherwise 400 `bad_window`, and nothing of the upload is
   stored. No envelope is lost: senders are handed the current window and the next only. The 24 hours
   keep a late copy of an older upload from putting back a prekey whose private half is gone.
-- **Limits on rows past 30 days**, applied daily: the queue keeps at most 50,000 rows (`void` ones
-  not counted) and 64 MiB (each row's stored body and 100 bytes). Past either, the oldest rows go,
-  `expired_through` rises, and no row younger than 30 days goes. An envelope of a group that the
-  account holds only as a request becomes `void` in place at 30 days.
+- **Limits on rows past 30 days**, applied daily. An envelope of a group that the account held as a
+  request when it came, and has not accepted since, becomes `void` in place. The queue keeps at most
+  50,000 envelopes in 64 MiB (each row's stored body and 100 bytes), and at most 500,000 rows of
+  every kind in 128 MiB. Past a limit the oldest rows go and `expired_through` rises. Rows younger
+  than 30 days neither go nor count.
 
 **Rows that fail [app].** No row blocks the rows behind it for good, and none is passed over
 because something failed for a moment:
@@ -1449,7 +1450,7 @@ bundle (protocol §14), so the dedup key answers.
 | Stream | 1 per device (by generation); 256 events buffered; heartbeat 25 s; rollover 14 min |
 | Attachments | image 25 MiB, video 100 MiB (encrypted); 1 GiB and 200 a day per account; upload URL 5 min; download URL 5 min; staging 1 h; final 30 days |
 | Attachment parts | 1 MiB a part, 2,048 parts; 4 at once and 2,400 requests an hour per account; 64 MiB of bodies at once for all; 50 uploads and 512 MiB unfinished per account; 7 days; without a new part 1 h, 24 h once an eighth or 1 MiB is stored |
-| Queue rows | 30 days; with long keeping (§6) 182 days, and past 30 days at most 50,000 rows and 64 MiB per device |
+| Queue rows | 30 days; with long keeping (§6) 182 days, and past 30 days at most 50,000 envelopes in 64 MiB and 500,000 rows in 128 MiB per device |
 | Prekey windows | 10 an upload; with long keeping 27 that have not ended |
 | Dedup keys | 37 days; idempotency keys 24 h |
 | Invites, reports | moderation spec |

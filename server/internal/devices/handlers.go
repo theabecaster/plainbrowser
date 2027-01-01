@@ -545,6 +545,7 @@ func (s *Service) HandlePrekeys(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	var ahead int
+	var changed bool
 	err = db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
 		now := s.now()
 		// Lock 3 FOR UPDATE, then the caller again under it.
@@ -576,13 +577,17 @@ func (s *Service) HandlePrekeys(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 		tag, err := tx.Exec(ctx, `UPDATE device_queues SET keep_long = $2 WHERE device_id = $1 AND keep_long <> $2`, dev.ID, req.KeepLong)
-		if err != nil || tag.RowsAffected() == 0 {
-			return err
-		}
-		return auth.KeepLong(ctx, tx, sess.ID, req.KeepLong, now)
+		changed = tag.RowsAffected() == 1
+		return err
 	})
 	if err != nil {
 		return err
+	}
+	// At every ask, so one whose answer was lost here is made good by the next.
+	if req.KeepLong || changed {
+		if err := s.Auth.KeepLong(ctx, sess, req.KeepLong); err != nil {
+			return err
+		}
 	}
 	answer := map[string]any{"windows_ahead": ahead}
 	if req.KeepLong {

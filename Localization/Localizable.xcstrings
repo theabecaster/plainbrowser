@@ -1898,6 +1898,28 @@
         }
       }
     },
+    "%lld more on the way…" : {
+      "localizations" : {
+        "es" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld más en camino…"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld más en camino…"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "%lld new" : {
       "localizations" : {
         "es" : {
@@ -3400,6 +3422,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Permite solo si lo tienes en la mano."
+          }
+        }
+      }
+    },
+    "Almost there…" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ya casi…"
           }
         }
       }
@@ -5795,6 +5827,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Sitio de escritorio"
+          }
+        }
+      }
+    },
+    "Developing…" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Revelando…"
           }
         }
       }
@@ -14697,6 +14739,16 @@
         }
       }
     },
+    "Taking shape…" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tomando forma…"
+          }
+        }
+      }
+    },
     "Tap %@ on a page, then Favorite." : {
       "localizations" : {
         "es" : {
@@ -16530,6 +16582,16 @@
         }
       }
     },
+    "Waiting for signal · %@" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esperando señal · %@"
+          }
+        }
+      }
+    },
     "Waiting for the record." : {
       "localizations" : {
         "es" : {
@@ -17960,6 +18022,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Lectura"
+          }
+        }
+      }
+    },
+    "messages.gettingClearer.photo" : {
+      "comment" : "Under a photo that is still loading",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Getting clearer…"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cada vez más nítida…"
+          }
+        }
+      }
+    },
+    "messages.gettingClearer.video" : {
+      "comment" : "Under a video that is still loading",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Getting clearer…"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cada vez más nítido…"
           }
         }
       }

@@ -444,6 +444,11 @@ extension FixedChoices {
     /// How long a profile or group picture goes up beside the texts, as long as any request may take.
     /// After it the picture goes on only until a text is sent.
     public static let messagesPictureUploadShare: Duration = .seconds(60)
+    /// How far a photo on its way has come is told at each such step of it, and while bytes come at least
+    /// this often: 2% of a large photo can take a minute on one bar, and the chat takes 15 s without a
+    /// word for no signal (`messagesComingSilence`). A report costs one look at the rows in view.
+    public static let messagesLoadStep = 0.02
+    public static let messagesLoadReportEvery: Duration = .seconds(5)
     /// Minimum time between download progress callbacks when progress moved by at least
     /// `messagesDownloadProgressMinDelta`: smooth for a progress ring without an actor hop per TCP
     /// chunk.

@@ -454,7 +454,7 @@ extension MessagesEngine {
             if serverMs >= serverNow { return wallNow + (serverMs - serverNow) }
             return wallNow - min(wallNow, serverNow - serverMs)
         }
-        let attachments = attachmentsFolder()
+        let attachments = attachmentsFolder(), waiting = openChatWaiting
         let waits = waitsSQL()
         let page = try? await store.read { db -> (items: [MessageItem], hasEarlier: Bool, latestSeq: Int64, newestPage: String?) in
             guard let conversation = try Row.fetchOne(
@@ -541,7 +541,7 @@ extension MessagesEngine {
             ) {
                 if let shown: String = r["shown"] { leftOut[r["message_id"], default: []].append(shown) }
             }
-            let media = try Self.attachments(of: ids, directory: attachments, in: db)
+            let media = try Self.attachments(of: ids, directory: attachments, waiting: waiting, in: db)
             // The fold for each countdown on this page, and who the people are.
             let countdowns = try Self.readCountdowns(
                 ids,

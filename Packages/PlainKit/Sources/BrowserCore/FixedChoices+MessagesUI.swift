@@ -283,6 +283,39 @@ extension FixedChoices {
     /// A bubble's picture is decoded at most this many pixels on its long side: a 260 pt bubble
     /// at 3x. The viewer decodes the full file itself.
     public static let messagesMediaBubblePixels = 800
+    /// A photo on its way stands on its preview, blurred by these shares of its long side, softest
+    /// first, and clears from one to the next as its bytes come. A preview has 32 pixels: at 0.035 its
+    /// own pixels just stay out of sight, so nothing clearer is promised.
+    public static let messagesSoftShares = [0.1, 0.07, 0.05, 0.035]
+    /// Then the photo itself, from the same blur down to sharp, each half the one before: two
+    /// neighbours fading over one another read as one blur between them.
+    public static let messagesClearShares = [0.035, 0.0175, 0.00875, 0.0044]
+    /// How many of its own pixels a blur is wide, which sets how small its picture is. 4 shows no
+    /// lattice when it stands enlarged for a minute (114 pixels at most); 2 does for a glimpse.
+    public static let messagesSoftTexels = 4.0
+    public static let messagesClearTexels = 2.0
+    /// A photo here sooner than this after its preview showed only fades in, as one from the disk: an
+    /// effect would make a fast link look slow.
+    public static let messagesUnblurAfter = 0.5
+    /// The blur follows a report over the time the report took to come, within these seconds: never a
+    /// step, and never still for long behind a slow one.
+    public static let messagesSoftGlide: ClosedRange<Double> = 0.25...1.5
+    /// The words under a photo on its way: none in the first second, so a quick one never shows them.
+    public static let messagesComingAfter = 1.0
+    /// From here a person asks how long: the words say how much is here too.
+    public static let messagesComingShareAfter = 10.0
+    /// The shares at which the words change.
+    public static let messagesComingStages = [1.0 / 3, 2.0 / 3, 0.9]
+    /// Long enough to read a line before the next one.
+    public static let messagesComingHolds = 1.5
+    /// Nothing has come for this long: "Waiting for signal". A phone on a poor cell is often still for
+    /// 5 to 10 seconds and goes on; words that came and went with each of those would nag.
+    public static let messagesComingSilence = 15.0
+    /// The words' ink where the light is, on paper (dark: whole ink), and with Increase Contrast.
+    public static let messagesComingLit = 0.34
+    public static let messagesComingLitHighContrast = 0.6
+    /// The soft pictures kept, in bytes: about a hundred bubbles'.
+    public static let messagesSoftCacheBytes = 8 * 1024 * 1024
     /// The viewer's swipe down: past this share of the screen's height, or faster than
     /// `messagesViewerDismissFlick` points a second, it closes; the picture shrinks to at most this
     /// scale as it is pulled.

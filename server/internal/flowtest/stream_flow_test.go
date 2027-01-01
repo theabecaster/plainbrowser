@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"plainbrowser.com/server/internal/app"
 	"plainbrowser.com/server/internal/devices"
 	"plainbrowser.com/server/internal/ids"
 	"plainbrowser.com/server/internal/protocol"
@@ -397,6 +398,117 @@ func TestStreamReplaced(t *testing.T) {
 		t.Fatalf("%+v", ev)
 	}
 	third.closed()
+}
+
+// A deploy: two servers on one database. A stream on one gets its rows, its
+// hints and its end from what happens on the other, without its own recheck.
+func TestStreamAcrossServers(t *testing.T) {
+	e := newDeviceEnv(t)
+	e.gateOff()
+	ana, _, atok := e.signUp("ana")
+	ad := ana.first(atok)
+	ben, _, btok := e.signUp("ben")
+	bd := ben.first(btok)
+	e.friends(ana, ben)
+	conv, hash := e.dm(ana, ad, ben)
+
+	other, err := app.Start(context.Background(), e.cfg, e.deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = other.Close(ctx)
+	}()
+	here := e.base
+	e.base = "http://" + other.Addr()
+	s := e.open(btok, 1, true)
+	e.base = here
+	s.want("meta")
+	to := append(e.targets(atok, ana.account), e.targets(atok, ben.account)...)
+	d := e.newDraft(ana.account, conv, 1, hash, protocol.ClassMessage, protocol.NotifyNormal, to)
+	e.want(e.call("POST", "/v1/bundles", atok, d.wire()), 200, "")
+	if ev := s.want("row"); ev.ID != "2" {
+		t.Fatalf("%+v", ev)
+	}
+	// A server that notifies inside its transaction is heard as well.
+	e.exec(`WITH q AS (UPDATE device_queues SET last_q = 3 WHERE device_id = $1 RETURNING device_id),
+		r AS (INSERT INTO queue_rows (device_id, q, kind, at, body) SELECT device_id, 3, 'void', $2, '{}' FROM q RETURNING device_id)
+		SELECT pg_notify('queue', device_id::text) FROM r`, bd.id, e.clock.Now())
+	if ev := s.want("row"); ev.ID != "3" {
+		t.Fatalf("%+v", ev)
+	}
+	// The phone comes to this server: the other one ends its stream.
+	next := e.open(btok, 3, true)
+	next.want("meta")
+	s.want("replaced")
+	s.closed()
+}
+
+// A wake-up that arrives while the stream reads makes it read once more: the
+// read under way has an older snapshot.
+func TestStreamWokenWhileReading(t *testing.T) {
+	e := newDeviceEnv(t)
+	e.gateOff()
+	ana, _, atok := e.signUp("ana")
+	ad := ana.first(atok)
+	s := e.open(atok, -1, false)
+	s.want("meta")
+	ctx := context.Background()
+	waits := func(table string) {
+		t.Helper()
+		for range 500 {
+			var n int
+			if err := e.app.Pool.QueryRow(ctx, `SELECT count(*) FROM pg_locks WHERE NOT granted AND relation = $1::regclass`, table).Scan(&n); err != nil {
+				t.Fatal(err)
+			}
+			if n > 0 {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatalf("the stream does not wait for %s", table)
+	}
+	add := `WITH q AS (UPDATE device_queues SET last_q = last_q + 1 WHERE device_id = $1 RETURNING device_id, last_q)
+		INSERT INTO queue_rows (device_id, q, kind, at, body) SELECT device_id, last_q, 'void', $2, '{}' FROM q`
+	e.exec(add, ad.id, e.clock.Now())
+	// The read has its snapshot once it waits for queue_rows; the second row
+	// commits after that, and its wake-up comes while the read waits for prekeys.
+	rows, err := e.app.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Rollback(ctx)
+	keys, err := e.app.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer keys.Rollback(ctx)
+	if _, err := rows.Exec(ctx, `LOCK TABLE queue_rows IN ACCESS EXCLUSIVE MODE`); err != nil {
+		t.Fatal(err)
+	}
+	e.app.Devs.Hub.Dispatch("queue", ad.id.String())
+	waits("queue_rows")
+	if _, err := keys.Exec(ctx, `LOCK TABLE prekeys IN ACCESS EXCLUSIVE MODE`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rows.Exec(ctx, add, ad.id, e.clock.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := rows.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	waits("prekeys")
+	e.app.Devs.Hub.Dispatch("queue", ad.id.String())
+	if err := keys.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"1", "2"} {
+		if ev := s.want("row"); ev.ID != id {
+			t.Fatalf("%+v, want row %s", ev, id)
+		}
+	}
 }
 
 // Wire §6: revoked when the session or device ends; a lost queue

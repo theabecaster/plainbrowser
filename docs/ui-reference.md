@@ -178,10 +178,17 @@ Every text field lays out on every screen Plain supports with the keyboard up
   at the top of what is in sight, so stopping stays one tap. The bubble opens with the tray's picture and keeps its picture when the smaller copy
   takes the picked one's place. A message sent behind an upload says "Waiting to send". An upload that
   ends above a newer message closes its row once, only while nobody touches or scrolls the chat.
-  **Someone's photo or video has the same bar** while it loads, from its first frame, one for all of a
-  message's items; the bubble has its final shape and the blurred picture meanwhile, with nothing over it. When
-  it is here the bar fills and fades, and its row stays, empty, until the chat is next opened: nothing
-  a person reads moves for it. Files are bubbles with their
+  **Someone's photo or video develops as its bytes come**: no bar, no spinner. The bubble has its final
+  shape and the blurred preview from the first frame, with nothing over it. The blur clears in calm steps, each photo of
+  a message with its own bytes, and settles to sharp in half a second once it is here; it never goes back, and never
+  promises more than the preview holds. One line of words for the whole message stands in the sending bar's row, and a
+  light passes through the words (ui-motion §3). A second says nothing, so a quick photo shows no words; then "Developing…",
+  "Taking shape…" from a third, "Getting clearer…" from two thirds (at once where a middle version shows, which looks
+  sharp), "Almost there…" from 90%. After 10 s the share stands beside them. With nothing new for any photo on screen for 15 s it says "Waiting for signal · 45%",
+  at rest. Between two tries Plain makes by itself picture and line stay: "Tap to load" shows only where a person has to tap.
+  Once a message's front photo is here, the line counts the others: "3 more on the way…". Each line
+  stays at least 1.5 s. VoiceOver says "Loading" and the percent. The row stays, empty, until the chat is next
+  opened: nothing a person reads moves for it. The info screen's gallery keeps its ring. Files are bubbles with their
   icon, name and size, opened in Quick Look.
 - **How a message stands**, under the user's last one: "Sent", then a small check right after the word
   once it is on the other person's phone (`Glyph.received`), even if only its notification has shown

@@ -769,6 +769,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         awayScene = scene?.activationState == .background ? scene : nil
         isUnderSheet = false
         updateVisibility()
+        showComings(isSurfaceShown)
         reloadDraft()
         // Its key and the kill switch are read again when the chat shows.
         if let team {
@@ -816,6 +817,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         let leaves = isMovingFromParent || isBeingDismissed || navigationController?.isBeingDismissed == true
         isUnderSheet = !leaves && presentedViewController != nil
         updateVisibility()
+        showComings(false)
         // Even if the screen was already hidden: no finger holds the history off screen, and no row stays
         // frozen.
         fingerOn = false
@@ -838,6 +840,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         didSet {
             guard isSurfaceShown != oldValue else { return }
             updateVisibility()
+            showComings(isSurfaceShown)
             if isSurfaceShown { reloadDraft() } else { saveDraftNow() }
             // An Open still checking Plain Team's key is outdated, even if the chat shows again before the
             // check ends.
@@ -2566,7 +2569,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     private var mediaContext: ChatMediaContext {
         ChatMediaContext(
             pictures: mediaPictures, stackTop: { [weak self] id in self?.stackTops[id] ?? 0 },
-            transfer: { [weak self] id in self?.model.transfer(of: id) }
+            transfer: { [weak self] id in self?.model.transfer(of: id) }, transfers: { [weak self] id in self?.model.transfers(of: id) ?? [:] }
         )
     }
 
@@ -2580,7 +2583,23 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 if let id = cell.message?.id, moving.contains(id) { ids.insert(id) }
             }
         }
+        watched = ids
         if transferWatch.ids != ids { transferWatch.ids = ids }
+    }
+
+    /// The rows in view that move, at once. `transferWatch` hears of one that comes or goes only after the
+    /// layout that brought it: read or changed inside it, it would have the list laid out again.
+    private var watched: Set<UUID> = []
+    private var watchIsDue = false
+
+    private func watch(_ id: UUID, _ isOn: Bool) {
+        guard isOn ? watched.insert(id).inserted : watched.remove(id) != nil, !watchIsDue else { return }
+        watchIsDue = true
+        Task { [weak self] in
+            guard let self else { return }
+            self.watchIsDue = false
+            if self.transferWatch.ids != self.watched { self.transferWatch.ids = self.watched }
+        }
     }
 
     func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
@@ -2596,20 +2615,26 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             remeasureIfCountdownMovedOn(cell)
             countdownIntroWillDisplay(cell)
         }
-        guard !moving.isEmpty, let cell = cell as? ChatMessageCell, let id = cell.message?.id, moving.contains(id) else { return }
+        guard let cell = cell as? ChatMessageCell, let id = cell.message?.id else { return }
+        if isSurfaceShown { cell.comeInSight() }
+        guard !moving.isEmpty, moving.contains(id) else { return }
         // Before the row is first drawn, so its × does not slide there.
-        if let frame = layout.frame(at: indexPath.item) {
+        if sending.uploads.contains(id), let frame = layout.frame(at: indexPath.item) {
             UIView.performWithoutAnimation { cell.keepCancelInSight(below: collectionView.contentOffset.y - frame.minY) }
         }
-        guard !transferWatch.ids.contains(id) else { return }
-        transferWatch.ids.insert(id)
+        let fraction = model.transfer(of: id), items = model.transfers(of: id)
+        cell.showInSight(fraction, items: items)
+        // Shown by now: nothing for `updateTransfers` to show again.
+        told.fractions.updateValue(fraction, forKey: id)
+        told.items[id] = items
+        watch(id, true)
     }
 
     /// The × of a send whose top is under the header stays in sight. Looks only at the messages on
     /// screen that move.
     private func keepCancelsInSight() {
-        guard !transferWatch.ids.isEmpty else { return }
-        for id in transferWatch.ids {
+        guard !watched.isEmpty, !sending.uploads.isEmpty else { return }
+        for id in watched where sending.uploads.contains(id) {
             guard let index = indexByMessage[id], let frame = layout.frame(at: index),
                   let cell = collectionView.cellForItem(at: IndexPath(item: index, section: 0)) as? ChatMessageCell, cell.message?.id == id
             else { continue }
@@ -2619,11 +2644,30 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
 
     func collectionView(_ collectionView: UICollectionView, didEndDisplaying cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
         if !leavingRows.isEmpty, rows.indices.contains(indexPath.item) { leavingRows[rows[indexPath.item].id]?.view.isHidden = false }
-        guard let id = (cell as? ChatMessageCell)?.message?.id, transferWatch.ids.contains(id) else { return }
-        transferWatch.ids.remove(id)
+        guard let cell = cell as? ChatMessageCell else { return }
+        cell.restComing()
+        guard let id = cell.message?.id else { return }
+        watch(id, false)
+    }
+
+    /// The words under photos on their way rest while the chat is not seen: its cells stay in the window.
+    private func showComings(_ shown: Bool) {
+        guard isViewLoaded else { return }
+        for case let cell as ChatMessageCell in collectionView.visibleCells {
+            guard shown else {
+                cell.restComing()
+                continue
+            }
+            cell.comeInSight()
+            guard let id = cell.message?.id, moving.contains(id) else { continue }
+            cell.setTransfer(model.transfer(of: id), items: model.transfers(of: id))
+        }
     }
 
     private var keptBarRows: Set<UUID> { mayMove ? sending.received : sending.rows.union(sending.received) }
+
+    /// What the last look found: only what moved since is shown again.
+    private var told: (fractions: [UUID: Double?], items: [UUID: [Int: Double]]) = ([:], [:])
 
     /// Reads each watched message's transfer, so a change to any of them, or to which are watched, runs
     /// this again. Touches only visible cells.
@@ -2633,13 +2677,24 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         defer { lastTransfers = ContinuousClock.now - started }
         #endif
         var fractions: [UUID: Double?] = [:]
+        var items: [UUID: [Int: Double]] = [:]
         for id in transferWatch.ids {
             fractions[id] = model.transfer(of: id)
+            items[id] = model.transfers(of: id)
         }
+        let before = told
+        told = (fractions, items)
         guard isViewLoaded, !fractions.isEmpty else { return }
-        for case let cell as ChatMessageCell in collectionView.visibleCells {
+        let cells = collectionView.visibleCells.compactMap { $0 as? ChatMessageCell }.filter { $0.message.map { fractions[$0.id] != nil } == true }
+        for cell in cells {
             guard let id = cell.message?.id, let fraction = fractions[id] else { continue }
-            cell.setTransfer(fraction)
+            guard before.fractions[id] != fraction || before.items[id] != items[id] else { continue }
+            cell.setTransfer(fraction, items: items[id] ?? [:])
+        }
+        // Then the ones that said nothing comes.
+        for cell in cells where cell.waitsForSignal {
+            guard let id = cell.message?.id, let fraction = fractions[id] else { continue }
+            cell.setTransfer(fraction, items: items[id] ?? [:])
         }
     }
 

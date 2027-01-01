@@ -74,7 +74,10 @@ extension MessagesEngine {
     ///   message of this account's (a request shows who wrote);
     /// - past the cut-over, a photo or file message in a DM without proof: its bundle carries the
     ///   keys of what was uploaded.
+    ///
+    /// A `repair` has its own conditions, asked at the same place (`mayRepair`).
     func mayPost(_ item: OutboxItem) async -> Bool {
+        if item.kind == .repair { return await mayRepair(item) }
         let condition: String
         switch try? Body.parse(item.content.body) {
         case .profile? where item.kind == .control && item.content.withMessage != true: condition = waitsSQL()

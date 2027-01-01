@@ -216,6 +216,10 @@ enum BodyEncoder {
         return json(o)
     }
 
+    static func resendRequest(targets: [ID16]) -> Data {
+        json(["t": "resend_request", "targets": targets.map(\.uuidString)])
+    }
+
     enum ProfilePhoto: Equatable, Sendable {
         case photo(Data)
         /// Friends drop the one they show (`no_avatar`).

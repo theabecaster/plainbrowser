@@ -2488,7 +2488,7 @@ extension MessagesEngine {
     private func recordFailure(_ row: Wire.EnvelopeFields, result: Int64, placeholder: Bool, heldID: Int64?) async throws {
         guard let store else { return }
         let now = nowMs
-        try await store.write { db in
+        let mayAsk = try await store.write { db -> Bool in
             var messageID: Int64?
             // S6.5: no placeholder for what was deleted, already consumed or already recorded.
             let suppressed = try db.int(
@@ -2529,11 +2529,13 @@ extension MessagesEngine {
             )
             if let heldID {
                 try db.execute(sql: "DELETE FROM held_envelope WHERE id = ?", arguments: [heldID])
-                return
+            } else {
+                try Self.noteIngest(row.conversationID, seq: row.seq, in: db)
+                try self.commitQueue(row.q, in: db)
             }
-            try Self.noteIngest(row.conversationID, seq: row.seq, in: db)
-            try self.commitQueue(row.q, in: db)
+            return result == 0 && messageID != nil
         }
+        if mayAsk { askSoon() }
     }
 
     /// What waited on an account goes on when its list arrives or its key is accepted: commits

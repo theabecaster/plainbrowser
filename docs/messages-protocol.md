@@ -1577,8 +1577,12 @@ No rule looks at what the device still holds as pending.
 ### Resend requests
 
 1. A device that recorded `undecryptable` sends `resend_request` (class `control`) with the client
-   ids to the sender account's devices, at most once per id per 24 h and 3 times in all, and stops
-   after 7 days ("This message couldn't be opened.").
+   ids to the one device that sealed them (no other holds what rule 2 needs), at most once per id
+   per 24 h and 3 times in all, and stops after 7 days. The 7 days count from the failure and from
+   the client id's own time: an envelope that waited here longer (for an Accept, a list) and then
+   did not open is not asked for. Never from an account that is blocked, waits for an Accept or
+   can't be verified, nor from a device or member that is gone. At most 100 ids of one device in
+   24 h. It shows nothing and counts as nothing unsent.
 2. Every sending device keeps, for each envelope bundle it sent in the last 7 days, the set of
    device ids it sealed to (the audience). It answers a request only if: the requesting device is
    in that audience; the requester's account is not now in `changed`; the requesting device is in

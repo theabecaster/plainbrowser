@@ -601,6 +601,12 @@ actor FakeServer: MessagesTransport {
             row["kind"] as? String == "envelope" && row["sender_account"] as? String == id ? row["client_id"] as? String : nil
         }
     }
+    /// The same envelopes as the queue rows they came in.
+    func envelopeRows(to device: ID16, from sender: String) throws -> [Data] {
+        guard let id = accounts[sender]?.id.uuidString else { return [] }
+        return try (allRows[device] ?? []).filter { $0["kind"] as? String == "envelope" && $0["sender_account"] as? String == id }
+            .map { try JSONSerialization.data(withJSONObject: $0) }
+    }
     func loseAnswer(_ path: String, times: Int) { lostAnswers[path] = times }
     func garble(_ path: String, times: Int) { garbled[path] = times }
     private var garbled: [String: Int] = [:]

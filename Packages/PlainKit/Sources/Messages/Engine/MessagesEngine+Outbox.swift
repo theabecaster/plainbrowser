@@ -296,6 +296,7 @@ extension MessagesEngine {
             let accountTag = currentSignedInCountdownAccountTag(ensureSecret: false)
             let skipCountdown = skipCountdownActions
             let receiptsLast = sendsInARow < FixedChoices.messagesSendsBeforeReceipt
+            let repairs = active
             let due = await outboxLook(in: store) { db -> (item: OutboxItem?, next: Int64?, waitingForClockSample: Bool, hasPendingCountdown: Bool) in
                 let allowedCountdownLc: Int64?
                 let waitingForClockSample: Bool
@@ -329,10 +330,10 @@ extension MessagesEngine {
                         FROM outbox o JOIN conversation c ON c.id = o.conversation_id LEFT JOIN message m ON m.id = o.message_id
                         WHERE o.state IN (1, 2) AND o.next_attempt_at <= ?
                           AND (o.countdown_action_lc IS NULL OR (? IS NOT NULL AND o.countdown_action_lc = ?))
-                          AND \(Self.firstInLine) AND NOT \(Self.waitsForFriend("o"))
-                        ORDER BY (o.kind = 4) = ?, o.id LIMIT 1
+                          AND \(Self.firstInLine) AND NOT \(Self.waitsForFriend("o")) AND (o.kind != 6 OR ?)
+                        ORDER BY o.kind = 6, (o.kind = 4) = ?, o.id LIMIT 1
                         """,
-                    arguments: [Int64(now), allowedCountdownLc, allowedCountdownLc, receiptsLast ? 1 : 0]
+                    arguments: [Int64(now), allowedCountdownLc, allowedCountdownLc, repairs, receiptsLast ? 1 : 0]
                 )
                 // A message whose photos are still going up (state 6) holds the messages after it;
                 // a reaction, edit or unsend goes past it. Countdown actions are ordered by `lc`
@@ -344,9 +345,9 @@ extension MessagesEngine {
                     """
                     SELECT min(next_attempt_at) FROM outbox o
                     WHERE state IN (1, 2) AND next_attempt_at > ? AND NOT \(Self.waitsForFriend("o"))
-                      AND (countdown_action_lc IS NULL OR (? IS NOT NULL AND countdown_action_lc = ?))
+                      AND (countdown_action_lc IS NULL OR (? IS NOT NULL AND countdown_action_lc = ?)) AND (kind != 6 OR ?)
                     """,
-                    [Int64(now), allowedCountdownLc, allowedCountdownLc]
+                    [Int64(now), allowedCountdownLc, allowedCountdownLc, repairs]
                 )
                 guard let row, let client = ID16(blob: row["client_id"] as Data), let conversation = ID16(uuidString: row["server_id"]),
                       let content = try? JSONDecoder().decode(OutboxContent.self, from: row["content"] as Data)
@@ -410,12 +411,14 @@ extension MessagesEngine {
                 await publishUnsent()
                 return
             }
-            sendsInARow = item.kind == .receipt ? 0 : sendsInARow + 1
+            // Nobody waits for these two: the history log may go beside them.
+            let isBehind = item.kind == .receipt || item.kind == .repair
+            sendsInARow = isBehind ? 0 : sendsInARow + 1
             acceptsWhileSending.remove(item.conversation)
             scope?.startTry()
-            if item.kind == .receipt { releaseHistory() }
+            if isBehind { releaseHistory() }
             let sender = scope
-            sender?.isSending = item.kind != .receipt
+            sender?.isSending = !isBehind
             endLongPictureUploads()
             let outcome = await deliver(item)
             let settled = await settle(item, outcome)
@@ -1092,6 +1095,7 @@ extension MessagesEngine {
     @discardableResult
     func settle(_ item: OutboxItem, _ outcome: SendOutcome) async -> Bool {
         guard let store else { return true }
+        if item.kind == .repair { return await settleRepair(item, outcome, in: store) }
         let now = nowMs
         // How a body to Plain Team ended, for the help chat's "Sent".
         let toPlainTeam = item.kind == .control && item.content.audience == .account
@@ -1465,6 +1469,35 @@ extension MessagesEngine {
         return true
     }
 
+    /// Taken, refused or too old, it goes without a word: who still misses the message asks again.
+    private func settleRepair(_ item: OutboxItem, _ outcome: SendOutcome, in store: SessionStore) async -> Bool {
+        let now = nowMs
+        var asked: TimeInterval?, isNetwork = false
+        switch outcome {
+        case .stop, .gone, .hold: return true
+        case .notStored: return false
+        case .retry(let after): asked = after
+        case .noAnswer: isNetwork = true
+        default:
+            return await outboxWrite("messages.repairDone", in: store) { db -> Void in
+                try db.execute(sql: "DELETE FROM outbox WHERE \(OutboxItem.row)", arguments: item.rowArguments())
+            } != nil
+        }
+        let isOld = Double(now - min(now, item.createdAt)) / 1000 >= FixedChoices.messagesOutboxGiveUpAfter
+            && item.attempts + 1 >= FixedChoices.messagesOutboxBackoff.count
+        let next = Int64(now) + Int64((asked ?? Self.outboxDelay(attempts: item.attempts + 1)) * 1000)
+        return await outboxWrite("messages.repairWaits", in: store) { [isNetwork] db -> Void in
+            if isOld {
+                try db.execute(sql: "DELETE FROM outbox WHERE \(OutboxItem.row)", arguments: item.rowArguments())
+                return
+            }
+            try db.execute(
+                sql: "UPDATE outbox SET attempts = attempts + 1, next_attempt_at = ?, last_error = iif(?, ?, NULL) WHERE \(OutboxItem.row)",
+                arguments: item.rowArguments(after: next, isNetwork, OutboxItem.noNetwork)
+            )
+        } != nil
+    }
+
     /// What follows the transaction that removed a message with its deleted chat.
     private func finishLateClear(_ cleared: [ForgetTarget], conversation: ID16) async {
         emit(.messagesCommitted(
@@ -1621,6 +1654,7 @@ extension MessagesEngine {
             throw SealRefusal.cannotSend(refusal == .notMember ? "not_member" : "cannot_verify")
         }
         let state = chain.sendState
+        if item.kind == .repair { return try await sealRepair(item, at: state, leaving: leaving, own: own, deviceKey: deviceKey) }
         let content = Self.sealedContent(item.content, kind: item.kind, at: state.hash)
         // A copy for an account a message left out (`resendExcluded`) goes to that account and to
         // this account's own devices, and names every other member excluded: the server takes

@@ -559,7 +559,7 @@ END;
 | `attachment.kind` | 0 photo, 1 video, 2 card image, 3 avatar (a friend's profile photo: no `message_id`; the contact's `avatar_attachment_id` is the one shown, `photo_pending_id` the one on its way; engine migration `m8.profile-photos`, docs/decisions.md "Messages: profile photos") |
 | `attachment.direction` | 0 incoming, 1 outgoing |
 | `attachment.state` | incoming: 0 remote, 1 downloading, 2 stored, 3 failed, 4 expired, 5 deleted; outgoing until accepted: 10 local, 11 uploading, 12 finalized, 14 cancelled; once accepted an outgoing row uses 0 to 5 like an incoming one (S12.4) |
-| `outbox.kind` | 0 message, 1 edit, 2 unsend, 3 reaction, 4 receipt, 5 control (membership) |
+| `outbox.kind` | 0 message, 1 edit, 2 unsend, 3 reaction, 4 receipt, 5 control (membership), 6 repair (a resend request or its answer) |
 | `outbox.state` | 0 waiting (attachments not finalized), 1 ready, 2 sealed, 3 failed, 4 expired, 5 accepted (an edit or reaction the server took; kept only as the pending drawing until its own envelope is ingested) |
 | `outbox.source` | 0 app, 1 Share extension handoff |
 
@@ -1171,6 +1171,15 @@ Accepted limits:
   tries anew, and one whose uploaded objects end soon goes up again. It can be edited and unsent for
   as long as it waits; an edit becomes its words, with no edit sent. A deleted account ends the
   wait: "Not Delivered", and nothing of it is uploaded.
+- **S6.16a Messages that did not open** are asked for from the device that sent them (protocol §11),
+  a moment after the queue was read to its end at a connect, or after one failed while connected
+  (`messagesAskAgainDelay`). One read finds them, by the index `receive_failure_to_ask`, which holds
+  only failures with a placeholder: an account without one pays nothing more. The counter in the
+  failure row and the request's outbox item are one transaction; a request goes for one chat and one
+  device, 20 ids at most. Its item has the kind `repair`: taken only when nothing else is due and
+  only with Plain in front, asked again before each POST whether it still holds, removed when it is
+  refused or too old, never "Not Delivered". Under a new device id (S5.4) nobody would answer for
+  what was sent to the old one: nothing of before is asked for.
 - **S6.17 Receipts and read positions.** A queue batch makes one `receipt` item per sender and state
   (up to 100 messages each), and a group's `read` one for each new position. None replaces an older
   one: each names messages of its own. They are the exception to S6.16's order: they keep it among

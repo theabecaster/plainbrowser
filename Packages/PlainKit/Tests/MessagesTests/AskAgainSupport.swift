@@ -106,6 +106,66 @@ struct AskScene: Sendable {
         await server.damageNextMessage(to: name, ["ct": Base64URL.encode(Data(repeating: 7, count: 272))])
     }
 
+    /// Sent by Ana, and a placeholder at Ben's: its client id.
+    func lost(_ text: String, in chat: String) async throws -> String {
+        let ben = ben!, before = try await ben.int("SELECT count(*) FROM receive_failure") ?? 0
+        await damageNext()
+        let id = await ana.send(text, in: chat)
+        try await until("it did not open") { try await ben.int("SELECT count(*) FROM receive_failure") == before + 1 }
+        return id
+    }
+
+    /// As a message of Ana's under `client` that did not open at Ben's, which never was sent.
+    func fail(in chat: String, client: ID16, at: UInt64? = nil) async throws {
+        let store = try #require(await ben.engine.store), now = Int64(at ?? clock.now)
+        let conversation = try #require(ID16(uuidString: chat)), account = try #require(ID16(uuidString: await ana.accountID))
+        let device = try await ana.deviceID()
+        try await store.write { db in
+            let row = try #require(try db.conversationRowID(conversation))
+            let seq = try (db.int("SELECT max(seq) FROM message") ?? 0) + 1
+            try db.execute(
+                sql: """
+                    INSERT INTO message (conversation_id, author_id, client_id, seq, sort_key, membership_version, sent_at, server_at, kind, state)
+                    VALUES (?, ?, ?, ?, ?, 0, ?, ?, 4, 1)
+                    """,
+                arguments: [row, try db.contactID(account, nowMs: UInt64(now)), client.bytes, seq, seq, now, now]
+            )
+            try db.execute(
+                sql: """
+                    INSERT INTO receive_failure (conversation_server_id, sender_account, sender_device, client_id, result, message_id, at)
+                    VALUES (?, ?, ?, ?, 0, ?, ?)
+                    """,
+                arguments: [chat, account.uuidString, device, client.bytes, db.lastInsertedRowID, now]
+            )
+        }
+    }
+
+    /// What `device` was sent by `sender`'s phones and can open, in order.
+    func bodies(to device: TestDevice, from sender: String) async throws -> [Body] {
+        let own = try #require(await device.engine.own)
+        var bodies = [Body]()
+        for data in try await server.envelopeRows(to: own.device, from: sender) {
+            let row = try JSONDecoder().decode(Wire.EnvelopeRow.self, from: data)
+            guard let prekey = await device.engine.cachedPrekey(try row.prekey()),
+                  let opened = try? Envelope.open(try row.sealed(), prekey: prekey, recipientAccount: own.account, recipientDevice: own.device)
+            else { continue }
+            bodies.append(try Body.parse(opened.body))
+        }
+        return bodies
+    }
+
+    /// The same phone under a new device id.
+    func signInAgain(_ d: TestDevice, name: String) async throws {
+        let device = try #require(await d.engine.own?.device)
+        await server.endSessions(of: [device], except: nil, reason: "device_removed")
+        await d.engine.setActive(true)
+        try await eventually("asks to sign in again") { await d.probe.account == .signInAgain }
+        await d.engine.setActive(false)
+        try await d.engine.signInForDevelopment(name: name)
+        try await eventually("back") { await d.probe.account.isReady }
+        #expect(await d.engine.own?.device != device)
+    }
+
     func stop(_ others: TestDevice...) async {
         for d in [ana!, ben!] + others {
             await d.engine.setActive(false)

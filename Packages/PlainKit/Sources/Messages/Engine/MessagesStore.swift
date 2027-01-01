@@ -916,7 +916,12 @@ enum StoredAttachmentKind: Int64 { case photo = 0, video = 1, cardImage = 2, ava
 
 enum StoredMessageState: Int64 { case queued = 0, sent = 1, failed = 2, received = 3, unsent = 4 }
 
-enum StoredOutboxKind: Int64 { case message = 0, edit = 1, unsend = 2, reaction = 3, receipt = 4, control = 5 }
+enum StoredOutboxKind: Int64 {
+    case message = 0, edit = 1, unsend = 2, reaction = 3, receipt = 4, control = 5
+    /// A request for messages that did not open, or the answer to one: behind everything else, and only
+    /// with Plain in front.
+    case repair = 6
+}
 
 enum StoredOutboxState: Int64 {
     case waiting = 0, ready = 1, sealed = 2, failed = 3, expired = 4, accepted = 5
@@ -947,6 +952,8 @@ struct OutboxContent: Codable, Sendable, Equatable {
     var toAccount: String?
     /// For `.others`: the other members when it was queued. Someone added later never gets it.
     var toAccounts: [String]?
+    /// A `repair`'s one device, of `toAccount`.
+    var toDevice: String?
     var replyClientID: String?
     var replyAuthor: String?
     /// A reaction's target author gets `quiet`; everyone else `none`.

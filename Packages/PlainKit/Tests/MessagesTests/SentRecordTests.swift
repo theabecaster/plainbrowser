@@ -128,13 +128,7 @@ import Testing
     @Test func aNewDeviceIDKeepsNone() async throws {
         let s = try await AskScene.make()
         #expect(try await counts(s.ana) == [1, 1])
-        let device = try #require(await s.ana.engine.own?.device)
-        await s.server.endSessions(of: [device], except: nil, reason: "device_removed")
-        try await eventually("asks to sign in again") { await s.ana.probe.account == .signInAgain }
-        await s.ana.engine.setActive(false)
-        try await s.ana.engine.signInForDevelopment(name: "ana")
-        try await eventually("back") { await s.ana.probe.account.isReady }
-        #expect(await s.ana.engine.own?.device != device)
+        try await s.signInAgain(s.ana, name: "ana")
         #expect(try await counts(s.ana) == [0, 0])
         await s.stop()
     }

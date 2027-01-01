@@ -392,6 +392,10 @@ final class AccountSession {
     var friendLooking = false
     var friendLookAgain = false
     var friendTimer: Task<Void, Never>?
+    /// The look for messages to ask for again that comes next (`askSoon`).
+    var asking: Task<Void, Never>?
+    /// Counts the signs that there may be one.
+    var failuresToAsk = 0
     /// The prekeys last fetched for an account's devices, and when.
     var offered: [ID16: (at: UInt64, devices: [ID16: AudiencePlanner.Offered])] = [:]
 
@@ -848,6 +852,8 @@ final class AccountSession {
         visibleTask = nil
         friendTimer?.cancel()
         friendTimer = nil
+        asking?.cancel()
+        asking = nil
         collecting?.cancel()
         waitingPass?.cancel()
         waitingPass = nil

@@ -32,6 +32,7 @@ extension MessagesEngine {
             await self.expireSentRecords()
             self.connectWorks -= 1
         }
+        askSoon()
         // Keys for the weeks after the next five: nothing waits for them either.
         connectWorks += 1
         Task {

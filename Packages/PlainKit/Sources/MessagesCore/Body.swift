@@ -384,7 +384,7 @@ public enum Body: Equatable, Sendable {
             if let ref = try o.optional("avatar", { try AttachmentRef(try o.object($0)) }) { return .profile(name: name, photo: .photo(ref)) }
             return .profile(name: name, photo: try o.optional("no_avatar", o.bool) == true ? .none : .unchanged)
         case .resendRequest:
-            return .resendRequest(targets: try uniqueIDs(o, "targets", 1...20))
+            return .resendRequest(targets: try uniqueIDs(o, "targets", 1...MessagesRules.resendRequestTargets))
         case .resend:
             let r = try o.object("original")
             guard let c = EnvelopeClass(wireName: try r.string("class")), let n = Notify(wireName: try r.string("notify"))

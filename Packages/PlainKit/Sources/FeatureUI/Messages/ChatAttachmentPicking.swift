@@ -4,6 +4,7 @@ import BrowserCore
 import ImageIO
 import PerfSignposts
 import PhotosUI
+import Synchronization
 import UIKit
 import UniformTypeIdentifiers
 
@@ -366,6 +367,22 @@ extension ChatAttachmentPicking: PHPickerViewControllerDelegate {
 nonisolated struct ItemProviders: @unchecked Sendable { let list: [NSItemProvider] }
 private nonisolated struct OneProvider: @unchecked Sendable { let provider: NSItemProvider }
 
+/// What a provider's load brings. iOS may call its handler a second time, as when the load is
+/// cancelled just as it ends: the first call counts, and a later one makes no value.
+private nonisolated final class FirstAnswer<Value: Sendable>: Sendable {
+    private let waiting: Mutex<CheckedContinuation<Value, Never>?>
+    private init(_ waiting: CheckedContinuation<Value, Never>) { self.waiting = Mutex(waiting) }
+
+    static func of(_ load: (FirstAnswer) -> Void) async -> Value {
+        await withCheckedContinuation { load(FirstAnswer($0)) }
+    }
+
+    func give(_ value: () -> Value) {
+        guard let waiting = waiting.withLock({ $0.take() }) else { return }
+        waiting.resume(returning: value())
+    }
+}
+
 extension ChatAttachmentPicking {
     /// What Paste and a drop attach. Anything else on the pasteboard is left to the text system.
     nonisolated static func isMedia(_ provider: NSItemProvider) -> Bool {
@@ -395,10 +412,10 @@ extension ChatAttachmentPicking {
 
     nonisolated static func mediaDraft(from provider: NSItemProvider, load: PickLoad = PickLoad()) async throws(PickRefusal) -> ChatAttachmentDraft {
         let video = isVideo(provider)
-        var kept: URL? = await withCheckedContinuation { continuation in
+        var kept = await FirstAnswer<URL?>.of { answer in
             // The provider's file lives only inside the handler: copied there.
             load.follow(provider.loadFileRepresentation(forTypeIdentifier: (video ? UTType.movie : .image).identifier) { url, _ in
-                continuation.resume(returning: load.isCancelled ? nil : url.flatMap { Self.keep($0) })
+                answer.give { load.isCancelled ? nil : url.flatMap { Self.keep($0) } }
             })
         }
         if kept == nil, !video, !load.isCancelled { kept = await imageData(from: provider, load: load) }
@@ -419,8 +436,8 @@ extension ChatAttachmentPicking {
     /// A pasted picture that comes as data only, with no file.
     private nonisolated static func imageData(from provider: NSItemProvider, load: PickLoad) async -> URL? {
         guard let identifier = provider.registeredTypeIdentifiers.first(where: { UTType($0)?.conforms(to: .image) == true }) else { return nil }
-        let data: Data? = await withCheckedContinuation { continuation in
-            load.follow(provider.loadDataRepresentation(forTypeIdentifier: identifier) { data, _ in continuation.resume(returning: data) })
+        let data = await FirstAnswer<Data?>.of { answer in
+            load.follow(provider.loadDataRepresentation(forTypeIdentifier: identifier) { data, _ in answer.give { data } })
         }
         guard !load.isCancelled, let data, !data.isEmpty, let folder = newFolder() else { return nil }
         let file = folder.appending(path: "Image").appendingPathExtension(UTType(identifier)?.preferredFilenameExtension ?? "jpg")
@@ -438,21 +455,21 @@ extension ChatAttachmentPicking {
             var text: String?
             // The plain text's own bytes first: the pasteboard hands them over at once.
             if let plain = provider.registeredTypeIdentifiers.first(where: { UTType($0)?.conforms(to: .plainText) == true }) {
-                text = await withCheckedContinuation { continuation in
+                text = await FirstAnswer<String?>.of { answer in
                     _ = provider.loadDataRepresentation(forTypeIdentifier: plain) { data, _ in
                         let wide = UTType(plain)?.conforms(to: .utf16PlainText) == true || UTType(plain)?.conforms(to: .utf16ExternalPlainText) == true
-                        continuation.resume(returning: data.flatMap { String(data: $0, encoding: wide ? .utf16 : .utf8) })
+                        answer.give { data.flatMap { String(data: $0, encoding: wide ? .utf16 : .utf8) } }
                     }
                 }
             }
             if text == nil, provider.canLoadObject(ofClass: String.self) {
-                text = await withCheckedContinuation { continuation in
-                    _ = provider.loadObject(ofClass: String.self) { text, _ in continuation.resume(returning: text) }
+                text = await FirstAnswer<String?>.of { answer in
+                    _ = provider.loadObject(ofClass: String.self) { text, _ in answer.give { text } }
                 }
             }
             if text == nil, provider.canLoadObject(ofClass: URL.self) {
-                text = await withCheckedContinuation { continuation in
-                    _ = provider.loadObject(ofClass: URL.self) { url, _ in continuation.resume(returning: url?.absoluteString) }
+                text = await FirstAnswer<String?>.of { answer in
+                    _ = provider.loadObject(ofClass: URL.self) { url, _ in answer.give { url?.absoluteString } }
                 }
             }
             if let text, !text.isEmpty { parts.append(text) }

@@ -17237,6 +17237,11 @@
      "kind": "Changed",
      "article": "messages",
      "text": "On a weak connection, waiting messages now appear a few at a time within seconds."
+    },
+    {
+     "kind": "Fixed",
+     "article": "photos-files",
+     "text": "Taking a photo or video out of a message while it is still loading could close Plain."
     }
    ]
   }

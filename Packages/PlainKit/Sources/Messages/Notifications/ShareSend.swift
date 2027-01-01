@@ -409,6 +409,9 @@ struct ShareSender: Sendable {
     @discardableResult
     func sendDelivered(_ messages: [ID16], for shown: ShownMessage) async -> Bool {
         let session = shown.session
+        // The same push can come twice, and a receipt that names a message twice is refused whole.
+        var named = Set<ID16>()
+        let messages = messages.filter { named.insert($0).inserted }.suffix(100)
         let reader = NotificationProcessor(secrets: secrets, files: files, fetch: { _ in nil })
         guard let token = reader.validatedSessionToken(for: session) else { return false }
         do {
@@ -416,15 +419,18 @@ struct ShareSender: Sendable {
             guard shown.sender != chat.snapshot.accountID, chat.conversation.members.contains(where: { $0.account == shown.sender })
             else { return false }
             let content = OutboxContent(
-                body: BodyEncoder.receipt(.delivered, targets: messages.suffix(100)), envelopeClass: EnvelopeClass.control.rawValue,
+                body: BodyEncoder.receipt(.delivered, targets: Array(messages)), envelopeClass: EnvelopeClass.control.rawValue,
                 audience: .account, toAccount: shown.sender.uuidString
             )
             let sealed = try await seal(
                 content, kind: .receipt, clientID: Identifiers.makeClientID(nowMs: now()), to: [shown.sender], in: chat, session: session, token: token
             )
             try await stillCurrent(session, token: token)
-            // A block, a removed device or a chat that went while it was sealed.
-            guard files.snapshot(secrets: secrets, session: session)?.generation == sealed.generation, !Task.isCancelled else { return false }
+            // A block, a removed device or a chat that went while it was sealed. A block alone
+            // leaves the generation as it was.
+            guard let latest = files.snapshot(secrets: secrets, session: session), latest.generation == sealed.generation,
+                  latest.contact(shown.sender)?.blocked == false, !Task.isCancelled
+            else { return false }
             let request = try await api.request("POST", "/v1/bundles", token: Base64URL.encode(token), body: Wire.encode(sealed.bundle))
             try await api.send(request)
             return true

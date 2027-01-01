@@ -79,6 +79,13 @@ public enum NotificationChoices {
     /// A `delivered` receipt's requests in all. The notification is already handed over, but iOS
     /// keeps the extension running meanwhile.
     public static let receiptLimit: Duration = .seconds(5)
+    /// Seconds without a byte that end one of its requests. Below the limit, so a connection that
+    /// died while iOS had the extension suspended times out and the next receipt opens another
+    /// (`RequestSessions`); a request cut off by the limit would keep it.
+    public static let receiptSilence: TimeInterval = 4
+    /// Bytes of one answer to the receipt's requests: five devices' prekeys are about 40 KB and a
+    /// page of 100 device lists about 200 KB, and the extension has 24 MB.
+    public static let receiptMaxAnswerBytes = 512 << 10
     /// The server takes 120 receipts, edits, unsends and reads a minute from an account, on all its
     /// phones together. Five phones at this rate leave the app 20 of them.
     public static let receiptsPerMinute = 20

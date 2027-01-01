@@ -799,7 +799,7 @@ any failure shows the passive generic "New message" with no sound:
     on the same envelope from its queue.
 11. **The receipt.** Once the notification is handed to iOS, a `text`, `card`, `media` or `file`
     that passed every step is answered with a `delivered` receipt (§14 "The notification
-    extension's receipt").
+    extension's receipt"). A `countdown_change` is not: it shows no message.
 
 ### Sizes and limits
 
@@ -1704,16 +1704,18 @@ UTF-8 JSON:
 
 ### The notification extension's receipt
 
-For a message it has just shown (§8 "Opening in the NSE", step 11), the NSE seals one `delivered`
+For a message that passed every step of §8 "Opening in the NSE", the NSE seals one `delivered`
 receipt (§9) to the sender's devices and posts it to `POST /v1/bundles`, so the sender learns that
 the message arrived while the app is closed. **[ext]**
 
 1. The notification comes first: nothing of the receipt starts before iOS has it. If iOS ends the
-   extension's time, the receipt is dropped.
+   extension's time, the receipt is dropped. The receipt says that the message arrived, not that it
+   was shown: a row that became the generic one while its picture loaded gets its receipt too.
 2. It seals as the Share extension does, under the same fail-closed rules: an `accepted`
    conversation, the sender a member, not blocked and in `tofu` or `verified`, the sender's current
    list (`GET /v1/accounts/{id}/devices`) checked against the pin. It reads the session and the
-   snapshot again right before it posts. Anything else sends nothing and shows nothing.
+   snapshot, the sender's `blocked` included, again right before it posts. Anything else sends
+   nothing and shows nothing.
 3. One try, within 5 s. It keeps no record and never tries again, whatever the server answers, and
    it leaves no `session-ended` mark.
 4. One receipt at a time. Messages of one sender in one conversation that come meanwhile share the

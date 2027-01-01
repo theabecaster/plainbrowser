@@ -45,13 +45,16 @@ public final class ShownMessageSlot: Sendable {
 public actor DeliveredReceipts {
     typealias Post = @Sendable (_ messages: [ID16], _ shown: ShownMessage) async -> Void
 
-    private static let transport = URLSessionTransport()
+    private static let transport = URLSessionTransport(longestAnswer: NotificationChoices.receiptMaxAnswerBytes)
     /// One for the process: iOS hands a burst to several `NotificationService` objects in it.
     public static let shared = DeliveredReceipts { messages, shown in
         guard let environment = MessagesSharedEnvironment.current() else { return }
         let sender = ShareSender(
             files: environment.files, secrets: KeychainSecretStore.make(configuration: environment.keychain, process: .appExtension),
-            api: MessagesAPI(baseURL: environment.api, clientHeader: QueueRowFetch.clientHeader(), transport: transport)
+            api: MessagesAPI(
+                baseURL: environment.api, clientHeader: QueueRowFetch.clientHeader(), transport: transport,
+                timeout: NotificationChoices.receiptSilence
+            )
         )
         await sender.sendDelivered(messages, for: shown)
     }
@@ -63,10 +66,30 @@ public actor DeliveredReceipts {
     private let post: Post
 
     private var waiting: [ShownMessage] = []
-    private var isRunning = false
+    private var current: Run?
     private var starts: [ContinuousClock.Instant] = []
-    /// Cancelled from iOS's own thread, which suspends the process as soon as its handler returns.
-    private let work = Mutex<Task<Void, Never>?>(nil)
+
+    /// The work under one stretch of background time. iOS ends it from a thread of its own, perhaps
+    /// before the work is here, and suspends the process as soon as its handler returns: the work
+    /// can then unwind much later, beside the next stretch.
+    private final class Run: Sendable {
+        private let state = Mutex<(work: Task<Void, Never>?, isOver: Bool)>((nil, false))
+        var isOver: Bool { state.withLock { $0.isOver } }
+
+        func start(_ body: @escaping @Sendable () async -> Void) {
+            state.withLock {
+                guard !$0.isOver else { return }
+                $0.work = Task { await body() }
+            }
+        }
+
+        func end() {
+            state.withLock {
+                $0.isOver = true
+                $0.work?.cancel()
+            }
+        }
+    }
 
     init(
         limit: Duration = NotificationChoices.receiptLimit, perMinute: Int = NotificationChoices.receiptsPerMinute,
@@ -84,25 +107,26 @@ public actor DeliveredReceipts {
     /// messages of one sender in one chat then share a receipt.
     public func send(_ shown: ShownMessage) {
         guard hasRoom() else { return }
-        waiting.append(shown)
-        guard !isRunning else { return }
-        isRunning = true
+        if let current, !current.isOver { return waiting.append(shown) }
+        // What an ended stretch left waiting is the app's to tell.
+        waiting = [shown]
+        let run = Run()
+        current = run
         port.start(
             name: "Message received",
-            onExpire: { self.work.withLock { $0?.cancel() } },
+            onExpire: { run.end() },
             completion: { background in
-                self.work.withLock {
-                    $0 = Task {
-                        if background != nil { await self.sendAll() } else { await self.drop() }
-                        background?.end()
-                    }
+                guard let background else { return run.end() }
+                run.start {
+                    await self.sendAll(in: run)
+                    background.end()
                 }
             }
         )
     }
 
-    private func sendAll() async {
-        while !Task.isCancelled, let (messages, shown) = next() {
+    private func sendAll(in run: Run) async {
+        while current === run, !run.isOver, let (messages, shown) = next() {
             await withTaskGroup(of: Void.self) { group in
                 group.addTask { [post] in await post(messages, shown) }
                 group.addTask { [limit] in try? await Task.sleep(for: limit) }
@@ -110,12 +134,9 @@ public actor DeliveredReceipts {
                 group.cancelAll()
             }
         }
-        drop()
-    }
-
-    private func drop() {
+        guard current === run else { return }
         waiting = []
-        isRunning = false
+        current = nil
     }
 
     private func next() -> ([ID16], ShownMessage)? {

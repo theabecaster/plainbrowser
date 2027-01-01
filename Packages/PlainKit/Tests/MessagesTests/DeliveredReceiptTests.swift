@@ -33,10 +33,10 @@ import UserNotifications
         }
 
         /// The app writes the snapshot again with `change` made to it.
-        func change(_ change: (inout TrustSnapshot) throws -> Void) throws {
+        func change(sameGeneration: Bool = false, _ change: (inout TrustSnapshot) throws -> Void) throws {
             var snapshot = try #require(files.snapshot(secrets: pair.ana.secrets, session: session))
             try change(&snapshot)
-            snapshot.generation += 1
+            if !sameGeneration { snapshot.generation += 1 }
             let key = try #require(try pair.ana.secrets.read(.snapshotKey))
             try DurableFile.publish(try #require(snapshot.file(key: key)), at: files.trustSnapshot)
         }
@@ -87,6 +87,18 @@ import UserNotifications
         await w.stop()
     }
 
+    /// One push can come twice while another receipt is on its way.
+    @Test func aMessageNamedTwiceIsToldOnce() async throws {
+        let w = try await Self.world()
+        let one = try w.shown(try await Self.sent("one", w)), two = try w.shown(try await Self.sent("two", w))
+        #expect(await w.sender().sendDelivered([one.id, one.id, two.id], for: one))
+        try await eventually("Ben sees that both arrived") {
+            let (first, second) = (await w.mark("one"), await w.mark("two"))
+            return first == .delivered && second == .delivered
+        }
+        await w.stop()
+    }
+
     @Test func theAppsOwnReceiptsAfterItChangeNothing() async throws {
         let w = try await Self.world()
         let id = try await Self.sent("hi", w)
@@ -94,6 +106,8 @@ import UserNotifications
         #expect(await w.sender().sendDelivered([shown.id], for: shown))
         try await eventually("Ben sees that it arrived") { await w.mark("hi") == .delivered }
         await w.pair.ana.engine.setActive(true)
+        // The check is there already, so it does not say that Ana's app has the message.
+        try await eventually("Ana's app takes it in") { await w.pair.ana.texts(in: w.pair.conversation).contains("hi") }
         try await receiptIsIn(for: "hi", from: w.pair.ben, to: w.pair.ana, in: w.pair.conversation)
         #expect(await w.mark("hi") == .delivered)
         await w.pair.ana.engine.markRead(conversationID: w.pair.conversation)
@@ -198,7 +212,8 @@ import UserNotifications
             try MessagesSessionFile(signedIn: false, generation: w.session.generation + 1, accountID: nil, deviceID: nil).write(to: w.files.session)
         } else {
             let ben = w.benID
-            try w.change { s in s.contacts[try #require(s.contacts.firstIndex { $0.accountID == ben })].blocked = true }
+            // As the app writes it: a block is no change of trust.
+            try w.change(sameGeneration: true) { s in s.contacts[try #require(s.contacts.firstIndex { $0.accountID == ben })].blocked = true }
         }
         await w.pair.server.release(path)
         #expect(await sending.value == false)
@@ -256,8 +271,7 @@ import UserNotifications
     }
 
     #if os(iOS)
-    /// Making the notification sends nothing; it only says which message the receipt is for.
-    @Test func theNotificationIsMadeBeforeAnyReceipt() async throws {
+    @Test func theNotificationNamesTheMessageItsReceiptIsFor() async throws {
         let w = try NotificationsTests.World()
         func made(_ sealed: SealedEnvelope) async -> (UNNotificationContent, ShownMessage?) {
             let push = UNMutableNotificationContent()
@@ -286,11 +300,17 @@ import UserNotifications
         final class Granted: SharedLockAssertion { let ended = Flag(); func end() { ended.set() } }
         let hub = AssertionHub()
         let refuses: Bool
+        /// Its time is over before the work under it is known.
+        let expiresAtOnce: Bool
         private let state = Mutex<(granted: [Granted], expire: (@Sendable () -> Void)?, refusals: Int)>(([], nil, 0))
         var refusals: Int { state.withLock { $0.refusals } }
-        init(refuses: Bool = false) { self.refuses = refuses }
+        init(refuses: Bool = false, expiresAtOnce: Bool = false) {
+            self.refuses = refuses
+            self.expiresAtOnce = expiresAtOnce
+        }
         var granted: [Granted] { state.withLock { $0.granted } }
-        func expire() { state.withLock { $0.expire }?() }
+        var expiry: (@Sendable () -> Void)? { state.withLock { $0.expire } }
+        func expire() { expiry?() }
         func port(for fd: Int32) -> any SharedLockAssertionPort { self }
         func start(name: String, onExpire: @escaping @Sendable () -> Void, completion: @escaping @Sendable ((any SharedLockAssertion)?) -> Void) {
             guard !refuses else {
@@ -299,6 +319,7 @@ import UserNotifications
             }
             let granted = Granted()
             state.withLock { $0.granted.append(granted); $0.expire = onExpire }
+            if expiresAtOnce { onExpire() }
             completion(granted)
         }
     }
@@ -379,6 +400,107 @@ import UserNotifications
         posts.gate.set()
         await receipts.send(Self.message(by: .random(), in: .random()))
         try await eventually("the next one goes") { posts.ids.count == 2 }
+    }
+
+    @Test func timeThatIsOverBeforeTheWorkStartsSendsNothing() async throws {
+        let posts = Posts(), background = Background(expiresAtOnce: true)
+        let receipts = DeliveredReceipts(port: background) { ids, _ in await posts.post(ids) }
+        await receipts.send(Self.message(by: .random(), in: .random()))
+        try await eventually("the next one asks again") {
+            await receipts.send(Self.message(by: .random(), in: .random()))
+            return background.granted.count >= 2
+        }
+        #expect(posts.ids.isEmpty)
+    }
+
+    /// Late word of the time before is not about the receipt under way now.
+    @Test func theEndOfAnEarlierTimeCancelsNothingLater() async throws {
+        let background = Background(), second = ID16.random()
+        let cancelled = Flag(), started = Flag(), letGo = Flag()
+        let receipts = DeliveredReceipts(limit: .seconds(60), port: background) { _, shown in
+            guard shown.sender == second else { return }
+            started.set()
+            try? await eventually("it is let go") { letGo.isSet }
+            if Task.isCancelled { cancelled.set() }
+        }
+        await receipts.send(Self.message(by: .random(), in: .random()))
+        try await eventually("the first is done") { background.granted.first?.ended.isSet == true }
+        let late = try #require(background.expiry)
+        await receipts.send(Self.message(by: second, in: .random()))
+        try await eventually("the next is on its way") { started.isSet }
+        late()
+        letGo.set()
+        try await eventually("the next is done") { background.granted.count == 2 && background.granted[1].ended.isSet }
+        #expect(!cancelled.isSet)
+    }
+
+    /// iOS can suspend the process before cancelled work unwinds: a push that wakes it again asks
+    /// for time of its own, and the old work takes nothing of it along.
+    @Test func aMessageAfterTheEndIsNotLostToTheWorkBefore() async throws {
+        let background = Background(), first = Self.message(by: .random(), in: .random()), second = Self.message(by: .random(), in: .random())
+        let letGo = Flag(), firstIsIn = Flag(), secondIsIn = Flag(), secondLetGo = Flag()
+        let receipts = DeliveredReceipts(limit: .seconds(60), port: background) { ids, _ in
+            let isFirst = ids == [first.id]
+            (isFirst ? firstIsIn : secondIsIn).set()
+            // Takes no notice of its cancellation, as work that was suspended.
+            let gate = isFirst ? letGo : secondLetGo
+            await Task { try? await eventually("it is let go") { gate.isSet } }.value
+        }
+        await receipts.send(first)
+        try await eventually("the first is on its way") { firstIsIn.isSet }
+        background.expire()
+        await receipts.send(second)
+        try await eventually("the second has its own time") { background.granted.count == 2 && secondIsIn.isSet }
+        letGo.set()
+        try await eventually("the first ends") { background.granted[0].ended.isSet }
+        #expect(!background.granted[1].ended.isSet)
+        secondLetGo.set()
+        try await eventually("the second ends") { background.granted[1].ended.isSet }
+    }
+
+    // MARK: The notification first
+
+    @Test func theReceiptStartsOnlyOnceIOSHasTheNotification() async throws {
+        let order = Mutex<[String]>([]), told = Flag()
+        let message = Self.message(by: .random(), in: .random())
+        let handOver = NotificationHandOver(fallback: "New message") { content in order.withLock { $0.append(content) } }
+        handOver.start(
+            make: { _, shown in
+                shown.set(message)
+                return "Ana: hi"
+            },
+            tell: { shown in
+                order.withLock { $0.append(shown == message ? "receipt" : "another") }
+                told.set()
+            }
+        )
+        try await eventually("the sender is told") { told.isSet }
+        #expect(order.withLock { $0 } == ["Ana: hi", "receipt"])
+        handOver.expire()
+        #expect(order.withLock { $0 } == ["Ana: hi", "receipt"], "one notification")
+    }
+
+    /// iOS ends the time while the notification is being made: the generic row, and no receipt.
+    @Test func anEndedTimeShowsTheFallbackAndTellsNobody() async throws {
+        let shownRows = Mutex<[String]>([]), told = Flag(), making = Flag(), made = Flag()
+        let handOver = NotificationHandOver(fallback: "New message") { content in shownRows.withLock { $0.append(content) } }
+        let message = Self.message(by: .random(), in: .random())
+        handOver.start(
+            make: { gate, shown in
+                making.set()
+                try? await eventually("iOS ends the time") { gate.isClosed }
+                shown.set(message)
+                made.set()
+                return "Ana: hi"
+            },
+            tell: { _ in told.set() }
+        )
+        try await eventually("it is being made") { making.isSet }
+        handOver.expire()
+        try await eventually("it is made, too late") { made.isSet }
+        await handOver.ended()
+        #expect(shownRows.withLock { $0 } == ["New message"])
+        #expect(!told.isSet)
     }
 
     @Test func withoutBackgroundTimeNothingStarts() async throws {

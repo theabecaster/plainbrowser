@@ -782,6 +782,31 @@ final class MessagesStore: Sendable {
                 CREATE INDEX held_commit_on_actor ON held_commit(actor_account, conversation_server_id);
                 """)
         }
+        // What a send was sealed from never outlives its message (S6.6, S6.6a): triggers, so no write
+        // that ends one can leave it behind. Those of its reactions and copies go with it.
+        m.registerMigration("m33.ask-again") { db in
+            try db.execute(sql: """
+                ALTER TABLE sent_audience ADD COLUMN notify INTEGER NOT NULL DEFAULT 0;
+                ALTER TABLE sent_audience ADD COLUMN asked_at INTEGER;
+                ALTER TABLE sent_audience ADD COLUMN answered_at INTEGER;
+                CREATE INDEX sent_record_on_target ON sent_record(target_client_id) WHERE target_client_id IS NOT NULL;
+                CREATE INDEX sent_audience_on_asked ON sent_audience(asked_at) WHERE asked_at IS NOT NULL;
+                CREATE INDEX sent_audience_on_answered ON sent_audience(answered_at) WHERE answered_at IS NOT NULL;
+                CREATE INDEX receive_failure_to_ask ON receive_failure(at) WHERE result = 0 AND message_id IS NOT NULL;
+                """)
+            for (name, event) in [
+                ("ad", "AFTER DELETE ON message"),
+                ("unsent", "AFTER UPDATE OF state ON message WHEN NEW.state = 4"),
+                ("renewed", "AFTER UPDATE OF client_id ON message WHEN NEW.client_id != OLD.client_id"),
+            ] {
+                try db.execute(sql: """
+                    CREATE TRIGGER sent_record_\(name) \(event) BEGIN
+                      DELETE FROM sent_record WHERE client_id = OLD.client_id AND conversation_id = OLD.conversation_id;
+                      DELETE FROM sent_record WHERE target_client_id = OLD.client_id AND conversation_id = OLD.conversation_id;
+                    END;
+                    """)
+            }
+        }
         return m
     }
 
@@ -941,6 +966,11 @@ struct OutboxContent: Codable, Sendable, Equatable {
     /// The own reaction row a reaction replaced on this phone, as last confirmed: one refused for
     /// good puts it back. Nil when there was none or it is not known.
     var previousReaction: PreviousReaction?
+
+    var reply: ReplyTarget? {
+        guard let c = replyClientID.flatMap(ID16.init(uuidString:)), let a = replyAuthor.flatMap(ID16.init(uuidString:)) else { return nil }
+        return ReplyTarget(clientID: c, senderAccount: a)
+    }
 
     struct PreviousReaction: Codable, Sendable, Equatable {
         /// Nil: a confirmed removal.

@@ -1662,6 +1662,7 @@ extension MessagesEngine {
             try forgetGroupWords(id, server: server, through: nil, keys: nil, in: db)
             try dropUnanswered(conversation: server, in: db)
         }
+        try db.execute(sql: "DELETE FROM sent_record WHERE conversation_id = ?", arguments: [id])
         try db.execute(sql: "DELETE FROM message WHERE conversation_id = ?", arguments: [id])
         try db.execute(sql: "DELETE FROM outbox WHERE conversation_id = ?", arguments: [id])
         try db.execute(sql: "DELETE FROM draft WHERE conversation_id = ?", arguments: [id])

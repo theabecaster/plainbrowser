@@ -873,7 +873,7 @@ extension MessagesEngine {
                 guard s.live, s.token == token else { return .stop }
                 // Marked sealed before anything is posted; an item removed meanwhile is not sent.
                 guard let bundle, let data = try? Wire.encode(bundle) else { return .gone }
-                switch await storeBundle(item, data) {
+                switch await storeBundle(item, bundle, data) {
                 case .stored: break
                 // Changed while sealed (a card's picture ref arrived): nothing was posted, and the
                 // loop reads it again at once.
@@ -1069,7 +1069,7 @@ extension MessagesEngine {
 
     /// `.gone` when the item is no longer in the outbox, `.changed` when it is still ready but
     /// holds other content than it was sealed from, `.unsent` when its message was unsent meanwhile.
-    private func storeBundle(_ item: OutboxItem, _ data: Data) async -> StoredBundle {
+    private func storeBundle(_ item: OutboxItem, _ bundle: Wire.BundleRequest, _ data: Data) async -> StoredBundle {
         guard let store else { return .gone }
         let stored = await outboxWrite("messages.storeBundle", in: store) { db -> StoredBundle in
             if try Self.isUnsent(item, in: db) { return .unsent }
@@ -1078,7 +1078,10 @@ extension MessagesEngine {
                 sql: "UPDATE outbox SET bundle = ?, state = 2 WHERE (state = 2 OR (state = 1 AND (? IS NULL OR content = ?))) AND \(OutboxItem.row)",
                 arguments: item.rowArguments(after: data, item.contentData, item.contentData)
             )
-            if try db.int("SELECT 1 FROM outbox WHERE \(OutboxItem.row) AND state = 2", item.rowArguments()) != nil { return .stored }
+            if try db.int("SELECT 1 FROM outbox WHERE \(OutboxItem.row) AND state = 2", item.rowArguments()) != nil {
+                try Self.keepSent(bundle, of: item.content, kind: item.kind, message: item.message(in: db), conversationRow: item.conversationRow, in: db)
+                return .stored
+            }
             return try db.int("SELECT 1 FROM outbox WHERE \(OutboxItem.row) AND state = 1", item.rowArguments()) != nil ? .changed : .gone
         }
         return stored ?? .failed

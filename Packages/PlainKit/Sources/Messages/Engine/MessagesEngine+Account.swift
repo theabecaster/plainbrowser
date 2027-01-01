@@ -1327,6 +1327,8 @@ extension MessagesEngine {
                 try db.execute(sql: "UPDATE outbox SET bundle = NULL WHERE bundle IS NOT NULL")
                 try db.execute(sql: "DELETE FROM held_envelope")
                 try db.execute(sql: "DELETE FROM held_commit")
+                // Only the device that sealed a message answers for it.
+                try db.execute(sql: "DELETE FROM sent_record")
                 // A returning device may meet a restored server (operations 7.4): its history
                 // cursor may sit past the log's head, and records of its recent messages may be
                 // gone. It reads the log again from the start and sends its recent messages, and

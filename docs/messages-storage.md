@@ -684,10 +684,17 @@ END;
     Nothing is given up for its age where the server or the store gave no answer.
   - `receive_failure`: protocol §11's failure records, and the resend-request counters for
     `undecryptable`.
-  - `sent_record`, `sent_audience`: `target_client_id` is the target of an edit, reaction or
-    unsend (NULL for a message), so erasing a message erases the records of its effects too
-    (S6.6, S6.6a); for 7 days, each sent bundle's header fields and body bytes
-    and the devices it was sealed to, with the count of resends answered (protocol §11).
+  - `sent_record`, `sent_audience`: for 7 days, what each sent bundle of class `message` was sealed
+    from (membership version and hash, reply, body bytes) and the other accounts' devices it was
+    sealed to, each with its `notify` and the count of resends answered (protocol §11). Written in
+    the transaction that stores the sealed bundle, so before its first POST; sealed again, the
+    record is the new bundle's. Control bundles are not kept: one that does not open leaves no
+    placeholder. `target_client_id` is the message a reaction is on, or the one a copy for someone
+    left out was made of (NULL for a message).
+    Triggers on `message` delete the records of a message, of its reactions and of its copies when
+    the message is deleted, unsent or goes under a new client id (S6.6, S6.6a), so no write that
+    ends a message can leave them behind. A rebind deletes them all: only the device that sealed a
+    message answers for it.
   - `conversation.request_generation`: the DM request generation from `conversation_state` rows
     (wire §8).
   - `conversation.ingest_seq`: the highest `seq` of any `envelope` or `commit` row processed for
@@ -1332,7 +1339,11 @@ Accepted limits:
   `held_envelope_on_conversation (conversation_server_id, reason, sender_account, sender_device)` and
   `held_commit_on_actor (actor_account, conversation_server_id)` count what waits without reading a
   message, and `held_envelope_on_sender` adds `sender_device, client_id` for the check that an
-  envelope waits once. `m5.key-notice`:
+  envelope waits once. `m33.ask-again`: `sent_audience.notify`, `asked_at` (a
+  request that waits for its answer) and `answered_at` (the last answer), the index
+  `sent_record_on_target`, one on each of the two times, `receive_failure_to_ask` (the failures that
+  have a placeholder, so an account without one reads nothing), and the three triggers on `message`
+  that end `sent_record` rows. `m5.key-notice`:
   `key_notice`, this device's "Ana's identity changed." row in each active conversation shared with
   a contact that moved to `changed`, placed at the conversation's `ingest_seq`; `accepted_at` set
   when the change is accepted (here or through the account's trust choice) settles it. Never sent,
@@ -1717,7 +1728,7 @@ chunks of 500 rows per write transaction, so no write blocks the writer for long
 | S13.6 Outbox | items whose client id is older than 30 days become `expired` (S6.15), but for a message that never left a chat of two (S6.14); an `accepted` edit or reaction whose own envelope never came (its queue row expired) is deleted then, with its pending drawing (limit L4) |
 | S13.7 Holds | none expire on time alone; a hold ends when its attachment is stored, terminal, or past `expires_at` (S6.4, S12.1) |
 | S13.8 Own prekeys | The private key is deleted from the Keychain, and the row set to state 2, once every queue number up to its `watermark` is at or below `queue_committed`; with long keeping also once the queue was read to its end an hour after its window; and 30 days (182 with long keeping) and 1 hour after its `not_after` at the latest (protocol §7 rule 6). Rows in state 2 are removed after `delete_by` |
-| S13.11 Held and sent | `held_envelope` rows are cleaned up by age only while their conversation is not here (S6.1); `sent_record` rows (and their audience) older than 7 days deleted |
+| S13.11 Held and sent | `held_envelope` rows are cleaned up by age only while their conversation is not here (S6.1); `sent_record` rows (and their audience) older than 7 days deleted, at each connect, 200 in a write |
 | S13.9 Handoff | as S6.22 |
 | S13.10 SQLite | Through `writeWithoutTransaction`: `PRAGMA optimize`; `checkpoint(.truncate)` (S10.4); `VACUUM` only when free pages exceed 25 % and 8 MB, in a `BGProcessingTask` with the phone charging (it needs twice the space and holds the writer). FTS5 `optimize` once a week, in a `write` |
 

@@ -188,6 +188,9 @@ extension FixedChoices {
     /// always get through. At 5 kbit/s a receipt takes about 2 s: a text waits for that at most once
     /// in five.
     public static let messagesSendsBeforeReceipt = 5
+    /// Records of sends past their 7 days that one write removes: a send of a large group has a row
+    /// for each device, and a message someone sends waits for the write under way.
+    public static let messagesSentRecordsAtOnce = 200
     /// DMs still waiting for an accept that each connect asks the server about, in case this phone
     /// missed the accept's row. The window moves on at each connect (newest first), so an older one
     /// is reached in turn.

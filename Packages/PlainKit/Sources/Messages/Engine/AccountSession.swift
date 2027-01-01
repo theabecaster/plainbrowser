@@ -425,6 +425,7 @@ final class AccountSession {
     var processGate: Task<Void, Never>?
     /// What waits in the store is gone through behind a connect's first read (`resumeWaitingChats`).
     var waitingPass: Task<Void, Never>?
+    var isWaitingPassConnected = false
     /// Conversations with a full room that were gone through since (`makeRoom`).
     var madeRoom = Set<ID16>()
     /// Waiting for the end of a queue batch: (conversation, sender) to client ids.
@@ -844,6 +845,8 @@ final class AccountSession {
         friendTimer?.cancel()
         friendTimer = nil
         collecting?.cancel()
+        waitingPass?.cancel()
+        waitingPass = nil
         enrollRetry?.cancel()
         enrollRetry = nil
         keyWatch?.cancel()

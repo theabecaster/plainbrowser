@@ -3158,6 +3158,8 @@ actor MessagesEngine: MessagesBackend {
                 streamTask?.cancel()
                 streamTask = nil
                 if scope?.collectsInFront == true { scope?.collecting?.cancel() }
+                scope?.waitingPass?.cancel()
+                scope?.waitingPass = nil
                 visibleTask?.cancel()
                 visibleTask = nil
                 scope?.friendTimer?.cancel()

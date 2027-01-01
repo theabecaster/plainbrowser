@@ -657,15 +657,18 @@ END;
     | a conversation that is not here | 1,000 envelopes a conversation, 1,000 an account, 5,000 in all | a friend's message: header alone, 1,000; else `not_member` |
     | the same, `commit` rows (`held_commit`) | 400 an account, 1,000 in all, and the limit of one conversation | the row is passed over |
 
-    A header alone keeps its signature (`reason` 4). Once its sender is known and its conversation
-    here it ends as `undecryptable`, with its placeholder (protocol §11), or as `forged`; the
-    placeholder becomes the message if the same envelope comes again, from the queue or the history
+    A header alone keeps its signature (`reason` 4); a reaction has none to keep. Once its sender is
+    known and its conversation here, it is checked as its envelope would be, but for the body: a
+    member's ends as `undecryptable`, with its placeholder (protocol §11), any other as what the
+    check says. The placeholder becomes the message if the same envelope comes again, from the queue or the history
     log. What waits for a conversation that is not here waits 30 days, then it is a `not_member`
-    failure. Those days do not end while a commit of it waits or any contact is `changed`, whose
-    Accept may begin it, and they start again at an Accept. In a conversation that can't be verified
-    nothing new waits; what came before is judged by its last good members.
+    failure. Those days do not end while a commit of it waits or any contact that is not deleted is
+    `changed`, whose Accept may begin it, and they start again at an Accept. In a conversation that can't be verified
+    nothing new waits but the account's own delete; what came before and waits for its sender is
+    judged by its last good members. An envelope from a device that was removed before its place can
+    never open: it goes at the age of step 7.
     A row whose wait changes (its commit came, its sender waits for an Accept) stays and counts in
-    the other room, also where that is full. At start and at each connect the queue is read first,
+    the other room, also where that is full; no account counts for more than its share of it. At start and at each connect the queue is read first,
     and what waits is gone through behind that, a conversation at a time. One with no room left
     behind a commit is gone through before its next row, once for each connect. A commit whose try
     got no answer is not given up for its age.
@@ -1312,7 +1315,9 @@ Accepted limits:
   a sent message left out, with what was sent, for "Not delivered to Ana" and the copy after
   Accept; `copy_client_id` with no `copy_seq` and no `outbox` row is a copy that found no device,
   made again when that account has one). All three only add, so the write floor stays. `m32.held-room`:
-  indexes alone. `held_envelope_on_conversation (conversation_server_id, reason, sender_account)` and
+  `held_envelope.membership_version`, the version the envelope names (NULL in older rows: read from
+  the header), with its index `held_envelope_on_version`, and indexes for counting:
+  `held_envelope_on_conversation (conversation_server_id, reason, sender_account, sender_device)` and
   `held_commit_on_actor (actor_account, conversation_server_id)` count what waits without reading a
   message, and `held_envelope_on_sender` adds `sender_device, client_id` for the check that an
   envelope waits once. `m5.key-notice`:

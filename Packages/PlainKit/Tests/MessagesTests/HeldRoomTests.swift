@@ -380,6 +380,40 @@ private struct NewKey: Sendable {
         }
     }
 
+    /// Nor for someone who is not in the group, and a reaction never stood in one.
+    @Test func aHeaderLeavesAPlaceForAMembersMessageAlone() async throws {
+        try await with { phone in
+            var group = try await WaitingGroup(phone)
+            let cat = try await WaitingGroup(phone)
+            await take(phone, group.invitation)
+            for account in [group.ana, cat.ana] {
+                try await fill(phone, FixedChoices.messagesHeldForSenderPerAccount, conversation: "'\(group.text)'", sender: "'\(account.uuidString)'")
+            }
+            let reaction = #"{"t":"reaction","target":"\#(ID16.random().uuidString)","target_author":"\#(phone.own.uuidString)","emoji":"❤️","remove":false}"#
+            await take(
+                phone, try group.text("not in it", from: cat.ana, cat.second), try group.envelope(Data(reaction.utf8), .message), try group.said("true")
+            )
+            #expect(try await count(phone, "held_envelope", "reason = 4") == 2)
+            #expect(try await group.failures() == [0])
+            await take(phone, await cat.listRow(), await group.listRow())
+            #expect(await group.said() == ["<unreadable>"])
+            #expect(try await group.failures().sorted() == [0, 0, 4])
+            #expect(try await count(phone, "held_envelope", "reason = 4") == 0)
+        }
+    }
+
+    /// Rows that came from behind a commit may be more than a share; they count as one.
+    @Test func anAccountCountsForItsShareAlone() async throws {
+        try await with { phone in
+            var group = try await WaitingGroup(phone)
+            await take(phone, group.invitation)
+            try await fill(phone, FixedChoices.messagesHeldForSender, conversation: "'\(group.text)'", sender: "'s'")
+            await take(phone, try group.said("hello"))
+            #expect(try await group.waiting().envelopes == Int64(FixedChoices.messagesHeldForSender) + 1)
+            #expect(try await count(phone, "held_envelope", "reason = 4") == 0)
+        }
+    }
+
     /// The same envelope comes again once its sender is known.
     @Test func aPlaceBecomesTheMessageWhenItComesAgain() async throws {
         try await with { phone in
@@ -453,6 +487,55 @@ private struct NewKey: Sendable {
         }
     }
 
+    /// Said after its device was removed: nothing makes it open, and it goes at its age.
+    @Test func whatARemovedDeviceSaysGoesAtItsAge() async throws {
+        try await with { phone in
+            var group = try await WaitingGroup(phone)
+            await take(phone, group.invitation, await group.listRow())
+            let without = try SignedDeviceList(
+                signing: DeviceListBuilder.next(after: group.lists[1], removing: [group.second.id], nowMs: phone.clock.now), with: group.accountKey
+            )
+            await phone.server.show(group.lists + [without], of: group.ana)
+            await take(phone, phone.listRow(without, of: group.ana), try group.said("late"))
+            #expect(try await group.waiting().envelopes == 1)
+            phone.clock.advance(50 * days)
+            await phone.engine.resumeHeld(from: nil)
+            #expect(try await group.waiting().envelopes == 1)
+            phone.clock.advance(250 * days)
+            await phone.engine.resumeHeld(from: nil)
+            #expect(try await group.waiting().envelopes == 0)
+            #expect(try await group.failures() == [3])
+            #expect(await group.said() == [])
+        }
+    }
+
+    /// The invitation is a few rows behind a list of someone else.
+    @Test func nothingEndsInTheMiddleOfTheQueue() async throws {
+        try await with { phone in
+            var group = try await WaitingGroup(phone)
+            let cat = try await WaitingGroup(phone)
+            await take(phone, try group.said("first", by: group.first))
+            phone.clock.advance(40 * days)
+            await take(phone, await cat.listRow(), group.invitation)
+            #expect(await group.said() == ["first"])
+            #expect(try await group.failures() == [])
+        }
+    }
+
+    /// An account that is gone is never accepted, so nothing waits for that.
+    @Test func aDeletedAccountsNewKeyHoldsNothing() async throws {
+        try await with { phone in
+            var group = try await WaitingGroup(phone)
+            let cat = try await WaitingGroup(phone)
+            _ = try await NewKey(of: cat)
+            await take(phone, try group.said("first", by: group.first))
+            try await phone.execute("UPDATE contact SET state = 3 WHERE account_id = '\(cat.ana.uuidString)'")
+            phone.clock.advance(40 * days)
+            await phone.engine.resumeHeld(from: nil)
+            #expect(try await group.failures() == [4])
+        }
+    }
+
     // MARK: The room behind a commit
 
     /// The list the first commit needs is there, and no row has told of it.
@@ -501,6 +584,26 @@ private struct NewKey: Sendable {
             #expect(await group.said() == ["<unreadable>"])
             await phone.engine.acceptCandidate(group.ana, verified: false)
             #expect(await group.said() == ["hello", "<unreadable>"])
+        }
+    }
+
+    /// Many name the same commit, whose maker waits for an Accept: it is asked for once a pass.
+    @Test func aPassAsksOnceForWhatManyWaitFor() async throws {
+        try await with { phone in
+            var group = try await WaitingGroup(phone)
+            let cat = try await WaitingGroup(phone)
+            await take(phone, group.invitation, try await group.change(.add, cat.ana, by: group.first), cat.invitation)
+            await take(phone, await cat.listRow())
+            let key = try await NewKey(of: group)
+            _ = try await group.change(.promote, by: key.phone)
+            for n in 1...20 { await phone.give(try group.text("m\(n)", from: cat.ana, cat.second)) }
+            #expect(await phone.engine.drainQueue())
+            #expect(try await count(phone, "held_envelope", "reason = 2") == 20)
+            let asked = await phone.server.commitsAsked
+            await phone.engine.resumeHeld(from: nil)
+            #expect(await phone.server.commitsAsked - asked <= 1)
+            await phone.engine.acceptCandidate(group.ana, verified: false)
+            #expect(await group.said().count == 20)
         }
     }
 
@@ -598,7 +701,6 @@ private struct NewKey: Sendable {
             var group = try await WaitingGroup(phone)
             let other = try await WaitingGroup(phone)
             await take(phone, group.invitation, other.invitation)
-            // In the chat itself the versions that waiting messages name are read too.
             for (place, chat) in [("another chat", other.text), ("the same chat", group.text)] {
                 var perRow = [Double]()
                 for waiting in [0, 1_000, 5_000] {
@@ -606,8 +708,8 @@ private struct NewKey: Sendable {
                     if waiting > 0 {
                         try await phone.execute("""
                             WITH RECURSIVE k(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM k WHERE n < \(waiting))
-                            INSERT INTO held_envelope (queue_number, seq, conversation_server_id, sender_account, sender_device, client_id, reason, plaintext, received_at)
-                            SELECT 1, 1, '\(chat)', 's' || (n % 7), 'd', CAST('i' || n AS BLOB), n % 2, zeroblob(900), \(phone.clock.now) FROM k
+                            INSERT INTO held_envelope (queue_number, seq, conversation_server_id, sender_account, sender_device, client_id, reason, plaintext, received_at, membership_version)
+                            SELECT 1, 1, '\(chat)', 's' || (n % 7), 'd', CAST('i' || n AS BLOB), n % 2, zeroblob(900), \(phone.clock.now), 1 FROM k
                             """)
                     }
                     for n in 0..<200 { await phone.give(try group.said("m\(n)")) }

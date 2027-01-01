@@ -1246,7 +1246,8 @@ Rules:
    and is applied when the actor's list arrives or the user accepts. **[app]** A row that waits
    past 30 days makes the conversation "Can't verify this group.", except while any waiting row's
    actor is `changed`: that one waits for the user's choice however long it takes, and its 30 days
-   start again at the Accept. A row whose `pred_hash` differs, or a second commit at a version already applied with a
+   start again at the Accept. The rows of a conversation that has not begun wait while any contact
+   is `changed`. A row whose `pred_hash` differs, or a second commit at a version already applied with a
    different hash, is `membership_fork`: refused and logged; the conversation shows "Can't verify
    this group." and accepts nothing more. Recovery in v1 is leaving and making a new group. A
    `commit` row whose hash equals a commit already in the receive chain is skipped; one that

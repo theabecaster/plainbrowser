@@ -1750,6 +1750,7 @@ extension MessagesEngine {
                 if let id = try db.conversationRowID(conversation) {
                     if unverifiable {
                         try db.execute(sql: "UPDATE conversation SET state = ? WHERE id = ?", arguments: [StoredConversationState.unverifiable.rawValue, id])
+                        try Self.dropHeld(conversation.uuidString, in: db)
                     } else {
                         try self.saveChain(applied, in: db, nowMs: now, own: account, keys: leavingKeys, readmitted: readmitted, sessionKey: sessionKey)
                         try db.execute(sql: "UPDATE conversation SET ingest_seq = max(ingest_seq, ?) WHERE id = ?", arguments: [Int64(row.seq), id])
@@ -2179,13 +2180,19 @@ extension MessagesEngine {
         }
     }
 
-    /// The highest membership version that an envelope waiting in this conversation names. The
-    /// header is far shorter than 1,024 bytes, and the body is not read.
+    /// The highest membership version that an envelope waiting in this conversation names. Rows from
+    /// before `m32.held-room` have it in the header alone, which is far shorter than 1,024 bytes.
     private nonisolated static func waitingVersion(_ conversation: ID16, in db: Database) throws -> UInt64 {
-        try Data.fetchAll(
-            db, sql: "SELECT substr(plaintext, 1, 1024) FROM held_envelope WHERE conversation_server_id = ?", arguments: [conversation.uuidString]
-        ).compactMap { SignedBlob.decode($0).flatMap { try? EnvelopeHeader(parsing: $0.0) }?.membershipVersion }
-            .filter { $0 <= JSONValue.maxInt }.max() ?? 0
+        let named = try db.int("SELECT max(membership_version) FROM held_envelope WHERE conversation_server_id = ?", [conversation.uuidString]) ?? 0
+        return try Data.fetchAll(
+            db, sql: "SELECT substr(plaintext, 1, 1024) FROM held_envelope WHERE conversation_server_id = ? AND membership_version IS NULL",
+            arguments: [conversation.uuidString]
+        ).compactMap { SignedBlob.decode($0).flatMap { try? EnvelopeHeader(parsing: $0.0) }.map { namedVersion($0) } }.max().map { max($0, UInt64(named)) } ?? UInt64(named)
+    }
+
+    /// One past what the wire's numbers hold names nothing.
+    private nonisolated static func namedVersion(_ header: EnvelopeHeader) -> UInt64 {
+        header.membershipVersion <= JSONValue.maxInt ? header.membershipVersion : 0
     }
 
     /// Whether `chainAhead` has something to ask for or to apply. False once the server's answer
@@ -2267,30 +2274,33 @@ extension MessagesEngine {
 
     /// Room for one more envelope of a conversation that is not here or, in one that `isHere`, whose
     /// sender's device is not known yet or whose change waits for Accept.
-    private nonisolated static func room(for row: Wire.EnvelopeRow, isHere: Bool, _ limits: HeldRoom, own: ID16, in db: Database) throws -> Room {
+    private nonisolated static func room(for row: Wire.EnvelopeRow, leavesPlace: Bool, isHere: Bool, _ limits: HeldRoom, own: ID16, in db: Database) throws -> Room {
         // The usual case: fewer wait in all than the least that fills anything.
         let least = min(limits.perConversation, limits.perAccount, limits.whole)
         if try db.int("SELECT count(*) FROM (SELECT 1 FROM held_envelope LIMIT \(least))") ?? 0 < Int64(least) { return .whole }
         let isFriend = try isFriend(row.senderAccount, own: own, in: db)
         // One pass over an index: this runs for every envelope of a flood. Conversations and
-        // accounts are looked up once for each group of rows.
+        // accounts are looked up once for each group of rows. No account counts for more than its
+        // share, also where rows that moved here from behind a commit are more.
         guard let used = try Row.fetchOne(
             db,
             sql: """
                 WITH g AS (
                   SELECT conversation_server_id AS chat, reason = \(heldHeader) AS header, sender_account AS sender, count(*) AS n FROM held_envelope
-                  \(isHere ? "WHERE reason IN (0, 1, \(heldHeader))" : "") GROUP BY conversation_server_id, reason, sender_account)
-                SELECT coalesce(sum(n) FILTER (WHERE NOT header), 0) AS whole, coalesce(sum(n) FILTER (WHERE header), 0) AS headers,
+                  \(isHere ? "WHERE reason != 2" : "") GROUP BY conversation_server_id, reason, sender_account),
+                mine AS (
+                  SELECT * FROM g WHERE EXISTS (SELECT 1 FROM conversation c WHERE c.server_id = g.chat) = ? AND (sender = ? OR sender IN (\(friends))) = ?),
+                each AS (SELECT sum(n) AS n FROM mine WHERE NOT header GROUP BY sender)
+                SELECT (SELECT coalesce(sum(min(n, \(limits.perAccount))), 0) FROM each) AS whole, coalesce(sum(n) FILTER (WHERE header), 0) AS headers,
                   coalesce(sum(n) FILTER (WHERE NOT header AND chat = ?), 0) AS chat, coalesce(sum(n) FILTER (WHERE NOT header AND sender = ?), 0) AS theirs
-                FROM g WHERE EXISTS (SELECT 1 FROM conversation c WHERE c.server_id = g.chat) = ? AND (sender = ? OR sender IN (\(friends))) = ?
+                FROM mine
                 """,
-            arguments: [row.conversationID.uuidString, row.senderAccount.uuidString, isHere ? 1 : 0, own.uuidString, isFriend ? 1 : 0]
+            arguments: [isHere ? 1 : 0, own.uuidString, isFriend ? 1 : 0, row.conversationID.uuidString, row.senderAccount.uuidString]
         ) else { return .none }
         if (used["chat"] as Int64) < Int64(limits.perConversation), (used["theirs"] as Int64) < Int64(limits.perAccount),
            (used["whole"] as Int64) < Int64(limits.whole) { return .whole }
-        // A place in the chat is a message of someone else's (`leavesPlace`), and in one that is not
-        // here a friend's.
-        guard isHere || isFriend, row.envelopeClass == .message, row.senderAccount != own, (used["headers"] as Int64) < Int64(limits.headers)
+        // In a chat that is not here only a friend's message keeps its place.
+        guard isHere || isFriend, leavesPlace, (used["headers"] as Int64) < Int64(limits.headers)
         else { return .none }
         return .header
     }
@@ -2326,6 +2336,9 @@ extension MessagesEngine {
             return false
         }
         let bytes = SignedBlob.encode(plaintext.headerBytes, SignedBlob.encode(plaintext.body, plaintext.sig))
+        // A reaction shows on its message, never in a place of its own.
+        let leavesPlace = row.envelopeClass == .message && row.senderAccount != own && (try? Body.parse(plaintext.body))?.kind != .reaction
+        let isOwnDelete = s.own.map { Self.isOwnDelete(plaintext.header, plaintext.body, own: $0) } ?? false
         let end = try await store.write { db -> (result: Int64, leavesPlace: Bool)? in
             // Said up to the account's delete of the chat: nothing of it is kept.
             if try row.seq <= Self.deletedThrough(row.conversationID, in: db) {
@@ -2341,12 +2354,12 @@ extension MessagesEngine {
             var kept = bytes, why = reason
             let state = try db.int("SELECT state FROM conversation WHERE server_id = ?", [row.conversationID.uuidString])
             // One that can't be verified takes nothing more, but for the own account's deletes.
-            if state == StoredConversationState.unverifiable.rawValue, row.senderAccount != own { return (Self.failureResult(.notMember), false) }
+            if state == StoredConversationState.unverifiable.rawValue, !isOwnDelete { return (Self.failureResult(.notMember), false) }
             if !repeated, state != nil, reason == 2 {
                 let behind = try db.int("SELECT count(*) FROM held_envelope WHERE conversation_server_id = ? AND reason = 2", [row.conversationID.uuidString]) ?? 0
-                if behind >= behindRoom { return (0, row.envelopeClass == .message && row.senderAccount != own) }
+                if behind >= behindRoom { return (0, leavesPlace) }
             } else if !repeated {
-                switch try Self.room(for: row, isHere: state != nil, state == nil ? .absentGroups : hereRoom, own: own, in: db) {
+                switch try Self.room(for: row, leavesPlace: leavesPlace, isHere: state != nil, state == nil ? .absentGroups : hereRoom, own: own, in: db) {
                 case .whole: break
                 case .header: (kept, why) = (SignedBlob.encode(plaintext.headerBytes, SignedBlob.encode(Data(), plaintext.sig)), Self.heldHeader)
                 case .none: return (state == nil ? Self.failureResult(.notMember) : 0, false)
@@ -2354,12 +2367,12 @@ extension MessagesEngine {
             }
             if !repeated { try db.execute(
                 sql: """
-                    INSERT INTO held_envelope (queue_number, seq, conversation_server_id, sender_account, sender_device, client_id, reason, plaintext, received_at, server_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    INSERT INTO held_envelope (queue_number, seq, conversation_server_id, sender_account, sender_device, client_id, reason, plaintext, received_at, server_at, membership_version)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                 arguments: [
                     Int64(row.q), Int64(row.seq), row.conversationID.uuidString, row.senderAccount.uuidString, row.senderDevice.uuidString,
-                    row.clientID.bytes, why, kept, Int64(now), Int64(row.at),
+                    row.clientID.bytes, why, kept, Int64(now), Int64(row.at), Int64(Self.namedVersion(plaintext.header)),
                 ]
             ) }
             try Self.noteIngest(row.conversationID, seq: row.seq, in: db)
@@ -2371,10 +2384,12 @@ extension MessagesEngine {
     }
 
     /// What a held envelope waits for now: it is counted, and tried again, as that. It stays, also
-    /// where that room is full.
+    /// where that room is full. A header alone keeps its own mark.
     private func noteWaits(_ id: Int64, for reason: Int64) async {
         await store?.attempt("messages.noteHeldReason") { db -> Void in
-            try db.execute(sql: "UPDATE held_envelope SET reason = ? WHERE id = ? AND reason != ?", arguments: [reason, id, reason])
+            try db.execute(
+                sql: "UPDATE held_envelope SET reason = ? WHERE id = ? AND reason NOT IN (?, \(Self.heldHeader))", arguments: [reason, id, reason]
+            )
         }
     }
 
@@ -2470,7 +2485,13 @@ extension MessagesEngine {
     /// stands behind one conversation's requests at most. Nothing ends for its age before it was
     /// tried with a connection.
     func resumeWaitingChats(isConnected: Bool) {
-        guard let s = scope, s.waitingPass == nil else { return }
+        guard let s = scope else { return }
+        if let running = s.waitingPass {
+            // One that began without a connection tried what it could not get.
+            guard isConnected, !s.isWaitingPassConnected else { return }
+            running.cancel()
+        }
+        s.isWaitingPassConnected = isConnected
         s.waitingPass = Self.$bound.withValue(s.key) {
             Task { [weak self] in await self?.goThroughWaitingChats(isConnected: isConnected) }
         }
@@ -2490,7 +2511,7 @@ extension MessagesEngine {
             guard s.live, scope === s, !Task.isCancelled else { return }
             unanswered.formUnion(await resumeHeldInLine(conversation))
         }
-        guard isConnected else { return }
+        guard isConnected, s.live, scope === s, !Task.isCancelled else { return }
         await inLine { [unanswered] in await $0.dropLateHeld(but: unanswered) }
     }
 
@@ -2535,7 +2556,8 @@ extension MessagesEngine {
     func resumeHeldNow(from account: ID16?) async {
         guard let s = scope, await loadKeeping(s) else { return }
         let (moved, unanswered) = await resumeHeldCommits()
-        await dropLateHeld(but: unanswered)
+        // In the middle of the queue, what it waits for may be a few rows on.
+        if account == nil { await dropLateHeld(but: unanswered) }
         if let account {
             await recheckHeld(.sender(account))
             for conversation in moved { await recheckHeld(.conversation(conversation)) }
@@ -2568,7 +2590,7 @@ extension MessagesEngine {
                     AND NOT EXISTS (
                       SELECT 1 FROM conversation c JOIN member m ON m.conversation_id = c.id JOIN contact p ON p.id = m.contact_id
                       WHERE c.server_id = h.conversation_server_id AND m.left_version IS NULL AND p.key_state = 2)
-                    AND NOT (EXISTS (SELECT 1 FROM contact WHERE key_state = 2)
+                    AND NOT (EXISTS (SELECT 1 FROM contact WHERE key_state = 2 AND state != 3)
                       AND NOT EXISTS (SELECT 1 FROM conversation c WHERE c.server_id = h.conversation_server_id))
                     """,
                 arguments: [Int64(oldest)]
@@ -2584,7 +2606,7 @@ extension MessagesEngine {
             let late = """
                 received_at < ? AND NOT EXISTS (SELECT 1 FROM conversation c WHERE c.server_id = held_envelope.conversation_server_id)
                 AND NOT EXISTS (SELECT 1 FROM held_commit w WHERE w.conversation_server_id = held_envelope.conversation_server_id)
-                AND NOT EXISTS (SELECT 1 FROM contact WHERE key_state = 2)
+                AND NOT EXISTS (SELECT 1 FROM contact WHERE key_state = 2 AND state != 3)
                 """
             try db.execute(
                 sql: """
@@ -2782,7 +2804,7 @@ extension MessagesEngine {
         // The senders still in doubt, by the pins: what waits for one is not even read.
         let senders = (try? await startStore.read { db in
             try Row.fetchAll(
-                db, sql: "SELECT DISTINCT sender_account, sender_device FROM held_envelope WHERE reason IN (0, 1) AND \(filter)",
+                db, sql: "SELECT DISTINCT sender_account, sender_device FROM held_envelope WHERE reason IN (0, 1, \(Self.heldHeader)) AND \(filter)",
                 arguments: StatementArguments(arguments)
             ).map { ($0["sender_account"] as String, $0["sender_device"] as String) }
         }) ?? []
@@ -2800,7 +2822,7 @@ extension MessagesEngine {
                 sql: """
                     SELECT id, queue_count, queue_number, seq, conversation_server_id, sender_account, sender_device, client_id,
                       server_at, reason
-                    FROM held_envelope WHERE \(filter) AND NOT (reason IN (0, 1) AND sender_account || sender_device IN (SELECT value FROM json_each(?)))
+                    FROM held_envelope WHERE \(filter) AND NOT (reason IN (0, 1, \(Self.heldHeader)) AND sender_account || sender_device IN (SELECT value FROM json_each(?)))
                     ORDER BY queue_count, queue_number
                     """,
                 arguments: StatementArguments(arguments + [doubted])
@@ -2815,6 +2837,8 @@ extension MessagesEngine {
         // Asked for once a pass, not once for each envelope.
         var unread = Set<ID16>()
         var named = [ID16: UInt64]()
+        // The lowest version whose commits could not be had now, and whether one waits for an Accept.
+        var notHad = [ID16: (version: UInt64, isBehind: Bool)]()
         for held in rows {
             guard s.live else { return }
             guard let conversation = ID16(uuidString: held.conversation), !unread.contains(conversation), let account = ID16(uuidString: held.sender),
@@ -2842,19 +2866,6 @@ extension MessagesEngine {
             // The server's time when it took it (a countdown counts from it); older held rows have
             // only the sender's.
             let fields = Wire.EnvelopeFields(q: held.place.number, seq: held.seq, at: held.serverAt ?? h.senderTs, conversationID: conversation, header: h)
-            if held.isHeader {
-                var isForged = false
-                // One held without its signature had its sender checked.
-                if !sig.isEmpty {
-                    let p = EnvelopePlaintext(header: h, headerBytes: header, body: body, sig: sig, bucket: MessagesRules.paddingBuckets[0])
-                    guard case .trusted(let key)? = await pin(of: account)?.senderDevice(h.senderDevice, queue: held.place, nowMs: s.removalClockMs(now))
-                    else { continue }
-                    isForged = !p.isSigned(by: key)
-                }
-                await fileHeld(held.id, fields, result: isForged ? Self.failureResult(.forged) : 0, placeholder: !isForged)
-                touched.insert(conversation)
-                continue
-            }
             let p = EnvelopePlaintext(header: h, headerBytes: header, body: body, sig: sig, bucket: MessagesRules.paddingBuckets[0])
             let device = held.device, client = held.client
             let replayed = (try? await readStore.read { db in
@@ -2887,20 +2898,29 @@ extension MessagesEngine {
             }
             // Bindings were checked when the row came; the re-check starts at step 5, with the pin
             // of this moment: an identity change can arrive while its commits are fetched.
-            func check(_ chain: MembershipChain?) -> OpenOutcome {
-                Opening.check(
-                    p, row: nil, heldAt: Opening.Place(q: held.place.number, seq: held.seq), own: own.named(ownShownName), prekeyID: h.prekeyID, nowMs: now, keeping: s.kept,
-                    context: OpeningState(
-                        pin: s.trust[account], replayed: replayed, chain: chain, removalClockMs: s.removalClockMs(now), heldAt: held.place, isOwnDelete: isOwnDelete
-                    )
+            func check(_ chain: MembershipChain?) -> OpenOutcome? {
+                let place = Opening.Place(q: held.place.number, seq: held.seq)
+                let context = OpeningState(
+                    pin: s.trust[account], replayed: replayed, chain: chain, removalClockMs: s.removalClockMs(now), heldAt: held.place, isOwnDelete: isOwnDelete
+                )
+                if held.isHeader { return Opening.checkHeader(p, heldAt: place, nowMs: now, context: context) }
+                return Opening.check(
+                    p, row: nil, heldAt: place, own: own.named(ownShownName), prekeyID: h.prekeyID, nowMs: now, keeping: s.kept, context: context
                 )
             }
             let leavesPlace = h.envelopeClass == .message && account != own.account
             var outcome = check(stored)
             if outcome == .needCommits, !isClosed, var c = stored {
+                if let past = notHad[conversation], h.membershipVersion >= past.version {
+                    if past.isBehind { await noteWaits(held.id, for: 2) }
+                    continue
+                }
                 let missing: [MembershipChain.Fetched]
                 do { missing = try await fetchCommits(conversation, after: c.receiveState.version, through: h.membershipVersion) } catch {
-                    guard error.isFinalRefusal, s.live else { continue }
+                    guard error.isFinalRefusal, s.live else {
+                        notHad[conversation] = (h.membershipVersion, false)
+                        continue
+                    }
                     await fileHeld(held.id, fields, result: 0, placeholder: leavesPlace)
                     touched.insert(conversation)
                     continue
@@ -2910,8 +2930,12 @@ extension MessagesEngine {
                 // that cannot be read now, it stays.
                 let version = c.receiveState.version
                 let areReady: Bool
-                do { areReady = try await prepareOutOfBandActors(missing.map(\.commit).filter { $0.commit.newVersion > version }) } catch { continue }
+                do { areReady = try await prepareOutOfBandActors(missing.map(\.commit).filter { $0.commit.newVersion > version }) } catch {
+                    notHad[conversation] = (h.membershipVersion, false)
+                    continue
+                }
                 guard areReady else {
+                    notHad[conversation] = (h.membershipVersion, true)
                     await noteWaits(held.id, for: 2)
                     continue
                 }
@@ -2955,6 +2979,13 @@ extension MessagesEngine {
                     await fileHeld(held.id, fields, result: 0, placeholder: leavesPlace)
                 }
                 touched.insert(conversation)
+            case nil:
+                await fileHeld(held.id, fields, result: 0, placeholder: leavesPlace)
+                touched.insert(conversation)
+            // Its device was listed and is removed at this place, for good: only its age is left.
+            case .unverified where s.trust[account]?.state != .changed && s.trust[account]?.historicalDeviceKey(h.senderDevice) != nil
+                && Opening.isTooOld(h, nowMs: now, keeping: s.kept):
+                await fileHeld(held.id, fields, result: Self.failureResult(.stale), placeholder: false)
             case .unverified, .held: await noteWaits(held.id, for: outcome == .held ? 1 : 0)
             case .needCommits: await fileHeld(held.id, fields, result: Self.failureResult(.membershipFork), placeholder: false)
             case .failed(.duplicate): await dropHeldEnvelope(held.id)

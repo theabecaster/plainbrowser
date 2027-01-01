@@ -188,6 +188,29 @@ public enum Opening {
         return header.senderTs < nowMs - min(nowMs, maxAge)
     }
 
+    /// The re-check of a held envelope whose body is gone: every step that needs none. Nil: a message
+    /// of a member stood there. One held without its signature had its sender checked before.
+    public static func checkHeader(_ p: EnvelopePlaintext, heldAt: Place, nowMs: UInt64, context: some OpeningContext) -> OpenOutcome? {
+        let h = p.header
+        if !p.sig.isEmpty {
+            switch context.senderDevice(account: h.senderAccount, device: h.senderDevice, queue: heldAt.q) {
+            case .unknown: return .unverified
+            case .candidate(let key): return p.isSigned(by: key) ? .held : .failed(.forged)
+            case .trusted(let key): guard p.isSigned(by: key) else { return .failed(.forged) }
+            }
+        }
+        guard h.senderTs <= nowMs + MessagesRules.clockSkewAheadMs else { return .failed(.stale) }
+        if context.hasReplay(ReplayKey(senderAccount: h.senderAccount, senderDevice: h.senderDevice, clientID: h.clientID)) { return .failed(.duplicate) }
+        return switch context.membership(
+            conversation: h.conversationID, version: h.membershipVersion, hash: h.membershipHash, sender: h.senderAccount, seq: heldAt.seq
+        ) {
+        case .needCommits: .needCommits
+        case .notMember: .failed(.notMember)
+        case .fork: .failed(.membershipFork)
+        case .member: nil
+        }
+    }
+
     /// A re-check passes `row` nil and `heldAt`; both nil is an envelope that never came from the
     /// queue. `keeping`: how long a row may have waited for this device.
     public static func check(

@@ -614,6 +614,35 @@ A server that does not know `bytes` ignores it. A client that sends it must ther
 `limit` allows, however much larger than it asked for, and lower `limit` when such a page does not
 get through.
 
+**What the app asks for [app]** (`PagePace`, values in `FixedChoices`). With nothing known of the
+link, the queue's first page asks for 4,096 bytes. Its speed decides the next: a link that brings
+200 short texts within 12 s gets pages without `bytes`, at once; a slower one gets what comes in 12
+s, at most four times the last page, and up to a quarter more when that brings all that waits. The
+speed is the least the link can have: a TLS record shows its first byte with its last, so a short
+page cannot tell the round trip from the speed, and the next one is then only as large as surely
+comes in 12 s. The speed holds for 2 minutes while Plain is in front, and ends with a change of
+network. In front the next page is asked for as soon as one is here, not after it is stored. A read
+in the background asks without `bytes`, one page after the other. When Plain comes to the front, the
+read there waits for a page such a one already asked for, and asks from where it ends, or at once
+when it is cut off. The page is cancelled only once the length in its header and the speed of its
+pieces say that the rest cannot come within the 60 s a request may take; its read then goes on
+behind the one in front. A page that is cut off lowers both `bytes` and `limit`. The second cut-off
+in a row, of a page asked for with 4,096 bytes or fewer or with one row, means one large row: the
+next try has a connection of its own and may take as long as that row needs at 5 kbit/s. A try whose
+connection never came up counts for nothing. The size never changes what is processed or
+acknowledged. The history log uses the same speed (account data §4.4).
+
+**What shows together [app].** A page asked for with `bytes` can end between a message and its edit
+or unsend. When more rows wait behind it, it stays in memory while the next page comes, and both are
+applied as one batch: stored, acknowledged, counted and shown together. It waits 2 s at most from
+its arrival, and only where the next page comes in that time (a link that gets whole pages, or the
+rows left at the least speed). It is applied alone at once when the time is over, the next page
+fails, the queue began again, the link turns out slow, the network changes or Plain leaves the
+front; an answer still on its way is then the next page. Rows the stream brings meanwhile wait with
+it. When the queue began again, nothing is acknowledged until the place is reset. A slow link shows
+page by page, and a page that reaches `head` never waits. Asking with `after` past a held page
+acknowledges nothing.
+
 Rules:
 
 1. **[app]** A row is processed when it is committed to `messages.sqlite` as a message, a pending

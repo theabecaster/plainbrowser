@@ -558,6 +558,9 @@ final class AccountSession {
 
     /// A background wake reads the queue (`collectAway`).
     var collectsAway = false
+    var collecting: Task<Void, Never>?
+    /// The wake ended at its limit with Plain in front: `collecting` ends as Plain's own read does.
+    var collectsInFront = false
     /// From a wake's start until Plain is opened: nothing is up- or downloaded for messages. The
     /// rows wait in the store, and a wake's seconds go to the texts.
     var picturesWait = false
@@ -704,8 +707,24 @@ final class AccountSession {
     /// asked for before is not taken after, and whether the store still has to take it.
     var queueResets = 0
     var queueResetOwed = false
+    /// Queue reads that ask in front, and the pages of reads begun in the background, from the
+    /// request until they are applied (`startReadingInFront`).
+    var queueReadsInFront = 0
+    var queueAsksBehind: [UUID: QueuePageAsk] = [:]
+    /// Pages asked for while the one before is stored, each with whether its answer says that the
+    /// queue began again.
+    var queueAsksEarly: [UUID: Bool] = [:]
+    /// The queue is known to have begun again, and a page of its old numbers is still being applied:
+    /// nothing is acknowledged until `resetQueueCursor`.
+    var acksStopped = false
+    func stopAcks() {
+        acksStopped = true
+        telling?.cancel()
+        telling = nil
+    }
     let queuePage = PageSize(whole: FixedChoices.messagesQueuePage)
     let historyPage = PageSize(whole: FixedChoices.messagesHistoryPage)
+    var historyPageAsked: ContinuousClock.Instant?
     var historyUpload = PageSize(whole: FixedChoices.messagesHistoryUpload, quick: FixedChoices.messagesUploadQuick)
     var historySingles = HistorySingles()
 
@@ -811,6 +830,7 @@ final class AccountSession {
         visibleTask = nil
         friendTimer?.cancel()
         friendTimer = nil
+        collecting?.cancel()
         enrollRetry?.cancel()
         enrollRetry = nil
         keyWatch?.cancel()

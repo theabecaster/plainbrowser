@@ -52,6 +52,12 @@ struct MessagesEngineConfiguration: Sendable {
     var historyBatchPause: TimeInterval = FixedChoices.messagesHistoryBatchPause
     /// How long texts hold history back before one record goes.
     var historyHoldLimit: TimeInterval = FixedChoices.messagesHistoryHoldLimit
+    /// How long a small queue page waits to show together with the next.
+    var queuePageHold: Duration = FixedChoices.messagesQueuePageHold
+    /// From one history page to the next on a slow link.
+    var historyPageGap: TimeInterval = FixedChoices.messagesHistoryPageGap
+    /// Pages one history pass reads at most; the next goes on from there.
+    var historyPagesPerPass = 10_000
     /// A POST that took longer says that a whole history upload would hold up the texts.
     var slowPost: Duration = FixedChoices.messagesSlowPost
     var pictureUploadShare: Duration = FixedChoices.messagesPictureUploadShare
@@ -372,6 +378,7 @@ actor MessagesEngine: MessagesBackend {
     /// For what a sign-out left: its session, and that one's size, are gone by then.
     let leftoversUpload = PageSize(whole: FixedChoices.messagesHistoryUpload, quick: FixedChoices.messagesUploadQuick)
     let linkPace: LinkPace
+    nonisolated let pagePace = PagePace()
     let api: MessagesAPI
     /// The live session's, for answers, which come in outside the actor.
     nonisolated let liveReach: Mutex<ServerReach>
@@ -498,6 +505,7 @@ actor MessagesEngine: MessagesBackend {
         let new = AccountSession(key: SessionKey(engine: engineID, generation: generations))
         carry(old, new)
         old.retire()
+        endQueueReadWaits(of: old.key)
         current = new
         sessionFileUnreadable = false
         sessionItemUnreadable = false
@@ -781,6 +789,15 @@ actor MessagesEngine: MessagesBackend {
     /// off.
     var activityToken: Wire.PushRegistration.ActivityToken?
     var queueDrains = 0
+    /// Queue pages that wait for the next one (`holdQueuePage`), and how many of them are not
+    /// applied yet.
+    var queueHolds: [UUID: CheckedContinuation<Bool, Never>] = [:]
+    var heldQueuePages = 0
+    var heldQueuePageWaiters: [CheckedContinuation<Void, Never>] = []
+    /// Reads begun in the background that let one in front go first.
+    var queueReadsBehind: [UUID: (key: SessionKey, wait: CheckedContinuation<Void, Never>)] = [:]
+    /// Reads in front that wait for a page such a read already gets.
+    var queueReadsForPageBehind: [UUID: (key: SessionKey, wait: CheckedContinuation<Void, Never>)] = [:]
     /// Since launch. Before that, a pushed card's message may still be on its way.
     var queueCaughtUpOnce = false
     var queueDrainsCompleted = 0
@@ -1169,6 +1186,17 @@ actor MessagesEngine: MessagesBackend {
     func setQueueBatchAfterStageForTest(_ hook: (@Sendable (Int) async -> Void)?) {
         queueBatchAfterStageForTest = hook
     }
+    /// Tests: called when a drain has read its place and not yet asked.
+    var queuePlaceReadForTest: (@Sendable () async -> Void)?
+    func setQueuePlaceReadForTest(_ hook: (@Sendable () async -> Void)?) { queuePlaceReadForTest = hook }
+    /// Tests: called when a page is applied, before a drain acts on a queue that began again.
+    var queuePageAppliedForTest: (@Sendable () async -> Void)?
+    func setQueuePageAppliedForTest(_ hook: (@Sendable () async -> Void)?) { queuePageAppliedForTest = hook }
+    /// Tests: a wake's limit passes when this returns.
+    var awayLimitForTest: (@Sendable () async -> Void)?
+    func setAwayLimitForTest(_ wait: (@Sendable () async -> Void)?) { awayLimitForTest = wait }
+    /// Tests: how many pages began to wait for the next.
+    var queueHoldsBegunForTest = 0
     #endif
     /// Tests: called in `enroll` after its first store write commits, before the live check.
     var enrollAfterStoreWrite: (@Sendable () async -> Void)?
@@ -3108,6 +3136,9 @@ actor MessagesEngine: MessagesBackend {
             // Before anything suspends: a quick return to the front starts its own.
             scope?.pathTask?.cancel()
             scope?.pathTask = nil
+            pagePace.forget()
+            endQueueHolds()
+            endWaitsBehindFront()
             // Each activation syncs the settings anyway.
             scope?.stopSettingsRetry()
             scope?.settingsRetries = (0, 0)
@@ -3126,6 +3157,7 @@ actor MessagesEngine: MessagesBackend {
                 guard !active, timesLeft == left else { return }
                 streamTask?.cancel()
                 streamTask = nil
+                if scope?.collectsInFront == true { scope?.collecting?.cancel() }
                 visibleTask?.cancel()
                 visibleTask = nil
                 scope?.friendTimer?.cancel()
@@ -3439,8 +3471,11 @@ actor MessagesEngine: MessagesBackend {
 
     func stopLoops() {
         stopTransfers()
+        endQueueHolds()
+        endWaitsBehindFront()
         streamTask?.cancel()
         streamTask = nil
+        scope?.collecting?.cancel()
         outboxTask?.cancel()
         outboxTask = nil
         outboxWake?.finish()

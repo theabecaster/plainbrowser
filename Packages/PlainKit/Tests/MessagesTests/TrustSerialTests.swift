@@ -309,7 +309,8 @@ import Testing
         await engine.matchCode(of: f.ben, key: f.first)
         try await engine.signOut()
         await engine.leavingTask?.value
-        #expect(await f.pair.ana.probe.account.isReady == false)
+        #expect(await engine.session == nil)
+        try await eventually("the screen knows") { await f.pair.ana.probe.account.isReady == false }
         if let blob = await f.pair.server.settings["ana"]?.blob, case .plaintext(let json) = keys.openSettings(blob) {
             #expect(MessagesEngine.trustEntries(in: MessagesEngine.settingsJSON(json))[f.ben] == before)
         } else { #expect(before == nil) }

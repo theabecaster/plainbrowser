@@ -2340,7 +2340,8 @@ The entitlement files keep `aps-environment` at `development`, and Xcode's expor
 `PlainNotifications` and `PlainShare` are thin wrappers over `Messages/Notifications/`.
 
 - They share an App Group (the trust snapshot, avatars, the session file, handoff records) and one Keychain group with the app. The account key is never in that group.
-- The notification extension only displays. It may make a push quieter and never louder. What it cannot verify is shown as "New message", passive and silent.
+- The notification extension may make a push quieter and never louder. What it cannot verify is shown as "New message", passive and silent.
+- Once the notification is handed to iOS, the extension tells the sender that the message arrived (owner). It is the app's sealed `delivered` receipt, so the server cannot read it and every released app understands it. It goes after the notification, never beside it: on a slow link a notification must not wait for a check on someone else's phone. Read Receipts does not turn it off; they are about reading.
 - Mute is enforced at the server and again in the extension, for a push already on its way.
 - Each pick in the Share sheet carries the session it was listed under, and Send refuses it after a sign-out.
 

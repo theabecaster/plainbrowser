@@ -214,22 +214,45 @@ struct ShareSender: Sendable {
     private func seal(
         _ record: HandoffRecord, picture: HandoffRecord.Picture?, session: MessagesSessionFile, token: Data
     ) async throws -> (bundle: Wire.BundleRequest, generation: UInt64) {
+        let chat = try self.chat(record.conversationID, session: session)
+        guard let body = Self.body(record.content, picture: picture) else { throw Refusal.failed(.needsPlain) }
+        return try await seal(
+            OutboxContent(body: body, envelopeClass: EnvelopeClass.message.rawValue, audience: .everyone), kind: .message,
+            clientID: record.clientID, to: chat.conversation.members.map(\.account), in: chat, session: session, token: token
+        )
+    }
+
+    /// An accepted chat this account is in, and what this device may seal with.
+    private struct Chat {
+        let snapshot: TrustSnapshot
+        let conversation: TrustSnapshot.Conversation
+        let key: DeviceKey
+    }
+
+    private func chat(_ id: ID16, session: MessagesSessionFile) throws -> Chat {
         // No snapshot to judge by (missing, unreadable, or full and this chat left out) is not
         // "gone": the record stays for the app (protocol §14).
-        guard let snapshot = files.snapshot(secrets: secrets, session: session), let conversation = snapshot.conversation(record.conversationID)
+        guard let snapshot = files.snapshot(secrets: secrets, session: session), let conversation = snapshot.conversation(id)
         else { throw Refusal.failed(.needsPlain) }
         guard conversation.state == .accepted, conversation.members.contains(where: { $0.account == snapshot.accountID })
         else { throw Refusal.failed(.conversationGone) }
         // This device's key is the one the account's accepted list names for it.
         guard let key = try? secrets.deviceKey(), snapshot.selfList.list.device(snapshot.deviceID)?.deviceKey == key.publicKey
         else { throw Refusal.failed(.needsPlain) }
-        guard let body = Self.body(record.content, picture: picture) else { throw Refusal.failed(.needsPlain) }
+        return Chat(snapshot: snapshot, conversation: conversation, key: key)
+    }
 
+    /// Seals `content` to the current devices of `accounts`, all of them members.
+    private func seal(
+        _ content: OutboxContent, kind: StoredOutboxKind, clientID: ID16, to accounts: [ID16], in chat: Chat, session: MessagesSessionFile,
+        token: Data
+    ) async throws -> (bundle: Wire.BundleRequest, generation: UInt64) {
+        let snapshot = chat.snapshot, conversation = chat.conversation
         let nowMs = now()
         // Everything the snapshot alone decides comes first: nothing is asked of the server for a
         // send that cannot go.
         var pins = [ID16: ContactTrust]()
-        for member in conversation.members.map(\.account) {
+        for member in accounts {
             if member == snapshot.accountID {
                 // The snapshot keeps no removal history for the own list: a list that changes it
                 // needs the account key's signature, which only the app holds.
@@ -250,18 +273,17 @@ struct ShareSender: Sendable {
         var trust = [ID16: ContactTrust]()
         var offered = [ID16: [ID16: AudiencePlanner.Offered]]()
         let bearer = Base64URL.encode(token)
-        let memberAccounts = conversation.members.map(\.account)
         // The first member alone, then the rest at once (at most
         // `FixedChoices.messagesDeviceFetchConcurrency`): a session end heard on the first request
         // stops before any other member is fetched.
-        var answers = Array<Wire.DevicesResponse?>(repeating: nil, count: memberAccounts.count)
-        if let first = memberAccounts.first {
+        var answers = Array<Wire.DevicesResponse?>(repeating: nil, count: accounts.count)
+        if let first = accounts.first {
             try await stillCurrent(session, token: token)
             answers[0] = try await get("/v1/accounts/\(first.uuidString)/devices", bearer)
         }
-        if memberAccounts.count > 1 {
+        if accounts.count > 1 {
             try await stillCurrent(session, token: token)
-            let remaining = Array(memberAccounts.dropFirst())
+            let remaining = Array(accounts.dropFirst())
             let fetched: [Result<Wire.DevicesResponse, any Error>?] = await withTaskGroup(
                 of: (Int, Result<Wire.DevicesResponse, any Error>).self
             ) { group in
@@ -328,7 +350,7 @@ struct ShareSender: Sendable {
                 answers[offset + 1] = try res.get()
             }
         }
-        for (idx, member) in memberAccounts.enumerated() {
+        for (idx, member) in accounts.enumerated() {
             let own = member == snapshot.accountID
             guard var pin = pins[member], let answer = answers[idx] else { throw Refusal.failed(.needsPlain) }
             if answer.deleted, !own {
@@ -362,7 +384,7 @@ struct ShareSender: Sendable {
             )
         }
         let plan = AudiencePlanner.plan(
-            members: conversation.members.map(\.account), ownAccount: snapshot.accountID, trust: { trust[$0] },
+            members: accounts, ownAccount: snapshot.accountID, trust: { trust[$0] },
             offered: { offered[$0]?[$1] }, nowMs: nowMs, aheadAllowanceMs: MessagesRules.prekeyClockAllowanceMs
         )
         guard case .success(let audience) = plan, !audience.targets.isEmpty else { throw Refusal.failed(.needsPlain) }
@@ -372,15 +394,48 @@ struct ShareSender: Sendable {
         guard audience.waiting.isEmpty, conversation.kind == .group || audience.away.isEmpty else { throw Refusal.failed(.needsPlain) }
         // Someone would be left out: the app keeps who missed what and sends it after an Accept.
         guard audience.excluded.isEmpty else { throw Refusal.failed(.keyChanged) }
-        let content = OutboxContent(body: body, envelopeClass: EnvelopeClass.message.rawValue, audience: .everyone)
         do {
             let bundle = try BundleSealer.seal(
-                content, kind: .message, clientID: record.clientID, conversation: conversation.id, version: conversation.membershipVersion,
-                hash: conversation.membershipHash, sender: .init(account: snapshot.accountID, device: snapshot.deviceID, key: key),
+                content, kind: kind, clientID: clientID, conversation: conversation.id, version: conversation.membershipVersion,
+                hash: conversation.membershipHash, sender: .init(account: snapshot.accountID, device: snapshot.deviceID, key: chat.key),
                 targets: audience.targets, excluded: []
             )
             return (bundle, snapshot.generation)
         } catch { throw Refusal.failed(.needsPlain) }
+    }
+
+    /// One `delivered` receipt for messages of one sender, to that sender's devices only (protocol
+    /// §14 "The notification extension's receipt"). Any doubt sends nothing and keeps nothing: the
+    /// app tells the sender when it runs. True when the server took it.
+    @discardableResult
+    func sendDelivered(_ messages: [ID16], for shown: ShownMessage) async -> Bool {
+        let session = shown.session
+        // The same push can come twice, and a receipt that names a message twice is refused whole.
+        var named = Set<ID16>()
+        let messages = messages.filter { named.insert($0).inserted }.suffix(100)
+        let reader = NotificationProcessor(secrets: secrets, files: files, fetch: { _ in nil })
+        guard let token = reader.validatedSessionToken(for: session) else { return false }
+        do {
+            let chat = try self.chat(shown.conversation, session: session)
+            guard shown.sender != chat.snapshot.accountID, chat.conversation.members.contains(where: { $0.account == shown.sender })
+            else { return false }
+            let content = OutboxContent(
+                body: BodyEncoder.receipt(.delivered, targets: Array(messages)), envelopeClass: EnvelopeClass.control.rawValue,
+                audience: .account, toAccount: shown.sender.uuidString
+            )
+            let sealed = try await seal(
+                content, kind: .receipt, clientID: Identifiers.makeClientID(nowMs: now()), to: [shown.sender], in: chat, session: session, token: token
+            )
+            try await stillCurrent(session, token: token)
+            // A block, a removed device or a chat that went while it was sealed. A block alone
+            // leaves the generation as it was.
+            guard let latest = files.snapshot(secrets: secrets, session: session), latest.generation == sealed.generation,
+                  latest.contact(shown.sender)?.blocked == false, !Task.isCancelled
+            else { return false }
+            let request = try await api.request("POST", "/v1/bundles", token: Base64URL.encode(token), body: Wire.encode(sealed.bundle))
+            try await api.send(request)
+            return true
+        } catch { return false }
     }
 
     private func get<Response: Decodable>(_ path: String, _ bearer: String) async throws -> Response {

@@ -184,7 +184,8 @@ Every text field lays out on every screen Plain supports with the keyboard up
   a person reads moves for it. Files are bubbles with their
   icon, name and size, opened in Quick Look.
 - **How a message stands**, under the user's last one: "Sent", then a small check right after the word
-  once it is on the other person's phone (`Glyph.received`), then "Read"; in a group, small faces. The
+  once it is on the other person's phone (`Glyph.received`), even if only its notification has shown
+  there, then "Read"; in a group, small faces. The
   check has the footer's color and weight. Its room is kept from the first "Sent", so the word never
   moves, and in a footer that wraps it stays beside the last word. VoiceOver says "Delivered" for it. In
   a group it means that one member's phone has the message, not everyone's.

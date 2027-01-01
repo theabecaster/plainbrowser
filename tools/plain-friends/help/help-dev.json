@@ -17201,6 +17201,11 @@
      "kind": "New",
      "article": "message-not-sent",
      "text": "Messages tells you once when messages sent while you were away are no longer available."
+    },
+    {
+     "kind": "Changed",
+     "article": "read-receipts",
+     "text": "The small check next to Sent now appears as soon as the message reaches their phone, even when Plain is closed there."
     }
    ]
   }

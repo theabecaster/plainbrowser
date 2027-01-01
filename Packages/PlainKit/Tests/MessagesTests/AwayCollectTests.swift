@@ -246,6 +246,8 @@ import Testing
         let id = Identifiers.makeClientID(nowMs: await t.ana.engine.nowMs).uuidString
         await t.ana.engine.send(OutgoingMessage(text: "this one", card: card, cardImage: jpeg), id: id, sentAt: Date(), conversationID: t.chat)
         try await eventually("it waits for Ben") { await t.server.queuedRows(of: t.device) == 1 }
+        // Another picture was tried for at a connect a moment ago.
+        await t.ben.engine.triedForCardPictures()
         try await wake(t.ben)
         try await nothingIsFetched(t)
         try await online(t.ben)
@@ -429,6 +431,7 @@ private final class Gate: Sendable {
 }
 
 private extension MessagesEngine {
+    func triedForCardPictures() { scope?.cardImageConnectTryAt = nowMs }
     func useSmallerQueuePages() { scope?.queuePage.wasCutOff(asked: FixedChoices.messagesQueuePage) }
     func setQueueRowHook(_ hook: (@Sendable () async -> Void)?) { queueRowBeforeHandle = hook }
     func endForTest() { session?.invalid = true }

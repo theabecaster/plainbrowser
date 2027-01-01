@@ -1288,6 +1288,7 @@ extension MessagesEngine {
         let memberNumber = session.memberNumber
         let head = signed
         let ownPrekeys = prekeys
+        let queueEnded = session.queueEnded == true
         let reseedFrom = Int64(now) - Int64(FixedChoices.messagesHistoryReseedWindow * 1000)
         // Under a key a scan brought, this phone's earlier messages stay its own and none go up to
         // the account's log.
@@ -1318,6 +1319,7 @@ extension MessagesEngine {
                 try db.execute(sql: "UPDATE contact SET handle = ?, state = 1 WHERE id = ?", arguments: [handle, contact])
                 // A returning device's earlier prekeys belong to a device id that is gone; so do
                 // bundles sealed by it (sealed again by this one) and envelopes held at its queue.
+                if queueEnded { try Self.noteEndedQueue(nowMs: now, in: db) }
                 try db.execute(sql: "DELETE FROM own_prekey")
                 try db.execute(sql: "UPDATE outbox SET bundle = NULL, state = 1 WHERE state = 2")
                 try db.execute(sql: "UPDATE outbox SET bundle = NULL WHERE bundle IS NOT NULL")
@@ -1415,6 +1417,7 @@ extension MessagesEngine {
         latest.enrollmentKey = nil
         latest.enrollmentPrekeys = nil
         latest.keyAsked = nil
+        latest.queueEnded = nil
         s.keyWanted = nil
         s.stored = latest
         saveSession()
@@ -2156,6 +2159,7 @@ extension MessagesEngine {
             // First: a phone without prekeys gets no messages at all.
             await maintainPrekeys()
             await collectAway(since: start)
+            guard !Task.isCancelled else { return }
             // The Share sheet's list, fresh for when Plain was not opened in a while.
             await writeTrustSnapshotIfNeeded(force: true)
         }

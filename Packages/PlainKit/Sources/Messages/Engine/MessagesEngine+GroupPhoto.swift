@@ -523,6 +523,13 @@ extension MessagesEngine {
         var uploadedNow = false
         if !fresh, let server = held.server, let key = held.key, let digest = held.digest, held.expires > now + margin {
             uploaded = Uploaded(id: server, key: key, sha256: digest, sealedSize: held.size, expiresAt: held.expires)
+        } else if s.picturesWait {
+            // Owed to the whole group: the check at the next connect sends it.
+            s.photoCheckAt = nil
+            await midStore.attempt("messages.groupPhotoOwed") { db -> Void in
+                try db.execute(sql: "UPDATE conversation SET photo_repeat = 1 WHERE id = ?", arguments: [held.row])
+            }
+            return false
         } else if let directory = attachmentsDirectory(), let bytes = try? Data(contentsOf: directory.appending(path: held.file)),
                   Crypto.sha256(bytes) == held.hash {
             let sessionKey = s.key

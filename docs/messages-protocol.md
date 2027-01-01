@@ -287,7 +287,8 @@ phone does not hold (a restore to a point before the account replaced its key), 
 the account key again (§6) on top of the server's head; contacts accept once more. Contacts whose chain it leaves see the fork
 rule above. Friends see "Ana added a device." and "Ana removed a device." Accepted limit:
 envelopes sealed to the old device id that the phone had not yet processed are gone with its
-queue; the list shows "Some messages could not be delivered." once.
+queue; the list shows "Some messages sent while you were away are no longer available." once, when
+the phone had been away for more than a day (storage S6.12b).
 
 ### Removing a device (revocation)
 

@@ -1019,10 +1019,22 @@ Accepted limits:
     sound. Notifications stay as they are, and the icon keeps the last push's badge until Plain
     connects.
   - Nothing else of a message is fetched or uploaded until Plain is opened: photos, files, card
-    pictures and friends' faces keep their waiting rows (`AccountSession.picturesWait`).
+    pictures and friends' faces keep their waiting rows, and this account's own photo or a group's
+    that has to go up stays owed (`AccountSession.picturesWait`).
   - Messages waiting to go go too, and the history log gets what was stored.
   - Signed out, ended, banned, in a sign-out's quarantine, or before the phone's first unlock:
     nothing is asked for.
+- **S6.12b Messages that are gone** (api §6 rule 3, protocol §5 "Returning"). `engine_value`
+  `away.loss` is 1 (noted), then 2 (shown); reading the line deletes it.
+  - Noted in the transaction that passes an expiry above `queue_committed`, or that binds a device
+    again whose session the server ended. The second only when the queue was last read to its end
+    (`engine_value` `away.contact`, written at most hourly) more than
+    `FixedChoices.messagesLossAway` ago. Not at place 0 after the queue began again, and
+    never for a new device.
+  - At the connect after it, the device asks once who else is on the account. Another device that is
+    neither dormant nor signed out covers the loss (its history log brings the messages): the note
+    goes. Without an answer it stays for the next connect.
+  - The app cannot know what the rows were: a reaction or a receipt that expired counts as a message.
 - **S6.13 Send is one transaction.** A send inserts the `message` row (state queued) and its
   `outbox` row (state `waiting` until every attachment is `finalized`, else `ready`) together, plus
   outgoing attachment rows. An unsend of the user's erases the local rows at once, in the same

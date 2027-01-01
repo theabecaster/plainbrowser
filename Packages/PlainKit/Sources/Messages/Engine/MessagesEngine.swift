@@ -167,6 +167,9 @@ struct StoredSession: Codable, Sendable, Equatable {
 
     /// `MessagesEngine.blocksSyncOwed`.
     var blocksSyncOwed: Bool?
+    /// The server ended this device's session, and deleted its queue. Until the device is bound
+    /// again (`noteEndedQueue`).
+    var queueEnded: Bool?
     /// A new name or photo the conversations are still owed because a write failed
     /// (`MessagesEngine.resumeProfileAnnounce`).
     var profileAnnounceOwed: ProfileAnnounceOwed?
@@ -3294,6 +3297,7 @@ actor MessagesEngine: MessagesBackend {
             countdownWorkLive = false
             session?.invalid = true
             session?.ended = reason
+            session?.queueEnded = true
             endNotice = reason
             // The end is on disk before the token goes: if the session file could not be written,
             // the token kept beside it makes the next start hear the same answer again and finish

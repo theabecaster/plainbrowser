@@ -611,12 +611,14 @@ extension MessagesEngine {
 
             enum QueueBatchOp: Sendable {
                 case commitOnly(q: UInt64)
+                case void(Wire.VoidRow)
                 case duplicate(conversation: ID16, seq: UInt64, q: UInt64)
                 case envelope(PreparedApply, conversation: ID16, sender: ID16, endTyping: Bool, q: UInt64)
 
                 var q: UInt64 {
                     switch self {
                     case .commitOnly(let q), .duplicate(_, _, let q), .envelope(_, _, _, _, let q): q
+                    case .void(let r): r.q
                     }
                 }
             }
@@ -657,6 +659,8 @@ extension MessagesEngine {
                         switch op {
                         case .commitOnly(let q):
                             try Self.commitQueue(q, in: db)
+                        case .void(let r):
+                            try Self.passVoid(r, beganAgain: resets > 0, in: db)
                         case .duplicate(let conversation, let seq, let q):
                             try Self.noteIngest(conversation, seq: seq, in: db)
                             try Self.commitQueue(q, in: db)
@@ -732,7 +736,7 @@ extension MessagesEngine {
                 var namedHere: UInt64 = 0
                 switch row {
                 case .void(let r):
-                    batch.append(.commitOnly(q: r.q))
+                    batch.append(.void(r))
                     staged = true
                 case .unknown(let kind, let q):
                     Self.log.error("queue row \(q) (\(kind, privacy: .public)) does not read here; passed over")
@@ -1230,7 +1234,11 @@ extension MessagesEngine {
             if r.accountID == config.plainTeam { Task { await self.flushTeamForget() } }
             return own.account
         case .void(let r):
-            try await startStore.write { db in try self.commitQueue(r.q, in: db) }
+            let beganAgain = s.queueResets > 0
+            try await startStore.write { db in
+                try self.checkQueuePosition()
+                try Self.passVoid(r, beganAgain: beganAgain, in: db)
+            }
             return nil
         case .unknown(let kind, let q):
             Self.log.error("queue row \(q) (\(kind, privacy: .public)) does not read here; passed over")

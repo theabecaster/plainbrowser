@@ -110,7 +110,13 @@ extension MessagesEngine {
             }
             return false
         }
-        if needsUpload == true, let s = scope {
+        if needsUpload == true, let s = scope, s.picturesWait {
+            // Owed: the check at the next connect sends it.
+            s.photoCheckAt = nil
+            await store.attempt("messages.profileOwed") { db -> Void in
+                try db.execute(sql: "UPDATE conversation SET profile_sent = 2 WHERE server_id = ?", arguments: [conversation.uuidString])
+            }
+        } else if needsUpload == true, let s = scope {
             if !s.photoUploadQueue.contains(conversation) { s.photoUploadQueue.append(conversation) }
             if withMessage { s.photoUploadsWithMessage.insert(conversation) }
             if !s.photoUploading {

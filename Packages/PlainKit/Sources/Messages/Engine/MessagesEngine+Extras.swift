@@ -881,7 +881,9 @@ extension MessagesEngine {
         await withSession(orElse: ()) {
             guard let s = scope else { return }
             guard !s.picturesWait else {
-                // Without a wait of its own: the next connect fetches it (`retryWaitingCardImages`).
+                // Without a wait of its own: the next connect fetches it (`retryWaitingCardImages`),
+                // however soon after the last try.
+                s.cardImageConnectTryAt = 0
                 if s.cardImageRetries[messageID] == nil {
                     s.cardImageRetries[messageID] = CardImageRetry(serverID: "", attempts: 0, notBeforeMs: 0, task: nil)
                 }

@@ -660,6 +660,7 @@ actor PreviewBackend: MessagesBackend {
     func replaceAccountKey() {}
     func retrySetup() {}
     func clearSessionEnd() {}
+    func lossSeen() { emit(.loss(false)) }
     func confirmAccountSwitch() {}
     func cancelAccountSwitch() {}
     func backgroundRefresh() {}

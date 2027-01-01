@@ -62,6 +62,12 @@ extension FixedChoices {
     /// How long the wake then waits for a row that is being stored. One that still hangs is stored
     /// whole later, or comes again.
     public static let messagesAwayCollectSettle: TimeInterval = 3
+    /// A device whose session the server ended tells of messages that are gone only when it had no
+    /// contact for longer than this. One in daily use lost nothing worth a line, or minutes.
+    public static let messagesLossAway: TimeInterval = 24 * 60 * 60
+    /// The list's line about messages that are gone counts as read after this long on screen, and
+    /// goes once the list is left: time for one sentence, not a passing look.
+    public static let messagesLossRead: TimeInterval = 3
 
     /// How long a request may hear nothing, and a third of what it may take in all: short enough
     /// that the outbox's own retry takes over instead of a hung request.

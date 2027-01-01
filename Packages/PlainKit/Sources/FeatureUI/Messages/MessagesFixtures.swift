@@ -38,6 +38,8 @@ public final class MessagesFixtureModel: MessagesUIModel {
         case setupJoin = "setup-join"
         /// The standard world on a signed-in device while another shows a code: the Scan Code row.
         case joinRow = "join-row"
+        /// Messages sent while this phone was away are gone.
+        case loss
         /// The App Store screenshots' world (`scripts/store-shots.sh`): everything delivered, no error, and
         /// no link cards, which show other companies' names.
         case store
@@ -125,6 +127,8 @@ public final class MessagesFixtureModel: MessagesUIModel {
     public private(set) var setup: ChatSetup?
     public private(set) var joinAvailable = false
     public private(set) var pendingJoinIsPad: Bool?
+    public private(set) var hasLoss = false
+    public func lossSeen() { hasLoss = false }
     public let capabilities: ChatCapabilities = .all
     public private(set) var failure: ChatFailure?
 
@@ -240,6 +244,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
             : scenario == .setupMissing || scenario == .setupFresh || scenario == .setupJoin ? .keyMissing : nil
         joinAvailable = scenario == .setupJoin
         if scenario == .joinRow { pendingJoinIsPad = false }
+        hasLoss = scenario == .loss
         defer {
             pageHistories()
             #if DEBUG

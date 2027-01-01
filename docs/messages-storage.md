@@ -679,7 +679,8 @@ END;
     is refused or cut to its header for want of room, what fills the room is gone through, once for
     each read of the queue: the conversation's, or all of it for the rooms by account. Where that
     got no answer and the room is still full, the batch ends as with a lost connection and the row
-    stays in the queue; after 10 such tries in a row the row is refused, so the queue goes on.
+    stays in the queue; after 10 such tries in a row the row is refused, and so are later ones until
+    a try gets its answer or has room, so the queue goes on.
     Nothing is given up for its age where the server or the store gave no answer.
   - `receive_failure`: protocol §11's failure records, and the resend-request counters for
     `undecryptable`.

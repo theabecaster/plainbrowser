@@ -172,6 +172,27 @@ import Testing
         await s.stop()
     }
 
+    /// One that had to wait names nothing past its days: the next day asks for the rest.
+    @Test func aRequestThatWaitedNamesNothingTooOld() async throws {
+        let s = try await AskScene.make()
+        await s.ben.engine.setActive(false)
+        let now = s.clock.now, old = Identifiers.makeClientID(nowMs: now - UInt64(6.9 * day * 1000)), fresh = Identifiers.makeClientID(nowMs: now)
+        for client in [old, fresh] { try await s.fail(in: s.chat, client: client) }
+        await s.server.refuse("POST /v1/bundles", times: 1, status: 503, code: "unavailable", forAccount: "ben")
+        try await s.online(s.ben)
+        await s.ben.engine.askNow()
+        try await s.until("it was tried") { try await s.ben.int("SELECT count(*) FROM outbox WHERE kind = 6 AND state = 2 AND attempts = 1") == 1 }
+        await s.ben.engine.setActive(false)
+        s.clock.advance(0.2 * day)
+        try await s.online(s.ben)
+        try await s.quiet()
+        #expect(try await asked(s, s.ana).isEmpty)
+        s.clock.advance(1.1 * day)
+        try await settle(s)
+        #expect(try await asked(s, s.ana) == [[fresh.uuidString]])
+        await s.stop()
+    }
+
     /// Under a new device id nobody would answer: what failed before is not asked for.
     @Test func aNewDeviceIDAsksForNothingOfBefore() async throws {
         let s = try await AskScene.make()

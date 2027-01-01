@@ -124,11 +124,13 @@ struct AskScene: Sendable {
         )
     }
 
-    /// As a message of Ana's under `client` that did not open at Ben's, which never was sent.
-    func fail(in chat: String, client: ID16, at: UInt64? = nil) async throws {
-        let store = try #require(await ben.engine.store), now = Int64(at ?? clock.now)
-        let conversation = try #require(ID16(uuidString: chat)), account = try #require(ID16(uuidString: await ana.accountID))
-        let device = try await ana.deviceID()
+    /// As a message of Ana's under `client` that did not open at Ben's, which never was sent; or the
+    /// other way round.
+    func fail(in chat: String, client: ID16, at: UInt64? = nil, atAnas: Bool = false) async throws {
+        let (sender, holder) = atAnas ? (ben!, ana!) : (ana!, ben!)
+        let store = try #require(await holder.engine.store), now = Int64(at ?? clock.now)
+        let conversation = try #require(ID16(uuidString: chat)), account = try #require(ID16(uuidString: await sender.accountID))
+        let device = try await sender.deviceID()
         try await store.write { db in
             let row = try #require(try db.conversationRowID(conversation))
             let seq = try (db.int("SELECT max(seq) FROM message") ?? 0) + 1

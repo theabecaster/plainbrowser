@@ -318,6 +318,29 @@ import Testing
         await s.stop()
     }
 
+    /// So does an own message's copy that comes after the unsend from another phone.
+    @Test func whatIUnsentLeavesNoWordsInTheHistory() async throws {
+        let s = try await AskScene.make()
+        let id = await s.ana.send("old", in: s.chat), client = try #require(ID16(uuidString: id))
+        try await eventually("ben has it") { await s.ben.item("old", in: s.chat) != nil }
+        try await s.quiet()
+        let place = try await place(s.ana, id)
+        try await s.ana.engine.unsend(messageID: id, conversationID: s.chat)
+        try await s.quiet(s.ana)
+        try await s.until("the history is up") {
+            try await s.ana.int("SELECT (SELECT count(*) FROM history_out) + (SELECT count(*) FROM history_forget)") == 0
+        }
+        await s.server.hold("/v1/history/", of: "ana")
+        let (opened, fields) = try await s.sentAgain(client, place, text: "old")
+        try await s.ana.run("DELETE FROM replay WHERE client_id = ?", [client.bytes])
+        try await s.ana.engine.applyBody(opened, fields: fields, heldID: 9_999)
+        #expect(await s.ana.texts(in: s.chat) == ["hello", "hi", "<unsent>"])
+        #expect(try await s.ana.int("SELECT count(*) FROM history_out") == 0)
+        #expect(try await s.ana.int("SELECT count(*) FROM history_forget") ?? 0 > 0)
+        await s.server.release("/v1/history/")
+        await s.stop()
+    }
+
     /// What the unread count is made of: a message that came back, and one that did not yet.
     @Test func aCountMadeAgainKeepsThem() async throws {
         let s = try await AskScene.make()

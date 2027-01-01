@@ -78,17 +78,16 @@ extension MessagesEngine {
     /// A `repair` has its own conditions, asked at the same place (`mayRepair`).
     func mayPost(_ item: OutboxItem) async -> Bool {
         if item.kind == .repair { return await mayRepair(item) }
-        let condition: String
-        switch try? Body.parse(item.content.body) {
-        case .profile? where item.kind == .control && item.content.withMessage != true: condition = waitsSQL()
-        default: return await !waitsForProof(item.content.body, in: item.conversationRow)
+        let body = try? Body.parse(item.content.body)
+        if case .profile? = body, item.kind == .control, item.content.withMessage != true {
+            return await !isWaiting(item.conversationRow, waitsSQL())
         }
-        return await !isWaiting(item.conversationRow, condition)
+        return await !waitsForProof(body, in: item.conversationRow)
     }
 
     /// A photo or file for a DM without proof.
-    func waitsForProof(_ body: Data, in conversationRow: Int64) async -> Bool {
-        switch try? Body.parse(body) {
+    func waitsForProof(_ body: Body?, in conversationRow: Int64) async -> Bool {
+        switch body {
         case .media?, .file?: if acceptNeedsProof() { await isWaiting(conversationRow, Self.unprovenSQL) } else { false }
         default: false
         }

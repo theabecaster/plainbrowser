@@ -494,7 +494,7 @@ extension MessagesEngine {
         else { return false }
         if let client = item.content.resend.flatMap(ID16.init(uuidString:)) {
             guard let body = try? await store.read({ db in try Self.kept(client, for: device, in: db)?.body }),
-                  await !waitsForProof(body, in: item.conversationRow),
+                  await !waitsForProof(try? Body.parse(body), in: item.conversationRow),
                   // Last, so nothing is unsent or blocked between this and the POST.
                   let kept = try? await store.read({ db in try Self.isBlocked(account, in: db) ? nil : Self.kept(client, for: device, in: db) })
             else { return false }

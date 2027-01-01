@@ -205,4 +205,26 @@ import Testing
         #expect(try await s.ana.int("SELECT sum(answers) FROM sent_audience") == 1)
         await s.stop()
     }
+
+    /// An answer that waited over a day stays when this phone asks for something itself.
+    @Test func askingLeavesAnAnswerThatWaits() async throws {
+        let s = try await AskScene.make()
+        let id = await s.ana.send("words", in: s.chat)
+        try await eventually("ben has it") { await s.ben.item("words", in: s.chat) != nil }
+        try await s.quiet()
+        await s.server.hold("POST /v1/bundles", of: "ana")
+        try await s.request([id], in: s.chat, from: s.ben)
+        try await eventually("it is on its way") { await s.server.waitingCount("POST /v1/bundles") == 1 }
+        await s.server.dropCancelledRequests()
+        await s.ana.engine.setActive(false)
+        s.clock.advance(1.1 * day)
+        try await s.fail(in: s.chat, client: Identifiers.makeClientID(nowMs: s.clock.now), atAnas: true)
+        try await s.online(s.ana)
+        await s.ana.engine.askNow()
+        #expect(try await s.ana.int("SELECT count(*) FROM outbox WHERE kind = 6 AND state = 2") == 1)
+        await s.server.release("POST /v1/bundles")
+        try await s.quiet()
+        #expect(try await answers(s, to: s.ben).count == 1)
+        await s.stop()
+    }
 }

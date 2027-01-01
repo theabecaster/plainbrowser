@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"plainbrowser.com/server/internal/devices"
 	"plainbrowser.com/server/internal/ids"
 )
 
@@ -50,9 +51,29 @@ func TestHistoryReadCountsItsPage(t *testing.T) {
 	}
 	counted(page)
 
-	// The client leaves once the page is read. The account's count is held meanwhile, so that the
-	// read ends while the unused part is still to be given back.
+	// A page without records is not charged, and its list is empty, not null. The records are not
+	// looked at: another transaction holds their table.
 	ctx := t.Context()
+	records, err := e.app.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = records.Rollback(context.Background()) }()
+	if _, err := records.Exec(ctx, `LOCK TABLE history_records IN ACCESS EXCLUSIVE MODE`); err != nil {
+		t.Fatal(err)
+	}
+	for _, query := range []string{"?after=20&limit=200", "?after=21&limit=200&bytes=1024"} {
+		r := e.want(e.call("GET", path+query, d.token, nil), 200, "")
+		if got, ok := r.Body["records"].([]any); !ok || len(got) != 0 || r.Body["head"] != float64(20) || r.Body["floor"] != float64(0) || len(r.Body) != 3 {
+			t.Fatalf("past the last record: %v", r.Body)
+		}
+	}
+	if err := records.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	counted(page)
+
+	// The client leaves once the page is read, while its count waits for the account's row.
 	hold := func(sql string, args ...any) (release func()) {
 		t.Helper()
 		tx, err := e.app.Pool.Begin(ctx)
@@ -69,7 +90,7 @@ func TestHistoryReadCountsItsPage(t *testing.T) {
 			}
 		}
 	}
-	letRead := hold(`LOCK TABLE history_logs IN ACCESS EXCLUSIVE MODE`)
+	letCount := hold(`SELECT 1 FROM rate_counters WHERE kind = 'history_read_kib' AND account_id = $1 FOR UPDATE`, ana.account)
 	reqCtx, leave := context.WithCancel(ctx)
 	defer leave()
 	req, err := http.NewRequestWithContext(reqCtx, "GET", e.base+path+"?after=0&limit=200", nil)
@@ -86,25 +107,71 @@ func TestHistoryReadCountsItsPage(t *testing.T) {
 		}
 		left <- err
 	}()
-	e.eventually("the read is charged", func() bool { return e.readCounted(ana.account) > page })
-	letSettle := hold(`SELECT 1 FROM rate_counters WHERE kind = 'history_read_kib' AND account_id = $1 FOR UPDATE`, ana.account)
-	letRead()
-	settling := func() bool {
+	counting := func() bool {
 		return e.count(`SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()
-			AND wait_event_type = 'Lock' AND query LIKE 'UPDATE rate_counters%'`) > 0
+			AND wait_event_type = 'Lock' AND query LIKE 'INSERT INTO rate_counters%'`) > 0
 	}
-	e.eventually("the page is read", settling)
+	e.eventually("the page is read", counting)
 	leave()
 	if err := <-left; err == nil {
 		t.Fatal("the client had its answer")
 	}
 	// The server hears of it at once; half a second is ample.
-	for end := time.Now().Add(500 * time.Millisecond); settling() && time.Now().Before(end); {
+	for end := time.Now().Add(500 * time.Millisecond); counting() && time.Now().Before(end); {
 		time.Sleep(5 * time.Millisecond)
 	}
-	letSettle()
+	letCount()
 	for end := time.Now().Add(5 * time.Second); e.readCounted(ana.account) != 2*page && time.Now().Before(end); {
 		time.Sleep(5 * time.Millisecond)
 	}
 	counted(2 * page)
+}
+
+// Wire §4C: a page is charged with what it holds, between the read and the answer. While reads are
+// under way the day's count stays as it is.
+func TestHistoryReadIsChargedAfterTheRead(t *testing.T) {
+	e := newDeviceEnv(t)
+	e.gateOff()
+	ana, _, tok := e.signUp("ana")
+	ben, _, btok := e.signUp("ben")
+	a, b := ana.first(tok), ben.first(btok)
+	const path = "/v1/history/records"
+	e.want(e.call("POST", path, a.token, histBody(histRec{recordID(), historyBlob(3000, 1)})), 200, "")
+	e.app.Devs.History = devices.HistoryCaps{ReadTotal: 8 << 20}
+	t.Cleanup(func() { e.app.Devs.History = devices.HistoryCaps{} })
+
+	tx, err := e.app.Pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(context.Background()) }()
+	if _, err := tx.Exec(t.Context(), `LOCK TABLE history_logs IN ACCESS EXCLUSIVE MODE`); err != nil {
+		t.Fatal(err)
+	}
+	status := make(chan int, 2)
+	for _, token := range []string{a.token, b.token} {
+		go func() {
+			got := 0
+			defer func() { status <- got }() // also when the call fails the test and ends this goroutine
+			got = e.call("GET", path+"?after=0&limit=200", token, nil).Status
+		}()
+	}
+	e.eventually("both reads are under way or answered", func() bool {
+		return len(status)+e.count(`SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()
+			AND wait_event_type = 'Lock' AND query LIKE '%FROM history_logs%' AND pid <> pg_backend_pid()`) >= 2
+	})
+	if n := e.readCounted(ids.ID{}); n != 0 {
+		t.Errorf("counted %d KiB before a page was read", n)
+	}
+	if err := tx.Rollback(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if got := <-status; got != 200 {
+			t.Errorf("status %d", got)
+		}
+	}
+	if n := e.readCounted(ids.ID{}); n != (64+3000/3*4+80+1023)/1024 {
+		t.Errorf("counted %d KiB for one record", n)
+	}
 }

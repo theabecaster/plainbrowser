@@ -381,6 +381,17 @@ final class AccountSession {
     /// `unreachedTries` counts.
     var unreached: [ID16: UInt64]?
     var unreachedTries = 0
+    /// Whether a chat of two may wait for its friend (`MessagesEngine+FriendAway`): true until a look finds
+    /// none, so a sign costs nothing when nobody is waited for. `friendWaits` counts new ones.
+    var mayHaveFriendWaits = true
+    var friendWaits = 0
+    /// Who may be back since the last look: `known`, by devices just read; `asked`, by a sign.
+    var friendSigns: (known: Set<ID16>, asked: Set<ID16>, everyone: Bool) = ([], [], false)
+    /// When each friend's devices were last asked for.
+    var friendLooked: [ID16: UInt64] = [:]
+    var friendLooking = false
+    var friendLookAgain = false
+    var friendTimer: Task<Void, Never>?
     /// The prekeys last fetched for an account's devices, and when.
     var offered: [ID16: (at: UInt64, devices: [ID16: AudiencePlanner.Offered])] = [:]
 
@@ -784,6 +795,8 @@ final class AccountSession {
         countdownHoldRetryOwed = false
         visibleTask?.cancel()
         visibleTask = nil
+        friendTimer?.cancel()
+        friendTimer = nil
         enrollRetry?.cancel()
         enrollRetry = nil
         keyWatch?.cancel()

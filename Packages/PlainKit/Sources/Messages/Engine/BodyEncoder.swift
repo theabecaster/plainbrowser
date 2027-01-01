@@ -181,6 +181,17 @@ enum BodyEncoder {
         return fittingPreviews(json(o))
     }
 
+    /// For an edit of a message that never left: its words, with everything else it carries, a
+    /// countdown too.
+    static func foldingEdit(in body: Data, text: String) -> Data {
+        let edited = replacingText(in: body, with: text, mentions: [])
+        guard let old = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any],
+              var o = (try? JSONSerialization.jsonObject(with: edited)) as? [String: Any]
+        else { return edited }
+        for member in [CountdownBody.member, CountdownBody.changeMember] { o[member] = old[member] }
+        return json(o)
+    }
+
     static func reaction(target: ID16, targetAuthor: ID16, emoji: String, remove: Bool, answer: CountdownAnswer? = nil) -> Data {
         var o: [String: Any] = ["t": "reaction", "target": target.uuidString, "target_author": targetAuthor.uuidString, "emoji": emoji, "remove": remove]
         if let answer, !remove { o[CountdownBody.answerMember] = answer.rawValue }

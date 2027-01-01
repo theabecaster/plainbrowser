@@ -51,6 +51,7 @@ import Testing
     @Test func aMessageThatNeverLeftKeepsItsDeleteOnly() {
         #expect(ChatMessageMenuRules.removals(for: Self.message(own: true, delivery: .failed)) == [.delete])
         #expect(ChatMessageMenuRules.removals(for: Self.message(own: true, delivery: .waitingForAccept)) == [.delete])
+        #expect(ChatMessageMenuRules.removals(for: Self.message(own: true, delivery: .waitingToSend)) == [.delete])
         // Still sending: nothing to take away yet.
         #expect(ChatMessageMenuRules.removals(for: Self.message(own: true, delivery: .sending)).isEmpty)
     }

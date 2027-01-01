@@ -17,6 +17,7 @@ extension MessagesEngine {
         // If the last batch's answer was lost, no new row would repeat it.
         tellServer()
         await requeueUnanswered()
+        friendMayBeBack(nil, .ask)
         // A notice owed to Plain Team for a deleted chat, whatever its age.
         await flushTeamForget()
         // Copies owed to people left out of a message whose key was taken since: the connect waits

@@ -56,6 +56,12 @@ end the race is in `docs/polish-backlog.md`, "Launch".
 - **`ReactorsCostTests`** misses its limit when the test Mac is fully loaded, and passes alone.
 - **Parked limits in `ChatGalleryCostTests`.** They hold at 25 ms until the gallery's landing is split further.
 
+## Server
+
+| Date | What | Before | After |
+|---|---|---|---|
+| 2026-12-31 | Writes to the day's shared count of history bytes, for one page | 2 | 1, and none for a page without records |
+
 ## Runs
 
 | Date | SHA | Target | Launch ms | Field ms | Hitch ms/s | Gallery ms | Swipe ms | Last tab ms | Focus ms | Suggest ms | Link paint ms | Gallery tab ms | Close ms | Card close ms | New tab ms | Memory MB | Heavy hitch ms/s | Sheet drag hitch ms/s | Collapse hitch ms/s | Chat hitch ms/s | Close hitch ms/s | Card close hitch ms/s | OS | Result |

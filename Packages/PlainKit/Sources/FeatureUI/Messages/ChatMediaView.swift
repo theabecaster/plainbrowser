@@ -891,9 +891,9 @@ final class ChatMediaTile: UIView {
         let waited = CACurrentMediaTime() - pictures.wait(for: item.id).since
         guard let soft, window != nil, waited >= FixedChoices.messagesUnblurAfter else { return fadeIn(image) }
         let stand = soft.stands
-        pictures.clearSteps(of: image, for: item.id) { [weak self] steps in
+        pictures.clearSteps(of: image, for: item.id) { [weak self, weak soft] steps in
             guard let self, self.shownKey == key, pictures.mayStart?(item.id) ?? true, self.imageView.image !== image else { return }
-            guard self.soft === soft, soft.stands == stand, !soft.isClearing, let preview = self.imageView.image, !steps.isEmpty, self.window != nil else {
+            guard let soft, self.soft === soft, soft.stands == stand, !soft.isClearing, let preview = self.imageView.image, !steps.isEmpty, self.window != nil else {
                 return self.fadeIn(image)
             }
             pictures.endWait(for: item.id)

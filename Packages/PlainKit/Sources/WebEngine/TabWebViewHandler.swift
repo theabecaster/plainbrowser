@@ -487,7 +487,7 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
     ) async {
         guard let tab, let pool, pool.mayShowDialog(for: tab), let host = pool.host else { return }
         let site = Self.site(of: frame.securityOrigin)
-        await Signposts.prompt("alert") { await host.tab(tab, alert: message, from: site) }
+        await Signposts.prompt("alert") { await host.tab(tab, alert: Self.dialogText(message), from: site) }
     }
 
     func webView(
@@ -496,7 +496,7 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
     ) async -> Bool {
         guard let tab, let pool, pool.mayShowDialog(for: tab), let host = pool.host else { return false }
         let site = Self.site(of: frame.securityOrigin)
-        return await Signposts.prompt("confirm") { await host.tab(tab, confirm: message, from: site) }
+        return await Signposts.prompt("confirm") { await host.tab(tab, confirm: Self.dialogText(message), from: site) }
     }
 
     func webView(
@@ -506,8 +506,21 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
         guard let tab, let pool, pool.mayShowDialog(for: tab), let host = pool.host else { return nil }
         let site = Self.site(of: frame.securityOrigin)
         return await Signposts.prompt("prompt") {
-            await host.tab(tab, prompt: prompt, defaultText: defaultText, from: site)
+            await host.tab(tab, prompt: Self.dialogText(prompt), defaultText: defaultText.map(Self.dialogText), from: site)
         }
+    }
+
+    /// The whole characters that fit `FixedChoices.dialogTextLimit`.
+    static func dialogText(_ text: String) -> String {
+        let limit = FixedChoices.dialogTextLimit
+        // Two units past the limit tell whether the last character goes on there.
+        guard text.utf16.count > limit else { return text }
+        let end = text.utf16.index(text.startIndex, offsetBy: limit + 2, limitedBy: text.endIndex) ?? text.endIndex
+        var room = limit
+        return String(text[..<end].prefix { character in
+            room -= character.utf16.count
+            return room >= 0
+        })
     }
 
     // MARK: - Permissions

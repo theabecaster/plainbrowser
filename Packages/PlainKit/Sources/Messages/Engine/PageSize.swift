@@ -116,15 +116,24 @@ final class PagePace: Sendable {
         return state.seen
     }
 
-    var queuePage: Ask {
+    var queuePage: Ask { queuePage(rowsLeft: nil) }
+
+    /// `rowsLeft`: how many rows wait at most, where a page told.
+    func queuePage(rowsLeft: UInt64?) -> Ask {
         state.withLock { state in
             let bytes: Int? = switch seen(state) {
             case .nothing: FixedChoices.messagesFirstPageBytes
             case .whole: nil
-            case .unsure(let bytes), .slow(let bytes): bytes
+            case .unsure(let bytes), .slow(let bytes): Self.withRest(bytes, rowsLeft: rowsLeft, perRow: state.last?.perRow)
             }
             return Ask(bytes: bytes, network: state.network)
         }
+    }
+
+    private static func withRest(_ bytes: Int, rowsLeft: UInt64?, perRow: Double?) -> Int {
+        guard let rowsLeft, let perRow else { return bytes }
+        let room = Double(bytes) * FixedChoices.messagesLastPageRoom
+        return Double(rowsLeft) * perRow <= room ? Int(room) : bytes
     }
 
     /// Half of the queue's on a slow link, so a text waits half as long behind it. Else whole: the
@@ -251,6 +260,16 @@ struct HistorySingles {
         if began == nil { began = now }
         count += 1
     }
+}
+
+/// A page of the queue on its way.
+struct QueuePageAsk: Sendable {
+    let id = UUID()
+    let after: UInt64
+    let resets: Int
+    let isSmall: Bool
+    let page: Task<(Wire.QueuePage, isHere: ContinuousClock.Instant), any Error>
+    let start: AnswerStart
 }
 
 /// An answer that is one page of a list.

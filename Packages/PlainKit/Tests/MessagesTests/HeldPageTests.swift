@@ -176,6 +176,42 @@ import Testing
         await o.pair.stop()
     }
 
+    /// A read in front waits for one that began in the background. What that one asks for meanwhile is
+    /// given up as well when it cannot come whole.
+    @Test func aNextPageAskedWhileAReadInFrontWaitsCanBeGivenUp() async throws {
+        let o = try await Self.open(), server = o.pair.server, ben = o.ben
+        try await Self.sendWithOutcomeBehind(o)
+        await ben.setActive(false)
+        await server.dropCancelledRequests()
+        await server.hold(Self.ask, of: "ben")
+        let behind = Task { await ben.drainQueue() }
+        try await eventually("the read in the background asks") { await server.waitingCount(Self.ask) == 1 }
+        await ben.setActiveForTest()
+        let first = Task { await ben.drainQueue() }
+        try await eventually("one in front waits for it") { await ben.queueReadsForPageBehind.count == 1 }
+        await ben.givePagesBehindUpForTest()
+        await server.releaseNext(Self.ask)
+        try await eventually("the one behind waits") { await ben.queueReadsBehind.count == 1 }
+        try await eventually("the one in front asks") { await server.waitingCount(Self.ask) == 1 }
+        first.cancel()
+        await server.releaseNext(Self.ask)
+        #expect(await !first.value)
+        try await eventually("the one behind asks, now for a small page") { await server.waitingCount(Self.ask) == 1 }
+        let second = Task { await ben.drainQueue() }
+        try await eventually("a new one in front waits for it") { await ben.queueReadsForPageBehind.count == 1 }
+        await server.releaseNext(Self.ask)
+        try await eventually("its page is held for the next") { await ben.heldQueuePages == 1 }
+        try await eventually("which is asked for") { await server.waitingCount(Self.ask) == 1 }
+        await ben.givePagesBehindUpForTest()
+        await server.releaseNext(Self.ask)
+        try await eventually("the one behind waits again") { await ben.queueReadsBehind.count == 1 }
+        await server.release(Self.ask)
+        #expect(await second.value)
+        #expect(await behind.value)
+        try await eventually("the outcome shows") { await o.shown == Self.outcome }
+        await o.pair.stop()
+    }
+
     @Test func aNextPageThatIsCutOffLeavesTheFirst() async throws {
         let o = try await Self.open(), server = o.pair.server
         try await Self.sendWithOutcomeBehind(o)
@@ -219,6 +255,42 @@ import Testing
         #expect(await server.queuedRows(of: device) == after.count)
         #expect(await o.ben.drainQueue())
         #expect(await o.pair.ben.texts(in: o.chat) == Self.firstWords + after)
+        try await eventually("all acknowledged") { await server.queuedRows(of: device) == 0 }
+        await o.pair.stop()
+    }
+
+    /// The same where nothing is held: the next page tells it while this one is being stored.
+    @Test(arguments: [false, true]) func aQueueThatBeganAgainLosesNothingOnASlowLink(isRefused: Bool) async throws {
+        let o = try await Self.open(link: Self.weak), server = o.pair.server, ben = o.ben
+        let device = try #require(await ben.own?.device)
+        try await Self.sendWithOutcomeBehind(o)
+        let acks = await server.ackPlaces["ben"]
+        let after = (0..<5).map { "after \($0)" }, ana = o.pair.ana, chat = o.chat
+        let isFirst = Mutex(true)
+        await ben.setQueueBatchAfterStageForTest { _ in
+            guard isFirst.withLock({ first in defer { first = false }; return first }) else { return }
+            try? await eventually("the next is asked") { await server.waitingCount(Self.ask) == 1 }
+            await server.takeBackQueue(of: device, by: 5)
+            if isRefused { await server.refuse(Self.ask, times: 1, status: 400, code: "ack_ahead") }
+            await server.release(Self.ask)
+            try? await eventually("it tells") { await ben.hasStoppedAcksForTest() }
+            // Detached: this runs inside Ben's session.
+            await Task.detached { for text in after { _ = await ana.send(text, in: chat) } }.value
+            try? await eventually("they wait") { await server.queuedRows(of: device) == after.count }
+        }
+        await ben.setQueuePageAppliedForTest { [weak ben] in await ben?.toldForTest() }
+        await server.hold(Self.ask, of: "ben")
+        let drain = Task { await ben.drainQueue() }
+        try await eventually("the first page is asked") { await server.waitingCount(Self.ask) == 1 }
+        await server.releaseNext(Self.ask)
+        #expect(await !drain.value)
+        await ben.setQueuePageAppliedForTest(nil)
+        await ben.setQueueBatchAfterStageForTest(nil)
+        #expect(await o.pair.ben.texts(in: chat) == Self.firstWords)
+        #expect(await server.ackPlaces["ben"] == acks)
+        #expect(await server.queuedRows(of: device) == after.count)
+        #expect(await ben.drainQueue())
+        #expect(await o.pair.ben.texts(in: chat) == Self.firstWords + after)
         try await eventually("all acknowledged") { await server.queuedRows(of: device) == 0 }
         await o.pair.stop()
     }
@@ -365,6 +437,29 @@ import Testing
         await next.pair.stop()
     }
 
+    /// The store is closed and opened again while a page is held: what was read for the old one is not
+    /// written into the new one.
+    @Test func aHeldPageIsNotWrittenIntoAnotherStore() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "plain-held-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let o = try await Self.open(folder: folder), server = o.pair.server, ben = o.ben
+        try await Self.sendWithOutcomeBehind(o)
+        let acks = await server.ackPlaces["ben"]
+        let drain = try await Self.secondAsked(o)
+        try await eventually("the page is held") { await ben.queueHoldsBegunForTest == 1 }
+        try #require(await ben.reopenStoreForTest())
+        await server.release(Self.ask)
+        #expect(await !drain.value)
+        #expect(await o.pair.ben.texts(in: o.chat) == ["hi"])
+        #expect(await server.ackPlaces["ben"] == acks)
+        #expect(await server.queuedEnvelopes("ben") == 5)
+        #expect(await ben.heldQueuePages == 0)
+        #expect(await ben.drainQueue())
+        #expect(await o.pair.ben.texts(in: o.chat) == Self.outcome)
+        try await eventually("acknowledged") { await server.queuedEnvelopes("ben") == 0 }
+        await o.pair.stop()
+    }
+
     /// A history page finds the link slow: the held page shows, though the next is still on its way.
     @Test func aLinkFoundSlowEndsTheWait() async throws {
         let o = try await Self.open(), server = o.pair.server, ben = o.ben
@@ -440,6 +535,30 @@ import Testing
         await o.pair.stop()
     }
 
+    /// A background read that is stopped while it waits ends at once.
+    @Test func aStoppedReadDoesNotWaitForTheOneInFront() async throws {
+        let o = try await Self.open(link: Self.weak), server = o.pair.server, ben = o.ben
+        try await Self.sendWithOutcomeBehind(o)
+        await ben.setActive(false)
+        await server.dropCancelledRequests()
+        await server.hold(Self.ask, of: "ben")
+        let background = Task { await ben.drainQueue() }
+        try await eventually("the whole page is asked") { await server.waitingCount(Self.ask) == 1 }
+        await ben.setActiveForTest()
+        let front = Task { await ben.drainQueue() }
+        try await eventually("it is waited for") { await ben.queueReadsForPageBehind.count == 1 }
+        try #require(await ben.pageBehindForTest()).cannotComeForTest()
+        await server.releaseNext(Self.ask)
+        try await eventually("the read waits") { await ben.queueReadsBehind.count == 1 }
+        try await eventually("the small one is asked") { await server.waitingCount(Self.ask) == 1 }
+        background.cancel()
+        #expect(await !background.value)
+        #expect(await server.waitingCount(Self.ask) == 1)
+        await server.release(Self.ask)
+        #expect(await front.value)
+        await o.pair.stop()
+    }
+
     @Test func onlyANextPageThatComesInTimeIsWaitedFor() {
         func pace(_ transfer: Double, wait: Double, bytes: Int = 3_500) -> PagePace {
             let pace = PagePace()
@@ -471,10 +590,23 @@ private actor Gate {
 }
 
 extension MessagesEngine {
+    fileprivate var queueRowsAskedForTest: Int? { scope?.queuePage.rows }
+
     /// Returns once what the last batch owes the server was tried.
+    fileprivate func hasStoppedAcksForTest() -> Bool { scope?.acksStopped == true }
     fileprivate func toldForTest() async { await scope?.telling?.value }
 
     /// The store it had, still to be closed.
+    /// True when another store is open now.
+    fileprivate func reopenStoreForTest() async -> Bool {
+        let old = current.store
+        current.store = nil
+        old?.base.close()
+        forgetStoreCaches()
+        await openEnrolledStore()
+        return current.store != nil && old?.sameLease(current.store) == false
+    }
+
     fileprivate func killForTest() -> MessagesStore? {
         let base = current.store?.base
         active = false

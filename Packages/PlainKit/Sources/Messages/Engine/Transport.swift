@@ -1,6 +1,7 @@
 import BrowserCore
 import Foundation
 import MessagesCore
+import Synchronization
 
 /// The network seam; tests use a scripted double.
 protocol MessagesTransport: Sendable {
@@ -27,6 +28,60 @@ protocol MessagesTransport: Sendable {
     func download(
         _ request: URLRequest, limit: Int, to destination: URL, resuming: Bool, progress: @escaping @Sendable (Double) -> Void
     ) async throws -> HTTPURLResponse
+}
+
+/// How much of an answer is here, for a caller that must know while the rest is on its way.
+final class AnswerStart: Sendable {
+    @TaskLocal static var current: AnswerStart?
+
+    private struct State {
+        /// What came by when: the first piece and the last. The time of the first one's bytes is not known.
+        var first: (bytes: Int, at: ContinuousClock.Instant)?
+        var last: (bytes: Int, at: ContinuousClock.Instant)?
+        var length = 0
+        /// When the request's time is over.
+        var end: ContinuousClock.Instant?
+        var giveUp: (@Sendable () -> Void)?
+
+        var isLate: Bool {
+            guard let first, let last, let end, last.bytes > first.bytes, last.at > first.at else { return false }
+            let left = Double(length - last.bytes) / Double(last.bytes - first.bytes)
+            return last.at + (last.at - first.at) * left > end
+        }
+    }
+
+    private let state = Mutex(State())
+
+    /// `length`: what the answer's header says, 0 or less when it says nothing.
+    func begin(length: Int64, end: ContinuousClock.Instant) {
+        guard length > 0 else { return }
+        state.withLock { ($0.length, $0.end) = (Int(clamping: length), end) }
+    }
+
+    /// `bytes`: all so far.
+    func came(_ bytes: Int, at now: ContinuousClock.Instant = .now) {
+        let giveUp = state.withLock { state in
+            if state.first == nil { state.first = (bytes, now) }
+            state.last = (bytes, now)
+            return Self.taken(&state)
+        }
+        giveUp?()
+    }
+
+    /// Calls `giveUp` once the rest cannot come before the request's time is over, as far as the
+    /// bytes here tell: now or with a later piece.
+    func ifLate(_ giveUp: (@Sendable () -> Void)?) {
+        state.withLock { state in
+            state.giveUp = giveUp
+            return Self.taken(&state)
+        }?()
+    }
+
+    private static func taken(_ state: inout State) -> (@Sendable () -> Void)? {
+        guard state.isLate else { return nil }
+        defer { state.giveUp = nil }
+        return state.giveUp
+    }
 }
 
 struct UnfitRange: Error {}
@@ -196,7 +251,7 @@ final class URLSessionTransport: MessagesTransport {
     }
 
     func timedData(for request: URLRequest, forLargeRow: Bool) async throws -> (Data, HTTPURLResponse, AnswerTime) {
-        let handler = BoundedDataHandler(limit: .max), started = ContinuousClock.now
+        let handler = BoundedDataHandler(limit: .max, isLong: forLargeRow), started = ContinuousClock.now
         let (data, response) = try await answer(to: request, handler, forLargeRow: forLargeRow)
         return (data, response, handler.time ?? AnswerTime(wait: ContinuousClock.now - started, transfer: .zero))
     }
@@ -431,8 +486,15 @@ private final class BoundedDataHandler: TaskHandler, @unchecked Sendable {
     private var continuation: CheckedContinuation<(Data, HTTPURLResponse), any Error>?
     private var answerTime: AnswerTime?
     private var neverConnected = false
+    /// Read where the request is made: URLSession's delegate has no task of the caller's.
+    private let answerStart = AnswerStart.current
+    /// When the session ends the request.
+    private let end: ContinuousClock.Instant
 
-    init(limit: Int) { self.limit = limit }
+    init(limit: Int, isLong: Bool = false) {
+        self.limit = limit
+        end = .now + .seconds(isLong ? FixedChoices.messagesTransferTimeout : FixedChoices.messagesRequestTimeout * 3)
+    }
 
     var time: AnswerTime? { lock.withLock { answerTime } }
 
@@ -486,6 +548,7 @@ private final class BoundedDataHandler: TaskHandler, @unchecked Sendable {
             lock.withLock { failure = URLError(.badServerResponse) }
             return .cancel
         }
+        answerStart?.begin(length: http.expectedContentLength, end: end)
         // Countdowns count in server time.
         ServerTime.shared.observe(http)
         guard http.expectedContentLength <= Int64(limit) else {
@@ -501,16 +564,17 @@ private final class BoundedDataHandler: TaskHandler, @unchecked Sendable {
     }
 
     func didReceive(data chunk: Data, task: URLSessionDataTask) {
-        let over = lock.withLock { () -> Bool in
-            guard failure == nil else { return true }
+        let count = lock.withLock { () -> Int? in
+            guard failure == nil else { return nil }
             if chunk.count > limit - data.count {
                 failure = URLError(.dataLengthExceedsMaximum)
-                return true
+                return nil
             }
             data.append(chunk)
-            return false
+            return data.count
         }
-        if over { task.cancel() }
+        guard let count else { return task.cancel() }
+        answerStart?.came(count)
     }
 
     func didComplete(task: URLSessionTask, error: (any Error)?) {

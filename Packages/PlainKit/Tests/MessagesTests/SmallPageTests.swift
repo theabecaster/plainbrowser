@@ -113,6 +113,15 @@ import Testing
         #expect(pace.queuePage.bytes == Self.small)
     }
 
+    /// A small rest would cost a round trip of its own.
+    @Test func aPageThatIsNearlyAllTheRestBringsAllOfIt() {
+        let pace = PagePace()
+        pace.arrived(3_500, rows: 3, to: pace.queuePage, in: Self.time(6, wait: 1))
+        #expect(pace.queuePage(rowsLeft: 6).bytes == 7_500)
+        #expect(pace.queuePage(rowsLeft: 7).bytes == 6_000)
+        #expect(pace.queuePage.bytes == 6_000)
+    }
+
     @Test func theSpeedIsKeptForAWhile() {
         let clock = TestInstant()
         let pace = PagePace { clock.now }
@@ -190,6 +199,34 @@ import Testing
         await pair.stop()
     }
 
+    /// It was asked for before the first page was stored: that one stays, and is not asked for again.
+    @Test func aNextPageThatFailsLeavesTheFirst() async throws {
+        let (pair, texts) = try await Self.waiting(9)
+        let server = pair.server, ben = pair.ben.engine, isFirst = Flag(), wasEarly = Flag()
+        await server.setLink("ben", perSecond: Self.weak)
+        await server.hold(Self.ask, of: "ben")
+        await ben.setQueueRowBeforeHandle {
+            guard !isFirst.isSet else { return }
+            isFirst.set()
+            // No row of the first page is stored yet.
+            try? await eventually("the second is asked") { await server.waitingCount(Self.ask) == 1 }
+            if await server.waitingCount(Self.ask) == 1 { wasEarly.set() }
+        }
+        let drain = Task { await ben.drainQueue() }
+        try await eventually("the first page is asked") { await server.waitingCount(Self.ask) == 1 }
+        await server.releaseNext(Self.ask)
+        try await eventually("the second is asked before the first is stored") { wasEarly.isSet }
+        await server.timeOut(Self.queue, times: 1)
+        await server.release(Self.ask)
+        #expect(await !drain.value)
+        let shown = await pair.ben.texts(in: pair.conversation)
+        #expect(shown.count > 1 && shown.count < texts.count && texts.starts(with: shown))
+        try await eventually("only the first is acknowledged") { await server.queuedEnvelopes("ben") == texts.count - shown.count }
+        #expect(await ben.drainQueue())
+        #expect(await pair.ben.texts(in: pair.conversation) == texts)
+        await pair.stop()
+    }
+
     @Test func theNextReadAsksForLessThanWasCutOff() async throws {
         let (pair, texts) = try await Self.waiting(9)
         await pair.server.carryRows(1, to: "ben")
@@ -213,8 +250,8 @@ import Testing
         await pair.stop()
     }
 
-    /// Plain may be stopped at any page: on a slow link what came is stored and acknowledged before the
-    /// next is asked.
+    /// Plain may be stopped at any page: on a slow link what came is stored and acknowledged while the
+    /// next is on its way.
     @Test func aSlowReadKeepsEachPage() async throws {
         let (pair, texts) = try await Self.waiting(9)
         let server = pair.server, ben = pair.ben.engine
@@ -224,8 +261,9 @@ import Testing
         try await eventually("the first page is asked") { await server.waitingCount(Self.ask) == 1 }
         await server.releaseNext(Self.ask)
         try await eventually("the second is asked") { await server.waitingCount(Self.ask) == 1 }
+        try await eventually("the first page is stored") { await pair.ben.texts(in: pair.conversation).count > 1 }
         let shown = await pair.ben.texts(in: pair.conversation)
-        #expect(shown.count > 1 && shown.count < texts.count && texts.starts(with: shown))
+        #expect(shown.count < texts.count && texts.starts(with: shown))
         try await eventually("it is acknowledged") { await server.queuedEnvelopes("ben") == texts.count - shown.count }
         await server.release(Self.ask)
         #expect(await drain.value)

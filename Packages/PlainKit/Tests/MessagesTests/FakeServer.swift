@@ -418,6 +418,8 @@ actor FakeServer: MessagesTransport {
     /// The `bytes` beside each of them, nil where the page may have any size.
     private var pageBytes: [String: [Int?]] = [:]
     func pageBytes(_ path: String, of name: String) -> [Int?] { pageBytes["\(name) \(path)"] ?? [] }
+    /// Queue rows in the answers to an account, each time they went.
+    private(set) var queueRowsSent: [String: Int] = [:]
     /// As a server from before `bytes`.
     private var ignoresPageBytes = false
     func ignorePageBytes() { ignoresPageBytes = true }
@@ -884,6 +886,13 @@ actor FakeServer: MessagesTransport {
         guard waitingAnswers[path]?.isEmpty == false else { return }
         waitingAnswers[path]?.removeFirst().resume()
     }
+    private var cutAnswers: Set<String> = []
+    /// The one that waited longest is cut off instead.
+    func cutFirstAnswer(_ path: String) {
+        guard waitingAnswers[path]?.isEmpty == false else { return }
+        cutAnswers.insert(path)
+        releaseFirstAnswer(path)
+    }
     func answersWaiting(_ path: String) -> Int { waitingAnswers[path]?.count ?? 0 }
     func stopHoldingAnswers(_ path: String) { heldAnswerPaths[path] = nil }
 
@@ -916,7 +925,9 @@ actor FakeServer: MessagesTransport {
         let answer = try await answer(request)
         let path = request.url?.path ?? ""
         if let key = heldAnswerPaths.first(where: { path.contains($0.key) && ($0.value == nil || $0.value == session(request)?.name) })?.key {
+            AnswerStart.current?.begin(length: 0, end: .now)
             await withCheckedContinuation { waitingAnswers[key, default: []].append($0) }
+            if cutAnswers.remove(key) != nil { throw URLError(.timedOut) }
         }
         return answer
     }
@@ -1587,8 +1598,10 @@ actor FakeServer: MessagesTransport {
             if let ends = queueEnds[device]?.uuidString,
                let last = rows.firstIndex(where: { $0["kind"] as? String == "commit" && $0["conversation_id"] as? String == ends }) {
                 rows = Array(rows[...last])
+                queueRowsSent[session.name, default: 0] += rows.count
                 return (200, ["rows": rows, "head": rows[last]["q"] ?? 0, "expired_through": expired[device] ?? 0, "retired_prekeys": []])
             }
+            queueRowsSent[session.name, default: 0] += rows.count
             return (200, ["rows": rows, "head": heads[device] ?? 0, "expired_through": expired[device] ?? 0, "retired_prekeys": []])
         case ("POST", "attachments") where parts.count == 2:
             let idempotencyKey = session.name + (request.value(forHTTPHeaderField: "Idempotency-Key") ?? UUID().uuidString)

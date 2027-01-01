@@ -240,6 +240,9 @@ extension FixedChoices {
     /// On a slower link a page is as large as what comes in this time: texts show every few seconds,
     /// and the silence before one that comes in one piece stays under `messagesRequestTimeout`.
     public static let messagesSmallPageTime: Duration = .seconds(12)
+    /// A page may be this much larger when it then brings all that waits: a small rest alone would cost
+    /// a round trip more. 15 s at the least speed, still under `messagesRequestTimeout`.
+    public static let messagesLastPageRoom = 1.25
     /// From the start of one small history page to the next: about half of the time stays free for
     /// texts, and a phone makes at most 300 of the 600 reads an hour its account has.
     public static let messagesHistoryPageGap: TimeInterval = 12

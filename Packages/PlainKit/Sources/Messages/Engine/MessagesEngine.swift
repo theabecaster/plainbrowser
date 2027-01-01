@@ -505,6 +505,7 @@ actor MessagesEngine: MessagesBackend {
         let new = AccountSession(key: SessionKey(engine: engineID, generation: generations))
         carry(old, new)
         old.retire()
+        endQueueReadWaits(of: old.key)
         current = new
         sessionFileUnreadable = false
         sessionItemUnreadable = false
@@ -793,6 +794,10 @@ actor MessagesEngine: MessagesBackend {
     var queueHolds: [UUID: CheckedContinuation<Bool, Never>] = [:]
     var heldQueuePages = 0
     var heldQueuePageWaiters: [CheckedContinuation<Void, Never>] = []
+    /// Reads begun in the background that let one in front go first.
+    var queueReadsBehind: [UUID: (key: SessionKey, wait: CheckedContinuation<Void, Never>)] = [:]
+    /// Reads in front that wait for a page such a read already gets.
+    var queueReadsForPageBehind: [UUID: (key: SessionKey, wait: CheckedContinuation<Void, Never>)] = [:]
     /// Since launch. Before that, a pushed card's message may still be on its way.
     var queueCaughtUpOnce = false
     var queueDrainsCompleted = 0
@@ -3130,6 +3135,7 @@ actor MessagesEngine: MessagesBackend {
             scope?.pathTask = nil
             pagePace.forget()
             endQueueHolds()
+            endWaitsBehindFront()
             // Each activation syncs the settings anyway.
             scope?.stopSettingsRetry()
             scope?.settingsRetries = (0, 0)
@@ -3462,6 +3468,7 @@ actor MessagesEngine: MessagesBackend {
     func stopLoops() {
         stopTransfers()
         endQueueHolds()
+        endWaitsBehindFront()
         streamTask?.cancel()
         streamTask = nil
         outboxTask?.cancel()

@@ -704,6 +704,13 @@ final class AccountSession {
     /// asked for before is not taken after, and whether the store still has to take it.
     var queueResets = 0
     var queueResetOwed = false
+    /// Queue reads that ask in front, and the pages of reads begun in the background, from the
+    /// request until they are applied (`startReadingInFront`).
+    var queueReadsInFront = 0
+    var queueAsksBehind: [UUID: QueuePageAsk] = [:]
+    /// Pages asked for while the one before is stored, each with whether its answer says that the
+    /// queue began again.
+    var queueAsksEarly: [UUID: Bool] = [:]
     /// The queue is known to have begun again, and a page of its old numbers is still being applied:
     /// nothing is acknowledged until `resetQueueCursor`.
     var acksStopped = false

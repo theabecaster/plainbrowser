@@ -348,6 +348,7 @@ extension MessagesEngine {
         guard let s = scope, let store = s.store else { return }
         s.queueResets += 1
         s.acksStopped = false
+        for id in s.queueAsksEarly.keys { s.queueAsksEarly[id] = false }
         // Before the write below, so a row's transaction either ran ahead of it or is refused.
         queuePositionMoved.withLock { $0 = true }
         // An acknowledgement on its way names a place in the old numbers. Its answer is not
@@ -393,6 +394,7 @@ extension MessagesEngine {
     func drainQueue(preallocatedReadLc: (accountTag: String, readLc: Int64)? = nil) async -> Bool {
         await withSession(orElse: false) {
             guard let s = scope, let token = s.token, let startStore = s.store else { return false }
+            let beganBehind = !active
             let drainAccountTag: String?
             let drainReadLc: Int64?
             if let pre = preallocatedReadLc {
@@ -416,8 +418,15 @@ extension MessagesEngine {
             defer { queueDrains -= 1 }
             var asked: UInt64?
             var hasWaited = false
-            var next: NextQueuePage?
+            var next: QueuePageAsk?
             defer { next?.page.cancel() }
+            var isBehind = beganBehind, isInFront = false
+            defer { if isInFront { endReadingInFront(s) } }
+            var asksBehind: Set<UUID> = []
+            var rowsLeft: UInt64?
+            defer { endAsksBehind(&asksBehind, s) }
+            var aheadID: UUID?
+            defer { endAskEarly(&aheadID, s) }
             if s.queueResetOwed { await resetQueueCursor() }
             while !Task.isCancelled {
                 let resets = s.queueResets
@@ -433,6 +442,28 @@ extension MessagesEngine {
                     await waitForHeldQueuePages()
                     continue
                 }
+                if !active {
+                    isBehind = true
+                    if isInFront { endReadingInFront(s) }
+                    isInFront = false
+                } else if isBehind {
+                    // It stays behind: each new read in front goes first, also one that connects again.
+                    // A page already asked for in front is taken first: the read in front waits for it.
+                    if s.queueReadsInFront > 0, next == nil {
+                        await letReadInFrontGoFirst(s)
+                        continue
+                    }
+                } else {
+                    if !isInFront {
+                        isInFront = true
+                        startReadingInFront(s)
+                    }
+                    if hasPageComing(s) {
+                        // Also when Plain leaves the front meanwhile: its rows come once.
+                        while s.live, hasPageComing(s), !Task.isCancelled { await letPageBehindCome(s) }
+                        continue
+                    }
+                }
                 // The last page moved nothing and was not the head: the same question would get it
                 // again, so this ends as a failed read does.
                 if let asked, cursor <= asked {
@@ -443,19 +474,31 @@ extension MessagesEngine {
                 var page: Wire.QueuePage
                 let isSmall: Bool, isHere: ContinuousClock.Instant
                 do {
+                    let asking: QueuePageAsk
                     if let early = next, early.after == cursor, early.resets == resets {
-                        next = nil
-                        isSmall = early.isSmall
-                        (page, isHere) = try await withTaskCancellationHandler { try await early.page.value } onCancel: { early.page.cancel() }
+                        asking = early
                     } else {
                         next?.page.cancel()
-                        next = nil
+                        endAsksBehind(&asksBehind, s)
                         // In the background nobody looks, and a read may end after any page: whole ones,
                         // so what belongs together is counted together.
-                        let ask = active ? pagePace.queuePage : nil
-                        isSmall = ask?.bytes != nil
-                        page = try await api.page("/v1/queue?after=\(cursor)&limit=", size: s.queuePage, ask: ask, pace: pagePace, token: token)
-                        isHere = .now
+                        asking = askQueuePage(
+                            after: cursor, resets: resets, ask: active ? pagePace.queuePage(rowsLeft: rowsLeft) : nil, size: s.queuePage, token: token
+                        )
+                    }
+                    next = nil
+                    isSmall = asking.isSmall
+                    if isBehind {
+                        addAskBehind(asking, s)
+                        asksBehind.insert(asking.id)
+                    }
+                    do {
+                        (page, isHere) = try await withTaskCancellationHandler { try await asking.page.value } onCancel: { asking.page.cancel() }
+                    } catch APIError.transport where asking.page.isCancelled && !Task.isCancelled {
+                        // Given up for a read in front, and asked again behind it.
+                        endAsksBehind(&asksBehind, s)
+                        asked = nil
+                        continue
                     }
                 } catch {
                     if let error = error as? APIError {
@@ -489,19 +532,24 @@ extension MessagesEngine {
                 // it waits in memory for the next one and both are one batch. One cut by its rows ends
                 // where any page may.
                 var isHeld = false, hasBegunAgain = false
-                if isSmall, active, page.rows.count < FixedChoices.messagesQueuePage, let end = page.rows.last?.q, end < page.head,
-                   pagePace.nextComes(within: config.queuePageHold, rowsLeft: page.head - end)
-                {
-                    isHeld = true
-                    heldQueuePages += 1
-                    let ask = pagePace.queuePage, size = s.queuePage
-                    let early = NextQueuePage(after: end, resets: resets, isSmall: ask.bytes != nil, page: Task { [api, pagePace] in
-                        (try await api.page("/v1/queue?after=\(end)&limit=", size: size, ask: ask, pace: pagePace, token: token), .now)
-                    })
-                    next = early
+                rowsLeft = page.rows.last.map { page.head > $0.q ? page.head - $0.q : 0 }
+                if active, let left = rowsLeft, left > 0 {
+                    isHeld = isSmall && page.rows.count < FixedChoices.messagesQueuePage && pagePace.nextComes(within: config.queuePageHold, rowsLeft: left)
+                }
+                // The next page is on its way while this one is stored. Not in the background, where a read
+                // may end after any page, nor when a read in front waits for this page: it asks itself.
+                let isFrontNext = isBehind && s.queueReadsInFront > 0
+                if active, isHeld || !isFrontNext, let end = page.rows.last?.q, let left = rowsLeft, left > 0 {
+                    let ahead = askQueuePage(after: end, resets: resets, ask: pagePace.queuePage(rowsLeft: left), size: s.queuePage, token: token)
+                    next = ahead
+                    if isBehind {
+                        addAskBehind(ahead, s)
+                        asksBehind.insert(ahead.id)
+                    }
+                    if isHeld { heldQueuePages += 1 }
                     // A failure is met above, once this page is applied.
-                    if await holdQueuePage(for: early.page, until: isHere + config.queuePageHold) {
-                        switch await early.page.result {
+                    if isHeld, await holdQueuePage(for: ahead.page, until: isHere + config.queuePageHold) {
+                        switch await ahead.page.result {
                         case .success(let (joined, _)) where joined.head >= end:
                             guard s.live, !s.queueResetOwed, s.queueResets == resets else { break }
                             next = nil
@@ -518,6 +566,10 @@ extension MessagesEngine {
                     }
                     // This page is still the person's, but its numbers now name other rows.
                     if hasBegunAgain, s.queueResets == resets { s.stopAcks() }
+                    endAskEarly(&aheadID, s)
+                    aheadID = ahead.id
+                    s.queueAsksEarly[ahead.id] = false
+                    if next != nil { Task { await self.stopAcksIfBegunAgain(ahead, s.key) } }
                 }
                 // No write is larger than for one whole page.
                 var applied = true
@@ -528,13 +580,20 @@ extension MessagesEngine {
                 #if DEBUG
                 await queuePageAppliedForTest?()
                 #endif
+                if let aheadID, s.queueAsksEarly[aheadID] == true { hasBegunAgain = true }
                 if hasBegunAgain {
+                    next?.page.cancel()
                     next = nil
-                    if s.live, s.token == token, startStore.sameLease(s.store), s.queueResets == resets { await resetQueueCursor() }
+                    if s.queueResets == resets {
+                        // A store lent out meanwhile comes back with its old place.
+                        s.queueResetOwed = true
+                        if s.live, s.token == token, startStore.sameLease(s.store) { await resetQueueCursor() }
+                    }
                     s.acksStopped = false
                     applied = false
                 }
                 if isHeld { heldQueuePageApplied() }
+                endAsksBehind(&asksBehind, keeping: next?.id, s)
                 if hasExpired, s.live, s.token == token { syncBlocksAfterExpiry() }
                 // In the background Plain may stop once this returns: what batches owe is tried
                 // first, also when nothing new came. Once: a failed one stays owed.
@@ -559,12 +618,112 @@ extension MessagesEngine {
         }
     }
 
-    /// The page after a held one: on its way from the place where that one ends.
-    private struct NextQueuePage {
-        let after: UInt64
-        let resets: Int
-        let isSmall: Bool
-        let page: Task<(Wire.QueuePage, isHere: ContinuousClock.Instant), any Error>
+    /// A page already asked for in the background is waited for: a small one beside it slows both, and
+    /// what came of it would be lost. Only one that cannot come whole is ended.
+    private func startReadingInFront(_ s: AccountSession) {
+        s.queueReadsInFront += 1
+        for ask in s.queueAsksBehind.values { endIfLate(ask) }
+    }
+
+    private func addAskBehind(_ ask: QueuePageAsk, _ s: AccountSession) {
+        s.queueAsksBehind[ask.id] = ask
+        if s.queueReadsInFront > 0 { endIfLate(ask) }
+    }
+
+    private func endIfLate(_ ask: QueuePageAsk) { ask.start.ifLate { [page = ask.page] in page.cancel() } }
+
+    private func hasPageComing(_ s: AccountSession) -> Bool {
+        s.queueAsksBehind.values.contains { !$0.page.isCancelled }
+    }
+
+    /// Returns once it is applied, or failed: the read in front asks from there.
+    private func letPageBehindCome(_ s: AccountSession) async {
+        let id = UUID(), key = s.key
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { wait in
+                guard hasPageComing(s), !Task.isCancelled else { return wait.resume() }
+                queueReadsForPageBehind[id] = (key, wait)
+            }
+        } onCancel: {
+            Task { await self.endWaitForPageBehind(id) }
+        }
+    }
+
+    private func endWaitForPageBehind(_ id: UUID) { queueReadsForPageBehind.removeValue(forKey: id)?.wait.resume() }
+
+    private func endAsksBehind(_ ids: inout Set<UUID>, keeping kept: UUID? = nil, _ s: AccountSession) {
+        let ended = ids.filter { $0 != kept }
+        guard !ended.isEmpty else { return }
+        ids.subtract(ended)
+        for id in ended { s.queueAsksBehind.removeValue(forKey: id)?.start.ifLate(nil) }
+        for (id, read) in queueReadsForPageBehind where read.key == s.key { endWaitForPageBehind(id) }
+    }
+
+    /// Plain left the front, where reads begun in the background need not wait.
+    func endWaitsBehindFront() {
+        for id in Array(queueReadsBehind.keys) { endWaitBehind(id) }
+    }
+
+    func endQueueReadWaits(of key: SessionKey) {
+        for (id, read) in queueReadsBehind where read.key == key { endWaitBehind(id) }
+        for (id, read) in queueReadsForPageBehind where read.key == key { endWaitForPageBehind(id) }
+    }
+
+    /// When its answer said that the queue began again and nothing was reset since, the next read does it.
+    private func endAskEarly(_ id: inout UUID?, _ s: AccountSession) {
+        guard let ended = id else { return }
+        id = nil
+        if s.queueAsksEarly.removeValue(forKey: ended) == true { (s.queueResetOwed, s.acksStopped) = (true, false) }
+    }
+
+    /// `ahead` came while the page before it is being stored. That page is still the person's, but its
+    /// numbers now name other rows.
+    private func stopAcksIfBegunAgain(_ ahead: QueuePageAsk, _ key: SessionKey) async {
+        let hasBegunAgain = switch await ahead.page.result {
+        case .success(let (page, _)): page.head < ahead.after
+        case .failure(let error): (error as? APIError)?.code == "ack_ahead"
+        }
+        guard hasBegunAgain, let s = scope, s.key == key, s.live, s.queueResets == ahead.resets else { return }
+        // Its read has ended without a look at it: the next one resets.
+        guard s.queueAsksEarly[ahead.id] != nil else {
+            s.queueResetOwed = true
+            s.telling?.cancel()
+            s.telling = nil
+            return
+        }
+        s.queueAsksEarly[ahead.id] = true
+        s.stopAcks()
+    }
+
+    private func endReadingInFront(_ s: AccountSession) {
+        s.queueReadsInFront -= 1
+        guard s.queueReadsInFront == 0 else { return }
+        for (id, read) in queueReadsBehind where read.key == s.key { endWaitBehind(id) }
+    }
+
+    private func letReadInFrontGoFirst(_ s: AccountSession) async {
+        let id = UUID(), key = s.key
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { wait in
+                guard s.queueReadsInFront > 0, !Task.isCancelled else { return wait.resume() }
+                queueReadsBehind[id] = (key, wait)
+            }
+        } onCancel: {
+            Task { await self.endWaitBehind(id) }
+        }
+    }
+
+    private func endWaitBehind(_ id: UUID) { queueReadsBehind.removeValue(forKey: id)?.wait.resume() }
+
+    /// The page after `cursor`, on its way.
+    private func askQueuePage(after cursor: UInt64, resets: Int, ask: PagePace.Ask?, size: PageSize, token: String) -> QueuePageAsk {
+        let start = AnswerStart()
+        let page = AnswerStart.$current.withValue(start) {
+            Task { [api, pagePace] in
+                (try await api.page("/v1/queue?after=\(cursor)&limit=", size: size, ask: ask, pace: pagePace, token: token) as Wire.QueuePage, isHere: ContinuousClock.now)
+            }
+        }
+        return QueuePageAsk(after: cursor, resets: resets, isSmall: ask?.bytes != nil, page: page, start: start)
     }
 
     /// Waits for `next`, whatever its answer. False: `deadline` passed, Plain left the front, the

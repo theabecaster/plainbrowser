@@ -541,7 +541,8 @@ extension MessagesEngine {
             do { try await refreshDevices(account) } catch {
                 if case .noLocalToken = error { throw SealRefusal.stopped }
                 if case .transport = error { throw SealRefusal.noAnswer }
-                throw error.isUnknownOutcome ? SealRefusal.notNow : SealRefusal.cannotSend("no_devices")
+                if error.isUnknownOutcome { throw error.askedWait.map { SealRefusal.serverWaits($0) } ?? .notNow }
+                throw SealRefusal.cannotSend("no_devices")
             }
         }
         guard case .success(let audience) = planAudience(members: [account], own: own.account, nowMs: now),

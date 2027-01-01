@@ -7,6 +7,7 @@ import Testing
 
 extension MessagesEngine {
     fileprivate var batchWaitsForTakeBack: Bool { !current.commentLateScanWaiters.isEmpty || !current.commentTakeBackWaiters.isEmpty }
+    fileprivate var lateScanRunsForTest: Bool { scope?.commentLateScanRunning == true }
 }
 
 /// Comment mentions across the author's own phones, and the tap's catch-up: two engines signed in
@@ -237,10 +238,18 @@ extension MessagesEngine {
         #expect(await ana.engine.deleteComment(id, host: Self.host, tappedAt: tapped) == .deleted)
         try await ana.failWrites(.insert, on: "outbox")
         try await online(ana)
-        try await eventually("the first card is owed, nothing runs") {
+        let passes = CommentMentionsEngineTests.PassCounter(), engine = ana.engine
+        try await eventually("the first card is owed, and its batch's own pass is over") {
             let card = await mentionCards(ana, in: earlyDM).count == 1, owed = await unsendsDone(ana, id) == 0
-            let runs = await ana.engine.commentUpkeepRunning
-            return card && owed && !runs
+            let scans = await engine.lateScanRunsForTest
+            return card && owed && !scans
+        }
+        // The connect's own upkeep may start at any time. From here on it holds too, so no pass takes
+        // the card back once the writes work.
+        await engine.setCommentTakeBackAfterRead { await passes.enter() }
+        try await eventually("no pass is past that point") {
+            let holds = await passes.inside == 1, runs = await engine.commentUpkeepRunning
+            return holds || !runs
         }
         try await ana.healWrites(.insert, on: "outbox")
 
@@ -255,8 +264,6 @@ extension MessagesEngine {
             }
             return sawCard
         }
-        let passes = CommentMentionsEngineTests.PassCounter(), engine = ana.engine
-        await engine.setCommentTakeBackAfterRead { await passes.enter() }
         let running = Task { if isUpkeep { await engine.commentMentionsUpkeep() } else { await engine.takeBackLateMentionCards() } }
         try await eventually("a pass holds after reading its cards") { await passes.inside == 1 }
         await server.releaseBundles(to: late)

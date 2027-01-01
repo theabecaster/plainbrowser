@@ -659,6 +659,15 @@ import Testing
         await pair.stop()
     }
 
+    /// The chat reads again at every `.messagesChanged`. Until the reads at the earlier events are over,
+    /// one of them may be the first to show what is stored next.
+    private func hasReadAll(_ thread: MessagesThread, _ service: MessagesService, of pair: Pair) async throws {
+        await pair.ben.engine.emit(.typing(conversationID: pair.conversation, people: [Friend(id: "last", handle: "last")]))
+        try await eventually("the earlier events are told, and the chat has read") {
+            await MainActor.run { service.typing[pair.conversation] != nil && !thread.isReadingForTests }
+        }
+    }
+
     /// An open gallery must not act on its old list while the lists are still being read.
     @Test func unsendCommittedBumpsGalleryRevisionBeforeMessagesChanged() async throws {
         let pair = try await Pair.make()
@@ -677,6 +686,8 @@ import Testing
                 let queued = await pair.server.queuedEnvelopes("ben")
                 return inThread && delivered >= .delivered && queued == 0
             }
+
+            try await hasReadAll(thread, service, of: pair)
 
             let chatKey = pair.conversation.lowercased()
             let (revisionBefore, changesBefore) = await MainActor.run {
@@ -741,6 +752,8 @@ import Testing
                 let queued = await pair.server.queuedEnvelopes("ben")
                 return inThread && delivered >= .delivered && queued == 0
             }
+
+            try await hasReadAll(thread, service, of: pair)
 
             let chatKey = pair.conversation.lowercased()
             let (cursorBefore, revisionBefore, changesBefore) = await MainActor.run {

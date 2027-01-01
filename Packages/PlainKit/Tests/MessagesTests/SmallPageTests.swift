@@ -294,7 +294,7 @@ import Testing
         let new = try await Self.send(12, "new", in: pair)
         #expect(await ben.drainQueue())
         #expect(await pair.ben.texts(in: pair.conversation) == shown + new)
-        #expect(await server.queuedRows(of: device) == 0)
+        try await eventually("all acknowledged") { await server.queuedRows(of: device) == 0 }
         await pair.stop()
     }
 
@@ -315,7 +315,7 @@ import Testing
         await server.release(Self.ask)
         #expect(await drain.value)
         #expect(await pair.ben.texts(in: pair.conversation) == shown + new)
-        #expect(await server.queuedRows(of: device) == 0)
+        try await eventually("all acknowledged") { await server.queuedRows(of: device) == 0 }
         await pair.stop()
     }
 

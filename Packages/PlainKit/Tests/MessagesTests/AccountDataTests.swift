@@ -1357,7 +1357,7 @@ import Testing
         await stop(ana1, ana2, ben1, ben2)
     }
 
-    /// Storage S13.3: an effect parked for a message that never comes is dropped 61 days after it
+    /// Storage S13.3: an effect parked for a message that never comes is dropped 213 days after it
     /// was parked.
     @Test func parkedEffectsExpire() async throws {
         let ana = try await signUp("ana")
@@ -1367,7 +1367,7 @@ import Testing
         try await eventually("ben has it") { await ben.texts(in: chat).count == 1 }
         let store = try #require(await ana.engine.store)
         let now = Int64(await ana.engine.nowMs)
-        let old = now - Int64(62 * 86_400_000)
+        let old = now - Int64(214 * 86_400_000)
         _ = try await store.write { db in
             let c = try #require(try db.int("SELECT id FROM conversation WHERE server_id = ?", [chat]))
             let me = try #require(try db.int("SELECT self_contact_id FROM account WHERE id = 1"))

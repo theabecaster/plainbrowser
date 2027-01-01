@@ -88,7 +88,8 @@ import Testing
             t.clock.advance(180 * 86_400 / Double(rows))
             switch n {
             case 400, 2_900:
-                await t.server.injectCommit(group, commit: try inGroup.commit(n == 400 ? .promote : .demote, in: group), to: "ben")
+                // As the gap below, with none missing: the server lists every commit.
+                await t.server.injectGap(group, missing: [], row: try inGroup.commit(n == 400 ? .promote : .demote, in: group), to: "ben")
             case 1_500:
                 // One commit's row is gone: the phone asks the server for it.
                 let gone = try inGroup.commit(.demote, in: group), next = try inGroup.commit(.promote, in: group)
@@ -137,7 +138,14 @@ import Testing
             }
         }
         #expect(try await texts(t.chat) == ["hi"] + said)
-        #expect(try await texts(trip) == saidInGroup)
+        let inTrip = try await texts(trip)
+        let version = await t.ben.engine.chain(of: group)?.receiveState.version ?? 0
+        let failures = try #require(await t.ben.engine.store)
+        let results = try await failures.read { db in try String.fetchAll(db, sql: "SELECT result || ' x ' || count(*) FROM receive_failure GROUP BY result") }
+        #expect(
+            inTrip == saidInGroup,
+            "\(inTrip.count) of \(saidInGroup.count), last \(inTrip.last ?? "none"), version \(version) of \(inGroup.version), failures \(results)"
+        )
         #expect(await t.ben.engine.chain(of: group)?.receiveState.version == inGroup.version)
         #expect(await t.ben.probe.conversations.first { $0.id == t.chat }?.unreadCount == said.count + 1)
         #expect(await t.ben.probe.conversations.first { $0.id == trip }?.unreadCount == saidInGroup.count)

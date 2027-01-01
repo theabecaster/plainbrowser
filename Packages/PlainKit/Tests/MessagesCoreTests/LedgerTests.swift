@@ -204,7 +204,7 @@ import Testing
         func resend(_ client: ID16, original: ID16, _ inner: String, seq: UInt64, device: ID16? = nil, class c: EnvelopeClass = .message, notify: Notify = .normal) -> L.Incoming {
             .init(sender: ben, senderDevice: device ?? benDevice, clientID: client, seq: seq, sentAt: now, body: .resend(.init(
                 clientID: original, senderTs: Identifiers.clientIDTimestamp(original)!, membershipVersion: 1, envelopeClass: c, notify: notify,
-                reply: nil, body: Data(inner.utf8)
+                reply: nil, body: Data(inner.utf8), sig: Data(count: 64)
             )))
         }
         let inner = #"{"t":"text","text":"recovered"}"#

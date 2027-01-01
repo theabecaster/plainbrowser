@@ -187,6 +187,37 @@ import Testing
         await line.stop()
     }
 
+    /// A message that did not open at Ben's is answered behind everything else, and no sooner than the
+    /// server asks, whether the bundle or what sealing it asks for was refused.
+    @Test(arguments: [bundles, "/devices"]) func anAnswerWaitsTooAndGoesByItself(refused: String) async throws {
+        let line = try await Line.make()
+        await line.server.damageNextMessage(to: "ben", ["ct": Base64URL.encode(Data(repeating: 7, count: 272))])
+        _ = await line.ana.send("lost", in: line.ben)
+        try await eventually("sent, and not opened") {
+            let rows = await line.rows(), texts = await line.friend.texts(in: line.ben)
+            return rows.isEmpty && texts == ["hi", "<unreadable>"]
+        }
+        await line.ana.engine.forgetOfferedDevices()
+        await line.refuse(refused, wait: 40)
+        let posted = await line.posts, asks = line.now + Int64(FixedChoices.messagesAskAgainDelay * 1000)
+        try await eventually("Ben's phone is about to ask") { line.time.waits(until: asks) }
+        line.time.pass(to: asks)
+        try await eventually("refused") { await line.rows().first?.attempts == 1 }
+        let end = line.now + 40_500, tried = refused == Self.bundles ? 1 : 0
+        #expect(await line.rows().first?.next == end)
+        #expect(await line.held() == end)
+        _ = await line.ana.send("other", in: line.cal)
+        try await line.pass(to: end - 1)
+        try await nothingMoreGoes()
+        #expect(await line.posts == posted + tried)
+        #expect(await line.friend.texts(in: line.ben) == ["hi", "<unreadable>"])
+        try await line.pass(to: end)
+        try await eventually("both went") { await line.rows().isEmpty }
+        #expect(await line.posts == posted + tried + 2)
+        try await eventually("Ben has it") { await line.friend.texts(in: line.ben) == ["hi", "lost"] }
+        await line.stop()
+    }
+
     /// Two accounts' devices are asked for together, and the first answer names no time.
     @Test func theLongestTimeNamedWhileSealingCounts() async throws {
         let line = try await Line.make()

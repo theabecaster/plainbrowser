@@ -3499,6 +3499,8 @@ actor MessagesEngine: MessagesBackend {
         scope?.pathTask = nil
         scope?.friendTimer?.cancel()
         scope?.friendTimer = nil
+        scope?.asking?.cancel()
+        scope?.asking = nil
         scope?.stopSettingsRetry()
         disarmServerTimeObserverForOutbox()
         cancelCountdownInFlightResetRetry(clearObligation: token == nil)

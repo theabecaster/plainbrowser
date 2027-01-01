@@ -20,11 +20,7 @@ enum BundleSealer {
     ) throws(Failure) -> Wire.BundleRequest {
         guard let senderTs = Identifiers.clientIDTimestamp(clientID), let envelopeClass = EnvelopeClass(rawValue: content.envelopeClass)
         else { throw Failure(reason: "bad_item") }
-        let reply: ReplyTarget? = {
-            guard let c = content.replyClientID.flatMap(ID16.init(uuidString:)), let a = content.replyAuthor.flatMap(ID16.init(uuidString:))
-            else { return nil }
-            return ReplyTarget(clientID: c, senderAccount: a)
-        }()
+        let reply = content.reply
         let bodyHash = Crypto.sha256(content.body)
         let isMessageKind = kind == .message
         var envelopes = [BundleHashInput.Envelope]()
@@ -51,7 +47,9 @@ enum BundleSealer {
             )
             let sealed: SealedEnvelope
             do {
-                sealed = try Envelope.seal(header: header, body: content.body, deviceKey: sender.key, recipientPrekey: target.prekey.prekey.prekeyPub)
+                sealed = try Envelope.seal(
+                    header: header, body: content.body, deviceKey: sender.key, recipientPrekey: target.prekey.prekey.prekeyPub, resend: kind == .repair
+                )
             } catch { throw Failure(reason: "seal") }
             envelopes.append(.init(
                 deviceID: target.device, prekeyID: target.prekey.prekey.prekeyID, envelopeClass: cls, notify: notify, enc: sealed.enc, ct: sealed.ct

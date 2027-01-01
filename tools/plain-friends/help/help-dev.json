@@ -17358,6 +17358,18 @@
      "text": "On a very weak connection, photos and files send faster."
     }
    ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "New",
+     "article": "messages",
+     "text": "A message that couldn't be opened can now come back by itself."
+    }
+   ]
   }
  ]
 }

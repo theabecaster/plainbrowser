@@ -37,6 +37,7 @@ public enum MessagesRules {
     /// A removal learned out of band becomes final this long after it was learned (§5;
     /// `Keeping.removalClockMs`).
     public static let pendingRemovalFinalMs: UInt64 = 30 * dayMs
+    public static let resendRequestTargets = 20
     public static let resendRequestsPerMessage = 3
     public static let resendRequestSpacingMs: UInt64 = dayMs
     public static let resendRequestWindowMs: UInt64 = 7 * dayMs

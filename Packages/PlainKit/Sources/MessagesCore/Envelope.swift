@@ -192,9 +192,7 @@ public struct EnvelopePlaintext: Equatable, Sendable {
     /// `S` = `label("plain.envelope.v1") || H`, what the sender's device key signed.
     public var signedBytes: Data { Envelope.signedBytes(header: headerBytes) }
 
-    public func isSigned(by deviceKey: Bytes32) -> Bool {
-        Crypto.verify(signature: sig, over: signedBytes, key: deviceKey)
-    }
+    public func isSigned(by deviceKey: Bytes32) -> Bool { Envelope.isSigned(header: headerBytes, sig: sig, by: deviceKey) }
 }
 
 public enum SealError: Error, Equatable, Sendable {
@@ -260,6 +258,14 @@ public enum Envelope {
         return p
     }
 
+    public static func isSigned(header: Data, sig: Data, by deviceKey: Bytes32) -> Bool {
+        Crypto.verify(signature: sig, over: signedBytes(header: header), key: deviceKey)
+    }
+
+    public static func sign(header: Data, with deviceKey: DeviceKey) throws(SealError) -> Data {
+        do { return try deviceKey.signing.sign(signedBytes(header: header)) } catch { throw .crypto }
+    }
+
     /// Signs, pads and seals to one recipient device's prekey with a fresh HPKE context (protocol
     /// §8 "Signing and sealing"). `header` must agree with `body` and `recipientPrekey`.
     public static func seal(
@@ -272,8 +278,7 @@ public enum Envelope {
               Identifiers.clientIDTimestamp(header.clientID) == header.senderTs
         else { throw SealError.headerMismatch }
         let h = header.encoded()
-        let sig: Data
-        do { sig = try deviceKey.signing.sign(signedBytes(header: h)) } catch { throw SealError.crypto }
+        let sig = try sign(header: h, with: deviceKey)
         let p = try plaintext(
             header: h, body: body, sig: sig, resend: resend, ephemeral: header.envelopeClass == .ephemeral
         )

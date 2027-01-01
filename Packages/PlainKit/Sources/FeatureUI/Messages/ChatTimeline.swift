@@ -36,8 +36,8 @@ nonisolated struct ChatTimeline: Sendable {
         case waitingForAccept(name: String?, showsLine: Bool)
         /// On their way up: the bar, in the row "Sent" takes over.
         case uploading
-        /// Waiting for an earlier upload (a chat keeps its order): under every photo, video or file that
-        /// waits and the last message.
+        /// Waiting for an earlier upload (a chat keeps its order) or for a friend with no device to take
+        /// it: under every photo, video or file that waits and the last message.
         case waitingTurn
         /// An upload that ended while the person moved the history: the bar's row stays, empty, until they
         /// let go (`ConversationViewController.mayMove`).
@@ -182,6 +182,8 @@ nonisolated struct ChatTimeline: Sendable {
                         status = .notDelivered(message.notDeliveredTo)
                     } else if delivery == .waitingForAccept {
                         status = .waitingForAccept(name: acceptName, showsLine: index == lastHeld)
+                    } else if delivery == .waitingToSend, !message.isCovered, index == lastOwn || !message.media.isEmpty || message.file != nil {
+                        status = .waitingTurn
                     } else if index == lastOwn, delivery == .sending, uploadAhead || waited.contains(message.id), !message.isCovered {
                         status = .waitingTurn
                     } else if index == lastOwn, !(isGroup && delivery == .read) {

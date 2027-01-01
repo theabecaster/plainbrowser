@@ -608,6 +608,10 @@ u64   not_after              = not_before + 604_800_000 (7 days)
    left out and the message is never failed for it: the sender fetches that member's bundles
    again and, still none, keeps the message queued ("Sending") and tries again with backoff.
    **[sender]**
+   In a chat of two a message waits the same way when none of the other person's listed devices
+   can take it, dormant ones included (rule 5): nothing goes to the sender's own devices alone. It
+   says "Waiting to send", has no end, and goes by itself, in order, once a device of theirs has a
+   current prekey (storage S6.16). In a group the message goes on without them (§6 rule 2). **[app]**
 4. **Stale limit and retirement.** A prekey is `active` until the server retires it. A server job
    (every minute) retires each prekey whose `not_after + 10 min` has passed, and a list update
    retires every prekey of a removed device. Retiring is one transaction that takes `FOR UPDATE` on
@@ -620,7 +624,8 @@ u64   not_after              = not_before + 604_800_000 (7 days)
    **[server]**
 5. **Dormant devices:** a device with no active prekey whose window contains server time is
    dormant. It is not required in message bundles, and senders skip it. Its queue keeps what it
-   already has.
+   already has. The server sends no row when a dormant device comes back with new prekeys: a
+   sender that waits for it asks `GET /v1/accounts/{id}/devices`.
 6. **Deletion.** The queue page (`messages-api.md` §6) lists this device's retired prekeys with
    their watermarks. A device deletes its private prekey P once it has committed or recorded
    (§11) every row up to P's `watermark`. No clock is involved. Hard limit: P is deleted 30 days and
@@ -1529,7 +1534,7 @@ Acknowledgement (`messages-api.md` §6) is cumulative, so no failure may block t
 | `undecryptable` | Failure record (sender, client id, time) | yes | "Waiting for this message." A `resend_request` goes to the sender's devices (below). Neither happens when the row's `seq` is at or below the conversation's deletion cutoff, a failure record for that conversation, sender and client id already exists, the row's claimed sender account and client id already have a message or a replay record (under any sender device), the client id's time is outside step 7's window, or the claimed sender is this device (storage S6.5): then only the failure record is kept |
 | `malformed`, `forged`, `stale`, `not_member`, `membership_fork` | Failure record only (no content) | yes | nothing, logged locally |
 | `duplicate` | nothing | yes | nothing |
-| `not_member` of a conversation that is not here | The decrypted envelope, marked as waiting for it, within the limits of storage S6.1 | yes | nothing until its first `commit` row |
+| `not_member` of a conversation that is not here | The decrypted envelope, marked as waiting for it, within the limits of storage S6.1; waiting messages of friends have a room of their own | yes | nothing until its first `commit` row |
 | `unverified` | The decrypted envelope, marked pending; no age limit but the time check of the re-check | yes | nothing until verified |
 | `held` | The decrypted envelope, marked held | yes | after Accept (§6) |
 
@@ -1735,7 +1740,9 @@ The record's files and the app's import transaction are storage S6.20 to S6.22. 
    cannot happen in an honest flow. If it does, a bundle from this device with this id is
    committed (the dedup key includes the device), so the app treats the message as sent with the
    answer's `seq` and logs it.
-6. An unsent item expires when its client id is 30 days old (410 `expired`, "Not Delivered").
+6. An unsent item expires when its client id is 30 days old (410 `expired`, "Not Delivered"). A
+   message of a chat of two that never left goes under a fresh client id before that (storage
+   S6.14), so a long wait for a friend's device never ends here.
    Save for Later records (signed out, older builds) are a different record, read into the
    reading list by the app (storage S6.22).
 

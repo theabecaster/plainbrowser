@@ -32,6 +32,8 @@ extension MessagesEngine {
             }
             wakeOutbox()
         }
+        // The waits for friends from before Plain was away run again.
+        startFriendLooks()
         if s.pathTask == nil, let returns = config.networkReturns {
             // The watch does not tell what changed while Plain was away.
             linkPace.forget()
@@ -1084,6 +1086,7 @@ extension MessagesEngine {
             guard s.live, startStore.sameLease(s.store) else { return nil }
             await resumeHeldNow(from: r.accountID)
             guard s.live else { return nil }
+            friendMayBeBack(r.accountID, .devices)
             // A friend's new device learns this account's name and its groups' names.
             let after = Set(s.trust[r.accountID]?.head.list.devices.map(\.deviceID) ?? [])
             if r.accountID != own.account, !before.isEmpty, !after.subtracting(before).isEmpty { await resendAccountData(to: r.accountID) }
@@ -1096,6 +1099,8 @@ extension MessagesEngine {
         case .accountDeleted(let r):
             _ = try await settleTrust([TrustItem(account: r.accountID, event: .deleted(nil))]) { db in try self.commitQueue(r.q, in: db) }[0].get()
             guard s.live, startStore.sameLease(s.store) else { return nil }
+            // What waited for them says that it will not go.
+            friendMayBeBack(r.accountID, .devices)
             return r.accountID
         case .conversationState(let r):
             let state: StoredConversationState = switch r.state { case .accepted: .active; case .request: .request; case .deleted: .deleted }
@@ -1229,6 +1234,7 @@ extension MessagesEngine {
                 notifyCountdownBlock()
             } else {
                 notifyCountdownDrained()
+                friendMayBeBack(r.accountID, .ask)
             }
             // Plain Team blocked or unblocked on another phone: a notice owed here waits or goes.
             if r.accountID == config.plainTeam { Task { await self.flushTeamForget() } }
@@ -1326,7 +1332,7 @@ extension MessagesEngine {
     /// its commits goes. What waits for one that has not begun goes by its own age.
     nonisolated static func dropHeld(_ conversation: String, in db: Database) throws {
         try db.execute(sql: "DELETE FROM held_commit WHERE conversation_server_id = ?", arguments: [conversation])
-        try db.execute(sql: "DELETE FROM held_envelope WHERE conversation_server_id = ?1 AND reason IN (2, 3) AND EXISTS (SELECT 1 FROM conversation WHERE server_id = ?1)", arguments: [conversation])
+        try db.execute(sql: "DELETE FROM held_envelope WHERE conversation_server_id = ?1 AND reason IN (2, 3, 4) AND EXISTS (SELECT 1 FROM conversation WHERE server_id = ?1)", arguments: [conversation])
     }
 
     func hasAnyHeldCommits() async -> Bool {
@@ -1938,22 +1944,46 @@ extension MessagesEngine {
         }
     }
 
-    /// Room for one more envelope of a conversation that is not here.
-    private nonisolated static func hasRoom(for row: Wire.EnvelopeRow, in db: Database) throws -> Bool {
-        let absent = "FROM held_envelope h WHERE NOT EXISTS (SELECT 1 FROM conversation c WHERE c.server_id = h.conversation_server_id)"
-        return try db.int("SELECT count(*) \(absent) AND h.conversation_server_id = ?", [row.conversationID.uuidString]) ?? 0
-            < Int64(FixedChoices.messagesHeldEnvelopesPerConversation)
-            && db.int("SELECT count(*) \(absent) AND h.sender_account = ?", [row.senderAccount.uuidString]) ?? 0
-            < Int64(FixedChoices.messagesHeldEnvelopesPerSender)
-            && db.int("SELECT count(*) \(absent)") ?? 0 < Int64(FixedChoices.messagesHeldEnvelopesOfAbsentGroups)
+    private enum Room { case whole, header, none }
+
+    /// `held_envelope.reason` of a message whose header alone is kept.
+    private nonisolated static let heldHeader: Int64 = 4
+
+    /// Room for one more envelope of a conversation that is not here. Waiting messages of friends
+    /// have a room of their own: the accounts this person accepted here or on another phone, by the
+    /// server's list, without the blocked ones, and the own account.
+    private nonisolated static func room(for row: Wire.EnvelopeRow, own: ID16, in db: Database) throws -> Room {
+        let friends = "SELECT account_id FROM friend UNION SELECT account_id FROM contact WHERE state = 1 EXCEPT SELECT account_id FROM block"
+        let isFriend = try row.senderAccount == own || db.int("SELECT ? IN (\(friends))", [row.senderAccount.uuidString]) == 1
+        // One pass: this runs for every envelope of a flood.
+        guard let used = try Row.fetchOne(
+            db,
+            sql: """
+                SELECT coalesce(sum(h.reason != \(heldHeader)), 0) AS whole, coalesce(sum(h.reason = \(heldHeader)), 0) AS headers,
+                  coalesce(sum(h.reason != \(heldHeader) AND h.conversation_server_id = ?), 0) AS here,
+                  coalesce(sum(h.reason != \(heldHeader) AND h.sender_account = ?), 0) AS theirs
+                FROM held_envelope h WHERE NOT EXISTS (SELECT 1 FROM conversation c WHERE c.server_id = h.conversation_server_id)
+                  AND (h.sender_account = ? OR h.sender_account IN (\(friends))) = ?
+                """,
+            arguments: [row.conversationID.uuidString, row.senderAccount.uuidString, own.uuidString, isFriend ? 1 : 0]
+        ) else { return .none }
+        if (used["here"] as Int64) < Int64(FixedChoices.messagesHeldEnvelopesPerConversation),
+           (used["theirs"] as Int64) < Int64(FixedChoices.messagesHeldEnvelopesPerSender),
+           (used["whole"] as Int64) < Int64(FixedChoices.messagesHeldEnvelopesOfAbsentGroups) { return .whole }
+        // A place in the chat is a message of someone else's (`leavesPlace`).
+        guard isFriend, row.envelopeClass == .message, row.senderAccount != own,
+              (used["headers"] as Int64) < Int64(FixedChoices.messagesHeldMarksOfFriends)
+        else { return .none }
+        return .header
     }
 
     /// Stores a decrypted envelope to check again later, at its own place in the queue. `reason`: 0
     /// its sender's device is not known yet, 1 its sender's identity change waits for Accept, 2 a
-    /// commit of its conversation waits, 3 its conversation is not here. With no room for one of a
-    /// conversation that is not here, it ends as one this account is not in.
+    /// commit of its conversation waits, 3 its conversation is not here, 4 the same with no room
+    /// left for a friend's message: its header waits, and the chat shows that one is missing. With no room
+    /// for that either, or for anyone else's, it ends as one this account is not in.
     private func holdEnvelope(_ row: Wire.EnvelopeRow, _ plaintext: EnvelopePlaintext, reason: Int64) async throws {
-        guard let store else { return }
+        guard let store, let own = own?.account else { return }
         let now = nowMs
         let bytes = SignedBlob.encode(plaintext.headerBytes, SignedBlob.encode(plaintext.body, plaintext.sig))
         let isTaken = try await store.write { db -> Bool in
@@ -1968,7 +1998,14 @@ extension MessagesEngine {
                 "SELECT 1 FROM held_envelope WHERE sender_account = ? AND sender_device = ? AND client_id = ?",
                 [row.senderAccount.uuidString, row.senderDevice.uuidString, row.clientID.bytes]
             ) != nil
-            if !repeated, try db.conversationRowID(row.conversationID) == nil, try !Self.hasRoom(for: row, in: db) { return false }
+            var kept = bytes, why = reason
+            if !repeated, try db.conversationRowID(row.conversationID) == nil {
+                switch try Self.room(for: row, own: own, in: db) {
+                case .whole: break
+                case .header: (kept, why) = (SignedBlob.encode(plaintext.headerBytes, SignedBlob.encode(Data(), Data())), Self.heldHeader)
+                case .none: return false
+                }
+            }
             if !repeated { try db.execute(
                 sql: """
                     INSERT INTO held_envelope (queue_number, seq, conversation_server_id, sender_account, sender_device, client_id, reason, plaintext, received_at, server_at)
@@ -1976,7 +2013,7 @@ extension MessagesEngine {
                     """,
                 arguments: [
                     Int64(row.q), Int64(row.seq), row.conversationID.uuidString, row.senderAccount.uuidString, row.senderDevice.uuidString,
-                    row.clientID.bytes, reason, bytes, Int64(now), Int64(row.at),
+                    row.clientID.bytes, why, kept, Int64(now), Int64(row.at),
                 ]
             ) }
             try Self.noteIngest(row.conversationID, seq: row.seq, in: db)
@@ -2324,14 +2361,15 @@ extension MessagesEngine {
                 db,
                 sql: """
                     SELECT id, queue_count, queue_number, seq, conversation_server_id, sender_account, sender_device, client_id,
-                      plaintext, server_at
+                      plaintext, server_at, reason
                     FROM held_envelope WHERE \(filter) ORDER BY queue_count, queue_number
                     """,
                 arguments: StatementArguments(arguments)
             ).map { r in
                 (id: r["id"] as Int64, place: Self.heldPlace(r), seq: UInt64(r["seq"] as Int64),
                  conversation: r["conversation_server_id"] as String, sender: r["sender_account"] as String, device: r["sender_device"] as String,
-                 client: r["client_id"] as Data, plaintext: r["plaintext"] as Data, serverAt: (r["server_at"] as Int64?).map { UInt64($0) })
+                 client: r["client_id"] as Data, plaintext: r["plaintext"] as Data, serverAt: (r["server_at"] as Int64?).map { UInt64($0) },
+                 isHeader: (r["reason"] as Int64) == Self.heldHeader)
             }
         }) ?? []
         var touched = Set<ID16>()
@@ -2358,6 +2396,14 @@ extension MessagesEngine {
                 guard (try? await hasHeldCommits(conversation)) == false else { continue }
             }
             guard s.live, let readStore = s.store, startStore.sameLease(readStore) else { return }
+            // The server's time when it took it (a countdown counts from it); older held rows have
+            // only the sender's.
+            let fields = Wire.EnvelopeFields(q: held.place.number, seq: held.seq, at: held.serverAt ?? h.senderTs, conversationID: conversation, header: h)
+            if held.isHeader {
+                await fileHeld(held.id, fields, result: 0, placeholder: true)
+                touched.insert(conversation)
+                continue
+            }
             let p = EnvelopePlaintext(header: h, headerBytes: header, body: body, sig: sig, bucket: MessagesRules.paddingBuckets[0])
             let device = held.device, client = held.client
             let replayed = (try? await readStore.read { db in
@@ -2389,9 +2435,6 @@ extension MessagesEngine {
                     context: OpeningState(pin: s.trust[account], replayed: replayed, chain: chain, nowMs: now, heldAt: held.place, isOwnDelete: isOwnDelete)
                 )
             }
-            // The server's time when it took it (a countdown counts from it); older held rows have
-            // only the sender's.
-            let fields = Wire.EnvelopeFields(q: held.place.number, seq: held.seq, at: held.serverAt ?? h.senderTs, conversationID: conversation, header: h)
             let leavesPlace = h.envelopeClass == .message && account != own.account
             var outcome = check(stored)
             if outcome == .needCommits, var c = stored {

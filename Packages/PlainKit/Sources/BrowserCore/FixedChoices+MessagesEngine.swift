@@ -94,6 +94,17 @@ extension FixedChoices {
     /// Outbox waits after a failure with no answer (a timeout, no network, a 5xx): the same
     /// ladder as the stream, so one recovering server sees one retry rhythm.
     public static let messagesOutboxBackoff: [TimeInterval] = [0.5, 1, 2, 5, 15, 30]
+    /// The waits between looks for a friend with no device to take a message: the outbox's ladder for
+    /// a prekey that is only minutes away, then fewer and fewer, four small requests a day at the
+    /// end, and only while Plain is open. A connect, the chat opened or a word from them looks at
+    /// once, so the last wait holds up only a phone left open on something else.
+    public static let messagesAwayLooks: [TimeInterval] = [0.5, 1, 2, 5, 15, 30, 60, 300, 900, 3600, 21600]
+    /// Such a sign looks at most once in this long for the same friend: opening a chat again and
+    /// again asks for nothing new.
+    public static let messagesAwayLookGap: TimeInterval = 60
+    /// A message that never left and is this old goes under a fresh client id: the server takes one
+    /// of at most 30 days. Two days of margin, for tries on a bad link and a clock that is off.
+    public static let messagesRenewIDAfter: TimeInterval = 28 * 86_400
     /// Once the server can be reached again, a send that waited only for want of an answer goes at a
     /// random moment within this long: the phones an outage held do not all come back at once, and
     /// a second is still at once to a person.
@@ -256,9 +267,13 @@ extension FixedChoices {
     /// one conversation may hold, so one account never takes the others' room.
     public static let messagesHeldEnvelopesPerSender = 1000
     /// Envelopes that may wait for all conversations this phone does not hold: five full ones, about
-    /// 5 MB of text. Past it the server is filling the device, and a row is refused as one of a
-    /// conversation the account is not in.
+    /// 5 MB of text. Accounts this person accepted have a room of this size, with the same limits
+    /// inside, and all others one of theirs. Past it a row is refused as one of a conversation the
+    /// account is not in.
     public static let messagesHeldEnvelopesOfAbsentGroups = 5000
+    /// Messages of accepted accounts that came with their room full: the header alone waits, and the
+    /// chat shows that a message is missing once it is here. One more full conversation, about 0.5 MB.
+    public static let messagesHeldMarksOfFriends = 1000
     /// Commit rows that may wait for all conversations this phone does not hold: more than an
     /// account's groups begin at once.
     public static let messagesHeldCommitsOfAbsentGroups = 1000

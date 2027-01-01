@@ -411,6 +411,7 @@ nonisolated enum MessagesWording {
         switch delivery {
         case .sending: sending
         case .waitingForAccept: sendsWhenAccepted(by: nil)
+        case .waitingToSend: waitingToSend
         case .sent, .delivered: sent
         case .read: read
         case .failed: notSent

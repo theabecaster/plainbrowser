@@ -422,6 +422,8 @@ public struct MessageItem: Identifiable, Hashable, Sendable {
         case sending
         /// Held until the other side accepts the request.
         case waitingForAccept
+        /// Held until the other person has a device that can take it. It can last months.
+        case waitingToSend
         case sent
         case delivered
         case read

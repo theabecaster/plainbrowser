@@ -542,7 +542,9 @@ stop() {
   trap "" HUP INT TERM
   exec {hb}>&-
   local n=0
-  while [[ ! -e $d/rc ]] && alive && (( n++ < kw * 3 )); do sleep 0.2; done
+  # The agent needs $half and, on a busy Mac, many seconds of ps more. Booted out before its KILL it
+  # leaves what ignores TERM. A KILL here leaves it to sweep.
+  while [[ ! -e $d/rc ]] && alive && (( n++ < kw * 15 )); do sleep 0.2; done
   drain; finish; exit $1
 }
 mkfifo $d/hb && : >$d/out && sysopen -rw -o cloexec -u hb $d/hb && sysopen -r -o cloexec -u o $d/out || { rm -rf -- $d; exit 1; }

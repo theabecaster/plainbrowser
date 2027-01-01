@@ -334,10 +334,10 @@ extension MessagesEngine {
         // Plain opens without a connection, again and again.
         await t.server.fail("/v1/queue", times: 1_000)
         for _ in 0..<2 {
-            let asked = await t.server.count("/v1/queue?")
+            let asked = await t.server.exact("GET /v1/queue")
             await t.ben.engine.setActive(true)
             // The upkeep that deletes keys comes before the queue.
-            try await eventually("it asked for the queue") { await t.server.count("/v1/queue?") > asked }
+            try await eventually("it asked for the queue") { await t.server.exact("GET /v1/queue") > asked }
             try await t.ben.engine.closeForTest()
         }
         #expect(t.hasPrivateKey(first))

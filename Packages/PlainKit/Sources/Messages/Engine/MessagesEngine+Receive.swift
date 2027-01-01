@@ -1306,9 +1306,17 @@ extension MessagesEngine {
         // send again.
         let target = marks.committed
         guard target > marks.acked else { return }
-        guard let answer: Wire.AckResponse = await bestEffortAuthed(token: token, { token in
-            try await self.api.call("POST", "/v1/queue/ack", token: token, body: Wire.AckRequest(through: target))
-        }) else { return }
+        if await serverWantsNone(of: .acks) { return }
+        guard s.live, s.token == token, startStore.sameLease(s.store), !s.queueResetOwed, !s.acksStopped, s.queueResets == resets else { return }
+        let answer: Wire.AckResponse
+        do {
+            answer = try await api.call("POST", "/v1/queue/ack", token: token, body: Wire.AckRequest(through: target))
+        } catch {
+            handleBestEffortSessionError(error, session: s.key, token: token)
+            guard s.live, s.token == token, startStore.sameLease(s.store) else { return }
+            if let asked = error.askedWait { _ = await serverAsksToWait(.acks, asked, s, in: startStore) }
+            return
+        }
         guard s.live, s.token == token, let writeStore = s.store, startStore.sameLease(writeStore) else { return }
         // Lost, the next batch or connect acknowledges again (the server takes a repeat).
         await writeStore.attempt("messages.ackMark") { db -> Void in

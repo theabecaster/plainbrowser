@@ -1499,7 +1499,7 @@ whose card moved is not started again and not counted by `DeviceStartsPerHour`.
 | 426 | `upgrade_required` | any | "Update Plain to use Messages." |
 | 429 | `rate_limited`, `quota` | any | Wait `retry_after_s`, then retry; the outbox shows "Waiting to send" |
 | 503 | `not_ready` | §9 | The attachment's upload in parts has not finished: ask again after `retry_after_s` |
-| 5xx | `internal`, `unavailable` | any | Retry with the backoff of §6 |
+| 5xx | `internal`, `unavailable` | any | Retry with the backoff of §6, and not before `Retry-After` when it is there, believed for at most 60 s: bundles and acknowledgements each as a whole |
 
 Auth's endpoints answer with auth §10's codes (a malformed body there is `bad_request`).
 

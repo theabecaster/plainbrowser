@@ -443,6 +443,8 @@ final class AccountSession {
     /// one more when asked meanwhile.
     var telling: Task<Void, Never>?
     var tellAsked = false
+    /// The server's waits that run, each with its end (`serverWaitRuns`).
+    var serverWaits: [ServerWait: UInt64] = [:]
     var tellsBatch = false
     /// The active loop's drain and a background send's never interleave.
     var draining = false

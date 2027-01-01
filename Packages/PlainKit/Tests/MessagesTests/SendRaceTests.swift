@@ -340,11 +340,14 @@ import Testing
         await p.ana.engine.setActive(true)
         try await eventually("asks to sign in again") { await p.ana.probe.account == .signInAgain }
         await p.ana.engine.setActive(false)
+        // An answer or the copy would settle the record before the look at it.
+        for path in [Self.bundles, Self.history] { await p.server.hold(path, of: "ana") }
         try await p.ana.engine.signInForDevelopment(name: "ana")
         try await eventually("back") { await p.ana.probe.account.isReady }
         #expect(await p.ana.engine.own?.device != device)
         #expect(await records(p.ana).map(\.unsent) == [unsentFirst])
         if !unsentFirst { try await p.ana.engine.unsend(messageID: id, conversationID: p.chat) }
+        for path in [Self.bundles, Self.history] { await p.server.release(path) }
         await p.ana.engine.setActive(true)
         try await eventually("unsent on Ben's") { await p.ben.texts(in: p.chat) == ["hello", "<unsent>"] }
         try await eventually("nothing waits any more") {

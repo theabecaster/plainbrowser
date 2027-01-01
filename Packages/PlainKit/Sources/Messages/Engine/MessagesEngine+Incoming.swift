@@ -32,10 +32,13 @@ extension MessagesEngine {
     /// Under `Attachments/`, so it goes with it at a sign-out.
     private func incomingPath() -> URL? { attachmentsFolder()?.appending(path: "Incoming") }
 
-    /// Nil when it can't be kept out of the backup: then no part is kept. Asked each time, since a run
-    /// can end between making the folder and marking it.
-    func incomingFolder() -> URL? {
-        guard var folder = incomingPath(), !incomingIsBackedUpForTest else { return nil }
+    func incomingFolder() -> URL? { incomingPath().flatMap(unbackedFolder) }
+
+    /// Nil when it can't be kept out of the backup: then no sealed object is kept there. Asked each
+    /// time, since a run can end between making the folder and marking it.
+    func unbackedFolder(_ path: URL) -> URL? {
+        guard !incomingIsBackedUpForTest else { return nil }
+        var folder = path
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
@@ -262,9 +265,9 @@ extension MessagesEngine {
                 file = try await fetchSealed(object, token: token)
             } catch let error as URLError {
                 guard error.code != .cancelled, error.code != .dataLengthExceedsMaximum, active, scope?.live == true,
-                      gotFurther(object), let wait = FixedChoices.messagesTransferRetries.first
+                      gotFurther(object)
                 else { throw error }
-                await config.sleep(wait)
+                await config.sleep(transferWait(0))
                 continue
             } catch is CancellationError {
                 throw URLError(.cancelled)

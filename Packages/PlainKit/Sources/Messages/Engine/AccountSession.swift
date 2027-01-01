@@ -467,6 +467,16 @@ final class AccountSession {
     var uploadTasks: [Int64: UploadTask] = [:]
     /// By the prepared file's name, which no other item ever has.
     var openReserves: [String: OpenReserve] = [:]
+    /// The server ids of the kept sealed files whose hash this launch has seen to be right.
+    var checkedSending: Set<String> = []
+    var places = UploadPlaces()
+    /// `again`: asked for while it ran, which may have read the rows before.
+    var grantingPlaces: (isRunning: Bool, again: Bool) = (false, false)
+    /// Open uploads in parts by row, and when the server first did not know one, by its server id.
+    var uploadReach: [Int64: UploadReach] = [:]
+    var unknownUploads: [String: UInt64] = [:]
+    /// `again`: asked for while it ran, which may have read the list before.
+    var endingUploads: (isRunning: Bool, again: Bool) = (false, false)
     var loadTasks: [Int64: (id: UUID, task: Task<Void, Never>)] = [:]
     /// Profile and group pictures on their way up.
     var pictureUploads: [UUID: (since: ContinuousClock.Instant, task: Task<HTTPURLResponse, any Error>)] = [:]
@@ -516,7 +526,10 @@ final class AccountSession {
     var actsBeingStored = 0
     /// Made when first needed, removed on retire.
     var stagingFolder: URL?
+    /// The rows of the last run are marked in this session's store.
     var transfersRecovered = false
+    /// The rows of a run that died are being marked: nothing starts from them yet.
+    var recoveringTransfers = false
 
     // Share profile.
     var liveCodes: [(n: String, issued: ContinuousClock.Instant)] = []
@@ -870,6 +883,7 @@ final class AccountSession {
         for running in uploadTasks.values { running.task.cancel() }
         uploadTasks = [:]
         openReserves = [:]
+        places = UploadPlaces()
         for upload in pictureUploads.values { upload.task.cancel() }
         pictureUploads = [:]
         for download in pictureDownloads.values { download.task.cancel() }

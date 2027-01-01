@@ -1207,6 +1207,8 @@ public final class MessagesThread {
     @ObservationIgnored var readAnsweredForTests: (@MainActor () async -> Void)?
     /// Called when a read's check of the anchors is back, before it changes anything.
     @ObservationIgnored var anchorsCheckedForTests: (@MainActor () async -> Void)?
+    /// A read that began has not shown yet.
+    var isReadingForTests: Bool { generation > shownRead }
     struct StatsForTests: Equatable, Sendable {
         var optimisticHere = 0
         var optimisticOff = 0

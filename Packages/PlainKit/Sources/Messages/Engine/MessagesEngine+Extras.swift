@@ -769,9 +769,9 @@ extension MessagesEngine {
     /// once more. The accept is safe to repeat, so a kill before the reserve repeats it. Still
     /// `request_pending` after it: the other side has not accepted, and the caller holds.
     /// `idempotencyKey`: the same one with the same `body` repeats a reserve that got no answer.
-    func reserveAttachment(
+    func reserveAttachment<Answer: Decodable>(
         _ body: Wire.AttachmentReserveRequest, token: String, replying: Bool, idempotencyKey: String? = nil
-    ) async throws(APIError) -> Wire.AttachmentReserveResponse {
+    ) async throws(APIError) -> Answer {
         let idempotencyKey = idempotencyKey ?? Identifiers.makeClientID(nowMs: nowMs).uuidString
         do {
             return try await api.call("POST", "/v1/attachments", token: token, body: body, idempotencyKey: idempotencyKey)
@@ -797,7 +797,7 @@ extension MessagesEngine {
         let key = Crypto.random32()
         let sealed = try AttachmentCipher.seal(plain, key: key)
         let hash = Crypto.sha256(sealed)
-        let reserved = try await reserveAttachment(
+        let reserved: Wire.AttachmentReserveResponse = try await reserveAttachment(
             Wire.AttachmentReserveRequest(conversationID: conversation, size: UInt64(sealed.count), sha256: hash, kind: kind),
             token: token, replying: replying
         )

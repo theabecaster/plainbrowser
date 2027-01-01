@@ -341,8 +341,8 @@ import Testing
     @Test func thePathIsWatchedAfterAQuickReturn() async throws {
         let phone = try await Phone.make()
         try await phone.leavesAndReturns()
-        #expect(phone.path.withLock { $0 != nil })
         #expect(await phone.ana.engine.watchesPath)
+        try await eventually("the watch runs") { phone.path.withLock { $0 != nil } }
         await phone.stop()
     }
 

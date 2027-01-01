@@ -454,6 +454,12 @@ extension FixedChoices {
     /// An upload or download that fails for the network tries again on this ladder (seconds)
     /// and on each reconnect; an upload past its last step marks the message Not Delivered.
     public static let messagesTransferRetries: [TimeInterval] = [2, 10, 30, 120, 600]
+    /// Each of those waits is moved by up to this share either way, as a reconnect's: the phones an
+    /// outage held do not all ask in the same second.
+    public static let messagesTransferJitter = 0.2
+    /// A time the server named is never cut short: up to the same share comes on top, and at most this
+    /// much, so a wait of hours stays what the server said.
+    public static let messagesTransferServerSpread: TimeInterval = 30
     /// A download that got this much further than ever before starts that ladder over, so on a link
     /// that keeps breaking it goes on as long as it gets anywhere: 4 KB is 7 s at 5 kbit/s.
     public static let messagesDownloadStep = 4096
@@ -484,6 +490,41 @@ extension FixedChoices {
     /// Sealed files kept between two tries, for a request the server may have taken, are this large in
     /// all: one of the largest size. Past it the oldest goes, and its item is sealed and reserved anew.
     public static let messagesOpenReservesMaxBytes = messagesVideoMaxBytes
+    /// A part of an upload is as large as the link carries in this time: a text waits no longer for its
+    /// turn, and a cut costs no more.
+    public static let messagesPartAim: TimeInterval = 5
+    /// The next part is at most this many times the last, and on a new network this many until so many
+    /// were answered: the first ones say little of the link.
+    public static let messagesPartGrowth = 4
+    public static let messagesPartFirstGrowth = 2
+    public static let messagesPartsUntilKnown = 4
+    /// After the server had no room for a part, the next few are at most this large: it keeps a share
+    /// of its room for these.
+    public static let messagesPartCrowdedBytes = 64 << 10
+    /// The server puts an upload together within seconds; asked for that long, then on the ladder.
+    public static let messagesPartsFinalWaits: [TimeInterval] = [1, 2, 5, 5, 5, 5, 5]
+    /// An open upload the server does not know is asked for once more after this long: while the
+    /// server is replaced by a new one, some requests meet the old one.
+    public static let messagesPartsUnknownWait: TimeInterval = 120
+    /// So many uploads of one photo or file may end without an object; then it is Not Delivered.
+    public static let messagesUploadReplacements = 3
+    /// How long the server keeps an upload after a part (api §9): briefly, then for a day once the
+    /// lesser of this share and these bytes is stored. A photo that is Not Delivered keeps its sealed
+    /// file no longer.
+    public static let messagesPartsKeepFew: TimeInterval = 3600
+    public static let messagesPartsKeep: TimeInterval = 24 * 3600
+    public static let messagesPartsKeepShare = 8
+    public static let messagesPartsKeepBytes = 1 << 20
+    /// So many photos and files go up in parts at once, each with a sealed copy on the phone, and one of
+    /// them at most is larger than this: a long video leaves room for a photo, and the server's limit on
+    /// open uploads is never near.
+    public static let messagesUploadPlaces = 2
+    public static let messagesUploadSmallBytes = 8 << 20
+    /// The smallest upload goes first, and every so many times the one that waited longest: a stream of
+    /// photos never stops a video.
+    public static let messagesUploadFairTurn = 4
+    /// A part waits for texts that would go now, at most `messagesHistoryHoldLimit`, and looks this often.
+    public static let messagesPartTextLook: Duration = .milliseconds(100)
     /// An upload of `bytes` may hear nothing for this long. URLSession takes a whole photo at once
     /// and hears nothing while it drains, so the limit is the time it needs at 20 kbit/s. No less
     /// than any request's; no more than 2 minutes, since a dead link holds the chat's later messages

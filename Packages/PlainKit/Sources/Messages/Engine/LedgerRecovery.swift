@@ -485,6 +485,7 @@ extension MessagesEngine {
         await settleTrustTurns()
         let flushKey = current.key
         let savedStore = current.store
+        let savedMarked = current.transfersRecovered
         let savedToken = current.token
         let savedDeviceKey = current.deviceKey
         let savedOwn = current.own
@@ -519,7 +520,6 @@ extension MessagesEngine {
             sessionStore.lease.revoke()
             sessionStore.close()
             if current.key == flushKey {
-                current.store = savedStore
                 current.token = savedToken
                 current.deviceKey = savedDeviceKey
                 current.own = savedOwn
@@ -532,6 +532,7 @@ extension MessagesEngine {
                 current.lastSettings = savedLastSettings
                 current.profilePhoto = savedProfilePhoto
                 current.profilePhotoLoaded = savedProfilePhotoLoaded
+                takeBack(savedStore, transfersMarked: savedMarked)
             }
         }
 

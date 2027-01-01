@@ -419,6 +419,91 @@ import Testing
         await a.stop()
     }
 
+    // MARK: Uploads in parts
+
+    private static let part = "PUT /v1/attachments/"
+
+    /// Ana's file lost a part's answer, and then Ben went away: it waits for him, with its upload open.
+    private func waitsInParts(_ picks: MediaTests.Picks) async throws -> (away: Away, id: String) {
+        let a = try await Away.make()
+        await a.back()
+        await a.server.setTakesParts(true)
+        await a.server.fail("PUT /bucket/", times: 1)
+        await a.server.loseAnswer(Self.part, times: 1)
+        await a.server.hold(Self.part)
+        a.time.release()
+        let id = await MediaTests().send([OutgoingAttachment(kind: .file, file: picks.file("a.bin", bytes: 20_000), name: "a.bin")], from: a.ana, in: a.conversation)
+        try await eventually("a part is on its way") { await a.server.waitingCount(Self.part) == 1 }
+        a.time.hold()
+        await a.ben.engine.setActive(false)
+        await a.server.setDormant(a.phone, true)
+        await a.ana.engine.forgetDevicesForTest()
+        await a.server.release(Self.part)
+        let store = try #require(await a.ana.engine.store)
+        try await eventually("the next try is set") {
+            (try? await store.read { try $0.int("SELECT count(*) FROM attachment WHERE state = 10 AND attempts = 2") }) == 1
+        }
+        a.time.pass(FixedChoices.messagesTransferRetries[1] * 1.5)
+        try await eventually("it waits") { await a.rows().first?.waits == true }
+        return (a, id)
+    }
+
+    /// Also one that was cut asks first whether he can take it, and then goes on where it was.
+    @Test(.timeLimit(.minutes(2))) func anUploadInPartsAsksBeforeItGoesOn() async throws {
+        let (a, _) = try await waitsInParts(MediaTests.Picks())
+        try await a.pass(days: 0.01)
+        #expect(await a.server.partLog.count == 1)
+        #expect(await a.server.count("GET /v1/attachments/") == 0)
+        try await a.backAndOpened()
+        try await eventually("Ben has it", seconds: 30) { await a.came().count == 1 }
+        #expect(await a.server.resumableReserves == 1)
+        #expect(await a.server.partLog.reduce(0) { $0 + $1.range.count } == AttachmentCipher.sealedLength(plaintextLength: 20_000))
+        await a.stop()
+    }
+
+    /// The places are for uploads that go on: another chat's take its own, and it goes up again later.
+    @Test(.timeLimit(.minutes(2))) func anUploadThatWaitsForAFriendHoldsNoOther() async throws {
+        let picks = MediaTests.Picks(), media = MediaTests()
+        let (a, _) = try await waitsInParts(picks)
+        let cora = await Away.device(a.server, a.time)
+        try await cora.signUp(name: "cora", handle: "cora")
+        await cora.engine.setActive(true)
+        let other = try await a.ana.engine.openConversation(withAccount: cora.accountID)
+        let store = try #require(await a.ana.engine.store)
+        try await store.write { db in
+            try db.execute(sql: """
+                CREATE TEMP TRIGGER all_in_parts AFTER INSERT ON main.attachment WHEN NEW.direction = 1
+                BEGIN UPDATE attachment SET whole_cut = 1 WHERE id = NEW.id; END
+                """)
+        }
+        await a.server.hold(Self.part)
+        for name in ["b.bin", "c.bin"] {
+            _ = await media.send([OutgoingAttachment(kind: .file, file: picks.file(name, bytes: 20_000), name: name)], from: a.ana, in: other)
+        }
+        try await eventually("both have a place") { await a.server.resumableReserves == 3 }
+        await a.server.release(Self.part)
+        try await eventually("Cora has both", seconds: 30) { await cora.texts(in: other).count == 2 }
+        #expect(await a.rows().first?.waits == true)
+        try await eventually("its upload was given up") { await a.server.count("DELETE /v1/attachments/") == 1 }
+        try await a.backAndOpened()
+        try await eventually("Ben has his", seconds: 30) { await a.came().count == 1 }
+        await a.stop(cora)
+    }
+
+    /// A text behind it waits for him as behind any photo, and goes with it at his return.
+    @Test(.timeLimit(.minutes(2))) func aTextBehindAnUploadInPartsWaitsNoLonger() async throws {
+        let (a, id) = try await waitsInParts(MediaTests.Picks())
+        _ = await a.ana.send("after", in: a.conversation)
+        // No step of the upload's ladder stands between his return and the two.
+        try await a.backAndOpened()
+        let back = a.now
+        try await eventually("both, in order", seconds: 30) { await a.came().count == 2 }
+        #expect(await a.came().last == "after")
+        #expect(a.now == back)
+        #expect(await MediaTests().item(id, on: a.ben, in: a.conversation) != nil)
+        await a.stop()
+    }
+
     // MARK: The friend's side changes
 
     /// Signed in on a new phone; the old one stays away.

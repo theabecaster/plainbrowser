@@ -413,6 +413,83 @@ actor FakeServer: MessagesTransport {
         var expiresAt: UInt64?
         /// The end of its signed address.
         var addressEnds: UInt64 = .max
+        /// An upload in parts: its grid, and what is stored by start.
+        var unit: Int?
+        var parts: [Int: Data] = [:]
+        var ends: UInt64 = .max
+        var isGone = false
+
+        var received: Int { bytes == nil ? parts.values.reduce(0) { $0 + $1.count } : size }
+        var isWhole: Bool { received == size }
+    }
+    /// Whether this server knows uploads in parts (api §9); an older one ignores `resumable`.
+    private(set) var takesParts = false
+    func setTakesParts(_ on: Bool) { takesParts = on }
+    /// So many finalizes find the object still being put together.
+    private var assemblyAsks = 0
+    func setAssemblyAsks(_ asks: Int) { assemblyAsks = asks }
+    /// So many times a whole upload loses its first part before it is put together.
+    private var lostParts = 0
+    func loseParts(_ times: Int) { lostParts = times }
+    /// Each part that was stored, and how many downloads met an object that is not final.
+    private(set) var partLog: [(id: ID16, range: Range<Int>)] = []
+    /// Each part that was sent, stored or not.
+    private(set) var partLimits: [(bytes: Int, seconds: TimeInterval)] = []
+    private(set) var notReadyAnswers = 0
+    private(set) var resumableReserves = 0
+    /// The most requests with a part at once.
+    private(set) var partsAtOnce = (now: 0, most: 0)
+    /// The most uploads in parts that were open at once, asked at each reserve.
+    private(set) var openUploadsMost = 0
+    /// Parts that came while a bundle was held.
+    private(set) var partsBesideBundles = 0
+    /// Runs before each reserve and each part is answered.
+    private var beforeUploadRequest: (@Sendable () async -> Void)?
+    func setBeforeUploadRequest(_ hook: @escaping @Sendable () async -> Void) { beforeUploadRequest = hook }
+    func setUploadEnd(_ id: ID16, _ ends: UInt64) { attachments[id]?.ends = ends }
+    func setUploadSize(_ id: ID16, _ size: Int, isWhole: Bool) {
+        attachments[id]?.size = size
+        if isWhole { attachments[id]?.bytes = Data(count: size) }
+    }
+    func setObjectEnd(_ id: ID16, _ ends: UInt64) { attachments[id]?.expiresAt = ends }
+    func endUpload(_ id: ID16) { attachments[id]?.isGone = true }
+    func forgetUpload(_ id: ID16) { attachments[id] = nil }
+
+    private func refusal(_ status: Int, _ code: String) -> (Int, Any?) { (status, ["error": code, "message": code]) }
+
+    /// The routes of an upload in parts, as the server answers them.
+    private func handleParts(_ method: String, _ id: ID16, owner: String, _ request: URLRequest) -> (Int, Any?) {
+        guard takesParts, var a = attachments[id], a.owner == owner, let unit = a.unit else { return refusal(404, "not_found") }
+        if a.isGone || (a.expiresAt == nil && !a.isWhole && a.ends <= nowMs()) { return method == "DELETE" ? (204, nil) : refusal(410, "gone") }
+        switch method {
+        case "GET":
+            var ranges: [[Int]] = []
+            for (start, part) in a.bytes.map({ [0: $0] }) ?? a.parts where !part.isEmpty { ranges.append([start, start + part.count]) }
+            return (200, [
+                "attachment_id": id.uuidString, "size": a.size, "received": ranges.sorted { $0[0] < $1[0] }, "complete": a.isWhole,
+                "final": a.expiresAt != nil, "unit": unit, "max": (1 << 20) / unit * unit, "ends_at": a.ends,
+            ])
+        case "DELETE":
+            if a.expiresAt != nil { return refusal(409, "already_final") }
+            a.isGone = true
+            attachments[id] = a
+            return (204, nil)
+        default:
+            let numbers = (request.value(forHTTPHeaderField: "Content-Range") ?? "").split { !$0.isNumber }.compactMap { Int($0) }
+            guard numbers.count == 3, numbers[2] == a.size, let body = request.httpBody, numbers[1] < a.size, body.count == numbers[1] - numbers[0] + 1,
+                  numbers[0] % unit == 0, body.count % unit == 0 || numbers[1] == a.size - 1, body.count <= 1 << 20,
+                  request.value(forHTTPHeaderField: "Content-Type") == "application/octet-stream"
+            else { return refusal(400, "malformed") }
+            let range = numbers[0] ..< numbers[1] + 1
+            if a.expiresAt == nil, a.parts[range.lowerBound] != body {
+                if a.parts.contains(where: { ($0.key ..< $0.key + $0.value.count).overlaps(range) }) { return refusal(409, "part_conflict") }
+                a.parts[range.lowerBound] = body
+                a.ends = nowMs() + (a.received * 8 >= a.size ? 86_400_000 : 3_600_000)
+                partLog.append((id, range))
+            }
+            attachments[id] = a
+            return (200, ["received_bytes": a.received, "complete": a.isWhole])
+        }
     }
     /// The first answer under each idempotency key of a reserve, with the body it answered (api §3).
     private var reserveAnswers: [String: (body: Data?, answer: [String: Any])] = [:]
@@ -991,6 +1068,13 @@ actor FakeServer: MessagesTransport {
         for request in pending { _ = try? await answer(request) }
     }
 
+    /// What came in the parts' own session.
+    private(set) var partSession: [String] = []
+    func partData(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        partSession.append("\(request.httpMethod ?? "GET") \(request.url?.path ?? "")")
+        return try await data(for: request)
+    }
+
     func data(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         if let path = request.url?.path, deferredPaths.contains(where: { path.contains($0) }) {
             deferred.append(request)
@@ -1016,6 +1100,11 @@ actor FakeServer: MessagesTransport {
         let method = request.httpMethod ?? "GET"
         requests.append("\(method) \(path)")
         if method == "POST", path == "/v1/attachments" { reserveTimes.append(nowMs()) }
+        let isPart = method == "PUT" && path.hasSuffix("/parts")
+        if isPart, waiting["POST /v1/bundles"]?.isEmpty == false { partsBesideBundles += 1 }
+        if isPart || (method == "POST" && path == "/v1/attachments"), let beforeUploadRequest { await beforeUploadRequest() }
+        if isPart { partsAtOnce = (partsAtOnce.now + 1, max(partsAtOnce.most, partsAtOnce.now + 1)) }
+        defer { if isPart { partsAtOnce.now -= 1 } }
         if let body = request.httpBody { bodyLimits["\(method) \(path)", default: []].append((body.count, request.timeoutInterval)) }
         if method == "POST", path == "/v1/bundles", let body = request.httpBody,
            let bundle = try? Wire.decode(Wire.BundleRequest.self, from: body) {
@@ -1049,6 +1138,7 @@ actor FakeServer: MessagesTransport {
         if let raw = rawAnswers[path] {
             return (raw, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: nil)!)
         }
+        if method == "PUT", path.hasSuffix("/parts") { partLimits.append((request.httpBody?.count ?? 0, request.timeoutInterval)) }
         if let client = request.value(forHTTPHeaderField: "Plain-Client") { requestsBy[client, default: []].append("\(method) \(path)") }
         if let key = heldPaths.first(where: { "\(method) \(path)".contains($0.key) && ($0.value == nil || $0.value == session(request)?.name) })?.key {
             await withCheckedContinuation { waiting[key, default: []].append($0) }
@@ -1701,6 +1791,18 @@ actor FakeServer: MessagesTransport {
             }
             let id = ID16.random()
             reservedKinds.append(kind)
+            if takesParts, body["resumable"] as? Bool == true {
+                resumableReserves += 1
+                let unit = max(4096, (size + 2047) / 2048 + 4095) / 4096 * 4096, ends = nowMs() + 3_600_000
+                attachments[id] = Attachment(conversation: conversation, owner: session.name, size: size, sha256: sha, unit: unit, ends: ends)
+                openUploadsMost = max(openUploadsMost, attachments.values.filter { $0.unit != nil && $0.bytes == nil && !$0.isGone }.count)
+                let answer: [String: Any] = [
+                    "attachment_id": id.uuidString, "expires_at": nowMs() + attachmentLife,
+                    "parts": ["unit": unit, "max": (1 << 20) / unit * unit, "ends_at": ends],
+                ]
+                reserveAnswers[idempotencyKey] = (request.httpBody, answer)
+                return (200, answer)
+            }
             let addressEnds = nowMs() + 300_000
             attachments[id] = Attachment(conversation: conversation, owner: session.name, size: size, sha256: sha, addressEnds: addressEnds)
             let answer: [String: Any] = [
@@ -1711,13 +1813,40 @@ actor FakeServer: MessagesTransport {
             return (200, answer)
         case ("POST", "attachments") where parts.count == 4 && parts[3] == "finalize":
             guard let id = ID16(uuidString: parts[2]), var a = attachments[id], a.owner == session.name else { return error(404, "not_found") }
+            if a.unit != nil, a.bytes == nil {
+                if a.isGone { return error(410, "gone") }
+                if lostParts > 0, a.isWhole {
+                    lostParts -= 1
+                    a.parts[0] = nil
+                    attachments[id] = a
+                }
+                guard a.isWhole else { return error(409, "not_uploaded") }
+                if assemblyAsks > 0 {
+                    assemblyAsks -= 1
+                    return error(409, "idempotency_in_progress")
+                }
+                let whole = a.parts.sorted { $0.key < $1.key }.reduce(into: Data()) { $0 += $1.value }
+                guard Crypto.sha256(whole).raw.base64EncodedString() == a.sha256 else {
+                    attachments[id]?.isGone = true
+                    return error(410, "gone")
+                }
+                a.bytes = whole
+            }
             guard a.bytes != nil else { return error(409, "not_uploaded") }
             if a.expiresAt == nil { a.expiresAt = nowMs() + attachmentLife }
             attachments[id] = a
             return (200, ["attachment_id": id.uuidString, "size": a.size, "expires_at": a.expiresAt!])
+        case ("GET", "attachments") where parts.count == 4 && parts[3] == "parts", ("PUT", "attachments") where parts.count == 4 && parts[3] == "parts",
+             ("DELETE", "attachments") where parts.count == 3:
+            guard let id = ID16(uuidString: parts[2]) else { return error(404, "not_found") }
+            return handleParts(method, id, owner: session.name, request)
         case ("GET", "attachments") where parts.count == 3:
             guard let id = ID16(uuidString: parts[2]), let a = attachments[id], conversations[a.conversation]?.members.contains(me.id) == true
             else { return error(404, "not_found") }
+            if a.unit != nil, a.expiresAt == nil, !a.isGone {
+                notReadyAnswers += 1
+                return error(503, "not_ready")
+            }
             guard let expires = a.expiresAt, expires > nowMs() else { return error(410, "gone") }
             return (200, ["url": "https://fake.invalid/bucket/\(id.uuidString)", "url_expires_at": nowMs() + 300_000, "expires_at": expires])
         case ("POST", "queue"):

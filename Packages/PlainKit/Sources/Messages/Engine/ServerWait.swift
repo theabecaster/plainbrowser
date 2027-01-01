@@ -1,5 +1,6 @@
 import BrowserCore
 import Foundation
+import MessagesCore
 import PlainSQLite
 
 /// A wait the server named, as far as it is believed.
@@ -111,6 +112,37 @@ extension MessagesEngine {
         let chats = Set(s.longHeld.values)
         s.longHeld = [:]
         await showHeld(chats)
+    }
+
+    /// The same for an upload: one that rests until the time of a server that failed, not one on its
+    /// own ladder. It stays while a try asks again, until bytes go up (`uploadGoesUp`).
+    func showHeldUploads() async {
+        guard let s = scope, let store = s.store else { return }
+        let now = nowMs
+        let resting = try? await store.read { db -> [(id: String, chat: String)] in
+            let ends = try [Self.reserveWaitsKey, Self.partWaitsKey].flatMap { key in
+                try db.engineValue(key).flatMap { try? JSONDecoder().decode(ReserveWaits.self, from: $0) }?.failureEnds(now: now) ?? []
+            }
+            guard !ends.isEmpty else { return [] }
+            return try Row.fetchAll(
+                db,
+                sql: """
+                    SELECT m.client_id, o.created_at, c.server_id, a.next_attempt_at FROM outbox o JOIN message m ON m.id = o.message_id
+                    JOIN conversation c ON c.id = o.conversation_id JOIN attachment a ON a.message_id = m.id AND a.direction = 1 AND a.state = 10
+                    WHERE o.kind = 0 AND o.state = 6
+                    """
+            ).compactMap { r -> (id: String, chat: String)? in
+                guard Self.isLongHeld(queuedAt: r["created_at"], now: now), ends.contains(UInt64(clamping: r["next_attempt_at"] as Int64)) else { return nil }
+                return ID16(blob: r["client_id"] as Data?).map { (id: $0.uuidString, chat: r["server_id"] as String) }
+            }
+        }
+        guard let resting, s.live else { return }
+        for one in resting where s.heldUploads.insert(one.id).inserted { emit(.messagesChanged(conversationID: one.chat)) }
+    }
+
+    /// Its reserve was taken, or bytes of it are there.
+    func uploadGoesUp(_ message: String, in conversation: String) {
+        if scope?.heldUploads.remove(message) != nil { emit(.messagesChanged(conversationID: conversation)) }
     }
 
     private func showHeld(_ chats: Set<String>) async {

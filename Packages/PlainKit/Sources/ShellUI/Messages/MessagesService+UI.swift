@@ -1350,6 +1350,7 @@ final class MessagesServiceModel: MessagesUIModel {
         message.seenBy = item.seenBy.map(person)
         message.editHistory = item.editHistory
         message.isHidden = item.isHidden
+        message.uploadWaits = item.uploadWaits
         if let c = item.countdown {
             let phase: ChatCountdown.Phase = switch c.phase {
             case .running: .running

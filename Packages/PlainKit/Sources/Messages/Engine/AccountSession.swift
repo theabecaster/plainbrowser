@@ -457,6 +457,8 @@ final class AccountSession {
     var serverHoldsSends = false
     /// The messages shown as "Waiting to send" for it (`outbox` rows), each with its chat.
     var longHeld: [Int64: String] = [:]
+    /// The same for messages whose photo or file waits to go up (`showHeldUploads`), by client id.
+    var heldUploads: Set<String> = []
     var tellsBatch = false
     /// The active loop's drain and a background send's never interleave.
     var draining = false

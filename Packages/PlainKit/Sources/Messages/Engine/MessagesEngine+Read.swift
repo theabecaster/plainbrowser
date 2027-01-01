@@ -458,7 +458,7 @@ extension MessagesEngine {
             return wallNow - min(wallNow, serverNow - serverMs)
         }
         let attachments = attachmentsFolder(), waiting = openChatWaiting
-        let waits = waitsSQL(), serverHolds = scope?.serverHoldsSends ?? false
+        let waits = waitsSQL(), serverHolds = scope?.serverHoldsSends ?? false, heldUploads = scope?.heldUploads ?? []
         let page = try? await store.read { db -> (items: [MessageItem], hasEarlier: Bool, latestSeq: Int64, newestPage: String?) in
             guard let conversation = try Row.fetchOne(
                 db,
@@ -746,6 +746,7 @@ extension MessagesEngine {
                     canUnsend: isMe && state != .unsent && (isAway || Self.canUnsend(age: now - min(now, sentAt), confirmed: (r["seq"] as Int64?) != nil))
                 ))
                 items[items.count - 1].isHidden = state != .unsent && hiddenMarks.contains(client.uuidString)
+                items[items.count - 1].uploadWaits = (r["outbox_state"] as Int64?) == StoredOutboxState.uploading.rawValue && heldUploads.contains(client.uuidString)
                 if state != .unsent { items[items.count - 1].countdownChange = changes[rowID] }
                 if state != .unsent, let read = countdowns[rowID] {
                     let countdown = Self.countdownItem(

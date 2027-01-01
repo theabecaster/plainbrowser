@@ -1235,8 +1235,9 @@ Rules:
    fails leaves the conversation unusable: "Can't verify this group.", with Leave. Then the receive
    state is that commit. **[app]** While the answer has a commit of a group that does not read, the
    row waits, acknowledged, with every later row of the conversation behind it, and is tried again
-   with the next `commit` row, the next list and at each connect. So does one whose chain does not
-   verify while one of its actors is `changed`: the key that waits for the Accept may have signed it.
+   with the next `commit` row, the next list and at each connect. So does one whose chain has
+   an actor the server does not have, or does not verify while one of its actors is `changed`: the
+   key that waits for the Accept may have signed it.
 2. A later `commit` row is applied when `pred_version` and `pred_hash` equal the receive state (or
    after rule 4 fills a gap), its actor device passes §5's queue-relative check at the row's queue
    number, and it is valid by the table. An actor device that fails that check after a list fetch

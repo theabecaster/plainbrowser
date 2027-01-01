@@ -664,8 +664,11 @@ END;
     failure. Those days do not end while a commit of it waits or any contact is `changed`, whose
     Accept may begin it, and they start again at an Accept. In a conversation that can't be verified
     nothing new waits; what came before is judged by its last good members.
-    At start the queue is read first. What waits is gone through behind that, a conversation at a
-    time.
+    A row whose wait changes (its commit came, its sender waits for an Accept) stays and counts in
+    the other room, also where that is full. At start and at each connect the queue is read first,
+    and what waits is gone through behind that, a conversation at a time. One with no room left
+    behind a commit is gone through before its next row, once for each connect. A commit whose try
+    got no answer is not given up for its age.
   - `receive_failure`: protocol §11's failure records, and the resend-request counters for
     `undecryptable`.
   - `sent_record`, `sent_audience`: `target_client_id` is the target of an edit, reaction or

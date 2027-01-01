@@ -234,6 +234,39 @@ private struct NewKey: Sendable {
         }
     }
 
+    /// The maker of the group is not on the server for a while.
+    @Test func anInvitationWaitsForItsMakersList() async throws {
+        try await with { phone in
+            var group = try await WaitingGroup(phone)
+            await phone.server.hide(group.ana)
+            await take(phone, group.invitation, try group.said("first", by: group.first))
+            #expect(try await group.waiting() == (1, 1))
+            await phone.server.show(group.lists, of: group.ana)
+            await phone.engine.resumeHeld(from: nil)
+            #expect(await group.said() == ["first"])
+            #expect(try await group.failures() == [])
+        }
+    }
+
+    /// Past its days a commit is given up only when its try was answered.
+    @Test func noAnswerEndsNoWait() async throws {
+        try await with { phone in
+            var group = try await WaitingGroup(phone)
+            await take(phone, group.invitation, try await group.change(.promote), try group.said("first", by: group.first))
+            #expect(try await group.waiting() == (1, 1))
+            phone.clock.advance(40 * days)
+            await phone.server.refuse("/devices", 503)
+            await phone.engine.resumeHeld(from: nil)
+            #expect(try await group.waiting() == (1, 1))
+            #expect(try await group.state() == .active)
+            await phone.server.refuse("/devices", nil)
+            await phone.server.show(group.lists, of: group.ana)
+            await phone.engine.resumeHeld(from: nil)
+            #expect(await group.said() == ["first"])
+            #expect(await phone.engine.chain(of: group.id)?.receiveState.version == 3)
+        }
+    }
+
     /// An effect on a message that waits for an Accept waits with it.
     @Test func aReactionToAWaitingMessageWaitsAsLong() async throws {
         try await with { phone in
@@ -420,6 +453,57 @@ private struct NewKey: Sendable {
         }
     }
 
+    // MARK: The room behind a commit
+
+    /// The list the first commit needs is there, and no row has told of it.
+    @Test func aFullRoomIsGoneThroughBeforeACommitIsRefused() async throws {
+        try await with { phone in
+            var group = try await WaitingGroup(phone)
+            await take(phone, group.invitation, try await group.change(.promote))
+            try await fillCommits(phone, FixedChoices.messagesHeldCommitsPerConversation - 1, conversation: "'\(group.text)'", actor: "'s'")
+            await phone.server.show(group.lists, of: group.ana)
+            await take(phone, try await group.change(.demote), try group.said("hello", by: group.first))
+            #expect(try await group.state() == .active)
+            #expect(await group.said() == ["hello"])
+            #expect(await phone.engine.chain(of: group.id)?.receiveState.version == 4)
+        }
+    }
+
+    @Test func aFullRoomIsGoneThroughBeforeAMessageIsRefused() async throws {
+        try await with { phone in
+            var group = try await WaitingGroup(phone)
+            await take(phone, group.invitation, try await group.change(.promote))
+            let room = FixedChoices.messagesHeldEnvelopesPerConversation
+            for n in 1...room { await phone.give(try group.said("m\(n)", by: group.first)) }
+            #expect(await phone.engine.drainQueue())
+            #expect(try await count(phone, "held_envelope", "reason = 2") == Int64(room))
+            await phone.server.show(group.lists, of: group.ana)
+            await take(phone, try group.said("hello", by: group.first))
+            #expect(try await count(phone, "message", "kind = 0") == Int64(room) + 1)
+            #expect(try await count(phone, "message", "kind = 4") == 0)
+            #expect(try await count(phone, "held_envelope", "1") == 0)
+        }
+    }
+
+    /// Its commits are not known from rows, and the maker of one waits for an Accept.
+    @Test func whatNamesACommitOfANewKeyHasTheSameRoom() async throws {
+        try await with { phone in
+            var group = try await WaitingGroup(phone)
+            let cat = try await WaitingGroup(phone)
+            await take(phone, group.invitation, try await group.change(.add, cat.ana, by: group.first), cat.invitation)
+            await take(phone, await cat.listRow())
+            let key = try await NewKey(of: group)
+            _ = try await group.change(.promote, by: key.phone)
+            let room = FixedChoices.messagesHeldEnvelopesPerConversation
+            try await fill(phone, room - 1, conversation: "'\(group.text)'", sender: "'s'", reason: "2")
+            await take(phone, try group.text("hello", from: cat.ana, cat.second), try group.text("one more", from: cat.ana, cat.second))
+            #expect(try await count(phone, "held_envelope", "reason = 2") == Int64(room))
+            #expect(await group.said() == ["<unreadable>"])
+            await phone.engine.acceptCandidate(group.ana, verified: false)
+            #expect(await group.said() == ["hello", "<unreadable>"])
+        }
+    }
+
     // MARK: What it waits for
 
     /// Behind a commit first, then for its sender's new key: it counts as what it is.
@@ -466,7 +550,7 @@ private struct NewKey: Sendable {
             try await fillCommits(phone, FixedChoices.messagesHeldCommitsOfAbsentGroups, conversation: "'c' || (n % 50)", actor: "'s' || (n % 5)")
             await take(phone, group.invitation, try group.said("hello", by: group.first))
             #expect(try await group.waiting() == (1, isFriend ? 1 : 0))
-            #expect(try await count(phone, "held_commit", "conversation_server_id LIKE 'c%'") == Int64(FixedChoices.messagesHeldCommitsOfAbsentGroups))
+            #expect(try await count(phone, "held_commit", "conversation_server_id GLOB 'c*'") == Int64(FixedChoices.messagesHeldCommitsOfAbsentGroups))
             guard isFriend else { return }
             await phone.server.setReadable(true, group.id)
             await phone.engine.resumeHeld(from: nil)

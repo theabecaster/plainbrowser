@@ -425,6 +425,8 @@ final class AccountSession {
     var processGate: Task<Void, Never>?
     /// What waits in the store is gone through behind a connect's first read (`resumeWaitingChats`).
     var waitingPass: Task<Void, Never>?
+    /// Conversations with a full room that were gone through since (`makeRoom`).
+    var madeRoom = Set<ID16>()
     /// Waiting for the end of a queue batch: (conversation, sender) to client ids.
     var pendingDelivered: [ID16: [ID16: [ID16]]] = [:]
     /// For messages that landed in the conversation on screen, flushed with the delivered ones.

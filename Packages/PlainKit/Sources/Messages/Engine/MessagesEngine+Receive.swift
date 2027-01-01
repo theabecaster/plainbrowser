@@ -407,10 +407,11 @@ extension MessagesEngine {
             guard s.live, s.token == token, startStore.sameLease(s.store) else { return false }
             queueDrains += 1
             defer { queueDrains -= 1 }
+            // Before its first page is asked for: what came to the queue since may not be in it.
+            let readAt = nowMs, began = ContinuousClock.now
+            await loadKeeping(s)
             var asked: UInt64?
             var hasWaited = false
-            var readAt: UInt64 = 0, readServerAt: UInt64?
-            await loadKeeping(s)
             if s.queueResetOwed { await resetQueueCursor() }
             while !Task.isCancelled {
                 let resets = s.queueResets
@@ -425,8 +426,6 @@ extension MessagesEngine {
                 }
                 asked = cursor
                 let page: Wire.QueuePage
-                let began = ContinuousClock.now
-                readAt = nowMs
                 do {
                     page = try await api.page("/v1/queue?after=\(cursor)&limit=", size: s.queuePage, token: token)
                 } catch {
@@ -441,9 +440,6 @@ extension MessagesEngine {
                     }
                     return false
                 }
-                // When it was asked for: a row that came to the queue since may not be in it.
-                let took = UInt64(max(0, (ContinuousClock.now - began) / .milliseconds(1)))
-                readServerAt = sampledServerNowMs.map { $0 - min($0, took) }
                 // A page fetched as one account is never written into another's store.
                 guard s.live, s.token == token, startStore.sameLease(s.store) else { return false }
                 // As `ack_ahead`: the queue started again below this place (a restore). Taken for
@@ -478,7 +474,8 @@ extension MessagesEngine {
                 if page.rows.isEmpty || (page.rows.last?.q ?? 0) >= page.head { break }
             }
             guard !Task.isCancelled, s.live, s.token == token, startStore.sameLease(s.store) else { return false }
-            await noteQueueReadToEnd(at: readAt, serverAt: readServerAt, s)
+            let took = UInt64(max(0, (ContinuousClock.now - began) / .milliseconds(1)))
+            await noteQueueReadToEnd(at: readAt, serverAt: sampledServerNowMs.map { $0 - min($0, took) }, s)
             await recordQueueReadCompletion(accountTag: drainAccountTag, readLc: drainReadLc, reachedHead: true, in: startStore.base)
             queueCaughtUpOnce = true
             queueDrainsCompleted += 1

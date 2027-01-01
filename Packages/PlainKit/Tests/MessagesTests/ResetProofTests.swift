@@ -361,7 +361,8 @@ struct ResetProofTests {
         let server = FakeServer()
         let (old, new) = try await phones(server)
         // In the background, the old phone hears nothing of the end by itself.
-        await old.engine.setActive(false)
+        try await Self.waitForSignUpFollowUps(of: old, on: server)
+        try await old.engine.closeForTest()
         try await new.engine.replaceAccountKey()
         let bare = APIError.http(status: 401, code: "session_invalid", body: Data(#"{"error":"session_invalid","message":""}"#.utf8), retryAfter: nil)
         await old.engine.handleSessionError(bare)

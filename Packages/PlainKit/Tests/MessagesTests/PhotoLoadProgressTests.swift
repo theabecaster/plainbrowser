@@ -11,10 +11,10 @@ import Testing
 @Suite(.serialized) struct PhotoLoadProgressTests {
     private let media = MediaTests()
 
-    /// Holds the first step of the ladder while it is closed.
+    /// Holds every wait of both phones while it is closed: any of them moves the clock they share, and a
+    /// photo's next try would come due.
     private final class Gate: Sendable {
         private let state = Mutex<(isClosed: Bool, held: [CheckedContinuation<Void, Never>])>((false, []))
-        var holds: Bool { state.withLock { !$0.held.isEmpty } }
         func close() { state.withLock { $0.isClosed = true } }
         func open() {
             let held = state.withLock { state in
@@ -23,8 +23,7 @@ import Testing
             }
             for one in held { one.resume() }
         }
-        func pass(_ seconds: TimeInterval) async {
-            guard (1.0...2.0).contains(seconds) else { return }
+        func pass() async {
             await withCheckedContinuation { one in
                 let isHeld = state.withLock { state in
                     if state.isClosed { state.held.append(one) }
@@ -73,18 +72,19 @@ import Testing
     @Test(.timeLimit(.minutes(2))) func eachPhotoOfAnAlbumHasItsOwn() async throws {
         let gate = Gate(), picks = MediaTests.Picks()
         defer { gate.open() }
-        let pair = try await Pair.make(beforeSleep: { await gate.pass($0) })
+        let pair = try await Pair.make(beforeSleep: { _ in await gate.pass() })
         try await media.introduce(pair)
         let (told, task) = listen(to: pair.ben)
         defer { task.cancel() }
-        gate.close()
         await pair.server.cutDownloads(after: [3000, 6000, 9000])
+        await pair.server.hold("GET /bucket/")
         let photos = (0..<3).map { _ in OutgoingAttachment(kind: .photo, file: picks.photo()) }
         let id = await media.send(photos, from: pair.ana, in: pair.conversation)
-        try await eventually("each was cut once", seconds: 30) {
-            let asked = await pair.server.ranges.count
-            return asked == 3 && gate.holds
-        }
+        try await eventually("all three are asked for", seconds: 30) { await pair.server.waitingCount("GET /bucket/") == 3 }
+        gate.close()
+        pair.clock.freeze()
+        await pair.server.release("GET /bucket/")
+        try await eventually("each was cut once", seconds: 30) { await isBetweenTries(pair, asked: 3) }
         gate.open()
         try await eventually("the album is here", seconds: 30) {
             let items = await items(id, pair)
@@ -108,7 +108,7 @@ import Testing
     @Test(.timeLimit(.minutes(2))) func betweenTwoTriesAPhotoKeepsItsShare() async throws {
         let gate = Gate(), picks = MediaTests.Picks()
         defer { gate.open() }
-        let pair = try await Pair.make(beforeSleep: { await gate.pass($0) })
+        let pair = try await Pair.make(beforeSleep: { _ in await gate.pass() })
         try await media.introduce(pair)
         let (told, task) = listen(to: pair.ben)
         defer { task.cancel() }
@@ -147,12 +147,67 @@ import Testing
         }
         try await eventually("what is here is told") { told.of(0).contains { ($0 ?? 0) > 0 } }
         gate.close()
+        pair.clock.freeze()
         await pair.server.releaseOne("GET /bucket/")
-        try await eventually("it waits for its third", seconds: 30) {
-            let isEnded = await ben.loadTasks.isEmpty
-            return gate.holds && isEnded
-        }
+        try await eventually("it waits for its third", seconds: 30) { await isBetweenTries(pair, asked: 2) }
         return id
+    }
+
+    private func isBetweenTries(_ pair: Pair, asked: Int) async -> Bool {
+        let ben = pair.ben.engine
+        let came = await pair.server.ranges.count, isEnded = await ben.loadTasks.isEmpty, next = await ben.transferWakeAt
+        return came == asked && isEnded && next != .max
+    }
+
+    /// A try that came due while Plain was away waits for Plain: a background wake takes the texts, and
+    /// neither starts it nor counts it. Opened, Plain starts it without another wait.
+    @Test(.timeLimit(.minutes(2))) func aTryDueInABackgroundWakeWaitsForPlain() async throws {
+        let gate = Gate(), picks = MediaTests.Picks()
+        defer { gate.open() }
+        let pair = try await Pair.make(beforeSleep: { _ in await gate.pass() })
+        try await media.introduce(pair)
+        let (told, task) = listen(to: pair.ben)
+        defer { task.cancel() }
+        let id = try await cutTwice([OutgoingAttachment(kind: .photo, file: picks.photo())], pair, gate, told)
+        let ben = pair.ben.engine
+        await ben.setActive(false)
+        try await eventually("Ben is away") { await pair.ben.probe.connection == .offline }
+        let left = try await tries(pair)
+        pair.clock.advance(FixedChoices.messagesTransferRetries[0] + 1)
+        #expect(left.attempts > 0 && left.next > 0 && left.next <= Int64(pair.clock.now), "its next try is due")
+        _ = await pair.ana.send("Are you there?", in: pair.conversation)
+        try await eventually("the text waits for Ben") { await pair.server.queuedEnvelopes("ben") == 1 }
+
+        try await within("the wake ends") { await ben.backgroundRefresh() }
+        #expect(await pair.ben.texts(in: pair.conversation).contains("Are you there?"))
+        // The ladder's own wait ends too.
+        gate.open()
+        try await eventually("its time came") { await ben.transferWakeAt == .max }
+        // Nothing happens: what would be on its way by now.
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(await pair.server.waitingCount("GET /bucket/") == 0)
+        #expect(await pair.server.ranges.count == 2)
+        #expect(try await tries(pair) == left)
+        #expect(await items(id, pair).first?.state == .loading)
+        #expect(!told.of(0).contains(nil), "it keeps its share")
+
+        gate.close()
+        await ben.setActive(true)
+        try await eventually("it goes on, whatever waits") { await pair.server.waitingCount("GET /bucket/") == 1 }
+        gate.open()
+        await pair.server.release("GET /bucket/")
+        try await eventually("it is here", seconds: 30) { await items(id, pair).first?.state == .ready }
+        await pair.stop()
+    }
+
+    private struct Tries: Equatable { var attempts, next: Int64 }
+
+    private func tries(_ pair: Pair) async throws -> Tries {
+        let store = try #require(await pair.ben.engine.store)
+        return try #require(try await store.read { db in
+            try Row.fetchOne(db, sql: "SELECT attempts, next_attempt_at FROM attachment WHERE direction = 0 AND kind = 0")
+                .map { Tries(attempts: $0["attempts"], next: $0["next_attempt_at"]) }
+        })
     }
 
     @Test(.timeLimit(.minutes(2))) func pastItsLadderAPhotoWaitsForATap() async throws {
@@ -174,7 +229,7 @@ import Testing
     @Test(.timeLimit(.minutes(3))) func anOpenChatsVideoWaitsWithoutATap() async throws {
         let gate = Gate(), picks = MediaTests.Picks()
         defer { gate.open() }
-        let pair = try await Pair.make(beforeSleep: { await gate.pass($0) })
+        let pair = try await Pair.make(beforeSleep: { _ in await gate.pass() })
         try await media.introduce(pair)
         let (told, task) = listen(to: pair.ben)
         defer { task.cancel() }

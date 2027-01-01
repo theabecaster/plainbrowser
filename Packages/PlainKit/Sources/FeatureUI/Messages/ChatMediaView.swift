@@ -382,7 +382,7 @@ final class ChatMediaPictures {
             // Gate (c): before caching or delivering.
             let allowed = ticket.isValid && (self.mayStart?(item.id) ?? true)
             let shown = allowed ? steps?.last : nil
-            if let shown, let steps {
+            if shown != nil, let steps {
                 let cost = steps.reduce(0) { $0 + ($1.cgImage.map { $0.bytesPerRow * $0.height } ?? 0) }
                 self.thumbs.setObject(Soft(steps), forKey: key, cost: cost)
                 #if DEBUG

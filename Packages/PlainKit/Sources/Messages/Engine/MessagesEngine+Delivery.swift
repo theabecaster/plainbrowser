@@ -53,6 +53,7 @@ extension MessagesEngine {
         // Card pictures a passing failure left waiting go once more (the network or Plain is back).
         await retryWaitingCardImages()
         // Off the connect's path.
+        Task { await self.tellOwnDevices() }
         Task { await self.settleLoss() }
         Task { await self.commentMentionsUpkeep() }
     }

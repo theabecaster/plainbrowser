@@ -74,6 +74,9 @@ extension MessagesFixtureModel {
             ])
         case "video":
             await arrive([5], folder, links: [[(0, 0), (3, 0.3), (6, 0.7), (9, 1)]], video: true)
+        case "awaited":
+            // Still on its way up at the friend's, then here.
+            await arrive([0], folder, links: [[(0, 0), (2, 0.4), (4, 1)]], awaited: 6)
         case "now":
             await arrive([4], folder, links: [[(0, 0), (0.3, 1)]])
         default:
@@ -85,16 +88,16 @@ extension MessagesFixtureModel {
         }
     }
 
-    private func incoming(_ pictures: [Int], _ folder: URL, video: Bool = false) async -> UUID {
+    private func incoming(_ pictures: [Int], _ folder: URL, video: Bool = false, state: ChatMedia.State = .loading) async -> UUID {
         let id = UUID()
         var message = ChatMessage(id: id, sender: Self.ivy, isOwn: false, text: "", date: Date())
         for (index, picture) in pictures.enumerated() {
             message.media.append(ChatMedia(
                 id: ChatMedia.id(of: id, index: index), index: index, kind: video ? .video : .photo, aspect: Self.slowAspects[picture],
-                thumb: await Self.preview(picture, in: folder), durationSeconds: video ? 3 : nil, state: .loading
+                thumb: await Self.preview(picture, in: folder), durationSeconds: video ? 3 : nil, state: state
             ))
         }
-        transfers[id] = 0
+        if state == .loading { transfers[id] = 0 }
         appendMessage(message, to: MediaConversation.ivy)
         return id
     }
@@ -102,9 +105,15 @@ extension MessagesFixtureModel {
     /// Width over height, as the test draws them.
     nonisolated static let slowAspects = [0.75, 1.5, 0.8, 1.3333, 1, 0.75]
 
-    private func arrive(_ pictures: [Int], _ folder: URL, links: [Link], smallerAt: Double? = nil, video: Bool = false) async {
-        let id = await incoming(pictures, folder, video: video)
-        let conversation = MediaConversation.ivy, start = ContinuousClock.now
+    private func arrive(_ pictures: [Int], _ folder: URL, links: [Link], smallerAt: Double? = nil, video: Bool = false, awaited: Double? = nil) async {
+        let id = await incoming(pictures, folder, video: video, state: awaited == nil ? .loading : .awaited)
+        let conversation = MediaConversation.ivy
+        if let awaited {
+            try? await Task.sleep(for: .seconds(awaited))
+            change(id, in: conversation) { for index in $0.media.indices { $0.media[index].state = .loading } }
+            transfers[id] = 0
+        }
+        let start = ContinuousClock.now
         var left = Set(pictures.indices), told = [Int: Double]()
         while !left.isEmpty, !Task.isCancelled {
             try? await Task.sleep(for: .milliseconds(120))

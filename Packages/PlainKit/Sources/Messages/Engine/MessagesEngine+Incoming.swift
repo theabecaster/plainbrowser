@@ -209,7 +209,7 @@ extension MessagesEngine {
         ) else { throw CocoaError(.fileWriteUnknown) }
     }
 
-    private func downloadAddress(_ object: SealedObject, _ s: AccountSession, token: String) async throws -> (url: URL, isKept: Bool) {
+    func downloadAddress(_ object: SealedObject, _ s: AccountSession, token: String) async throws -> (url: URL, isKept: Bool) {
         if let kept = s.downloadAddresses[object.serverID], kept.until > .now { return (kept.url, true) }
         let answer: Wire.AttachmentDownloadResponse = try await api.call("GET", "/v1/attachments/\(object.serverID)", token: token)
         guard s.live else { throw CancellationError() }
@@ -349,7 +349,7 @@ extension MessagesEngine {
                     db,
                     sql: """
                         SELECT id, server_id FROM attachment WHERE id IN (\(some.map { _ in "?" }.joined(separator: ",")))
-                          AND state IN (0, 1) AND key IS NOT NULL AND server_id IS NOT NULL AND (coalesce(expires_at, 0) = 0 OR expires_at > ?)
+                          AND state IN (0, 1) AND key IS NOT NULL AND server_id IS NOT NULL AND (coalesce(expires_at, 0) = 0 OR expires_at > ? OR later = 1 AND object_n = 0)
                         """,
                     arguments: StatementArguments(some + [now])
                 ) { wanted[row["id"] as Int64] = row["server_id"] as String }

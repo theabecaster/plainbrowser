@@ -4678,7 +4678,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                 openWhenHere = item.id
                 // It may wait for its next try.
                 model.loadGalleryItem(item, in: conversation)
-            case .unavailable:
+            case .awaited, .unavailable:
                 Haptic.nothingThere.play(in: view)
             }
         case .link(let link):
@@ -4697,7 +4697,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                 model.loadGalleryItem(item, in: conversation)
             case .loading:
                 openWhenHere = item.id
-            case .unavailable:
+            case .awaited, .unavailable:
                 Haptic.nothingThere.play(in: view)
             }
         }

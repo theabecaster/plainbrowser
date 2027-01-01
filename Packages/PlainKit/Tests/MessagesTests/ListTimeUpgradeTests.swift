@@ -33,6 +33,9 @@ import Testing
         "package_mention_todo.message_id", "own_prekey.taken_at",
         // m30's.
         "attachment.whole_cut", "attachment.replaced", "upload_end.server_id",
+        // m34's.
+        "attachment.later", "attachment.object_n", "attachment.asked_at", "attachment.asks",
+        "device_can.device_id", "device_can.account_id", "device_can.later", "device_can.told_at", "device_can.denied_at",
     ]
 
     private static func contents(_ db: Database, skip: Set<String> = []) throws -> [String: [String]] {
@@ -119,7 +122,7 @@ import Testing
         }
         print("UPGRADE times before \(before.times), after \(after.times), order \(after.order)")
 
-        #expect(after.applied == before.applied + ["m25.empty-chat-list-time", "m26.friends-and-deletes", "m27.package-mentions", "m28.reaction-evidence", "m29.queue-count", "m30.upload-parts", "m31.long-keeping", "m32.held-room", "m33.ask-again"])
+        #expect(after.applied == before.applied + ["m25.empty-chat-list-time", "m26.friends-and-deletes", "m27.package-mentions", "m28.reaction-evidence", "m29.queue-count", "m30.upload-parts", "m31.long-keeping", "m32.held-room", "m33.ask-again", "m34.awaited-photo"])
         // Cat's and Dan's go back to when they were made; the others stay.
         for (id, t) in after.times { #expect(t.list == after.expected[id], "chat \(id)") }
         for id in wrong { #expect(after.times[id]?.list == before.times[id]?.made, "chat \(id)") }

@@ -451,6 +451,13 @@ actor FakeServer: MessagesTransport {
         attachments[id]?.size = size
         if isWhole { attachments[id]?.bytes = Data(count: size) }
     }
+    /// An object of Ana's put here by a test; `bytes` nil: an upload in parts still on its way.
+    func putObject(_ id: ID16, _ bytes: Data?, size: Int, in conversation: ID16, expiresAt: UInt64) {
+        attachments[id] = Attachment(
+            conversation: conversation, owner: "ana", size: size, sha256: "", bytes: bytes, expiresAt: bytes == nil ? nil : expiresAt,
+            unit: bytes == nil ? 4096 : nil
+        )
+    }
     func setObjectEnd(_ id: ID16, _ ends: UInt64) { attachments[id]?.expiresAt = ends }
     func endUpload(_ id: ID16) { attachments[id]?.isGone = true }
     func forgetUpload(_ id: ID16) { attachments[id] = nil }

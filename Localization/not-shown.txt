@@ -167,6 +167,7 @@ Packages/PlainKit/Sources/Messages/Engine/LedgerRecovery.swift	messages.ledgerRe
 Packages/PlainKit/Sources/Messages/Engine/MessagesEngine+AcceptProof.swift	accept_owed = 0, accepted_contact_id = 0, accept_refused = 1	SQL
 Packages/PlainKit/Sources/Messages/Engine/MessagesEngine+AcceptProof.swift	c.kind = 0 AND c.state = 0 AND c.accept_owed != 0 AND \(…) AND (c.accepted_contact_id = c.peer_contact_id OR \(…))	SQL
 Packages/PlainKit/Sources/Messages/Engine/MessagesEngine+Account.swift	Plain	passkey user name fallback: the app name (brand)
+Packages/PlainKit/Sources/Messages/Engine/MessagesEngine+AwaitedPhoto.swift	WHEN \(…) THEN \(…)	SQL
 Packages/PlainKit/Sources/Messages/Engine/MessagesEngine+CommentMentions.swift	?cursor=	log text, folder names, URL queries and SQL, never shown
 Packages/PlainKit/Sources/Messages/Engine/MessagesEngine+Gallery.swift	AND m.id = \(…)	log text, folder names, URL queries and SQL, never shown
 Packages/PlainKit/Sources/Messages/Engine/MessagesEngine+Gallery.swift	t.conversation_id = ?	log text, folder names, URL queries and SQL, never shown

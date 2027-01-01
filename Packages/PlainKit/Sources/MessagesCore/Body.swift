@@ -61,10 +61,13 @@ public struct AttachmentRef: Equatable, Sendable {
     public let durationMs: UInt64?
     public let expiresAt: UInt64
     public let thumb: Data?
+    /// A `media` photo only: the message may be here before its object, which `edit` `object` names (§9).
+    public let later: Bool
 
     static let maxThumbBytes = 2048
 
-    init(_ o: JSONObjectReader) throws {
+    /// - Parameter isItem: an item of a `media` body, the only place `later` is read.
+    init(_ o: JSONObjectReader, isItem: Bool = false) throws {
         id = try o.id("id")
         key = try o.bytes32("key").raw
         sha256 = try o.bytes32("sha256")
@@ -82,6 +85,7 @@ public struct AttachmentRef: Equatable, Sendable {
         } else {
             thumb = nil
         }
+        later = isItem ? try o.optional("later", o.bool) == true && type != .mp4 : false
     }
 }
 
@@ -193,6 +197,8 @@ public enum Body: Equatable, Sendable {
     case reaction(target: ID16, targetAuthor: ID16, emoji: String, remove: Bool)
     case editText(target: ID16, text: String)
     case editCard(target: ID16, CardData)
+    /// The object of a `later` item is up: where it lies, and nothing else of the message.
+    case editObject(target: ID16, ObjectEdit)
     case unsend(target: ID16, targetSeq: UInt64, previous: UnsendPrevious?)
     /// `seq`: a group's `read` only: the newest message read, the reader's position for every
     /// member.
@@ -230,6 +236,17 @@ public enum Body: Equatable, Sendable {
         case unchanged
     }
 
+    public struct ObjectEdit: Equatable, Sendable {
+        /// The item's place in the message.
+        public let index: Int
+        /// The item's own, as the first body has it.
+        public let sha256: Bytes32
+        public let id: ID16
+        public let expiresAt: UInt64
+        /// Only a higher one replaces what an earlier one said.
+        public let n: Int
+    }
+
     public struct UnsendPrevious: Equatable, Sendable {
         public let seq: UInt64
         public let sender: ID16
@@ -256,6 +273,8 @@ public enum Body: Equatable, Sendable {
         case deleteConversation(conversation: ID16, throughSeq: UInt64, deleteID: ID16? = nil)
         case markUnread(conversation: ID16, unread: Bool)
         case prefs(readReceipts: Bool)
+        /// What a device takes, told to the account's own devices, which get no receipts from it.
+        case can
     }
 
     /// A message's text or caption: what its mention ranges count.
@@ -274,7 +293,7 @@ public enum Body: Equatable, Sendable {
         case .media: .media
         case .file: .file
         case .reaction: .reaction
-        case .editText, .editCard: .edit
+        case .editText, .editCard, .editObject: .edit
         case .unsend: .unsend
         case .receipt: .receipt
         case .groupMeta: .groupMeta
@@ -297,6 +316,21 @@ public enum Body: Equatable, Sendable {
         let ids = try o.ids(name)
         guard range.contains(ids.count), Set(ids).count == ids.count else { throw BodyError.malformed }
         return ids
+    }
+
+    /// What the device that wrote a `receipt` or `sync` takes (`MessagesRules.canLater`): empty where
+    /// it does not say.
+    public static func abilities(in body: Data) -> [String] {
+        (try? abilities(try JSONObjectReader(try StrictJSON.parse(body)))) ?? []
+    }
+
+    private static func abilities(_ o: JSONObjectReader) throws -> [String] {
+        let all = try o.optional("can", o.array) ?? []
+        guard all.count <= MessagesRules.maxAbilities else { throw BodyError.malformed }
+        return try all.map {
+            guard case .string(let s) = $0, s.unicodeScalars.count <= MessagesRules.maxAbilityScalars else { throw BodyError.malformed }
+            return s
+        }
     }
 
     public static func parse(_ bytes: Data) throws(BodyError) -> Body {
@@ -331,8 +365,8 @@ public enum Body: Equatable, Sendable {
         case .card:
             return .card(try CardData(o), text: try o.optional("text") { try text(o, $0, max: MessagesRules.maxTextScalars, min: 0) })
         case .media:
-            let items = try o.array("items").map { try AttachmentRef(try JSONObjectReader($0)) }
-            guard (1...10).contains(items.count) else { throw BodyError.malformed }
+            let items = try o.array("items").map { try AttachmentRef(try JSONObjectReader($0), isItem: true) }
+            guard (1...Int(MessagesRules.maxMediaItems)).contains(items.count) else { throw BodyError.malformed }
             return .media(items: items, text: try o.optional("text") { try text(o, $0, max: MessagesRules.maxTextScalars, min: 0) })
         case .file:
             return .file(
@@ -352,6 +386,12 @@ public enum Body: Equatable, Sendable {
             switch try o.string("mode") {
             case "text": return .editText(target: target, text: try text(o, "text", max: MessagesRules.maxTextScalars))
             case "card_data": return .editCard(target: target, try CardData(o))
+            case "object":
+                let index = try o.int("index"), n = try o.int("n"), expiresAt = try o.int("expires_at")
+                guard index < MessagesRules.maxMediaItems, (1...MessagesRules.maxObjectEdits).contains(n) else { throw BodyError.malformed }
+                return .editObject(target: target, ObjectEdit(
+                    index: Int(index), sha256: try o.bytes32("sha256"), id: try o.id("id"), expiresAt: expiresAt, n: Int(n)
+                ))
             default: throw BodyError.malformed
             }
         case .unsend:
@@ -367,6 +407,7 @@ public enum Body: Equatable, Sendable {
             // A position is a message's `seq`, never 0, and only a `read` has one.
             let seq = try o.optional("seq", o.int)
             if let seq, seq == 0 || state != .read { throw BodyError.malformed }
+            _ = try abilities(o)
             return .receipt(state: state, targets: try uniqueIDs(o, "targets", 1...100), seq: seq)
         case .groupMeta:
             let commit = try o.bytes32("commit")
@@ -410,6 +451,7 @@ public enum Body: Equatable, Sendable {
                 )
             )
         case .sync:
+            _ = try abilities(o)
             switch try o.string("op") {
             case "delete_conversation":
                 return .sync(.deleteConversation(
@@ -420,6 +462,9 @@ public enum Body: Equatable, Sendable {
                 return .sync(.markUnread(conversation: try o.id("conversation_id"), unread: try o.bool("unread")))
             case "prefs":
                 return .sync(.prefs(readReceipts: try o.bool("read_receipts")))
+            case "can":
+                guard o.has("can") else { throw BodyError.malformed }
+                return .sync(.can)
             default: throw BodyError.malformed
             }
         case .typing:

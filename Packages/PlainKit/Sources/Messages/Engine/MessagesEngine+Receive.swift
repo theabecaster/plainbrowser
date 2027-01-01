@@ -1471,7 +1471,10 @@ extension MessagesEngine {
             // This account's own new phone gets its groups' photos from this one: its history may
             // name a copy the server no longer has. The queue does not wait for the upload. A
             // friend's new phone has them with the next fresh copy.
-            if s.live, r.accountID == own.account, !before.isEmpty, !after.subtracting(before).isEmpty { Task { await self.repeatGroupPhotosToOwnPhones() } }
+            if s.live, r.accountID == own.account, !before.isEmpty, !after.subtracting(before).isEmpty {
+                Task { await self.repeatGroupPhotosToOwnPhones() }
+                Task { await self.tellOwnDevices() }
+            }
             return nil
         case .accountDeleted(let r):
             _ = try await settleTrust([TrustItem(account: r.accountID, event: .deleted(nil))]) { db in try self.commitQueue(r.q, in: db) }[0].get()

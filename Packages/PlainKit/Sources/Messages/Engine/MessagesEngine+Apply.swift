@@ -170,6 +170,9 @@ extension MessagesEngine {
                 try Self.noteIngest(fields.conversationID, seq: fields.seq, in: db)
                 try Self.commitQueue(fields.q, in: db)
             }
+            try Self.noteAbilities(
+                body, opened.plaintext.body, header: header, own: own, isLive: history == nil && heldID == nil, nowMs: now, in: db
+            )
             let conversation = try Row.fetchOne(
                 db, sql: "SELECT id, state, cleared_seq, kind FROM conversation WHERE server_id = ?", arguments: [fields.conversationID.uuidString]
             )
@@ -779,6 +782,26 @@ extension MessagesEngine {
                 }
                 result.changed = true
 
+            case .editObject(let targetClient, let edit):
+                try noteRef(targetClient, author: fields.senderAccount)
+                let message = try target(targetClient, author: fields.senderAccount)
+                if let message, (message["state"] as Int64) == StoredMessageState.unsent.rawValue {
+                    if let id = record?.id ?? history?.recordID {
+                        try Self.forgetRecord(id, in: db)
+                        result.forgot = true
+                    }
+                    return result
+                }
+                guard let message, !isPlaceholder(message) else {
+                    try park(targetClient, author: fields.senderAccount, words: true)
+                    return result
+                }
+                guard (message["author_device"] as String?) == fields.senderDevice.uuidString,
+                      let row = try Self.applyObjectEdit(edit, message: message["id"], nowMs: now, in: db)
+                else { return result }
+                result.awaited.append(row)
+                result.changed = true
+
             case .editCard(let targetClient, let card):
                 try noteRef(targetClient, author: fields.senderAccount)
                 guard let message = try target(targetClient, author: fields.senderAccount), !isPlaceholder(message) else {
@@ -837,6 +860,8 @@ extension MessagesEngine {
                             ]
                         )
                         try Self.bumpConversation(conversationID, seq: targetSeq, unread: false, in: db)
+                        try Self.forgetEdits(of: Self.historyTarget(fields.conversationID, fields.senderAccount, targetClient), in: db)
+                        result.forgot = true
                         result.changed = true
                         return result
                     }
@@ -1049,6 +1074,8 @@ extension MessagesEngine {
             case .sync(let op):
                 guard fromMe, !fromThisDevice else { return result }
                 switch op {
+                // Read above (`noteAbilities`).
+                case .can: break
                 case .prefs(let readReceipts):
                     // An older Plain's switch; the account's settings record decides once read.
                     if try db.engineValue("settings.restored") == nil {
@@ -1172,6 +1199,7 @@ extension MessagesEngine {
         if let metFrom = result.metFrom, let n = metN { await noteScan(n: n, from: metFrom, conversation: fields.conversationID) }
         if let messageID = result.image { fetchCardImage(messageID: messageID, conversation: fields.conversationID) }
         if !result.loads.isEmpty { startLoads(result.loads, conversation: fields.conversationID) }
+        if !result.awaited.isEmpty { loadAwaited(result.awaited, conversation: fields.conversationID) }
         if result.landed, s.visibleConversations.contains(fields.conversationID) { await syncOpenChatLoads() }
         // A held message is read now: its release publishes, and tells the position after.
         if readNow, heldID != nil { await storeReceipts() }
@@ -1403,6 +1431,8 @@ extension MessagesEngine {
         /// A received card's picture, fetched after the batch.
         var image: Int64?
         var loads: [Int64] = []
+        /// Photos whose object was named now: a load of an earlier one gives way.
+        var awaited: [Int64] = []
         /// Written to `history_out`: the uploader runs after the batch.
         var recorded = false
         var forget: [ForgetTarget] = []

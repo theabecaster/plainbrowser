@@ -294,6 +294,9 @@ public struct MessageAttachment: Hashable, Sendable {
         /// On the server; it loads by itself (photos, small videos) or on a tap.
         case remote
         case loading
+        /// A photo whose message came first: its sender still has to say that its object is up. No tap
+        /// or wait brings it.
+        case awaited
         case uploading
         /// Gone from the server or failed for good: "No longer available".
         case unavailable

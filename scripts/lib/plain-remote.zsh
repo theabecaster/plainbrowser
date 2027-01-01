@@ -7,7 +7,8 @@
 #   host: mac1 | mac2 -> that test Mac only (use when the job needs files that live only there)
 #         auto:<mac1|mac2> -> a slot on this Mac if free (not while the owner uses it), else the first free slot on
 #                             <preferred>, then on the other test Macs (shared queue)
-#         local -> wait for a slot on this Mac (in arrival order, polled every 20 s)
+#         local -> wait for a slot on this Mac (in arrival order, polled every 20 s). With
+#                  PLAIN_LOCAL_SLOTS=0 this Mac is closed: exit 75, nothing ran; auto: and fold pass it by
 #         device -> the test iPhone: one job at a time on the phone (/tmp/plain-device.lock on the
 #                   Mac that runs it), its id from the main checkout's scripts/local.env.
 #                   PLAIN_PHONE_HOST there names the test Mac that reaches the phone: the job syncs to
@@ -162,7 +163,13 @@ load_build_hosts
 local_slots=${PLAIN_LOCAL_SLOTS:-}
 [[ -z $local_slots && -n $main && -f $main/scripts/local.env ]] && local_slots=$(source $main/scripts/local.env >/dev/null 2>&1; print -r -- ${PLAIN_LOCAL_SLOTS:-})
 local_slots=${local_slots:-1}
-[[ $local_slots == (1|2) ]] || { echo "plain-remote: PLAIN_LOCAL_SLOTS is 1 or 2" >&2; exit 2; }
+[[ $local_slots == (0|1|2) ]] || { echo "plain-remote: PLAIN_LOCAL_SLOTS is 0, 1 or 2" >&2; exit 2; }
+# 0, in the environment or the main checkout's local.env, closes this Mac: the owner is using it. Asked
+# every round, so a job that waits here when it closes never starts here; a running one goes on.
+closed() {
+  [[ ${PLAIN_LOCAL_SLOTS:-} == 0 ]] && return 0
+  [[ -n $main && -f $main/scripts/local.env ]] && [[ $(unset PLAIN_LOCAL_SLOTS; source $main/scripts/local.env >/dev/null 2>&1; print -r -- ${PLAIN_LOCAL_SLOTS:-}) == 0 ]]
+}
 # How many of a host's slots may run a simulator job: PLAIN_SIM_SLOTS, alias=count pairs
 # ("mac2=1"; local is this Mac), from the environment, else the main checkout's scripts/local.env.
 # A host it does not name: every slot. With 1, the host's first slot runs simulator jobs and its
@@ -841,6 +848,14 @@ owner_here() {
 }
 [[ $host == (local|actions) || $host == auto:* ]] && ! owner_here && waiton=(local)
 waiton+=($hosts)
+# Takes this Mac out of the hosts this job waits for once it is closed, with its ticket and mark.
+leave_closed() {
+  [[ $host != actions ]] && (( ${waiton[(Ie)local]} )) && closed || return 0
+  waiton=(${waiton:#local}) ticketed=(${ticketed:#local}) marked=(${marked:#local})
+  rm -f $qtmp/plain-queue/local/$ticket $qtmp/plain-priority.$lane ${colock:+$colock.line/$ticket}
+  (( ${#waiton} )) && return 0
+  echo "plain-remote: this Mac is closed, use auto:${build_alias[1]:-mac1}" >&2; exit 75
+}
 backed_off() { (( ${backoff[$1]:--1} >= round )); }
 # Puts (or refreshes) this job's ticket on every host it may use, the test Macs in parallel, and
 # waits for them (each at most sshq's 30 s), so no put is ever still on its way when the job starts
@@ -956,6 +971,7 @@ running_traps() { trap - HUP INT ALRM TERM; }
 # but the slot was taken, often by another job's brief slot check) the next round comes in 2 s.
 nap() { sleep $(( quick && poll > 2 ? 2 : poll )) & napper=$!; quick=0; wait $napper 2>/dev/null; napper=""; }
 trap cleanup EXIT
+leave_closed
 if (( prio )); then
   trap 'unmark; exit 130' INT TERM HUP
   # The mark holds this job's ticket: older queue copies see a mark; this version reads the ticket.
@@ -1133,6 +1149,7 @@ quick=0
 while true; do
   gone
   (( round++ ))
+  leave_closed
   for h in $waiton; do
     if [[ $h != local ]] && (( ! remote_put )); then put_tickets; remote_put=1; fi
     backed_off $h && continue

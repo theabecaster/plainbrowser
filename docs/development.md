@@ -160,6 +160,8 @@ ssh <mac1> 'rm -rf ~/plain-lanes/<lane>'                     # once, when the la
 - While the owner is using this Mac (keyboard or mouse in the last 10 minutes), a new `auto:` job does
   not line up here: the test Macs take it. `local` and `fold` jobs still run, one at a time and
   nice'd. `PLAIN_OWNER_IDLE=<seconds>` changes the limit, `0` turns it off.
+  `PLAIN_LOCAL_SLOTS=0` in the main checkout's `scripts/local.env` closes this Mac: no `local`, `auto:`
+  or `fold` job starts here (a `local` one ends with 75), and running ones go on.
 - `scripts/matrix.sh` pulls `build/matrix-out` back into `--out`: shots, sheets, logs and
   `summary.txt`, without the result bundles. A host without ImageMagick makes no sheets; the Mac
   that pulls the results makes them.

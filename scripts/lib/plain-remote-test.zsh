@@ -1134,6 +1134,31 @@ test_owner_here() {
   check "a local job still runs here" wait_for "finished o4 && [[ \$(rc_of o4) == 0 ]]" 60
 }
 
+# PLAIN_LOCAL_SLOTS=0 in the main checkout's local.env closes this Mac, though a job's environment says 2.
+test_local_closed() {
+  local env=$T/repo/scripts/local.env shut="plain-remote: this Mac is closed, use auto:mac1"
+  mkdir -p $T/repo/scripts
+  # Running, and waiting (for the checkout, which the first job holds), when it closes.
+  job r1 local; check "a job runs here" wait_for "started r1" 30
+  job w1 local; check "another waits here" wait_for "co_line w1" 30
+  job w2 auto:fold PLAIN_FOLD_HOSTS=mac2 PLAIN_PRIORITY=1; go w2
+  check "a fold job goes to its test Mac meanwhile" wait_for "finished w2 && grep -q 'ran on mac2' $T/out.w2" 60
+  print PLAIN_LOCAL_SLOTS=0 >$env
+  check "closed: the waiting one ends with 75, and says why" wait_for "finished w1 && [[ \$(rc_of w1) == 75 ]] && grep -qxF '$shut' $T/out.w1" 30
+  check "closed: the running one goes on" eval "! finished r1"
+  go r1; check "closed: and ends with 0" wait_for "finished r1 && [[ \$(rc_of r1) == 0 ]]" 30
+  go c1 c2 c3 c4 c5 c6
+  job c1 local; check "closed: a new local job ends at once with 75 and one line" wait_for "finished c1 && [[ \$(rc_of c1) == 75 && \"\$(<$T/out.c1)\" == '$shut' ]]" 30
+  job c2 auto:mac1 PLAIN_PRIORITY=1; job c3 fold PLAIN_FOLD_HOSTS=mac2; job c4 fold PLAIN_FOLD_HOSTS=
+  check "closed: auto: goes to a test Mac" wait_for "finished c2 && [[ \$(rc_of c2) == 0 ]] && grep -q 'mac1 slot' $T/out.c2" 60
+  check "closed: so does fold" wait_for "finished c3 && [[ \$(rc_of c3) == 0 ]] && grep -q 'mac2 slot' $T/out.c3" 60
+  check "closed: fold with no test Mac ends with 75" wait_for "finished c4 && [[ \$(rc_of c4) == 75 ]] && grep -qxF '$shut' $T/out.c4" 30
+  check "closed: none of them ran here, and no ticket or mark is left" eval "! started w1 && ! started c1 && ! started c4 && [[ \$(tickets local) == 0 ]] && no_marks && ! co_line w1"
+  rm $env
+  job c5 local PLAIN_LOCAL_SLOTS=0; check "0 in the environment closes it too" wait_for "finished c5 && [[ \$(rc_of c5) == 75 ]]" 30
+  job c6 local; check "open again: a job runs here" wait_for "finished c6 && [[ \$(rc_of c6) == 0 ]]" 30
+}
+
 # The phone jobs. phone_env <test id> <Duo id> [<phone host>] writes the main checkout's local.env.
 phone_env() {
   export PLAIN_REPO=$T/main; mkdir -p $PLAIN_REPO/scripts
@@ -1336,7 +1361,7 @@ test_own_tmp() {
   check "a phone job has none" wait_for "finished ph && [[ \$(rc_of ph) == 0 && \"\$(<$T/env.ph)\" == '[]' ]]" 60
 }
 
-all=(chain owner_here first_ticket tickets signal_gate priority dead_priority two_slots held_lane local_two local_one checkout prio_checkout host_down sync_fail slow_sync sync_cancel lost_answer no_evidence lost_record undercount late_older late_older_whole checkout_order sim_cap sim_cap_old stale_build_note withdrawn build_backfill build_local client_gone client_silent wait_sync late_put hung_host stopped_waiter debris mark_age mix once killed_run linux actions phone phone_turns phone_gone phone_home own_tmp)
+all=(chain owner_here first_ticket tickets signal_gate priority dead_priority two_slots held_lane local_two local_one checkout prio_checkout host_down sync_fail slow_sync sync_cancel lost_answer no_evidence lost_record undercount late_older late_older_whole checkout_order sim_cap sim_cap_old stale_build_note withdrawn build_backfill build_local client_gone client_silent wait_sync late_put hung_host stopped_waiter debris mark_age mix once killed_run linux actions phone phone_turns phone_gone phone_home own_tmp local_closed)
 (( $# )) && all=(${(u)@})
 at_once=${PLAIN_REMOTE_TEST_JOBS:-12}
 [[ $at_once == <1-> ]] || { print -u2 "PLAIN_REMOTE_TEST_JOBS is a whole number"; exit 2; }

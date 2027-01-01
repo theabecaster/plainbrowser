@@ -43,8 +43,9 @@ private let modelSeeds: [UInt64] = Array(1...32)
         return "requests part at \(at) of \(first.count)/\(second.count)\nfirst:\n\(side(first))\nsecond:\n\(side(second))"
     }
 
-    @Test func randomSchedulesKeepTheInvariants() async {
-        for _ in 0..<4 { await NoticesModel(seed: UInt64.random(in: 1...UInt64.max)).run() }
+    /// A failure's text names its seed. A case each, so each has the time limit to itself.
+    @Test(arguments: 1...4) func randomSchedulesKeepTheInvariants(run: Int) async {
+        await NoticesModel(seed: UInt64.random(in: 1...UInt64.max)).run()
     }
 
     // MARK: Schedules from the reviews

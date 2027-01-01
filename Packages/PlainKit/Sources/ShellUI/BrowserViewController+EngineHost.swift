@@ -232,6 +232,8 @@ extension BrowserViewController: EngineHost {
             // The actions keep `answer` alive; when the alert is released unanswered, so is it.
             let (alert, fallback) = make { answer.resume($0) }
             answer.fallback = fallback
+            // Its page left the screen while the question waited its turn.
+            if needs == .nothing, let tab, !session.pool.isOnScreen(tab) { return answer.resume(fallback) }
             if needs != .nothing, let tab, !showAddressForQuestion(of: tab, on: origin, needing: needs) {
                 return answer.resume(fallback)
             }

@@ -113,6 +113,23 @@ final class UnansweredQuestionTests: XCTestCase {
         XCTAssertEqual(answers, [.motion: true])
     }
 
+    /// Another site in the page asked too, and its question waited for the first.
+    func testAQuestionInLineDoesNotOpenOverTheLinksPage() async throws {
+        try await open()
+        let first = ask()
+        await wait("the question") { question != nil }
+        let pool = browser.session.pool, tab = tab!
+        let second = Task { await pool.decide([.motion], site: "https://frame.example", for: tab) }
+        await wait("the second in line") { browser.engineUI.prompts.hasWaiting }
+        browser.open(externalURL: try XCTUnwrap(URL(string: "https://arrived.example.invalid/")), cause: .user)
+        let answers = await (first.value, second.value)
+        XCTAssertFalse(answers.0)
+        XCTAssertFalse(answers.1)
+        await wait("nothing over the link's page") { browser.navigationController?.presentedViewController == nil }
+        let kept = await pool.siteChoices(for: tab).permissions.answers(forSite: "https://frame.example")
+        XCTAssertEqual(kept, [:])
+    }
+
     func testATapOnDontAllowIsKept() async throws {
         try await open()
         let asked = ask()

@@ -204,6 +204,8 @@ public final class WebViewPool {
     private var pendingPermissionAsks: [String: Task<PermissionAnswer, Never>] = [:]
     /// Bumped when a permission question ends, so answers read before it are read again.
     private var endedPermissionAsks = 0
+    /// How many questions ended with no tap on them, by the keys of `pendingPermissionAsks`.
+    private var unansweredPermissionAsks: [String: Int] = [:]
     private var lifecycleObservers: [any NSObjectProtocol] = []
     /// Read after the first frame and on each return to the app.
     public let systemAccess = SystemAccessMonitor()
@@ -970,6 +972,7 @@ public final class WebViewPool {
         appliedHiddenItems[true] = hiddenItems.choices
         siteAnswers = siteAnswers.filter { !$0.key.hasPrefix(Self.privateAnswersPrefix) }
         askedWhileOff = askedWhileOff.filter { !$0.key.hasPrefix(Self.privateAnswersPrefix) }
+        unansweredPermissionAsks = unansweredPermissionAsks.filter { !$0.key.hasPrefix(Self.privateAnswersPrefix) }
         privateSessionGeneration += 1
         darkPagesScripts[true] = nil
         favicons.endPrivateSession()
@@ -2311,6 +2314,9 @@ public final class WebViewPool {
     /// Only the tab on screen can ask; background requests are denied without being remembered.
     func decide(_ permissions: [SitePermission], site: String, for tab: Tab) async -> Bool {
         let session = privateSessionGeneration
+        // A private ask belongs to its private session: a later session never shares it.
+        let key = Self.answersKey(site, isPrivate: tab.isPrivate) + (tab.isPrivate ? " \(session)" : "")
+        let unanswered = unansweredPermissionAsks[key]
         // Each round reads everything again after a wait. A private request whose session ended is
         // refused.
         while !tab.isPrivate || session == privateSessionGeneration {
@@ -2338,11 +2344,11 @@ public final class WebViewPool {
             if answers.values.contains(false) { return false }
             let unknown = permissions.filter { answers[$0] == nil }
             guard !unknown.isEmpty else { return true }
+            // The site's question ended unanswered meanwhile: another one would open at once.
+            guard unanswered == unansweredPermissionAsks[key] else { return false }
             guard isAttached(tab), let host else { return false }
-            // A private ask belongs to its private session: a later session never shares it.
-            let key = Self.answersKey(site, isPrivate: tab.isPrivate) + (tab.isPrivate ? " \(session)" : "")
             if let pending = pendingPermissionAsks[key] {
-                // A No holds also when it could not be stored, or when nobody gave it.
+                // A No holds also when it could not be stored.
                 let refused = await pending.value.refused
                 if permissions.contains(where: refused.contains) { return false }
                 continue
@@ -2357,8 +2363,7 @@ public final class WebViewPool {
 
     private struct PermissionAnswer {
         var allowed: Bool
-        /// What a No that counts from now on was given to, or what nobody answered: the requests that
-        /// waited for the question end with it.
+        /// What a No that counts from now on was given to.
         var refused: [SitePermission] = []
     }
 
@@ -2382,9 +2387,13 @@ public final class WebViewPool {
             let answer = await Signposts.prompt("permission") {
                 await host.tab(tab, allow: permissions, forSite: site)
             }
-            // Nobody answered: a No for this once, for what waited too (or its question would open at
-            // once), and nothing is remembered.
-            guard let allowed = answer else { return PermissionAnswer(allowed: false, refused: permissions) }
+            guard let allowed = answer else {
+                // Nobody answered: a No for this once, and nothing is remembered.
+                if let self, !tab.isPrivate || session == privateSessionGeneration {
+                    unansweredPermissionAsks[key, default: 0] += 1
+                }
+                return PermissionAnswer(allowed: false)
+            }
             guard let self else { return PermissionAnswer(allowed: allowed) }
             guard !tab.isPrivate || session == privateSessionGeneration else { return PermissionAnswer(allowed: false) }
             guard askedAt == siteSettingsGeneration else { return PermissionAnswer(allowed: allowed) }

@@ -127,13 +127,32 @@ struct PermissionQuestionTests {
         let camera = ask([.camera], in: harness, for: tab)
         try await waitForAsks(1, in: harness)
         let both = ask([.camera, .microphone], in: harness, for: tab)
-        try await settle(afterReads: 3)
+        let motion = ask([.motion], in: harness, for: tab)
+        try await settle(afterReads: 4)
         harness.host.answerPermissionAsk(nil)
         #expect(await !camera.value)
         harness.host.answerAllPermissionAsks(true)
         #expect(await !both.value)
+        #expect(await !motion.value)
         #expect(harness.host.permissionAsks.count == 1)
         #expect(await store.answers(forSite: site).isEmpty)
+    }
+
+    /// The request still read the stored answers as the question ended.
+    @Test func aQuestionNobodyAnsweredEndsTheRequestsThatRead() async throws {
+        let (harness, tab) = try await makeHarness()
+        defer { harness.cleanUp() }
+        let camera = ask([.camera], in: harness, for: tab)
+        try await waitForAsks(1, in: harness)
+        await store.holdReads(of: .microphone)
+        let both = ask([.camera, .microphone], in: harness, for: tab)
+        try await waitUntilAsync("held read") { await store.heldReads == 1 }
+        harness.host.answerPermissionAsk(nil)
+        #expect(await !camera.value)
+        harness.host.answerAllPermissionAsks(true)
+        await store.releaseReads()
+        #expect(await !both.value)
+        #expect(harness.host.permissionAsks.count == 1)
     }
 
     @Test func anotherSiteDoesNotWait() async throws {

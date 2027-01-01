@@ -744,7 +744,7 @@ A site has one open permission question per session (`WebViewPool.decide`). What
 
 ### A question nobody answered
 
-Only a tap is an answer. A page's question that ends without one (a link from another app closed it, its window went, it could not be shown) is a no for that once: the page gets the refusal, and so does what the site asked for meanwhile, so no second question opens at once. Nothing is remembered, in private tabs too, and "Open this link in another app?" does not count it as a Cancel. WebKit keeps a refusal of its own that Plain cannot take back: location until the page loads again, motion for as long as the site's data store is in use.
+Only a tap is an answer. A page's question that ends without one (a link from another app closed it, its window went, it could not be shown) is a no for that once: the page gets the refusal, and so does what the site asked for meanwhile, so no second question opens at once. A question still in line when its page leaves the screen ends the same way. Nothing is remembered, in private tabs too, so Site Settings has no row for it, and "Open this link in another app?" does not count it as a Cancel. WebKit keeps a refusal of its own that Plain cannot take back: location until the page loads again, motion for as long as the site's data store is in use.
 
 ### Sign-in: passkeys, passwords and the web-browser entitlement
 

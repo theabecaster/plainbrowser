@@ -76,11 +76,15 @@ public struct Audience: Equatable, Sendable {
     /// Members none of whose devices had a usable prekey now: the send waits for fresh bundles, so
     /// nothing meant for them is lost.
     public let waiting: [ID16]
+    /// Members with listed devices, all of them dormant or unknown to the server. A group goes on
+    /// without them (§7 rule 5); a chat of two has nobody else, so its messages wait (§7 rule 3).
+    public let away: [ID16]
 
-    public init(targets: [SealTarget], excluded: [ID16], waiting: [ID16] = []) {
+    public init(targets: [SealTarget], excluded: [ID16], waiting: [ID16] = [], away: [ID16] = []) {
         self.targets = targets
         self.excluded = excluded
         self.waiting = waiting
+        self.away = away
     }
 }
 
@@ -108,7 +112,7 @@ public enum AudiencePlanner {
         members: [ID16], ownAccount: ID16, trust: (ID16) -> ContactTrust?, offered: (ID16, ID16) -> Offered?, nowMs: UInt64,
         aheadAllowanceMs: UInt64 = 0
     ) -> Result<Audience, AudienceFailure> {
-        var targets = [SealTarget](), excluded = [ID16](), waiting = [ID16]()
+        var targets = [SealTarget](), excluded = [ID16](), waiting = [ID16](), away = [ID16]()
         for account in members.sorted() {
             guard let t = trust(account) else { return .failure(.needList(account)) }
             if t.deleted { continue }
@@ -134,9 +138,11 @@ public enum AudiencePlanner {
                 case .failure(.noCurrentPrekey): unready = true
                 }
             }
-            if account != ownAccount, unready, !reached { waiting.append(account) }
+            if account != ownAccount, !reached {
+                if unready { waiting.append(account) } else { away.append(account) }
+            }
         }
-        return .success(Audience(targets: targets, excluded: excluded, waiting: waiting))
+        return .success(Audience(targets: targets, excluded: excluded, waiting: waiting, away: away))
     }
 }
 

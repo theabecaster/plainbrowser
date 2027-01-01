@@ -59,9 +59,9 @@ extension MessagesEngine {
         age <= MessagesRules.unsendWindowMs || (!confirmed && age <= MessagesRules.unsendAcceptWindowMs)
     }
 
-    private nonisolated static func delivery(state: Int64, delivered: Bool, read: Bool, waiting: Bool) -> MessageItem.Delivery {
+    private nonisolated static func delivery(state: Int64, delivered: Bool, read: Bool, waiting: Bool, away: Bool) -> MessageItem.Delivery {
         switch StoredMessageState(rawValue: state) {
-        case .queued: waiting ? .waitingForAccept : .sending
+        case .queued: waiting ? .waitingForAccept : away ? .waitingToSend : .sending
         case .failed: .failed
         default: read ? .read : delivered ? .delivered : .sent
         }
@@ -122,6 +122,7 @@ extension MessagesEngine {
             var friends: [Friend] = []
             var blocked: Set<String> = []
             var unsent = 0
+            var hasLoss = false
             var photos: [(account: String, file: String)] = []
             /// Changed contacts with an active conversation that has no waiting row yet.
             var keyRowMissing: Set<String> = []
@@ -150,6 +151,7 @@ extension MessagesEngine {
             let receiptsOn = try Self.readReceiptsOn(db)
             out.blocked = try String.fetchSet(db, sql: "SELECT account_id FROM block")
             out.quickReactions = try Self.quickReactions(in: db, nowMs: wallNow)
+            out.hasLoss = try Self.showsLoss(in: db)
             out.unsent = Int(try db.int("SELECT count(*) FROM outbox WHERE kind = 0 AND state IN (0, 1, 2, 6)") ?? 0)
             out.photos = try Row.fetchAll(
                 db,
@@ -184,6 +186,7 @@ extension MessagesEngine {
                       d.body AS draft, d.mentions AS draft_mentions,
                       (SELECT count(*) FROM member m WHERE m.conversation_id = c.id AND m.left_version IS NULL) AS members,
                       (SELECT count(*) FROM outbox o WHERE o.conversation_id = c.id AND o.kind = 0 AND o.state = 0) AS waiting,
+                      EXISTS (SELECT 1 FROM outbox o WHERE o.conversation_id = c.id AND \(Self.waitsForFriend("o"))) AS away,
                       CASE WHEN c.kind = 1 THEN (SELECT count(*) FROM message u
                         WHERE u.conversation_id = c.id AND u.mentions_me = 1 AND u.counted = 1 AND u.state = 3 AND u.seq > c.read_seq) ELSE 0 END AS unread_mentions,
                       CASE WHEN c.state = 2 THEN (SELECT mc.actor_id = (SELECT self_contact_id FROM account WHERE id = 1) FROM membership_change mc
@@ -321,7 +324,7 @@ extension MessagesEngine {
                     id: id, kind: isGroup ? .group : .dm, title: title, peer: peer, memberCount: Int(r["members"] as Int64), preview: preview,
                     previewIsOwn: own,
                     previewDelivery: own && hasMessage
-                        ? Self.delivery(state: r["m_state"], delivered: (r["delivered"] as Int64?) == 1, read: receiptsOn && (r["read"] as Int64?) == 1, waiting: waiting)
+                        ? Self.delivery(state: r["m_state"], delivered: (r["delivered"] as Int64?) == 1, read: receiptsOn && (r["read"] as Int64?) == 1, waiting: waiting, away: (r["away"] as Int64) == 1)
                         : nil,
                     lastActivity: Self.date(r["last_activity_at"]), unreadCount: Int(r["unread_count"] as Int64),
                     draft: (r["draft"] as String?).flatMap { $0.isEmpty ? nil : $0 },
@@ -411,6 +414,7 @@ extension MessagesEngine {
         emit(.friends(lists.friends))
         emit(.blocked(lists.blocked))
         emit(.unsentCount(lists.unsent))
+        emit(.loss(lists.hasLoss))
         emitQuickReactions(lists.quickReactions, in: s)
         publishPhotos(friends: lists.photos)
         if let key = s.trust[own.account]?.pinnedKey { emit(.codeFingerprint(SafetyNumber.codeFingerprint(accountKey: key))) }
@@ -450,7 +454,7 @@ extension MessagesEngine {
             if serverMs >= serverNow { return wallNow + (serverMs - serverNow) }
             return wallNow - min(wallNow, serverNow - serverMs)
         }
-        let attachments = attachmentsFolder()
+        let attachments = attachmentsFolder(), waiting = openChatWaiting
         let waits = waitsSQL()
         let page = try? await store.read { db -> (items: [MessageItem], hasEarlier: Bool, latestSeq: Int64, newestPage: String?) in
             guard let conversation = try Row.fetchOne(
@@ -480,7 +484,8 @@ extension MessagesEngine {
                     SELECT m.id, m.client_id, m.seq, m.sort_key, m.sent_at, m.kind, m.state, m.body, m.card_url, m.card_title, m.card_caption, m.card_author,
                       m.card_data, m.edit_count, m.delivered, m.read, m.reply_to_id, m.reply_to_client_id, m.mentions, m.membership_version, m.author_id, m.team,
                       a.account_id, a.handle, a.display_name,
-                      (SELECT o.state FROM outbox o WHERE o.message_id = m.id AND o.kind = 0) AS outbox_state
+                      (SELECT o.state FROM outbox o WHERE o.message_id = m.id AND o.kind = 0) AS outbox_state,
+                      CASE WHEN m.state = 0 THEN EXISTS (SELECT 1 FROM outbox o WHERE o.message_id = m.id AND o.kind = 0 AND \(Self.heldByFriend("o"))) ELSE 0 END AS away
                     FROM message m JOIN contact a ON a.id = m.author_id
                     WHERE m.conversation_id = ? AND NOT (m.kind = ? AND instr(CAST(m.card_data AS TEXT), '"repeated":true') > 0)
                     ORDER BY m.sort_key DESC LIMIT ?
@@ -536,7 +541,7 @@ extension MessagesEngine {
             ) {
                 if let shown: String = r["shown"] { leftOut[r["message_id"], default: []].append(shown) }
             }
-            let media = try Self.attachments(of: ids, directory: attachments, in: db)
+            let media = try Self.attachments(of: ids, directory: attachments, waiting: waiting, in: db)
             // The fold for each countdown on this page, and who the people are.
             let countdowns = try Self.readCountdowns(
                 ids,
@@ -712,6 +717,7 @@ extension MessagesEngine {
                 }
                 let editCount = Int(r["edit_count"] as Int64)
                 let held = (r["outbox_state"] as Int64?) == StoredOutboxState.waiting.rawValue
+                let isAway = (r["away"] as Int64) == 1
                 var reply = (r["reply_to_id"] as Int64?).flatMap { quotes[$0] }
                 if reply == nil, let target = ID16(blob: r["reply_to_client_id"] as Data?) {
                     reply = MessageItem.ReplyQuote(messageID: target.uuidString, sender: nil, text: nil)
@@ -723,15 +729,15 @@ extension MessagesEngine {
                     delivery: isMe
                         ? Self.delivery(
                             state: state.rawValue, delivered: (r["delivered"] as Int64) == 1, read: receiptsOn && (r["read"] as Int64) == 1,
-                            waiting: held || (waiting && state == .queued)
+                            waiting: held || (waiting && state == .queued), away: isAway
                         )
                         : nil,
                     notDeliveredTo: isMe ? leftOut[rowID] ?? [] : [],
                     editCount: editCount, editHistory: (edits[rowID] ?? []).map { CountdownBody.display($0, line: countdowns[rowID]?.line) },
                     canEdit: isMe && (kind == .text || ((kind == .media || kind == .file) && !(body ?? "").isEmpty))
                         && (state == .sent || state == .queued) && editCount < MessagesRules.maxEdits
-                        && now - min(now, sentAt) <= MessagesRules.editWindowMs,
-                    canUnsend: isMe && state != .unsent && Self.canUnsend(age: now - min(now, sentAt), confirmed: (r["seq"] as Int64?) != nil)
+                        && (isAway || now - min(now, sentAt) <= MessagesRules.editWindowMs),
+                    canUnsend: isMe && state != .unsent && (isAway || Self.canUnsend(age: now - min(now, sentAt), confirmed: (r["seq"] as Int64?) != nil))
                 ))
                 items[items.count - 1].isHidden = state != .unsent && hiddenMarks.contains(client.uuidString)
                 if state != .unsent { items[items.count - 1].countdownChange = changes[rowID] }

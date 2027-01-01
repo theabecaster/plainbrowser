@@ -65,6 +65,9 @@ struct MessagesEngineConfiguration: Sendable {
     var countdownJournalDirectory: URL? = nil
     /// Tests inject their own, so they never race with `ServerTime.shared`.
     var serverTime: ServerTime = .shared
+    /// How long a background wake collects, and then waits for what is being stored.
+    var awayCollectLimit: TimeInterval = FixedChoices.messagesAwayCollect
+    var awayCollectSettle: TimeInterval = FixedChoices.messagesAwayCollectSettle
     /// For its best-effort flush before the erase.
     var signOutFlushWait: TimeInterval = FixedChoices.messagesSignOutFlushWait
     /// Shortens a long countdown message for its Live Activity, on this device. Nil: the card cuts
@@ -164,6 +167,9 @@ struct StoredSession: Codable, Sendable, Equatable {
 
     /// `MessagesEngine.blocksSyncOwed`.
     var blocksSyncOwed: Bool?
+    /// The server ended this device's session, and deleted its queue. Until the device is bound
+    /// again (`noteEndedQueue`).
+    var queueEnded: Bool?
     /// A new name or photo the conversations are still owed because a write failed
     /// (`MessagesEngine.resumeProfileAnnounce`).
     var profileAnnounceOwed: ProfileAnnounceOwed?
@@ -905,6 +911,8 @@ actor MessagesEngine: MessagesBackend {
         }
     }
     var openChatLoads: [Int64: ID16] { scope?.openChatLoads ?? [:] }
+    var openChatWaiting: Set<Int64> { Set((scope?.openChatWaits ?? [:]).keys) }
+    var loadsShown: [String: LoadShown] { scope?.loadsShown ?? [:] }
     var loadTasks: [Int64: (id: UUID, task: Task<Void, Never>)] {
         get { scope?.loadTasks ?? [:] }
         set { scope?.loadTasks = newValue }
@@ -3038,6 +3046,7 @@ actor MessagesEngine: MessagesBackend {
         await boot()
         active = value
         if value {
+            scope?.picturesWait = false
             // History stopped by a busy spell runs again; the connect's catch-up reads it.
             scope?.historyRetry.resumeInForeground()
             scope?.historyReadLimit.reset()
@@ -3119,6 +3128,8 @@ actor MessagesEngine: MessagesBackend {
                 streamTask = nil
                 visibleTask?.cancel()
                 visibleTask = nil
+                scope?.friendTimer?.cancel()
+                scope?.friendTimer = nil
                 setConnection(.offline)
                 // Nothing waits in the background: card pictures wait for the next connect.
                 pauseCardImageRetries()
@@ -3290,6 +3301,7 @@ actor MessagesEngine: MessagesBackend {
             countdownWorkLive = false
             session?.invalid = true
             session?.ended = reason
+            session?.queueEnded = true
             endNotice = reason
             // The end is on disk before the token goes: if the session file could not be written,
             // the token kept beside it makes the next start hear the same answer again and finish
@@ -3435,6 +3447,8 @@ actor MessagesEngine: MessagesBackend {
         outboxWake = nil
         scope?.pathTask?.cancel()
         scope?.pathTask = nil
+        scope?.friendTimer?.cancel()
+        scope?.friendTimer = nil
         scope?.stopSettingsRetry()
         disarmServerTimeObserverForOutbox()
         cancelCountdownInFlightResetRetry(clearObligation: token == nil)

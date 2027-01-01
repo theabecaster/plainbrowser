@@ -279,8 +279,7 @@ func (s *Service) pushForBundle(ctx context.Context, tx pgx.Tx, c *conversation,
 		insDevs, insAccts, insKinds, insSeqs, insQs, insQuiets, c.ID, sender, now, insDues); err != nil {
 		return err
 	}
-	_, err = tx.Exec(ctx, `SELECT pg_notify($1, '')`, chanPush)
-	return err
+	return db.Notify(ctx, tx, chanPush, "")
 }
 
 // pushRead runs when the account's read position moved to read: alerts it
@@ -298,8 +297,7 @@ func (s *Service) pushRead(ctx context.Context, tx pgx.Tx, sess *auth.Session, c
 	if err != nil || tag.RowsAffected() == 0 {
 		return err
 	}
-	_, err = tx.Exec(ctx, `SELECT pg_notify($1, '')`, chanPush)
-	return err
+	return db.Notify(ctx, tx, chanPush, "")
 }
 
 // dropPushBetween deletes pending pushes between two accounts (a block).

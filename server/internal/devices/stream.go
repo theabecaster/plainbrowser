@@ -221,8 +221,7 @@ func (s *Service) HandleEvents(w http.ResponseWriter, r *http.Request) error {
 		if cursor > head {
 			return errAckAhead
 		}
-		_, err = tx.Exec(ctx, `SELECT pg_notify($1, $2)`, chanStream, device.String()+":"+strconv.FormatInt(gen, 10))
-		return err
+		return db.Notify(ctx, tx, chanStream, device.String()+":"+strconv.FormatInt(gen, 10))
 	})
 	if err != nil {
 		return err

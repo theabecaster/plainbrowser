@@ -828,7 +828,7 @@ func (s *Service) enqueue(ctx context.Context, tx pgx.Tx, devices []ids.ID, row 
 		for d := range numbers {
 			notify = append(notify, d.String())
 		}
-		if _, err := tx.Exec(ctx, `SELECT pg_notify('queue', d) FROM unnest($1::text[]) AS d`, notify); err != nil {
+		if err := db.Notify(ctx, tx, chanQueue, notify...); err != nil {
 			return nil, err
 		}
 	}
@@ -891,7 +891,7 @@ func (s *Service) enqueueMany(ctx context.Context, tx pgx.Tx, meta Row, items []
 		for d := range numbers {
 			notify = append(notify, d.String())
 		}
-		if _, err := tx.Exec(ctx, `SELECT pg_notify('queue', d) FROM unnest($1::text[]) AS d`, notify); err != nil {
+		if err := db.Notify(ctx, tx, chanQueue, notify...); err != nil {
 			return nil, err
 		}
 	}

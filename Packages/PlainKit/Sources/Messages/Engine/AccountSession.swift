@@ -381,6 +381,17 @@ final class AccountSession {
     /// `unreachedTries` counts.
     var unreached: [ID16: UInt64]?
     var unreachedTries = 0
+    /// Whether a chat of two may wait for its friend (`MessagesEngine+FriendAway`): true until a look finds
+    /// none, so a sign costs nothing when nobody is waited for. `friendWaits` counts new ones.
+    var mayHaveFriendWaits = true
+    var friendWaits = 0
+    /// Who may be back since the last look: `known`, by devices just read; `asked`, by a sign.
+    var friendSigns: (known: Set<ID16>, asked: Set<ID16>, everyone: Bool) = ([], [], false)
+    /// When each friend's devices were last asked for.
+    var friendLooked: [ID16: UInt64] = [:]
+    var friendLooking = false
+    var friendLookAgain = false
+    var friendTimer: Task<Void, Never>?
     /// The prekeys last fetched for an account's devices, and when.
     var offered: [ID16: (at: UInt64, devices: [ID16: AudiencePlanner.Offered])] = [:]
 
@@ -475,6 +486,8 @@ final class AccountSession {
     var stoppingLoads: Set<Int64> = []
     /// Of those, the ones tapped meanwhile: they start again once their task has ended.
     var askedLoads: Set<Int64> = []
+    /// The large videos of the open chats that wait for a try of their own, with their chat and object.
+    var openChatWaits: [Int64: OpenChatWait] = [:]
     /// Messages whose upload iOS cut short: they wait for Plain's return (`retryLater`).
     var cutUploads: Set<Int64> = []
     /// The next retry's wake, when one is set.
@@ -482,6 +495,12 @@ final class AccountSession {
     var transferWakeAt: UInt64 = .max
     /// By message, so progress is sent only when it moves.
     var transferShown: [String: Double] = [:]
+    /// What is on its way here, by its object.
+    var loadsShown: [String: LoadShown] = [:]
+    /// The downloads whose progress still counts: none once its end is known.
+    var tellingLoads: Set<UUID> = []
+    /// When a download that is just ending tries again, by row.
+    var nextTries: [Int64: UInt64] = [:]
     /// Sends staging or committing their rows, by message client id.
     let pendingAdmissions = PendingAdmissions()
     /// Edits, unsends and reactions on their way into the outbox (`sendsGoing`).
@@ -536,6 +555,12 @@ final class AccountSession {
     var photosPublished: [String: ProfilePhotoFile]?
     /// When the last pass over expiring and owed photos ran.
     var photoCheckAt: UInt64?
+
+    /// A background wake reads the queue (`collectAway`).
+    var collectsAway = false
+    /// From a wake's start until Plain is opened: nothing is up- or downloaded for messages. The
+    /// rows wait in the store, and a wake's seconds go to the texts.
+    var picturesWait = false
 
     // Account data (docs/messages-account-data.md): the keys, the settings record as last applied,
     // and the loops that keep the settings and the history log in step.
@@ -784,6 +809,8 @@ final class AccountSession {
         countdownHoldRetryOwed = false
         visibleTask?.cancel()
         visibleTask = nil
+        friendTimer?.cancel()
+        friendTimer = nil
         enrollRetry?.cancel()
         enrollRetry = nil
         keyWatch?.cancel()
@@ -812,11 +839,15 @@ final class AccountSession {
         openChatLoads = [:]
         stoppingLoads = []
         askedLoads = []
+        openChatWaits = [:]
         cutUploads = []
         for entry in cardImageRetries.values { entry.task?.cancel() }
         cardImageRetries = [:]
         pendingAdmissions.retireAll()
         transferShown = [:]
+        loadsShown = [:]
+        tellingLoads = []
+        nextTries = [:]
         for task in listHistoryFetches.values { task.cancel() }
         listHistoryFetches = [:]
         joins.task?.cancel()

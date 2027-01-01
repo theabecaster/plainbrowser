@@ -1512,7 +1512,7 @@ extension BrowserViewController {
                 // Held until the other side accepts.
                 line = String(localized: "Waiting for \(held.name) to accept")
                 haptic = nil
-            } else if states.contains(where: { $0 == nil || $0 == .sending }) {
+            } else if states.contains(where: { $0 == nil || $0 == .sending || $0 == .waitingToSend }) {
                 line = sent.count == 1 ? String(localized: "Waiting to send to \(first.name)") : String(localized: "Waiting to send")
                 haptic = nil
             } else {

@@ -705,8 +705,7 @@ func pushTo(ctx context.Context, tx pgx.Tx, now time.Time, account ids.ID, site,
 	if err != nil || tag.RowsAffected() == 0 {
 		return err
 	}
-	_, err = tx.Exec(ctx, `SELECT pg_notify($1, '')`, chanPush)
-	return err
+	return db.Notify(ctx, tx, chanPush, "")
 }
 
 // ownerPush is "New site claim" to Plain's owner, at most one an hour, apart
@@ -723,8 +722,7 @@ func ownerPush(ctx context.Context, tx pgx.Tx, now time.Time) error {
 	if err != nil || tag.RowsAffected() == 0 {
 		return err
 	}
-	_, err = tx.Exec(ctx, `SELECT pg_notify($1, '')`, chanPush)
-	return err
+	return db.Notify(ctx, tx, chanPush, "")
 }
 
 // apply writes one check's answer for host under the lease seq. looker is the

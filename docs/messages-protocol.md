@@ -287,7 +287,8 @@ phone does not hold (a restore to a point before the account replaced its key), 
 the account key again (§6) on top of the server's head; contacts accept once more. Contacts whose chain it leaves see the fork
 rule above. Friends see "Ana added a device." and "Ana removed a device." Accepted limit:
 envelopes sealed to the old device id that the phone had not yet processed are gone with its
-queue; the list shows "Some messages could not be delivered." once.
+queue; the list shows "Some messages sent while you were away are no longer available." once, when
+the phone had been away for more than a day (storage S6.12b).
 
 ### Removing a device (revocation)
 
@@ -584,7 +585,9 @@ u64   not_after              = not_before + 604_800_000 (7 days)
      holds. Private prekeys in the Keychain that no row records are deleted at each upkeep.
    - **Background refresh.** iOS wakes Plain about daily (`BGAppRefreshTask`,
      `FixedChoices.messagesBackgroundRefresh`) to run this rule while Plain is not opened, so a
-     phone left alone for weeks stays reachable.
+     phone left alone for weeks stays reachable. The same wake then collects what waits in the
+     queue (storage S6.12a). iOS decides when a wake comes, and sends none to an app that was
+     force-quit, or that nobody opens for long: a wake is help, never a promise.
 2. The server stores signed prekeys, refuses any whose signature, owner or window length is wrong
    or whose window overlaps an existing one of the same device (but for a replacement more than 14
    days ahead, `messages-api.md` §6 "Long keeping"), and returns for each device the
@@ -605,6 +608,10 @@ u64   not_after              = not_before + 604_800_000 (7 days)
    left out and the message is never failed for it: the sender fetches that member's bundles
    again and, still none, keeps the message queued ("Sending") and tries again with backoff.
    **[sender]**
+   In a chat of two a message waits the same way when none of the other person's listed devices
+   can take it, dormant ones included (rule 5): nothing goes to the sender's own devices alone. It
+   says "Waiting to send", has no end, and goes by itself, in order, once a device of theirs has a
+   current prekey (storage S6.16). In a group the message goes on without them (§6 rule 2). **[app]**
 4. **Stale limit and retirement.** A prekey is `active` until the server retires it. A server job
    (every minute) retires each prekey whose `not_after + 10 min` has passed, and a list update
    retires every prekey of a removed device. Retiring is one transaction that takes `FOR UPDATE` on
@@ -617,7 +624,8 @@ u64   not_after              = not_before + 604_800_000 (7 days)
    **[server]**
 5. **Dormant devices:** a device with no active prekey whose window contains server time is
    dormant. It is not required in message bundles, and senders skip it. Its queue keeps what it
-   already has.
+   already has. The server sends no row when a dormant device comes back with new prekeys: a
+   sender that waits for it asks `GET /v1/accounts/{id}/devices`.
 6. **Deletion.** The queue page (`messages-api.md` §6) lists this device's retired prekeys with
    their watermarks. A device deletes its private prekey P once it has committed or recorded
    (§11) every row up to P's `watermark`. No clock is involved. Hard limit: P is deleted 30 days and
@@ -767,8 +775,8 @@ conversation whose push ref (recomputed from the snapshot's conversation ids and
 push secret) equals `r`; if none matches, it changes nothing. Otherwise it removes the delivered
 rows with that `thread-id` whose `s` ≤ `rs`, applies `aps.badge`, and returns empty content.
 
-For every other push the NSE has no history, never fetches lists and never writes, so it runs a
-reduced procedure against the trust snapshot (§14) and shows content only if every step passes;
+For every other push the NSE has no history and never writes, and it fetches no list to judge a
+push, so it runs a reduced procedure against the trust snapshot (§14) and shows content only if every step passes;
 any failure shows the passive generic "New message" with no sound:
 
 1. Steps 1 to 3 above, with the prekey from the shared Keychain. The envelope comes from the
@@ -787,7 +795,7 @@ any failure shows the passive generic "New message" with no sound:
 7. `sender_ts` is at most 7 days old (alerts expire after 7 days). Else generic.
 8. The kind is `text`, `card`, `media`, `file` or `reaction` in class `message`, or, for a filtered
    unsend push (`k` = `x`), `unsend` in class `control` with `notify` `retract`, fetched from its own queue row when the push
-   carries `f` (`messages-api.md` §6, the NSE's only fetch); the matrix holds.
+   carries `f` (`messages-api.md` §6, the only fetch of this procedure); the matrix holds.
    Other kinds are never shown.
 9. **Unsend** (filtered pushes only, notifications spec §5): the NSE removes the conversation's
    rows that show the unsent message. It rebuilds the row from `previous` only when
@@ -797,6 +805,9 @@ any failure shows the passive generic "New message" with no sound:
 10. No replay record. Accepted limit: a server that replays an old push (within rule 7's 7 days)
     can bring back a row the user dismissed, with that old text. The app runs the full procedure
     on the same envelope from its queue.
+11. **The receipt.** Once the notification is handed to iOS, a `text`, `card`, `media` or `file`
+    that passed every step is answered with a `delivered` receipt (§14 "The notification
+    extension's receipt"). A `countdown_change` is not: it shows no message.
 
 ### Sizes and limits
 
@@ -1526,7 +1537,7 @@ Acknowledgement (`messages-api.md` §6) is cumulative, so no failure may block t
 | `undecryptable` | Failure record (sender, client id, time) | yes | "Waiting for this message." A `resend_request` goes to the sender's devices (below). Neither happens when the row's `seq` is at or below the conversation's deletion cutoff, a failure record for that conversation, sender and client id already exists, the row's claimed sender account and client id already have a message or a replay record (under any sender device), the client id's time is outside step 7's window, or the claimed sender is this device (storage S6.5): then only the failure record is kept |
 | `malformed`, `forged`, `stale`, `not_member`, `membership_fork` | Failure record only (no content) | yes | nothing, logged locally |
 | `duplicate` | nothing | yes | nothing |
-| `not_member` of a conversation that is not here | The decrypted envelope, marked as waiting for it, within the limits of storage S6.1 | yes | nothing until its first `commit` row |
+| `not_member` of a conversation that is not here | The decrypted envelope, marked as waiting for it, within the limits of storage S6.1; waiting messages of friends have a room of their own | yes | nothing until its first `commit` row |
 | `unverified` | The decrypted envelope, marked pending; no age limit but the time check of the re-check | yes | nothing until verified |
 | `held` | The decrypted envelope, marked held | yes | after Accept (§6) |
 
@@ -1685,7 +1696,8 @@ UTF-8 JSON:
   extension checks the `session` file before it seals and before it sends, and without device
   keys it can open or seal nothing. Blocks and revocations are also enforced by the server (no
   rows, 401), so a stale snapshot can at worst delay a refusal, never deliver past one.
-- The NSE has no freshness limit: it only displays, and can only lower what the server chose.
+- The NSE has no freshness limit for what it displays: it can only lower what the server chose. Its
+  receipt follows the rules for sealing above.
 
 ### Fail-closed rules [ext]
 
@@ -1697,6 +1709,31 @@ UTF-8 JSON:
 | Fetched device list fails any rule of §5 "A newer list" against the snapshot's pin and list (another key, lower version, same version with other bytes, a removed device, changed keys of kept devices) | — | Does not send; handoff record for the app |
 | Fetched list passes and is newer | — | Uses it for this send only; writes nothing |
 | Server answers `membership_stale`, `devices_changed` or `prekey_stale` that it cannot satisfy by the rows above | — | Does not send; handoff record for the app |
+
+### The notification extension's receipt
+
+For a message that passed every step of §8 "Opening in the NSE", the NSE seals one `delivered`
+receipt (§9) to the sender's devices and posts it to `POST /v1/bundles`, so the sender learns that
+the message arrived while the app is closed. **[ext]**
+
+1. The notification comes first: nothing of the receipt starts before iOS has it. If iOS ends the
+   extension's time, the receipt is dropped. The receipt says that the message arrived, not that it
+   was shown: a row that became the generic one while its picture loaded gets its receipt too.
+2. It seals as the Share extension does, under the same fail-closed rules: an `accepted`
+   conversation, the sender a member, not blocked and in `tofu` or `verified`, the sender's current
+   list (`GET /v1/accounts/{id}/devices`) checked against the pin. It reads the session and the
+   snapshot, the sender's `blocked` included, again right before it posts. Anything else sends
+   nothing and shows nothing.
+3. One try, within 5 s. It keeps no record and never tries again, whatever the server answers, and
+   it leaves no `session-ended` mark.
+4. One receipt at a time. Messages of one sender in one conversation that come meanwhile share the
+   next one (`targets`). At most 20 receipts a minute for each run of the extension: the server's
+   120 `control` and `self` bundles a minute (`messages-api.md` §15) are the account's, on all its
+   devices, and the app's edits, unsends and reads need their part. An app refused with
+   `rate_limited` sends the same item again after the time the server names.
+5. The app sends its own `delivered` or `read` when it takes the message in, as if there had been
+   none. A second `delivered`, from the app or from another of the account's devices, changes
+   nothing.
 
 ### Handoff records [ext, app]
 
@@ -1732,7 +1769,9 @@ The record's files and the app's import transaction are storage S6.20 to S6.22. 
    cannot happen in an honest flow. If it does, a bundle from this device with this id is
    committed (the dedup key includes the device), so the app treats the message as sent with the
    answer's `seq` and logs it.
-6. An unsent item expires when its client id is 30 days old (410 `expired`, "Not Delivered").
+6. An unsent item expires when its client id is 30 days old (410 `expired`, "Not Delivered"). A
+   message of a chat of two that never left goes under a fresh client id before that (storage
+   S6.14), so a long wait for a friend's device never ends here.
    Save for Later records (signed out, older builds) are a different record, read into the
    reading list by the app (storage S6.22).
 

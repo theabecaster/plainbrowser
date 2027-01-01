@@ -449,6 +449,41 @@ final class MessagesCaptureTests: XCTestCase {
         app.terminate()
     }
 
+    /// A friend no phone of whose can take a message: the last text and the photo say "Waiting to send",
+    /// so does the list, and nothing reads as failed. What waits can be edited and deleted.
+    func testCapture13FriendAway() throws {
+        let app = launch(scenario: "away", open: "list")
+        XCTAssertTrue(app.descendants(matching: .any)["messages.list"].firstMatch.waitFor(timeout: 30))
+        pause(1.5)
+        let cancel = app.buttons[L("Cancel")].firstMatch
+        if cancel.exists, cancel.isHittable {
+            cancel.tap()
+            pause(1)
+        }
+        let row = app.descendants(matching: .any).matching(identifier: "messages.row")
+            .matching(NSPredicate(format: "label BEGINSWITH %@", "Gabriela")).firstMatch
+        for _ in 0..<4 where !row.isHittable {
+            app.descendants(matching: .any)["messages.list"].firstMatch.swipeUp()
+            pause(0.5)
+        }
+        XCTAssertTrue(row.waitFor(timeout: 10), "Gabriela")
+        XCTAssertTrue(row.label.contains(L("Waiting to send")), "the list says it: \(row.label)")
+        shot("friend-away-list")
+        row.tap()
+        let own = app.descendants(matching: .any).matching(identifier: "chat.bubble.own")
+        let waiting = own.matching(NSPredicate(format: "label CONTAINS %@", L("Waiting to send")))
+        XCTAssertTrue(waiting.firstMatch.waitFor(timeout: 10), "what waits says so")
+        XCTAssertEqual(own.matching(NSPredicate(format: "label CONTAINS %@", L("Not sent"))).count, 0, "nothing reads as failed")
+        pause(1.5)
+        shot("friend-away")
+        own.matching(NSPredicate(format: "label CONTAINS %@", "Call me when you land")).firstMatch.press(forDuration: 1)
+        XCTAssertTrue(app.buttons[L("Edit")].firstMatch.waitFor(timeout: 5), "it can be edited")
+        XCTAssertTrue(app.buttons[L("Delete")].firstMatch.exists, "and deleted")
+        pause(1)
+        shot("friend-away-menu")
+        app.terminate()
+    }
+
     /// "Sent" with its mark in a group, after "Edited" and in a DM.
     func testCaptureSentMark() throws {
         let arrived = NSPredicate(format: "label CONTAINS %@", L("Delivered"))

@@ -33,12 +33,16 @@ extension MessagesEngine {
         /// The client id of `messageID`'s message when the item was read.
         let messageClient: Data?
         /// `outbox.last_error` when the item was read: `prekey_wait` marks a send waiting for a
-        /// member's usable prekey, which never gives up for it.
+        /// member's usable prekey, which never gives up for it. In a chat of two it waits off the
+        /// queue's path (`waitsForFriend`).
         var lastError: String? = nil
         /// `outbox.content` as read: a bundle sealed from it is stored only while the row still
         /// holds it (`storeBundle`).
         var contentData: Data? = nil
         static let prekeyWait = "prekey_wait"
+        /// A message that waited for a friend and goes now. It can be too old for the rules that try a
+        /// given-up send again, so it does not give up for want of an answer.
+        static let waited = "waited"
         /// The `outbox.last_error` of a wait no answer caused: only such a wait is cut short when
         /// the server is back (`serverReturned`). A mark with another meaning stays, and its wait
         /// runs in full.
@@ -118,21 +122,25 @@ extension MessagesEngine {
         }
     }
 
-    /// Own messages and reactions that are due or on their way (not held for an accept, not
-    /// failed).
+    /// Own messages and reactions that are due or on their way (not held for an accept or a friend's
+    /// device, not failed).
     private func dueMessages() async -> Int64 {
         guard let store else { return 0 }
-        return (try? await store.read { db in try db.int("SELECT count(*) FROM outbox WHERE kind IN (0, 3) AND state IN (1, 2)") } ?? 0) ?? 0
+        return (try? await store.read { db in try db.int("SELECT count(*) FROM outbox o WHERE o.kind IN (0, 3) AND o.state IN (1, 2) AND NOT EXISTS (SELECT 1 FROM outbox m WHERE m.message_id = o.message_id AND m.kind = 0 AND \(Self.heldByFriend("m")))") } ?? 0) ?? 0
     }
 
-    /// `outbox o` waits behind no earlier item of its conversation.
+    /// `outbox o` waits behind no earlier item of its conversation. A message that waits for a friend
+    /// can wait for months: a reaction, edit or unsend of another message goes past it and past what
+    /// stands behind it. One of a photo that still goes up waits for it in a chat of two: after a long
+    /// wait the photo's id is not final before (`renewID`).
     private static let firstInLine = """
         NOT EXISTS (
           SELECT 1 FROM outbox e
           WHERE e.conversation_id = o.conversation_id AND e.id < o.id
             AND e.countdown_action_lc IS NULL
-            AND (e.state IN (0, 1, 2) OR (e.state = 6 AND o.kind = 0))
+            AND (e.state IN (0, 1, 2) OR (e.state = 6 AND (o.kind = 0 OR (e.message_id IS o.message_id AND EXISTS (SELECT 1 FROM conversation w WHERE w.id = e.conversation_id AND w.kind = 0)))))
             AND e.kind IN (0, 1, 2, 3) AND o.kind IN (0, 1, 2, 3)
+            AND (o.kind = 0 OR e.message_id IS o.message_id OR NOT \(heldByFriend("e")))
         )
         """
 
@@ -154,7 +162,7 @@ extension MessagesEngine {
                 db,
                 sql: """
                     SELECT o.message_id FROM outbox o
-                    WHERE o.kind = 0 AND o.state = 6 AND o.message_id IS NOT NULL AND o.last_error IS NOT '\(Self.uploadHeld)'
+                    WHERE o.kind = 0 AND o.state = 6 AND o.message_id IS NOT NULL AND o.last_error IS NOT '\(Self.uploadHeld)' AND NOT \(Self.waitsForFriend("o"))
                       AND NOT EXISTS (SELECT 1 FROM attachment a WHERE a.message_id = o.message_id AND a.direction = 1 AND a.state IN (10, 11) AND a.next_attempt_at > ?)
                     """,
                 arguments: [Int64(soon)]
@@ -168,7 +176,7 @@ extension MessagesEngine {
                 SELECT min(o.next_attempt_at) FROM outbox o
                 WHERE o.kind IN (0, 1, 2, 3) AND o.state IN (1, 2) AND (o.next_attempt_at <= ? OR o.attempts = 0)
                   AND (o.countdown_action_lc IS NULL OR o.countdown_action_lc = ?)
-                  AND \(Self.firstInLine)
+                  AND \(Self.firstInLine) AND NOT \(Self.waitsForFriend("o"))
                 """,
                 [Int64(soon), action?.lc]
             )
@@ -196,7 +204,7 @@ extension MessagesEngine {
             try db.int(
                 """
                 SELECT 1 FROM outbox o WHERE o.kind IN (0, 1, 2, 3) AND o.state IN (1, 2) AND o.next_attempt_at <= ?
-                  AND o.countdown_action_lc IS NULL AND \(Self.firstInLine) LIMIT 1
+                  AND o.countdown_action_lc IS NULL AND \(Self.firstInLine) AND NOT \(Self.waitsForFriend("o")) LIMIT 1
                 """,
                 [now]
             ) != nil
@@ -244,7 +252,7 @@ extension MessagesEngine {
     /// others means nothing, and on a slow link each one holds a text up for seconds.
     ///
     /// One drain runs at a time; a call while one runs makes it look again.
-    private func drainOutbox() async {
+    func drainOutbox() async {
         // Photos and files go up before their message can.
         kickTransfers()
         if outboxResting {
@@ -316,7 +324,7 @@ extension MessagesEngine {
                         FROM outbox o JOIN conversation c ON c.id = o.conversation_id LEFT JOIN message m ON m.id = o.message_id
                         WHERE o.state IN (1, 2) AND o.next_attempt_at <= ?
                           AND (o.countdown_action_lc IS NULL OR (? IS NOT NULL AND o.countdown_action_lc = ?))
-                          AND \(Self.firstInLine)
+                          AND \(Self.firstInLine) AND NOT \(Self.waitsForFriend("o"))
                         ORDER BY (o.kind = 4) = ?, o.id LIMIT 1
                         """,
                     arguments: [Int64(now), allowedCountdownLc, allowedCountdownLc, receiptsLast ? 1 : 0]
@@ -329,8 +337,8 @@ extension MessagesEngine {
                 // `outbox.id`.
                 let next = try db.int(
                     """
-                    SELECT min(next_attempt_at) FROM outbox
-                    WHERE state IN (1, 2) AND next_attempt_at > ?
+                    SELECT min(next_attempt_at) FROM outbox o
+                    WHERE state IN (1, 2) AND next_attempt_at > ? AND NOT \(Self.waitsForFriend("o"))
                       AND (countdown_action_lc IS NULL OR (? IS NOT NULL AND countdown_action_lc = ?))
                     """,
                     [Int64(now), allowedCountdownLc, allowedCountdownLc]
@@ -458,9 +466,9 @@ extension MessagesEngine {
                 db,
                 sql: """
                     SELECT id, client_id, next_attempt_at FROM outbox
-                    WHERE state IN (1, 2) AND next_attempt_at > ? AND last_error = ? AND countdown_action_lc IS NULL
+                    WHERE state IN (1, 2) AND next_attempt_at > ? AND last_error IN (?, ?) AND countdown_action_lc IS NULL
                     """,
-                arguments: [asked, OutboxItem.noNetwork]
+                arguments: [asked, OutboxItem.noNetwork, OutboxItem.waited]
             ).compactMap { r in ID16(blob: r["client_id"] as Data).map { (id: r["id"] as Int64, client: $0, next: r["next_attempt_at"] as Int64) } }
         }) ?? []
         guard s.live, !waiting.isEmpty else { return }
@@ -757,6 +765,9 @@ extension MessagesEngine {
         /// A DM whose other side waits for an Accept of its identity change: the message waits
         /// whole, under its own id, and goes when the change is accepted.
         case waitForKey([ID16])
+        /// The other person of a chat of two has no device to take it now: the message waits whole
+        /// until a look finds one (`lookForFriends`).
+        case waitForFriend(ID16)
         /// The copy of a group message for someone with no device to take it now: nothing was
         /// posted, it stays "Not delivered", and it goes when they have one (`resendUnreached`).
         case reachesNobody
@@ -833,12 +844,18 @@ extension MessagesEngine {
         for _ in 0..<4 {
             guard s.live, s.token == token else { return .stop }
             if bundle == nil {
+                // The loop reads it again under its new id.
+                if needsFreshID(item) {
+                    guard let isRenewed = await renewID(item) else { return .retry(after: nil) }
+                    if isRenewed { return .gone }
+                }
                 do { bundle = try await seal(item, leaving: leftOut) } catch let refusal as SealRefusal {
                     switch refusal {
                     case .notNow: return .retry(after: nil)
                     case .noAnswer: return .noAnswer
                     case .cannotSend(let why): return .failed(why)
                     case .waitForKey(let accounts): return .waitForKey(accounts)
+                    case .waitForFriend(let account): return .waitForFriend(account)
                     case .reachesNobody: return .reachesNobody
                     // The item keeps its "Sending" and never gives up for it.
                     case .waitForPrekey: return .retry(after: Self.outboxDelay(attempts: item.attempts + 1))
@@ -1277,7 +1294,7 @@ extension MessagesEngine {
             // and retry until settled or dropped at the end.
             let tried = item.attempts + 1 >= FixedChoices.messagesOutboxBackoff.count
             if item.countdownActionLc == nil, after == nil, age >= FixedChoices.messagesOutboxGiveUpAfter, tried, item.kind != .receipt,
-               item.lastError != OutboxItem.prekeyWait {
+               item.lastError != OutboxItem.prekeyWait, item.lastError != OutboxItem.waited {
                 guard await markFailed(item, error: "no_answer") else { return false }
             } else if item.kind == .receipt, age >= FixedChoices.messagesOutboxGiveUpAfter, tried {
                 guard await outboxWrite("messages.dropOldReceipt", in: store, { db -> Void in
@@ -1331,6 +1348,15 @@ extension MessagesEngine {
                     try Self.noteExclusions(message: message, excluded: excluded, content: item.content, nowMs: now, in: db)
                 }
             }) != nil else { return false }
+        case .waitForFriend(let account):
+            guard await outboxWrite("messages.waitForFriend", in: store, { db -> Void in
+                try Self.dropUnsent(item, nowMs: now, in: db)
+                try db.execute(
+                    sql: "UPDATE outbox SET state = 1, bundle = NULL, attempts = 1, next_attempt_at = ?, last_error = ? WHERE \(OutboxItem.row)",
+                    arguments: item.rowArguments(after: Int64(now + Self.awayLookDelay(1)), OutboxItem.prekeyWait)
+                )
+            }) != nil else { return false }
+            friendWaitBegan(account)
         case .reachesNobody:
             // Only its place in the queue goes: a row that waited would hold the whole chat.
             guard await outboxWrite("messages.copyReachesNobody", in: store, { db -> Void in
@@ -1568,7 +1594,7 @@ extension MessagesEngine {
     /// fresh bundles, never failed for it.
     /// `noAnswer`: the network alone stopped it; `notNow`: the server failed or this device's store
     /// did.
-    enum SealRefusal: Error { case notNow, noAnswer, cannotSend(String), waitForKey([ID16]), waitForPrekey, reachesNobody, stopped }
+    enum SealRefusal: Error { case notNow, noAnswer, cannotSend(String), waitForKey([ID16]), waitForPrekey, waitForFriend(ID16), reachesNobody, stopped }
 
     /// Who may get a group's `read` (`.others`): the members when it was queued, not blocked now. A
     /// store that cannot be read is tried again later.
@@ -1642,37 +1668,8 @@ extension MessagesEngine {
         if let team = config.plainTeam, members.contains(team) {
             guard let anchor = config.plainTeamKey, trust[team]?.pinnedKey.raw == anchor else { throw SealRefusal.cannotSend("plain_team_key") }
         }
-        // A prekey window is judged on the own clock first. Only where that finds none does the
-        // server's time, when measured, get a say, with a small allowance ahead
-        // (`MessagesRules.prekeyClockAllowanceMs`, protocol §7 rule 4): a recipient's first window
-        // starts at its own clock, which can be ahead. The server's time and the allowance only
-        // ever add a window, never take one away: what the own clock reached and the server's does not
-        // keeps its place in the plan.
-        let serverNow = sampledServerNowMs
-        func planAudience() -> Result<Audience, AudienceFailure> {
-            let byOwnClock = AudiencePlanner.plan(
-                members: members, ownAccount: own.account, trust: { [trust] in trust[$0] },
-                offered: { [offered] account, device in offered[account]?.devices[device] }, nowMs: now
-            )
-            guard case .success(let first) = byOwnClock else { return byOwnClock }
-            func isIn(_ targets: [SealTarget], _ account: ID16, _ device: ID16) -> Bool { targets.contains { $0.account == account && $0.device == device } }
-            let hasMissed = members.contains { account in
-                (trust[account]?.sendDevices ?? []).contains {
-                    offered[account]?.devices[$0.deviceID]?.dormant == false && !isIn(first.targets, account, $0.deviceID)
-                }
-            }
-            guard hasMissed else { return byOwnClock }
-            let second = AudiencePlanner.plan(
-                members: members, ownAccount: own.account, trust: { [trust] in trust[$0] },
-                offered: { [offered] account, device in offered[account]?.devices[device] },
-                nowMs: serverNow ?? now, aheadAllowanceMs: MessagesRules.prekeyClockAllowanceMs
-            )
-            guard case .success(let late) = second else { return byOwnClock }
-            let kept = first.targets.filter { !isIn(late.targets, $0.account, $0.device) }
-            guard late.targets.count + kept.count > first.targets.count else { return byOwnClock }
-            return .success(Audience(targets: late.targets + kept, excluded: first.excluded, waiting: first.waiting.filter(late.waiting.contains)))
-        }
-        var plan = planAudience()
+        func planned() -> Result<Audience, AudienceFailure> { planAudience(members: members, own: own.account, nowMs: now) }
+        var plan = planned()
         if case .failure(let failure) = plan {
             let account: ID16 = switch failure { case .needList(let a), .needNewerList(let a): a }
             scope?.startTry()
@@ -1681,12 +1678,32 @@ extension MessagesEngine {
                 if case .transport = error { throw SealRefusal.noAnswer }
                 if error.isUnknownOutcome { throw SealRefusal.notNow }
             }
-            plan = planAudience()
+            plan = planned()
         }
-        guard case .success(var planned) = plan else { throw SealRefusal.cannotSend("no_keys") }
+        guard case .success(var reach) = plan else { throw SealRefusal.cannotSend("no_keys") }
+        if chain.kind == .dm, item.kind == .message, content.audience == .everyone, let peer = members.first(where: { $0 != own.account }) {
+            // Nobody is left to take it: this account's own devices alone never make it look sent.
+            if trust[peer]?.deleted == true { throw SealRefusal.cannotSend("account_deleted") }
+            // No device of theirs can take it: their devices are read once more, unless this try
+            // did, and then it waits for them, off the queue's path.
+            func isHeld(_ a: Audience) -> Bool { a.away.contains(peer) || a.waiting.contains(peer) }
+            if isHeld(reach), !toRefresh.contains(peer) {
+                let fetched = await fetchDevicesBatch([peer])
+                let isStored = await applyDevicesResponses(Self.answered(fetched)).isEmpty
+                guard scope != nil else { throw SealRefusal.stopped }
+                if case .failure(let error)? = fetched.first?.result {
+                    if case .noLocalToken = error { throw SealRefusal.stopped }
+                    if error.isUnknownOutcome { throw SealRefusal.waitForFriend(peer) }
+                }
+                guard isStored, case .success(let again) = planned() else { throw SealRefusal.waitForFriend(peer) }
+                reach = again
+                if trust[peer]?.deleted == true { throw SealRefusal.cannotSend("account_deleted") }
+            }
+            if isHeld(reach) { throw SealRefusal.waitForFriend(peer) }
+        }
         // A member with no usable prekey: its bundles are fetched fresh once, then planned again;
         // still none, the send waits rather than leave that member out.
-        if !planned.waiting.isEmpty {
+        if !reach.waiting.isEmpty {
             if item.lastError != OutboxItem.prekeyWait {
                 // Kept with the row, so a relaunch or an offline try never ends the wait.
                 _ = await store?.attempt("messages.prekeyWait") { db -> Void in
@@ -1694,7 +1711,7 @@ extension MessagesEngine {
                 }
             }
             // Together (bounded), as the members' lists above.
-            let fetched = await fetchDevicesBatch(planned.waiting)
+            let fetched = await fetchDevicesBatch(reach.waiting)
             let isStored = await applyDevicesResponses(Self.answered(fetched)).isEmpty
             for (_, result) in fetched {
                 guard case .failure(let error) = result else { continue }
@@ -1704,11 +1721,11 @@ extension MessagesEngine {
             }
             guard isStored else { throw SealRefusal.waitForPrekey }
             guard scope != nil else { throw SealRefusal.stopped }
-            guard case .success(let again) = planAudience() else { throw SealRefusal.cannotSend("no_keys") }
-            planned = again
+            guard case .success(let again) = planned() else { throw SealRefusal.cannotSend("no_keys") }
+            reach = again
             // A copy never waits here: what waits holds the whole chat.
-            if chain.kind == .group, let copyTo, planned.waiting.contains(copyTo) { throw SealRefusal.reachesNobody }
-            if !planned.waiting.isEmpty { throw SealRefusal.waitForPrekey }
+            if chain.kind == .group, let copyTo, reach.waiting.contains(copyTo) { throw SealRefusal.reachesNobody }
+            if !reach.waiting.isEmpty { throw SealRefusal.waitForPrekey }
             if item.lastError == OutboxItem.prekeyWait {
                 _ = await store?.attempt("messages.prekeyWaitEnds") { db -> Void in
                     try db.execute(sql: "UPDATE outbox SET last_error = NULL WHERE \(OutboxItem.row) AND last_error = ?", arguments: [item.id, item.clientID.bytes, OutboxItem.prekeyWait])
@@ -1717,12 +1734,12 @@ extension MessagesEngine {
         }
         let leftOut = leaving.intersection(members).subtracting([own.account])
         let audience = Audience(
-            targets: planned.targets.filter { !leftOut.contains($0.account) }, excluded: Array(Set(planned.excluded).union(leftOut)).sorted()
+            targets: reach.targets.filter { !leftOut.contains($0.account) }, excluded: Array(Set(reach.excluded).union(leftOut)).sorted()
         )
         // A DM's message to someone whose identity change waits for Accept waits whole: nothing is
         // sent to only this account's own devices, and Accept sends it as it is.
-        if chain.kind == .dm, content.audience == .everyone, !planned.excluded.isEmpty {
-            throw SealRefusal.waitForKey(planned.excluded)
+        if chain.kind == .dm, content.audience == .everyone, !reach.excluded.isEmpty {
+            throw SealRefusal.waitForKey(reach.excluded)
         }
         // Not a member any more, or this account's own devices alone would take the copy, and it
         // would count as delivered.
@@ -2003,7 +2020,9 @@ extension MessagesEngine {
     /// Someone whom copies could not reach shows a device again: the copies are made anew. `seenAt`:
     /// when the server took what shows it, which counts only after the last try. One sign makes one
     /// try, so nothing repeats while they stay away.
-    func resendUnreached(to account: ID16, seenAt: UInt64? = nil) {
+    /// `isAsked`: their devices were just read.
+    func resendUnreached(to account: ID16, seenAt: UInt64? = nil, isAsked: Bool = false) {
+        friendMayBeBack(account, isAsked ? .devices : .ask)
         guard let s = scope, account != s.own?.account, s.unreached.map({ $0[account] != nil }) ?? true else { return }
         let key = Self.bound ?? current.key
         // The try has this device's time, the sign the server's.

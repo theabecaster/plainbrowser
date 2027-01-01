@@ -38,6 +38,8 @@ public final class MessagesFixtureModel: MessagesUIModel {
         case setupJoin = "setup-join"
         /// The standard world on a signed-in device while another shows a code: the Scan Code row.
         case joinRow = "join-row"
+        /// Messages sent while this phone was away are gone.
+        case loss
         /// The App Store screenshots' world (`scripts/store-shots.sh`): everything delivered, no error, and
         /// no link cards, which show other companies' names.
         case store
@@ -50,6 +52,8 @@ public final class MessagesFixtureModel: MessagesUIModel {
         /// A request Gabriela has not accepted: its one message (a link's card) went, and a text and a
         /// photo wait. A message that is exactly "accept" makes her accept.
         case pending
+        /// A friend with no device to take a message: a text, a photo and a last text wait.
+        case away
         /// Cards built now, by the real card builder, from live public links of every platform
         /// (`previewLinks`). Needs the network; a link that gives nothing shows its fallback card. Ends
         /// with the line "Previews ready".
@@ -98,6 +102,11 @@ public final class MessagesFixtureModel: MessagesUIModel {
         /// mention of Mira, who left, reads as plain words. Opening Run club plays a mention arriving
         /// (`playMention`).
         case mentions
+        #if DEBUG
+        /// The media world, where opening Ivy's conversation plays photos coming in over a slow link
+        /// (`playSlowPhotos`).
+        case slowPhotos = "slow-photos"
+        #endif
         /// A chat's gallery: the media world, and Trail Crew, whose gallery holds 3,000 items over 18
         /// months.
         case gallery
@@ -125,6 +134,8 @@ public final class MessagesFixtureModel: MessagesUIModel {
     public private(set) var setup: ChatSetup?
     public private(set) var joinAvailable = false
     public private(set) var pendingJoinIsPad: Bool?
+    public private(set) var hasLoss = false
+    public func lossSeen() { hasLoss = false }
     public let capabilities: ChatCapabilities = .all
     public private(set) var failure: ChatFailure?
 
@@ -210,6 +221,10 @@ public final class MessagesFixtureModel: MessagesUIModel {
     @ObservationIgnored private var teamChat: TeamChat?
     @ObservationIgnored private var emptyTeamChat: (@MainActor () -> TeamChat)?
     var transfers: [UUID: Double] = [:]
+    var itemTransfers: [UUID: [Int: Double]] = [:]
+    #if DEBUG
+    @ObservationIgnored var slowPhotosPlay: Task<Void, Never>?
+    #endif
     var membership: [UUID: [ChatMember]] = [:]
     private var drafts: [UUID: String] = [:]
     private var draftMentionList: [UUID: [ChatComposerMention]] = [:]
@@ -240,12 +255,19 @@ public final class MessagesFixtureModel: MessagesUIModel {
             : scenario == .setupMissing || scenario == .setupFresh || scenario == .setupJoin ? .keyMissing : nil
         joinAvailable = scenario == .setupJoin
         if scenario == .joinRow { pendingJoinIsPad = false }
+        hasLoss = scenario == .loss
         defer {
             pageHistories()
             #if DEBUG
             restoreKeptPinOrderForTest()
             #endif
         }
+        #if DEBUG
+        if scenario == .slowPhotos {
+            buildSlowPhotos()
+            return
+        }
+        #endif
         guard scenario != .empty, scenario != .setupWaiting, scenario != .setupFresh, scenario != .setupJoin else { return }
         if scenario == .media || scenario == .hidden || scenario == .gallery {
             buildMedia()
@@ -277,6 +299,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
         if scenario == .keychange { buildKeyChange() }
         if scenario == .crowd { buildCrowd() }
         if scenario == .pending { buildPending() }
+        if scenario == .away { buildAway() }
         if scenario == .typing { buildTyping() }
         if scenario == .seen { buildSeen() }
         if [.team, .teamAI, .teamUntrusted, .teamDevice, .teamUnknown, .teamOffline].contains(scenario) { buildTeam(scenario) }
@@ -357,6 +380,9 @@ public final class MessagesFixtureModel: MessagesUIModel {
     }
     public func setVisible(_ visible: Bool, conversation: UUID, screen: UUID) {
         if visible { markRead(conversation) }
+        #if DEBUG
+        if visible, scenario == .slowPhotos, slowPhotosPlay == nil { playSlowPhotos() }
+        #endif
         if visible, typingPlays, typingPlay[conversation] == nil { playTyping(in: conversation) }
         if visible, seenPlays, conversation == Conversation.runClub, seenPlay == nil { playSeen() }
         if visible, countdownSeenPlays, conversation == Conversation.games, countdownSeenPlay == nil { playCountdownSeen() }
@@ -1102,6 +1128,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
     }
 
     public func transfer(of message: UUID) -> Double? { transfers[message] }
+    public func transfers(of message: UUID) -> [Int: Double] { itemTransfers[message] ?? [:] }
 
     @ObservationIgnored private(set) var loadsForTests: [UUID] = []
 
@@ -1622,7 +1649,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
 
     /// Appends one message and updates `hiddenHint` without walking the history (unless a hidden
     /// message slid out of the window).
-    private func appendMessage(_ message: ChatMessage, to conversation: UUID, growsWindow: Bool = false) {
+    func appendMessage(_ message: ChatMessage, to conversation: UUID, growsWindow: Bool = false) {
         let beforeCount = history[conversation]?.count ?? 0
         let dropped: ChatMessage?
         if growsWindow, let limit = windows[conversation] {
@@ -1733,7 +1760,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
         update(conversation) { summary in
             summary.preview = Self.preview(last, inGroup: summary.isGroup, hidesMedia: summary.hidesMedia)
             summary.date = last.date
-            summary.isWaitingToSend = last.isOwn && last.delivery == .sending
+            summary.isWaitingToSend = last.isOwn && (last.delivery == .sending || last.delivery == .waitingToSend)
             summary.hasFailed = last.isOwn && last.delivery == .failed
             summary.hiddenMessageIDs = self.windows[conversation] == nil && self.hiddenHint[conversation] == false
                 ? []
@@ -1821,7 +1848,7 @@ extension MessagesFixtureModel {
         public static let studio = MessagesFixtureModel.id(107)
         /// The delivery scenario's group the user was removed from.
         public static let bookClub = MessagesFixtureModel.id(108)
-        /// The pending scenario's request Gabriela has not accepted.
+        /// The pending scenario's request Gabriela has not accepted, and the away scenario's friend.
         public static let gabriela = MessagesFixtureModel.id(110)
         /// The scroll scenario's long group.
         public static let longGroup = MessagesFixtureModel.id(111)
@@ -2297,6 +2324,35 @@ extension MessagesFixtureModel {
         refreshSummary(Conversation.gabriela)
     }
 
+    private func buildAway() {
+        let gabriela = ChatPerson(id: Self.id(11), name: "Gabriela Hernández", handle: "gabriela")
+        let start = now.addingTimeInterval(-9 * 60)
+        func own(_ id: Int, _ text: String, after seconds: TimeInterval, _ delivery: ChatDelivery) -> ChatMessage {
+            ChatMessage(
+                id: Self.id(id), sender: me, isOwn: true, text: text, date: start.addingTimeInterval(seconds), delivery: delivery,
+                canEdit: true, canUnsend: true
+            )
+        }
+        var photo = own(9303, "", after: 120, .waitingToSend)
+        photo.canEdit = false
+        photo.media = [
+            ChatMedia(
+                id: "\(photo.id.uuidString)/0", index: 0, kind: .photo, aspect: 1.5,
+                thumb: FixturePictures.jpeg(index: 2, aspect: 1.5, width: 24)
+            ),
+        ]
+        let hers = ChatMessage(
+            id: Self.id(9300), sender: gabriela, isOwn: false, text: "Back in the new year!", date: start.addingTimeInterval(-40 * 86_400)
+        )
+        let last = own(9304, "Call me when you land", after: 180, .waitingToSend)
+        setHistory([hers, own(9302, "Are you free Saturday morning?", after: 60, .waitingToSend), photo, last], for: Conversation.gabriela)
+        conversations.append(ChatSummary(
+            id: Conversation.gabriela, title: gabriela.name, isGroup: false, people: [gabriela], preview: "", date: last.date
+        ))
+        membership[Conversation.gabriela] = []
+        refreshSummary(Conversation.gabriela)
+    }
+
     private func buildKeyChange() {
         let leo = ChatPerson(id: Self.id(2), name: "Leo Park", handle: "leo")
         let dad = ChatPerson(id: Self.id(4), name: "Dad", handle: "ramon")
@@ -2373,7 +2429,7 @@ extension MessagesFixtureModel {
         conversations.append(ChatSummary(
             id: id, title: title, isGroup: group, people: people, preview: last.map { Self.preview($0, inGroup: group) } ?? "",
             date: last?.date ?? now, unreadCount: unread, mutedUntil: mutedUntil, isPinned: pinned,
-            isWaitingToSend: last?.delivery == .sending, hasFailed: last?.delivery == .failed
+            isWaitingToSend: last?.delivery == .sending || last?.delivery == .waitingToSend, hasFailed: last?.delivery == .failed
         ))
         if let countdown = rowCountdown(id) { update(id) { $0.countdown = countdown } }
     }

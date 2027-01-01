@@ -1589,7 +1589,7 @@ private actor DrainEventRecorder {
             for c in list { conversationIDs.insert(c.id) }
         case .messagesChanged(let id):
             messagesChangedIDs.insert(id)
-        case .transfer(_, let messageID, _):
+        case .transfer(_, let messageID, _), .load(let messageID, _, _):
             transferCount += 1
             transferMessageIDs.insert(messageID)
         default:

@@ -103,8 +103,10 @@ type App struct {
 	// startCode is the readiness code that keeps the API closed, if any.
 	startCode atomic.Pointer[string]
 	bg        sync.WaitGroup
-	closeOnce sync.Once
-	closeErr  error
+	// notifyStop ends the notifier once it has sent what waits.
+	notifyStop func()
+	closeOnce  sync.Once
+	closeErr   error
 }
 
 // Start opens the listeners (health first, answering in every state),
@@ -244,6 +246,16 @@ func Start(ctx context.Context, cfg config.Config, deps Deps) (*App, error) {
 func (a *App) open(ctx context.Context) {
 	cfg, deps, bgCtx := a.cfg, a.deps, a.bgCtx
 	a.Health.Register(a.Devs.Hub.HealthCheck())
+	// The notifier ends after everything that notifies (Close).
+	notifier := db.NewNotifier(a.Pool, a.Devs.Hub.Connect, a.Devs.Hub.Dispatch, deps.Log)
+	a.Devs.Hub.Own, a.Devs.Hub.Lost = notifier.Own, notifier.ListenerLost
+	nctx, cancel := context.WithCancel(context.Background())
+	notified := make(chan struct{})
+	a.notifyStop = func() { cancel(); <-notified }
+	go func() {
+		defer close(notified)
+		notifier.Run(nctx, a.Pool)
+	}()
 	a.bg.Add(1)
 	go func() {
 		defer a.bg.Done()
@@ -369,8 +381,12 @@ func (a *App) Close(ctx context.Context) error {
 			a.bgCancel()
 		}
 		a.bg.Wait()
+		// Closing the pool waits for the last transactions, and they may notify.
 		if a.Pool != nil {
 			a.Pool.Close()
+		}
+		if a.notifyStop != nil {
+			a.notifyStop()
 		}
 		a.closeErr = errors.Join(errs...)
 	})

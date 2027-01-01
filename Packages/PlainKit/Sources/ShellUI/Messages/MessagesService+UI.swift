@@ -193,7 +193,7 @@ final class MessagesServiceModel: MessagesUIModel {
                 preview: summary.previewIsOwn && !preview.isEmpty ? String(localized: "You: \(preview)") : preview,
                 date: summary.lastActivity, unreadCount: summary.unreadCount,
                 isMarkedUnread: summary.isMarkedUnread, mutedUntil: summary.mutedUntil, isPinned: summary.isPinned,
-                isWaitingToSend: delivery == .sending, hasFailed: delivery == .failed, draft: summary.draft
+                isWaitingToSend: delivery == .sending || delivery == .waitingToSend, hasFailed: delivery == .failed, draft: summary.draft
             )
             row.isReadOnly = summary.isReadOnly
             row.pinOrder = summary.pinOrder
@@ -315,6 +315,8 @@ final class MessagesServiceModel: MessagesUIModel {
     var joinAvailable: Bool { service.joinAvailability != .none }
     var pendingJoinIsPad: Bool? { service.account.isReady ? service.pendingJoins.first?.isPad : nil }
     var setupProblemIsOffline: Bool? { service.setupProblem.map { $0 == .offline } }
+    var hasLoss: Bool { service.hasLoss && service.account.isReady }
+    func lossSeen() { service.lossSeen() }
     func refreshJoins() {
         if service.account.isReady { service.refreshLiveJoins() } else { service.refreshJoinAvailability() }
     }
@@ -970,7 +972,12 @@ final class MessagesServiceModel: MessagesUIModel {
         return ids
     }
 
-    func transfer(of message: UUID) -> Double? { service.transfers[Self.string(message)] }
+    func transfer(of message: UUID) -> Double? {
+        let id = Self.string(message)
+        return service.transfers[id] ?? service.loads[id]?.values.max()
+    }
+
+    func transfers(of message: UUID) -> [Int: Double] { service.loads[Self.string(message)] ?? [:] }
 
     func load(_ message: UUID, item index: Int, in conversation: UUID) {
         if let item = item(message, in: conversation) { service.loadAttachment(item, index: index) }
@@ -1315,6 +1322,7 @@ final class MessagesServiceModel: MessagesUIModel {
         switch delivery {
         case .sending: .sending
         case .waitingForAccept: .waitingForAccept
+        case .waitingToSend: .waitingToSend
         case .sent: .sent
         case .delivered: .delivered
         case .read: .read

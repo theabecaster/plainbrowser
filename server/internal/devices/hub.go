@@ -76,6 +76,11 @@ type Hub struct {
 	// Connect opens the listening connection.
 	Connect func(ctx context.Context) (*pgx.Conn, error)
 	Log     *slog.Logger
+	// Own reports a notification this process sent: Dispatch had it already.
+	Own func(pid uint32) bool
+	// Lost, when set, hears that the listening connection ended, before the
+	// next one listens.
+	Lost func()
 
 	mu        sync.Mutex
 	byDevice  map[ids.ID]map[*stream]struct{}
@@ -162,6 +167,10 @@ func (h *Hub) wakeAll() {
 		}
 	}
 }
+
+// Dispatch takes a notification of this process, without the way through the
+// database.
+func (h *Hub) Dispatch(channel, payload string) { h.dispatch(channel, payload) }
 
 // dispatch handles one notification. It never blocks.
 func (h *Hub) dispatch(channel, payload string) {
@@ -262,6 +271,9 @@ func (h *Hub) listen(ctx context.Context) {
 		return
 	}
 	defer func() {
+		if h.Lost != nil && ctx.Err() == nil {
+			h.Lost()
+		}
 		cctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		_ = conn.Close(cctx)
 		cancel()
@@ -279,7 +291,9 @@ func (h *Hub) listen(ctx context.Context) {
 		if err != nil {
 			return
 		}
-		h.dispatch(n.Channel, n.Payload)
+		if h.Own == nil || !h.Own(n.PID) {
+			h.dispatch(n.Channel, n.Payload)
+		}
 	}
 }
 
@@ -301,7 +315,7 @@ type ephemeral struct {
 }
 
 // publish sends never-stored events to the open streams of their devices, in
-// every process, through NOTIFY. An event too large for a notification is
+// every process. An event too large for a notification is
 // dropped: nothing ephemeral is ever retried.
 func publish(ctx context.Context, q db.Querier, events []ephemeral) error {
 	payloads := make([]string, 0, len(events))
@@ -314,9 +328,5 @@ func publish(ctx context.Context, q db.Querier, events []ephemeral) error {
 			payloads = append(payloads, p)
 		}
 	}
-	if len(payloads) == 0 {
-		return nil
-	}
-	_, err := q.Exec(ctx, `SELECT pg_notify($1, p) FROM unnest($2::text[]) AS p`, chanEphemeral, payloads)
-	return err
+	return db.NotifyOnce(ctx, q, chanEphemeral, payloads...)
 }

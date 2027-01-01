@@ -36,8 +36,8 @@ nonisolated struct ChatTimeline: Sendable {
         case waitingForAccept(name: String?, showsLine: Bool)
         /// On their way up: the bar, in the row "Sent" takes over.
         case uploading
-        /// Waiting for an earlier upload (a chat keeps its order): under every photo, video or file that
-        /// waits and the last message.
+        /// Waiting for an earlier upload (a chat keeps its order) or for a friend with no device to take
+        /// it: under every photo, video or file that waits and the last message.
         case waitingTurn
         /// An upload that ended while the person moved the history: the bar's row stays, empty, until they
         /// let go (`ConversationViewController.mayMove`).
@@ -182,6 +182,11 @@ nonisolated struct ChatTimeline: Sendable {
                         status = .notDelivered(message.notDeliveredTo)
                     } else if delivery == .waitingForAccept {
                         status = .waitingForAccept(name: acceptName, showsLine: index == lastHeld)
+                    } else if delivery == .waitingToSend, !message.isCovered, index == lastOwn || !message.media.isEmpty || message.file != nil {
+                        status = .waitingTurn
+                    } else if !message.isCovered, Self.receives(message) {
+                        // The user's own, sent from another phone.
+                        status = .receiving(loads: true)
                     } else if index == lastOwn, delivery == .sending, uploadAhead || waited.contains(message.id), !message.isCovered {
                         status = .waitingTurn
                     } else if index == lastOwn, !(isGroup && delivery == .read) {
@@ -218,11 +223,16 @@ nonisolated struct ChatTimeline: Sendable {
         message.isOwn && message.delivery == .sending && (!message.media.isEmpty || message.file != nil)
     }
 
-    /// All of a message's together: those here, and `transfer` of the one on its way.
-    static func received(_ message: ChatMessage, transfer: Double?) -> Double {
+    /// A photo or a video of it is on its way to this phone.
+    static func receives(_ message: ChatMessage) -> Bool { message.media.contains { $0.state == .loading } }
+
+    /// All of a message's together: those here, and the ones on their way (`items`, by index), or `transfer` where only one
+    /// number is known.
+    static func received(_ message: ChatMessage, transfer: Double?, items: [Int: Double] = [:]) -> Double {
         guard !message.media.isEmpty else { return 0 }
         let here = message.media.count { $0.state == .ready }
-        return min(1, (Double(here) + (transfer ?? 0)) / Double(message.media.count))
+        let coming = message.media.reduce(0) { $0 + ($1.state == .loading ? items[$1.index] ?? 0 : 0) }
+        return min(1, (Double(here) + (items.isEmpty ? transfer ?? 0 : coming)) / Double(message.media.count))
     }
 
     /// The same person, both plain messages, close in time.

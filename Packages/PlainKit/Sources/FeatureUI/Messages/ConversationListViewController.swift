@@ -400,6 +400,11 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
     private var pendingJoinIsPad: Bool?
     private var setupProblemIsOffline: Bool?
     private var requestCount = 0
+    /// Since when the line about messages that are gone is on screen, and whether it was there long
+    /// enough to be read.
+    private var lossShownAt: ContinuousClock.Instant?
+    private var isLossRead = false
+    var lossRead = Duration.seconds(FixedChoices.messagesLossRead)
     /// The list keeps its order while the person scrolls or swipes a row, then moves once
     /// (docs/state-rules.md, "Messages: list order").
     private var reorderWaits = false
@@ -447,6 +452,8 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
         /// Another device of the account shows a code: "Scan Code for New iPhone".
         case joinScan
         case banner
+        /// Messages sent while this phone was away are gone for good.
+        case loss
         case requests
         case pinned
         case conversation(UUID)
@@ -478,6 +485,40 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
         stopCountdownTicker()
+        leaveLoss()
+    }
+
+    // MARK: Messages that are gone
+
+    private static let lossLine = "messages.loss"
+
+    private func noteLossShown() {
+        guard viewIfLoaded?.window != nil, let place = dataSource.indexPath(for: .loss),
+              collectionView.indexPathsForVisibleItems.contains(place)
+        else { return }
+        lossShownAt = lossShownAt ?? .now
+    }
+
+    private func noteLossHidden() {
+        if let lossShownAt, .now - lossShownAt >= lossRead { isLossRead = true }
+        lossShownAt = nil
+    }
+
+    /// A line that was read goes once the list is left.
+    private func leaveLoss() {
+        noteLossHidden()
+        guard isLossRead else { return }
+        isLossRead = false
+        model.lossSeen()
+    }
+
+    @objc private func sceneDidEnterBackground(_ notification: Notification) {
+        if let scene = notification.object as? UIScene, let mine = viewIfLoaded?.window?.windowScene, scene !== mine { return }
+        leaveLoss()
+    }
+
+    func collectionView(_ collectionView: UICollectionView, didEndDisplaying cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
+        if cell.accessibilityIdentifier == Self.lossLine { noteLossHidden() }
     }
 
     // MARK: Countdowns in the rows
@@ -486,6 +527,7 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
     /// while the row was off screen.
     func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
         if let row = cell as? ConversationRowCell, row.countdown != nil { startCountdownTickerIfNeeded() }
+        if cell.accessibilityIdentifier == Self.lossLine, viewIfLoaded?.window != nil { lossShownAt = lossShownAt ?? .now }
     }
 
     func startCountdownTickerIfNeeded() {
@@ -593,6 +635,7 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
             guard let self else { return }
             switch item {
             case .banner: cell.show(symbol: "wifi.slash", text: self.banner ?? "", isAction: false, identifier: "messages.banner")
+            case .loss: cell.show(symbol: "exclamationmark.bubble", text: MessagesWording.loss, isAction: false, identifier: Self.lossLine)
             case .setup:
                 // A wait is said; a choice to make leads to it (the Passport).
                 let setup = self.setup ?? .publishing
@@ -624,7 +667,7 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
             case .conversation(let id): collectionView.dequeueConfiguredReusableCell(using: row, for: indexPath, item: id)
             case .search: collectionView.dequeueConfiguredReusableCell(using: search, for: indexPath, item: 0)
             case .pinned: collectionView.dequeueConfiguredReusableCell(using: pinnedCell, for: indexPath, item: 0)
-            case .banner, .setup, .joinScan, .requests, .noMatches: collectionView.dequeueConfiguredReusableCell(using: line, for: indexPath, item: item)
+            case .banner, .loss, .setup, .joinScan, .requests, .noMatches: collectionView.dequeueConfiguredReusableCell(using: line, for: indexPath, item: item)
             }
         }
 
@@ -685,6 +728,7 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
             name: UIScene.willEnterForegroundNotification,
             object: nil
         )
+        NotificationCenter.default.addObserver(self, selector: #selector(sceneDidEnterBackground(_:)), name: UIScene.didEnterBackgroundNotification, object: nil)
         MessagesObservation.track(self) { [weak self] in
             guard let self else { return }
             if self.viewIfLoaded?.window == nil {
@@ -709,6 +753,7 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
             self.openInterval = nil
         }
         hasDrawn = true
+        noteLossShown()
         startCountdownTickerIfNeeded()
         #if DEBUG
         // `-PlainAnimationSpeed`: slowed animations, so screenshots sample a row's move.
@@ -737,6 +782,7 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
         _ = model.joinAvailable
         _ = model.pendingJoinIsPad
         _ = model.setupProblemIsOffline
+        _ = model.hasLoss
     }
 
     private func refreshIfStale() {
@@ -751,6 +797,7 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
             return
         }
         refreshIfStale()
+        noteLossShown()
     }
 
     private func refresh(animated: Bool) {
@@ -769,6 +816,9 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
         let connection = model.connection
         passportAvatar?.show(model.me)
         requestCount = model.requestCount
+        let hasLoss = model.hasLoss
+        // The next one, or another account's, was not read.
+        if !hasLoss { (lossShownAt, isLossRead) = (nil, false) }
         let waiting = all.filter(\.isWaitingToSend).count
         banner = MessagesWording.connection(connection).map { waiting > 0 ? "\($0) \(MessagesWording.waiting(waiting))" : $0 }
         setup = model.setup
@@ -810,6 +860,7 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
             if setup != nil { newFixed.append(.setup) }
             if setup == nil, pendingJoinIsPad != nil { newFixed.append(.joinScan) }
             if banner != nil { newFixed.append(.banner) }
+            if hasLoss { newFixed.append(.loss) }
             if requestCount > 0 { newFixed.append(.requests) }
             if !pinned.isEmpty { newFixed.append(.pinned) }
             let rowIDs = rows.map(\.id)
@@ -855,6 +906,7 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
             if setup != nil, !searching { snapshot.appendItems([.setup]) }
             if setup == nil, pendingJoinIsPad != nil, !searching { snapshot.appendItems([.joinScan]) }
             if banner != nil { snapshot.appendItems([.banner]) }
+            if hasLoss, !searching { snapshot.appendItems([.loss]) }
             if requestCount > 0, !searching { snapshot.appendItems([.requests]) }
             if !pinned.isEmpty { snapshot.appendItems([.pinned]) }
             snapshot.appendItems(rows.map { .conversation($0.id) })
@@ -1499,6 +1551,8 @@ final class ListLineCell: UICollectionViewListCell {
         symbol.contentMode = .center
         symbol.preferredSymbolConfiguration = UIImage.SymbolConfiguration(textStyle: .subheadline)
         symbol.setContentHuggingPriority(.required, for: .horizontal)
+        // A text of more than one line would take the symbol's width and run under it.
+        symbol.setContentCompressionResistancePriority(.required, for: .horizontal)
         label.font = .preferredFont(forTextStyle: .subheadline)
         label.adjustsFontForContentSizeCategory = true
         label.numberOfLines = 0

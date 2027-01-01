@@ -223,6 +223,10 @@ actor FakeServer: MessagesTransport {
     func setPrekeys(_ name: String, _ device: ID16, _ prekeys: [SignedPrekey]) {
         accounts[name]?.devices[device] = prekeys.map { ["pk": Base64URL.encode($0.pk), "sig": Base64URL.encode($0.sig)] }
     }
+    func hasCurrentPrekey(_ name: String, _ device: ID16) -> Bool {
+        let now = nowMs()
+        return (accounts[name]?.devices[device] ?? []).contains { raw in Self.prekey(raw).map { $0.prekey.notBefore <= now && now < $0.prekey.notAfter } ?? false }
+    }
     var banned: [String: Int] = [:]
     /// Their ban shows only in the status answer: nothing else is refused, so no refusal makes the
     /// phone ask for the status by itself.
@@ -1482,10 +1486,10 @@ actor FakeServer: MessagesTransport {
                 "account_id": a.id.uuidString, "handle": a.handle as Any? ?? NSNull(), "deleted": false,
                 "list": hiddenLists.contains(a.id) ? NSNull() : (shownBehind.contains(a.id) ? behind[a.id] : nil) ?? a.list as Any? ?? NSNull(),
                 "devices": a.devices.map { device, prekeys -> [String: Any] in
-                    // The current window's prekey and the next: the fake sends the first two.
-                    _ = now
+                    // The current window's prekey and the next; ended ones only where nothing else is held.
+                    let held = prekeys.filter { raw in Self.prekey(raw).map { $0.prekey.notAfter > now } ?? true }
                     let out = signedOut.contains(device)
-                    return ["device_id": device.uuidString, "dormant": out, "signed_out": out, "prekeys": out ? [] : Array(prekeys.prefix(2))]
+                    return ["device_id": device.uuidString, "dormant": out, "signed_out": out, "prekeys": out ? [] : Array((held.isEmpty ? prekeys : held).prefix(2))]
                 },
             ])
         case ("GET", "accounts") where parts.count == 5 && parts[3] == "devices" && parts[4] == "history":

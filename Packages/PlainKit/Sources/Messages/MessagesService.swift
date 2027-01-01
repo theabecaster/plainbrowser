@@ -57,8 +57,13 @@ public final class MessagesService {
     public private(set) var setupStep: MessagesSetupStep = .publishing
     /// Why the session ended, when the server said. Nil once read.
     public private(set) var sessionEnd: MessagesSessionEnd?
-    /// Uploads and downloads under way, by message id: how far each has come (0 to 1).
+    /// Messages sent while this device was away are gone for good: the list says so until it was
+    /// read (`lossSeen`).
+    public private(set) var hasLoss = false
+    /// Uploads under way, by message id: how far each has come (0 to 1).
     public private(set) var transfers: [String: Double] = [:]
+    /// What is on its way here, by message id and item: how much of each has come (0 to 1).
+    public private(set) var loads: [String: [Int: Double]] = [:]
     /// By conversation id, the first to start first. A conversation nobody types in has no entry.
     public private(set) var typing: [String: [Friend]] = [:]
     /// Bumped, by lowercased conversation id, whenever a chat's messages or gallery pins change.
@@ -206,7 +211,9 @@ public final class MessagesService {
                     // A read for the account that left is never kept.
                     plainTeamTrustKept = plainTeamTrustTickets
                     if quickReactions != .defaults { quickReactions = .defaults }
+                    if hasLoss { hasLoss = false }
                     if !transfers.isEmpty { transfers = [:] }
+                    if !loads.isEmpty { loads = [:] }
                 }
                 account = state
                 if case .signedOut = state { galleryRemovals.removeAll() }
@@ -286,6 +293,11 @@ public final class MessagesService {
             galleryRevisions[id.lowercased(), default: 0] += 1
         case .transfer(_, let message, let fraction):
             if transfers[message] != fraction { transfers[message] = fraction }
+        case .load(let message, let index, let fraction):
+            guard loads[message]?[index] != fraction else { break }
+            var items = loads[message] ?? [:]
+            items[index] = fraction
+            loads[message] = items.isEmpty ? nil : items
         case .typing(let id, let people):
             let value = people.isEmpty ? nil : people
             if typing[id] != value { typing[id] = value }
@@ -313,6 +325,8 @@ public final class MessagesService {
             if setupProblem != value { setupProblem = value }
         case .joinedKey(let value):
             if holdsJoinedKey != value { holdsJoinedKey = value }
+        case .loss(let value):
+            if hasLoss != value { hasLoss = value }
         case .quickReactions(let row):
             if quickReactions != row { quickReactions = row }
         }
@@ -454,6 +468,11 @@ public final class MessagesService {
         Task { await backend.clearSessionEnd() }
     }
 
+    public func lossSeen() {
+        hasLoss = false
+        Task { await backend.lossSeen() }
+    }
+
     /// After `.differentAccount`: erase this device's Messages data and use the account just signed
     /// in to.
     public func confirmAccountSwitch() async throws {
@@ -463,7 +482,7 @@ public final class MessagesService {
     public func cancelAccountSwitch() async { await backend.cancelAccountSwitch() }
 
     /// iOS woke Plain in the background: keeps prekeys fresh so friends can still write after weeks
-    /// without Plain open, and finishes a sign-out that was offline.
+    /// without Plain open, collects what they wrote, and finishes a sign-out that was offline.
     public func backgroundRefresh() async { await backend.backgroundRefresh() }
 
     // MARK: People and requests

@@ -233,6 +233,7 @@ Messages	Media viewer	Save | Share | Close | Play Video	Chat › tap a photo or 
 Messages	Photo pile	(the stack button on a pile of photos)	Chat › a message with several photos	dev	photo-pile	covered	
 Messages	Big files	Tap to load | No longer available	Chat › a large video or file	dev	photos-files	covered	
 Messages	Connection lines	(the line at the top while offline)	Messages › top line	dev	message-not-sent	covered	only offline is mentioned
+Messages	Gone-messages line	(the line "Some messages sent while you were away are no longer available.")	Messages › top line	dev	message-not-sent	covered	
 Messages	Hidden: Show All / Hide Again (header)	Show All | Hide Again | Until you leave	Chat with hidden messages › top right	dev	hide-messages	covered	Hide Again covered; Show All not
 Messages	Chat info	(tap the name at the top)	Chat › name at the top	dev	groups	covered	
 Messages	Chat info: Group Name	Group Name	Group chat › name › Group Name	dev	groups	covered	

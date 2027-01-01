@@ -548,7 +548,7 @@ END;
 | `contact.state` | 0 known (seen in a request or group), 1 accepted, 2 blocked, 3 deleted account (messages kept, protocol §10) |
 | `contact.key_state` | 0 `tofu`, 1 `verified`, 2 `changed` (protocol §5, §6) |
 | `own_prekey.state` | 0 active, 1 retired by the server (its `watermark` set), 2 private key deleted, 3 pending: signed and stored, not yet taken by the server (engine migration `m4.pending_prekeys` adds `signed_pk` and `signed_sig`, the bytes it is sent with; protocol §7 rule 1) |
-| `held_envelope.reason` | 0 `unverified` (pending), 1 `held` (contact `changed`), 2 behind a `held_commit` of its conversation (`m4.trust`), 3 its conversation is not here |
+| `held_envelope.reason` | 0 `unverified` (pending), 1 `held` (contact `changed`), 2 behind a `held_commit` of its conversation (`m4.trust`), 3 its conversation is not here, 4 the same, its header alone |
 | `receive_failure.result` | 0 `undecryptable`, 1 `malformed`, 2 `forged`, 3 `stale`, 4 `not_member`, 5 `membership_fork` |
 | `conversation.kind` | 0 direct, 1 group |
 | `conversation.state` | 0 active, 1 request, 2 left, 3 deleted (a tombstone: `cleared_seq` and replay keys keep old messages from returning, R4), 4 unverifiable ("Can't verify this group.", protocol §10: nothing more is accepted or sent) |
@@ -644,7 +644,12 @@ END;
     their queue number and `seq` for the re-check. The re-check runs at that place: the queue
     number for the sender's device, the `seq` for the membership version. For conversations that
     are not here they are at most 1,000 for each conversation, 1,000 for each sender and 5,000 in
-    all, and wait 30 days; past that the row is a `not_member` failure (`FixedChoices`).
+    all, and wait 30 days; past that the row is a `not_member` failure (`FixedChoices`). Waiting
+    messages of friends have a room of their own, with the same limits inside: the accounts in
+    `friend` or with `contact.state` 1, without the blocked ones, and the own account, judged when
+    a row is counted. With that room full, up to 1,000 more messages of friends keep their header
+    alone (`reason` 4); once the conversation is here each ends as `undecryptable`, with its
+    placeholder (protocol §11).
   - `receive_failure`: protocol §11's failure records, and the resend-request counters for
     `undecryptable`.
   - `sent_record`, `sent_audience`: `target_client_id` is the target of an edit, reaction or
@@ -1008,6 +1013,33 @@ Accepted limits:
 
 ### Sending (the outbox)
 
+- **S6.12a A background wake** (protocol §7 rule 1, `collectAway`) reads the queue with the same
+  reader, from the stored place to the head: each page is stored, then acknowledged, then the next
+  is asked for.
+  - It asks for no more after `FixedChoices.messagesAwayCollect` from the wake's start, or when iOS
+    cancels it, and then waits at most `messagesAwayCollectSettle` for a batch being stored. What is
+    stored stays, and the next read goes on there. A batch iOS freezes or ends in the middle is
+    committed whole or comes again.
+  - Nobody looks: `delivered` receipts go, `read` and read positions never. No stream, no typing, no
+    sound. Notifications stay as they are, and the icon keeps the last push's badge until Plain
+    connects.
+  - Nothing else of a message is fetched or uploaded until Plain is opened: photos, files, card
+    pictures and friends' faces keep their waiting rows, and this account's own photo or a group's
+    that has to go up stays owed (`AccountSession.picturesWait`).
+  - Messages waiting to go go too, and the history log gets what was stored.
+  - Signed out, ended, banned, in a sign-out's quarantine, or before the phone's first unlock:
+    nothing is asked for.
+- **S6.12b Messages that are gone** (api §6 rule 3, protocol §5 "Returning"). `engine_value`
+  `away.loss` is 1 (noted), then 2 (shown); reading the line deletes it.
+  - Noted in the transaction that passes an expiry above `queue_committed`, or that binds a device
+    again whose session the server ended. The second only when the queue was last read to its end
+    (`engine_value` `away.contact`, written at most hourly) more than
+    `FixedChoices.messagesLossAway` ago. Not at place 0 after the queue began again, and
+    never for a new device.
+  - At the connect after it, the device asks once who else is on the account. Another device that is
+    neither dormant nor signed out covers the loss (its history log brings the messages): the note
+    goes. Without an answer it stays for the next connect.
+  - The app cannot know what the rows were: a reaction or a receipt that expired counts as a message.
 - **S6.13 Send is one transaction.** A send inserts the `message` row (state queued) and its
   `outbox` row (state `waiting` until every attachment is `finalized`, else `ready`) together, plus
   outgoing attachment rows. An unsend of the user's erases the local rows at once, in the same
@@ -1026,6 +1058,15 @@ Accepted limits:
   that commits before the request starts. Every retry sends those exact bytes, so the server's
   same-hash rule returns the first answer. The bundle is resealed only after a refusal
   that records nothing (D7); then `bundle` is cleared and the row returns to `ready`.
+  **A fresh client id.** The server takes a client id of at most 30 days, and `sender_ts` is its
+  time (protocol §8). A `ready` message of a chat of two whose id is older than
+  `messagesRenewIDAfter` gets a new one just before it is sealed, unless a try under the old one
+  had no answer (`outbox.unanswered`, S6.15). One transaction moves everything that names it here:
+  its `message` and `outbox` rows, its countdown, and the replies and reactions waiting behind it;
+  a reaction gets a new id of its own, being as old. The old id's replay key is written (R4). Its
+  edits become its words, and the queued ones go for the same reason. Nobody else ever saw the old
+  id, so it stays one message everywhere. `sent_at` stays the time it was written on this phone; every other device shows the new id's time, when it
+  went.
 - **S6.15 Outcomes.** An answer acts only through its outbox row: it is looked up by client id
   inside the outcome's transaction, and when it is gone (its envelope was ingested first, or it
   was deleted) the answer changes nothing (R3). Only an outbox item of kind `message` ever sets
@@ -1073,6 +1114,19 @@ Accepted limits:
 - **S6.16 Order.** One outbox item per conversation is in flight at a time, oldest `id` first, so
   the server's `seq` order is the send order. One item is in flight at a time across all
   conversations; one that waits holds back only its own.
+  **A message that waits for a friend** (protocol §7 rule 3) has `last_error` `prekey_wait` in a
+  chat of two, state `ready`, or `uploading` for photos and files, which go up only when the
+  message can go. The outbox passes it by, so no other chat waits for it; messages after it in its
+  chat wait behind it, and a reaction, edit or unsend of another message goes past. It never
+  becomes `failed` for waiting. Looks at the friend's devices let it go: one at a time, off the
+  outbox's path, all friends waited for in one pass, on the ladder `messagesAwayLooks`
+  (`attempts`, `next_attempt_at`). A connect, the chat opened, a new device list, an envelope from
+  them and their devices read for another reason look sooner, at most once in
+  `messagesAwayLookGap`. Nothing looks while Plain is in the background. Nobody blocked is looked
+  for; an unblock looks again. Once one can take it, every waiting message of the chat begins its
+  tries anew, and one whose uploaded objects end soon goes up again. It can be edited and unsent for
+  as long as it waits; an edit becomes its words, with no edit sent. A deleted account ends the
+  wait: "Not Delivered", and nothing of it is uploaded.
 - **S6.17 Receipts and read positions.** A queue batch makes one `receipt` item per sender and state
   (up to 100 messages each), and a group's `read` one for each new position. None replaces an older
   one: each names messages of its own. They are the exception to S6.16's order: they keep it among
@@ -1617,7 +1671,7 @@ chunks of 500 rows per write transaction, so no write blocks the writer for long
 | S13.3 Parked effects, failure records, unanswered sends | `outbox.unanswered` records older than 61 days dropped; `pending_effect` with `sent_at` older than 61 days deleted (its target can no longer arrive); `receive_failure` rows older than 61 days deleted |
 | S13.4 Evidence | `message_evidence` past `keep_until` deleted |
 | S13.5 Attachments | `remote` and `failed` past `expires_at` become `expired` |
-| S13.6 Outbox | items whose client id is older than 30 days become `expired` (S6.15); an `accepted` edit or reaction whose own envelope never came (its queue row expired) is deleted then, with its pending drawing (limit L4) |
+| S13.6 Outbox | items whose client id is older than 30 days become `expired` (S6.15), but for a message that never left a chat of two (S6.14); an `accepted` edit or reaction whose own envelope never came (its queue row expired) is deleted then, with its pending drawing (limit L4) |
 | S13.7 Holds | none expire on time alone; a hold ends when its attachment is stored, terminal, or past `expires_at` (S6.4, S12.1) |
 | S13.8 Own prekeys | The private key is deleted from the Keychain, and the row set to state 2, once every queue number up to its `watermark` is at or below `queue_committed`, and at `delete_by` at the latest (protocol §7 rule 6). Rows in state 2 are removed after `delete_by` |
 | S13.11 Held and sent | `held_envelope` rows are cleaned up by age only while their conversation is not here (S6.1); `sent_record` rows (and their audience) older than 7 days deleted |

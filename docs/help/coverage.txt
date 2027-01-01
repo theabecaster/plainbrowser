@@ -273,6 +273,7 @@ control Messages: the interface | Add Friends = add-friends
 control Messages: the interface | Setup line and the empty list's setup = new-phone
 control Messages: the interface | Search row - a chat works as in any messaging app; no question of its own
 control Messages: the interface | Connection line = message-not-sent
+control Messages: the interface | Gone-messages line = message-not-sent
 control Messages: the interface | Requests row = add-friends
 control Messages: the interface | Pinned avatars = chat-list
 control Messages: the interface | Pinned: hold and drag = chat-list
@@ -285,7 +286,7 @@ control Messages: the interface | + = photos-files
 control Messages: the interface | Paste and a drop = photos-files
 control Messages: the interface | Tray = photos-files
 control Messages: the interface | Sending bar under a photo, video or file = photos-files
-control Messages: the interface | Bar under someone's photo or video = photos-files
+control Messages: the interface | Words under someone's photo or video = photos-files
 control Messages: the interface | "Waiting to send" = photos-files
 control Messages: the interface | The row of an upload that ended above a newer message = photos-files
 control Messages: the interface | × on a photo, video or file on its way = photos-files

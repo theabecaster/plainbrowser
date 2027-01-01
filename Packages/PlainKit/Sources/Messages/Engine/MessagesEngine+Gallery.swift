@@ -275,12 +275,12 @@ extension MessagesEngine {
     func galleryPage(_ tab: GalleryTab, conversationID: String, after cursor: GalleryCursor?, includeHidden: Bool) async -> GalleryPage {
         guard let store, let own, let conversation = ID16(uuidString: conversationID) else { return GalleryPage(items: [], next: nil) }
         if tab == .links { await findGalleryLinks(conversationID: conversationID) }
-        let directory = attachmentsFolder()
+        let directory = attachmentsFolder(), waiting = openChatWaiting
         let me = own.account.uuidString
         let now = nowMs
         let page = try? await store.read { db in
             try Self.galleryPage(
-                tab, conversation: conversation, after: cursor, includeHidden: includeHidden, me: me, nowMs: now, directory: directory, in: db
+                tab, conversation: conversation, after: cursor, includeHidden: includeHidden, me: me, nowMs: now, directory: directory, waiting: waiting, in: db
             )
         }
         return page ?? GalleryPage(items: [], next: nil)
@@ -302,11 +302,11 @@ extension MessagesEngine {
             }
             syncUnpinned(scan?.unpinned ?? [])
         }
-        let directory = attachmentsFolder()
+        let directory = attachmentsFolder(), waiting = openChatWaiting
         let me = own.account.uuidString
         let now = nowMs
         let item = try? await store.read { db in
-            try Self.galleryItem(key: key, conversation: conversation, me: me, nowMs: now, directory: directory, in: db)
+            try Self.galleryItem(key: key, conversation: conversation, me: me, nowMs: now, directory: directory, waiting: waiting, in: db)
         }
         return item ?? nil
     }
@@ -316,7 +316,7 @@ extension MessagesEngine {
     }
 
     nonisolated static func galleryItem(
-        key: String, conversation: ID16, me: String, nowMs: UInt64, directory: URL?, in db: Database
+        key: String, conversation: ID16, me: String, nowMs: UInt64, directory: URL?, waiting: Set<Int64> = [], in db: Database
     ) throws -> GalleryItem? {
         guard let message = galleryMessage(ofKey: key), let conversationRow = try db.conversationRowID(conversation) else { return nil }
         guard let found = try Row.fetchOne(
@@ -346,13 +346,13 @@ extension MessagesEngine {
         )
         let units = try galleryBatch(
             tab, conversationRow: conversationRow, chat: chat, after: nil, onlyMessage: found["id"] as Int64, marks: marks, pins: pins, me: me,
-            nowMs: nowMs, directory: directory, in: db
+            nowMs: nowMs, directory: directory, waiting: waiting, in: db
         ).units
         return units.joined().first { $0.key == key }
     }
 
     nonisolated static func galleryPage(
-        _ tab: GalleryTab, conversation: ID16, after cursor: GalleryCursor?, includeHidden: Bool, me: String, nowMs: UInt64, directory: URL?,
+        _ tab: GalleryTab, conversation: ID16, after cursor: GalleryCursor?, includeHidden: Bool, me: String, nowMs: UInt64, directory: URL?, waiting: Set<Int64> = [],
         in db: Database
     ) throws -> GalleryPage {
         guard let conversationRow = try db.conversationRowID(conversation) else { return GalleryPage(items: [], next: nil) }
@@ -368,7 +368,7 @@ extension MessagesEngine {
         while visibleUnits < wanted, !reachedEnd {
             let batch = try galleryBatch(
                 tab, conversationRow: conversationRow, chat: chat, after: next, marks: marks, pins: pins, me: me, nowMs: nowMs,
-                directory: directory, in: db
+                directory: directory, waiting: waiting, in: db
             )
             reachedEnd = batch.next == nil
             next = batch.next ?? next
@@ -385,7 +385,7 @@ extension MessagesEngine {
     /// the end.
     private nonisolated static func galleryBatch(
         _ tab: GalleryTab, conversationRow: Int64, chat: String, after cursor: GalleryCursor?, onlyMessage: Int64? = nil, marks: Set<String>,
-        pins: Set<String>, me: String, nowMs: UInt64, directory: URL?, in db: Database
+        pins: Set<String>, me: String, nowMs: UInt64, directory: URL?, waiting: Set<Int64>, in db: Database
     ) throws -> (units: [[GalleryItem]], next: GalleryCursor?) {
         switch tab {
         case .media, .files:
@@ -394,7 +394,7 @@ extension MessagesEngine {
                 db, sql: gallerySQL(tab, onlyMessage: onlyMessage),
                 arguments: [conversationRow, after.sortKey, after.sortKey, after.messageRow, galleryPageMessages]
             )
-            let attachments = try attachments(of: rows.map { $0["id"] as Int64 }, directory: directory, in: db)
+            let attachments = try attachments(of: rows.map { $0["id"] as Int64 }, directory: directory, waiting: waiting, in: db)
             var units = [[GalleryItem]]()
             for r in rows {
                 guard let client = ID16(blob: r["client_id"] as Data) else { continue }
@@ -491,11 +491,11 @@ extension MessagesEngine {
     func galleryPinned(_ tab: GalleryTab, conversationID: String, includeHidden: Bool) async -> [GalleryItem] {
         guard let store, let own, let conversation = ID16(uuidString: conversationID) else { return [] }
         if tab == .links { await findGalleryLinks(conversationID: conversationID) }
-        let directory = attachmentsFolder()
+        let directory = attachmentsFolder(), waiting = openChatWaiting
         let me = own.account.uuidString
         let now = nowMs
         let read = try? await store.read { db in
-            try Self.galleryPinned(tab, conversation: conversation, includeHidden: includeHidden, me: me, nowMs: now, directory: directory, in: db)
+            try Self.galleryPinned(tab, conversation: conversation, includeHidden: includeHidden, me: me, nowMs: now, directory: directory, waiting: waiting, in: db)
         }
         guard let read else { return [] }
         if !read.gone.isEmpty {
@@ -505,7 +505,7 @@ extension MessagesEngine {
     }
 
     nonisolated static func galleryPinned(
-        _ tab: GalleryTab, conversation: ID16, includeHidden: Bool, me: String, nowMs: UInt64, directory: URL?, in db: Database
+        _ tab: GalleryTab, conversation: ID16, includeHidden: Bool, me: String, nowMs: UInt64, directory: URL?, waiting: Set<Int64> = [], in db: Database
     ) throws -> (items: [GalleryItem], gone: [String]) {
         let chat = conversation.uuidString
         guard let conversationRow = try db.conversationRowID(conversation) else { return ([], []) }
@@ -550,7 +550,7 @@ extension MessagesEngine {
             // Through the tab's own page of that one message.
             let units = try galleryBatch(
                 tab, conversationRow: conversationRow, chat: chat, after: nil, onlyMessage: found.row, marks: marks, pins: pinSet, me: me, nowMs: nowMs,
-                directory: directory, in: db
+                directory: directory, waiting: waiting, in: db
             ).units
             for item in units.joined() where pinSet.contains(item.key) && item.messageID == message.uuidString {
                 items[item.key] = item

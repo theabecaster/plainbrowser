@@ -474,10 +474,10 @@ import Testing
             return row ?? (0, -1)
         }
         try await eventually("tried once and waiting") { let r = await outboxRow(); return r.attempts >= 1 && r.state != 3 }
-        // Past the outbox's 10-minute give-up and its six tries, and still 19 minutes slow.
+        // Past the outbox's 10-minute give-up and its six tries, and still 14 minutes slow.
         clock.jumpWall(byMs: 600_000)
-        for step in 2...8 {
-            clock.jumpWall(byMs: 31_000)
+        for step in 2...7 {
+            clock.jumpWall(byMs: 61_000)
             try await eventually("try \(step), still waiting") {
                 let r = await outboxRow(); return r.attempts >= step && r.state != 3
             }

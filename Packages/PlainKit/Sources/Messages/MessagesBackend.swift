@@ -36,8 +36,11 @@ enum MessagesBackendEvent: Sendable {
     }
     /// Something in this conversation's messages changed: its open thread reads its window again.
     case messagesChanged(conversationID: String)
-    /// How far a message's upload or download has come (0 to 1), nil once nothing moves.
+    /// How far a message's upload has come (0 to 1), nil once nothing moves.
     case transfer(conversationID: String, messageID: String, fraction: Double?)
+    /// How much of one item of a message is here (0 to 1), kept while it waits for its next try by
+    /// itself; nil once it is here, waits for a tap or is given up.
+    case load(messageID: String, index: Int, fraction: Double?)
     /// Who is typing in a conversation now, the first to start first; empty when nobody is.
     case typing(conversationID: String, people: [Friend])
     /// Plain Team answered a question this device asked (`team_a`).
@@ -61,6 +64,8 @@ enum MessagesBackendEvent: Sendable {
     case setupProblem(SetupProblem?)
     /// This device holds the account key a scan brought (Sign Out asks before it forgets it).
     case joinedKey(Bool)
+    /// Messages for this device are gone for good, and the person was not told yet.
+    case loss(Bool)
     /// The quick reactions' row for the account now (`ReactionUses.quickRow`).
     case quickReactions(QuickReactions)
 }
@@ -131,11 +136,13 @@ protocol MessagesBackend: Sendable {
     /// Keep Waiting: setup runs again, waiting for the account key once more.
     func retrySetup() async
     func clearSessionEnd() async
+    /// The list's line about messages that are gone was read: it never comes back for that loss.
+    func lossSeen() async
     /// "Sign in again" reached another account (`.differentAccount`): erase this device's data
     /// and continue with it, or keep the device as it was.
     func confirmAccountSwitch() async throws
     func cancelAccountSwitch() async
-    /// iOS woke Plain in the background: prekeys and a pending sign-out, nothing else.
+    /// iOS woke Plain in the background: prekeys, what waits in the queue and a pending sign-out.
     func backgroundRefresh() async
 
     // Use Another Device.

@@ -17,6 +17,7 @@ extension MessagesEngine {
         // If the last batch's answer was lost, no new row would repeat it.
         tellServer()
         await requeueUnanswered()
+        friendMayBeBack(nil, .ask)
         // A notice owed to Plain Team for a deleted chat, whatever its age.
         await flushTeamForget()
         // Copies owed to people left out of a message whose key was taken since: the connect waits
@@ -40,6 +41,7 @@ extension MessagesEngine {
         // Card pictures a passing failure left waiting go once more (the network or Plain is back).
         await retryWaitingCardImages()
         // Off the connect's path.
+        Task { await self.settleLoss() }
         Task { await self.commentMentionsUpkeep() }
     }
 

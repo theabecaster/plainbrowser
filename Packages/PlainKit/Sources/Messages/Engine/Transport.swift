@@ -118,13 +118,16 @@ final class URLSessionTransport: MessagesTransport {
     /// One request may run for many minutes on a slow link (a 100 MB video).
     private let transferSession: URLSession
     private let transferRouter: SessionRouter
+    private let longestAnswer: Int
 
     /// All for tests: `protocolClasses`, a stub in place of the network; `eachRequestSession`, called
     /// with the configuration of each new request session; `now`, the clock of their renewal.
+    /// `longestAnswer`: a longer one fails as soon as it shows, for a process with little memory.
     init(
         protocolClasses: [AnyClass]? = nil, eachRequestSession: (@Sendable (URLSessionConfiguration) -> Void)? = nil,
-        now: @escaping @Sendable () -> ContinuousClock.Instant = { .now }
+        now: @escaping @Sendable () -> ContinuousClock.Instant = { .now }, longestAnswer: Int = .max
     ) {
+        self.longestAnswer = longestAnswer
         func configuration(resourceTimeout: TimeInterval) -> URLSessionConfiguration {
             let c = URLSessionConfiguration.ephemeral
             if let protocolClasses { c.protocolClasses = protocolClasses }
@@ -162,7 +165,7 @@ final class URLSessionTransport: MessagesTransport {
     }
 
     func data(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
-        try await data(for: request, limit: .max)
+        try await data(for: request, limit: longestAnswer)
     }
 
     func data(for request: URLRequest, limit: Int) async throws -> (Data, HTTPURLResponse) {

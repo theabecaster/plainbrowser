@@ -149,6 +149,8 @@ nonisolated public enum ChatDelivery: String, Hashable, Sendable {
     case sending
     /// Held until the other side accepts the request.
     case waitingForAccept
+    /// Held until the other person has a device that can take it.
+    case waitingToSend
     case sent, delivered, read, failed
 }
 
@@ -253,12 +255,14 @@ nonisolated public struct ChatMedia: Identifiable, Hashable, Sendable {
     public var thumb: Data?
     /// The photo (JPEG or PNG) or the video (MP4) on disk, once here. Decode off the main thread.
     public var file: URL?
+    /// A smaller version of the photo that came before it, good enough to look at.
+    public var smaller: URL?
     public var durationSeconds: Double?
     public var state: State
 
     public init(
-        id: String, index: Int, kind: Kind, aspect: Double, thumb: Data? = nil, file: URL? = nil, durationSeconds: Double? = nil,
-        state: State = .ready
+        id: String, index: Int, kind: Kind, aspect: Double, thumb: Data? = nil, file: URL? = nil, smaller: URL? = nil,
+        durationSeconds: Double? = nil, state: State = .ready
     ) {
         self.id = id
         self.index = index
@@ -266,9 +270,13 @@ nonisolated public struct ChatMedia: Identifiable, Hashable, Sendable {
         self.aspect = aspect
         self.thumb = thumb
         self.file = file
+        self.smaller = smaller
         self.durationSeconds = durationSeconds
         self.state = state
     }
+
+    /// The best picture here.
+    var shown: URL? { file ?? smaller }
 }
 
 nonisolated public struct ChatFile: Hashable, Sendable {
@@ -699,6 +707,9 @@ public protocol MessagesUIModel: ChatGalleryModel {
     var pendingJoinIsPad: Bool? { get }
     /// Setup is not moving: true offline, false the server unreachable, nil it moves.
     var setupProblemIsOffline: Bool? { get }
+    /// Messages sent while this phone was away are gone for good, and nobody has read so yet.
+    var hasLoss: Bool { get }
+    func lossSeen()
     /// The list came on screen: the codes other devices show, and whether a scan can work.
     func refreshJoins()
     /// The list came on screen: what its rows show that is read only for it.
@@ -772,6 +783,8 @@ public protocol MessagesUIModel: ChatGalleryModel {
     func send(text: String, mentions: [ChatComposerMention], attachments: [ChatAttachmentDraft], replyingTo: UUID?, in conversation: UUID) -> [UUID]
     /// How far a message's upload or download has come, 0 to 1; nil when nothing moves.
     func transfer(of message: UUID) -> Double?
+    /// The same for each of its items on its way, by index, where it is known.
+    func transfers(of message: UUID) -> [Int: Double]
     func load(_ message: UUID, item index: Int, in conversation: UUID)
     func retry(_ message: UUID, in conversation: UUID)
     /// Removes a message that never left (Cancel on a failed or waiting one).
@@ -888,6 +901,8 @@ extension MessagesUIModel {
     public var joinAvailable: Bool { false }
     public var pendingJoinIsPad: Bool? { nil }
     public var setupProblemIsOffline: Bool? { nil }
+    public var hasLoss: Bool { false }
+    public func lossSeen() {}
     public func refreshJoins() {}
     public func listAppears() {}
     public var requested: [ChatPerson] { [] }
@@ -973,6 +988,10 @@ nonisolated public struct PackageMentionItem: Identifiable, Hashable, Sendable {
         self.isOwn = isOwn
         self.senderName = senderName
     }
+}
+
+public extension MessagesUIModel {
+    func transfers(of message: UUID) -> [Int: Double] { [:] }
 }
 
 public extension MessagesUIModel {

@@ -555,7 +555,7 @@ Accepting a bundle:
    blocked the other are not inserted (§8).
 5. Insert one notification job per recipient row whose precedence allows a push (notifications
    spec §5). For a `retract`, recount (§7).
-6. `NOTIFY queue, '<device id>'` per recipient device. Commit.
+6. Commit. Then `NOTIFY queue, '<device id>'` per recipient device (below, "Notifications").
 
 A commit and its optional bundle are one transaction that takes its whole lock set once, in
 order: 1 (the actor's and every added account's `account_guard`), 2, 3 (old and new members), 4
@@ -629,7 +629,8 @@ Rules:
    unavailable; after a transient failure (network, 5xx) it is fetched again.
 3. **[app]** The device may treat `q` as processed without a row only when `q` ≤
    `expired_through`. If `expired_through` exceeds its last processed `q`, the list shows "Some
-   messages could not be delivered." once, and membership chains recover from their gap on the next
+   messages sent while you were away are no longer available." once, unless another device of the
+   account was there (storage S6.12b), and membership chains recover from their gap on the next
    `commit` row (protocol §10 rule 4).
 4. **[server]** Unacknowledged rows are deleted 30 days after insert (182 with "Long keeping");
    all of a revoked or signed-out device's rows at once.
@@ -717,10 +718,19 @@ because something failed for a moment:
 | `revoked` | — | `{}` | The session or device ended; the server closes |
 
 **Stream generations.** Each connect runs `UPDATE devices SET stream_gen = stream_gen + 1
-RETURNING stream_gen` and `NOTIFY stream, '<device id>:<gen>'`. Every process closes, with
+RETURNING stream_gen` and, once committed, `NOTIFY stream, '<device id>:<gen>'`. Every process closes, with
 `replaced`, any stream it holds for that device with a lower generation, on that notification
 and on its 30-second recheck. Generations only grow, so an older connection can never close a
 newer one, across processes and deploy overlaps alike.
+
+**Notifications.** A commit that holds a `NOTIFY` takes one lock for the whole database until the
+disk has the commit, so the transactions of ordinary requests hold none. Once a transaction has
+committed, its process wakes its own streams and push worker directly, and sends the
+notifications on one connection of its own, many in one statement, for any other process. They
+are hints: the rows are in the queue already. While that connection is gone they wait for it, at
+most 30 s and 16 MB; typing and the other events that are never stored do not wait. What is
+dropped, or lost with a process that ends in between, delays only: the other process's streams
+and push worker find the rows on their own timers.
 
 Server rules:
 
@@ -1433,7 +1443,7 @@ bundle (protocol §14), so the dedup key answers.
 | Envelopes per bundle | 160 |
 | Request bodies | §3 table |
 | Messages | 30 `message` bundles a minute per account (moderation may tighten) |
-| Other queued bundles | 120 `control` and `self` bundles a minute per account, counted like the message limit (moderation 4.2); typing is separate |
+| Other queued bundles | 120 `control` and `self` bundles a minute per account, counted like the message limit (moderation 4.2); the notification extension's receipts (protocol §14) count here too; typing is separate |
 | DM requests | 1 pending `message` bundle per sender per DM request |
 | Group requests | 5 pending per account from accounts it has not accepted |
 | Pings | 3 a minute and 10 a clock hour per sender per conversation (one message counts once; the minute is checked first and a message it lowers does not count toward the hour); the rest become `normal` |

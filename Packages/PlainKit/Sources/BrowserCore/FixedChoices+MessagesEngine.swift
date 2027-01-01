@@ -199,6 +199,12 @@ extension FixedChoices {
     public static let messagesAskAgainOpen: Int64 = 100
     /// Messages that did not open one look takes, newest first; the next connect takes more.
     public static let messagesAskAgainAtOnce = 200
+    /// Answers to one device, and to all, in a day: what a device may ask for, and five such devices.
+    public static let messagesAnswersPerDevice: Int64 = 100
+    public static let messagesAnswersInAll: Int64 = 500
+    /// Seconds from one answer to the next: 30 a minute leave receipts and edits most of the 120
+    /// small bundles the server takes from an account.
+    public static let messagesAnswerGap: TimeInterval = 2
     /// DMs still waiting for an accept that each connect asks the server about, in case this phone
     /// missed the accept's row. The window moves on at each connect (newest first), so an older one
     /// is reached in turn.

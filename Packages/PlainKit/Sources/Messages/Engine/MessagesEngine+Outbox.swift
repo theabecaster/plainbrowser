@@ -367,6 +367,7 @@ extension MessagesEngine {
                 )
             }
             guard let due, let item = due.item else {
+                if due != nil, await queueAnswer() { continue }
                 if due?.waitingForClockSample == true, active, outboxWake != nil {
                     armServerTimeObserverForOutbox()
                     if sampledServerNowMs != nil {

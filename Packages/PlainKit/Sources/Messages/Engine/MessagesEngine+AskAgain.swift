@@ -232,6 +232,145 @@ extension MessagesEngine {
         }
     }
 
+    // MARK: Answer
+
+    /// A send this phone sealed for `device`, as it is answered from.
+    struct KeptSend: Sendable {
+        let client: ID16
+        let device: ID16
+        let conversation: ID16
+        let conversationRow: Int64
+        let header: SentHeader
+        let notify: Notify
+        /// With the words of now, where the message was edited here.
+        let body: Data
+        let sentAt: UInt64
+        let answers: Int
+    }
+
+    nonisolated static func kept(_ client: ID16, for device: ID16, in db: Database) throws -> KeptSend? {
+        guard let r = try Row.fetchOne(
+            db,
+            sql: """
+                SELECT r.conversation_id, r.header, r.body, r.sent_at, a.notify, a.answers, c.server_id,
+                  m.kind, m.body AS words, m.mentions, m.edit_count
+                FROM sent_record r JOIN sent_audience a ON a.client_id = r.client_id JOIN conversation c ON c.id = r.conversation_id
+                LEFT JOIN message m ON m.conversation_id = r.conversation_id AND m.client_id = coalesce(r.target_client_id, r.client_id)
+                  AND m.author_id = (SELECT self_contact_id FROM account WHERE id = 1)
+                WHERE r.client_id = ? AND a.device_id = ?
+                """,
+            arguments: [client.bytes, device.uuidString]
+        ), let conversation = ID16(uuidString: r["server_id"]), let header = SentHeader(r["header"] as Data),
+            let notify = Notify(rawValue: UInt8(clamping: r["notify"] as Int64))
+        else { return nil }
+        var body: Data = r["body"]
+        if let kind = r["kind"] as Int64?, editableKinds.contains(kind), (r["edit_count"] as Int64) > 0, let words = r["words"] as String?,
+           let parsed = try? Body.parse(body), parsed.messageText != nil {
+            let original = body
+            let named: [ID16] = if case .text(_, let mentions) = parsed { mentions } else { [] }
+            body = BodyEncoder.fitting(StoredMentions.ranges(r["mentions"], for: words), text: words) { ranges in
+                BodyEncoder.foldingEdit(
+                    in: original, text: words, mentions: BodyEncoder.handleIDs(ranges, in: words).filter(named.contains), ranges: ranges
+                )
+            }.body
+        }
+        return KeptSend(
+            client: client, device: device, conversation: conversation, conversationRow: r["conversation_id"], header: header, notify: notify,
+            body: body, sentAt: UInt64(clamping: r["sent_at"] as Int64), answers: Int(r["answers"] as Int64)
+        )
+    }
+
+    /// Protocol §11 rule 2. What was unsent or deleted has no record.
+    private func mayAnswer(_ kept: KeptSend, to account: ID16, isCounted: Bool = false) -> Bool {
+        guard let trust = trust[account] else { return false }
+        return ResendRules.mayAnswer(
+            requesterDevice: kept.device, requester: trust, audience: [kept.device], sentAtMs: kept.sentAt, nowMs: nowMs,
+            unsentOrDeleted: false, answersSoFar: kept.answers - (isCounted ? 1 : 0)
+        )
+    }
+
+    /// Queues the answer that comes next, once nothing else is due and none is on its way: one at a
+    /// time, so a message someone sends waits for one at most.
+    func queueAnswer() async -> Bool {
+        guard let s = scope, let store = s.store else { return false }
+        while s.live, s.answersMayWait, active {
+            // A request stored from here on sets it again.
+            s.answersMayWait = false
+            guard let look = try? await store.read({ db -> (isUnderWay: Bool, asked: KeptSend?) in
+                if try db.int("SELECT 1 FROM outbox WHERE kind = ?", [StoredOutboxKind.repair.rawValue]) != nil { return (true, nil) }
+                guard let r = try Row.fetchOne(
+                    db, sql: "SELECT client_id, device_id FROM sent_audience WHERE asked_at IS NOT NULL ORDER BY asked_at LIMIT 1"
+                ), let client = ID16(blob: r["client_id"] as Data), let device = ID16(uuidString: r["device_id"]) else { return (false, nil) }
+                return (false, try Self.kept(client, for: device, in: db))
+            }) else {
+                s.answersMayWait = true
+                return false
+            }
+            s.answersMayWait = s.answersMayWait || look.isUnderWay || look.asked != nil
+            guard let asked = look.asked else { return false }
+            let account = await asker(of: asked)
+            guard s.live, store.sameLease(s.store) else { return false }
+            let now = nowMs, at = max(now, s.nextAnswerAt)
+            guard let isQueued = await store.attempt("messages.queueAnswer", { db in
+                try Self.queueAnswer(asked, to: account, nowMs: now, at: at, in: db)
+            }) else { return false }
+            guard isQueued else { continue }
+            s.nextAnswerAt = at + UInt64(FixedChoices.messagesAnswerGap * 1000)
+            return true
+        }
+        return false
+    }
+
+    /// The member whose device asks, when it may be answered. Only the chat's members of now.
+    private func asker(of kept: KeptSend) async -> ID16? {
+        guard let own, let chain = await chain(of: kept.conversation), chain.sendRefusal(for: own.account) == nil else { return nil }
+        let members = chain.sendState.members.map(\.account).filter { $0 != own.account }
+        await loadPins(members)
+        return members.first { isRepairable($0, kept.device) && mayAnswer(kept, to: $0) }
+    }
+
+    /// The request is over either way: who still misses the message asks another day.
+    private nonisolated static func queueAnswer(_ kept: KeptSend, to account: ID16?, nowMs: UInt64, at: UInt64, in db: Database) throws -> Bool {
+        let key: StatementArguments = [kept.client.bytes, kept.device.uuidString]
+        try db.execute(sql: "UPDATE sent_audience SET asked_at = NULL WHERE client_id = ? AND device_id = ?", arguments: key)
+        // Gone since it was read.
+        guard db.changesCount > 0, let account, try !isBlocked(account, in: db) else { return false }
+        let day = Int64(nowMs - min(nowMs, MessagesRules.dayMs))
+        let inAll = try db.int("SELECT coalesce(sum(answers), 0) FROM sent_audience WHERE answered_at > ?", [day]) ?? 0
+        let toDevice = try db.int(
+            "SELECT coalesce(sum(answers), 0) FROM sent_audience WHERE answered_at > ? AND device_id = ?", [day, kept.device.uuidString]
+        ) ?? 0
+        guard inAll < FixedChoices.messagesAnswersInAll, toDevice < FixedChoices.messagesAnswersPerDevice else { return false }
+        try db.execute(
+            sql: "UPDATE sent_audience SET answers = answers + 1, answered_at = ? WHERE client_id = ? AND device_id = ?",
+            arguments: [Int64(nowMs), kept.client.bytes, kept.device.uuidString]
+        )
+        var content = OutboxContent(body: Data(), envelopeClass: EnvelopeClass.control.rawValue, audience: .account, toAccount: account.uuidString)
+        content.toDevice = kept.device.uuidString
+        content.resend = kept.client.uuidString
+        try enqueue(
+            content, kind: .repair, clientID: Identifiers.makeClientID(nowMs: nowMs), conversationRow: kept.conversationRow, messageID: nil,
+            nowMs: at, in: db
+        )
+        return true
+    }
+
+    /// The original as it was sealed for this device, signed again: its first signature went with
+    /// the envelope. Every field is this phone's own record; the request gave only the id.
+    private nonisolated static func answer(
+        _ kept: KeptSend, conversation: ID16, to target: SealTarget, own: OwnIdentity, deviceKey: DeviceKey
+    ) -> Data? {
+        guard kept.conversation == conversation, kept.device == target.device, kept.body.count <= MessagesRules.maxBodyBytes else { return nil }
+        let header = EnvelopeHeader(
+            envelopeClass: .message, notify: kept.notify, conversationID: conversation, membershipVersion: kept.header.version,
+            membershipHash: kept.header.hash, senderAccount: own.account, senderDevice: own.device, recipientAccount: target.account,
+            recipientDevice: target.device, prekeyID: target.prekey.prekey.prekeyID, clientID: kept.client, senderTs: kept.sentAt,
+            reply: kept.header.reply, bodyLen: UInt32(kept.body.count), bodyHash: Crypto.sha256(kept.body)
+        )
+        guard let sig = try? Envelope.sign(header: header.encoded(), with: deviceKey) else { return nil }
+        return BodyEncoder.resend(kept.body, header: header, sig: sig)
+    }
+
     // MARK: Both ways
 
     /// A device this phone trusts now, of an account with nothing to accept.
@@ -244,10 +383,14 @@ extension MessagesEngine {
     func mayRepair(_ item: OutboxItem) async -> Bool {
         guard let store, let account = item.content.toAccount.flatMap(ID16.init(uuidString:)),
               let device = item.content.toDevice.flatMap(ID16.init(uuidString:)), isRepairable(account, device),
-              case .resendRequest(let targets)? = try? Body.parse(item.content.body)
+              let isBlocked = try? await store.read({ db in try Self.isBlocked(account, in: db) }), !isBlocked
         else { return false }
+        if let client = item.content.resend.flatMap(ID16.init(uuidString:)) {
+            guard let kept = try? await store.read({ db in try Self.kept(client, for: device, in: db) }) else { return false }
+            return mayAnswer(kept, to: account, isCounted: true)
+        }
+        guard case .resendRequest(let targets)? = try? Body.parse(item.content.body) else { return false }
         return (try? await store.read { db in
-            guard try db.int("SELECT 1 FROM block WHERE account_id = ?", [account.uuidString]) == nil else { return false }
             return try targets.contains { client in
                 try db.int(
                     """
@@ -259,6 +402,10 @@ extension MessagesEngine {
                 ) != nil
             }
         }) ?? false
+    }
+
+    private nonisolated static func isBlocked(_ account: ID16, in db: Database) throws -> Bool {
+        try db.int("SELECT 1 FROM block WHERE account_id = ?", [account.uuidString]) != nil
     }
 
     /// One envelope for one device. It never waits for a prekey: whoever needs it asks again.
@@ -280,9 +427,16 @@ extension MessagesEngine {
         guard case .success(let audience) = planAudience(members: [account], own: own.account, nowMs: now),
               let target = audience.targets.first(where: { $0.device.uuidString == item.content.toDevice })
         else { throw SealRefusal.cannotSend("no_prekey") }
+        var content = item.content
+        if let client = content.resend.flatMap(ID16.init(uuidString:)) {
+            guard let store = self.store, let kept = try? await store.read({ db in try Self.kept(client, for: target.device, in: db) }),
+                  let body = Self.answer(kept, conversation: item.conversation, to: target, own: own, deviceKey: deviceKey)
+            else { throw SealRefusal.cannotSend("not_kept") }
+            content.body = body
+        }
         do {
             return try BundleSealer.seal(
-                item.content, kind: item.kind, clientID: item.clientID, conversation: item.conversation, version: state.version, hash: state.hash,
+                content, kind: item.kind, clientID: item.clientID, conversation: item.conversation, version: state.version, hash: state.hash,
                 sender: .init(account: own.account, device: own.device, key: deviceKey), targets: [target], excluded: []
             )
         } catch { throw SealRefusal.cannotSend(error.reason) }

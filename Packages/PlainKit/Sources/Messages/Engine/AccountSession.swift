@@ -396,6 +396,10 @@ final class AccountSession {
     var asking: Task<Void, Never>?
     /// Counts the signs that there may be one.
     var failuresToAsk = 0
+    /// Whether someone may wait for a message sent again: true until a look finds nobody.
+    var answersMayWait = true
+    /// The next answer goes no earlier.
+    var nextAnswerAt: UInt64 = 0
     /// The prekeys last fetched for an account's devices, and when.
     var offered: [ID16: (at: UInt64, devices: [ID16: AudiencePlanner.Offered])] = [:]
 

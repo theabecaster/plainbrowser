@@ -1045,7 +1045,21 @@ extension MessagesEngine {
                 }
                 result.changed = true
 
-            case .resendRequest, .resend, .typing:
+            case .resendRequest(let targets):
+                // Only what this phone sealed for that device in this chat; the outbox answers when it
+                // has nothing else (`queueAnswer`).
+                for client in targets where !fromMe {
+                    try db.execute(
+                        sql: """
+                            UPDATE sent_audience SET asked_at = ? WHERE client_id = ? AND device_id = ? AND asked_at IS NULL AND answers < ?
+                              AND EXISTS (SELECT 1 FROM sent_record r WHERE r.client_id = sent_audience.client_id AND r.conversation_id = ?)
+                            """,
+                        arguments: [Int64(now), client.bytes, fields.senderDevice.uuidString, MessagesRules.resendAnswersPerDevice, conversationID]
+                    )
+                    if db.changesCount > 0 { result.isAsked = true }
+                }
+
+            case .resend, .typing:
                 break
             }
             return result
@@ -1124,7 +1138,8 @@ extension MessagesEngine {
         if result.landed, s.visibleConversations.contains(fields.conversationID) { await syncOpenChatLoads() }
         // A held message is read now: its release publishes, and tells the position after.
         if readNow, heldID != nil { await storeReceipts() }
-        if result.wake { wakeOutbox() }
+        if result.isAsked { s.answersMayWait = true }
+        if result.wake || result.isAsked { wakeOutbox() }
         if result.erased {
             if case .sync(.deleteConversation) = body { notifyCountdownDeleteConversation() }
             await sweepAttachmentFiles()
@@ -1337,6 +1352,8 @@ extension MessagesEngine {
         var landed = false
         var parked: [ParkedEffect] = []
         var wake = false
+        /// Someone waits for a message sent again.
+        var isAsked = false
         var erased = false
         /// A deletion took words: they leave the store's log too.
         var wipes = false

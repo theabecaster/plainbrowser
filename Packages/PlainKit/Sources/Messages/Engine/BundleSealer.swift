@@ -47,7 +47,9 @@ enum BundleSealer {
             )
             let sealed: SealedEnvelope
             do {
-                sealed = try Envelope.seal(header: header, body: content.body, deviceKey: sender.key, recipientPrekey: target.prekey.prekey.prekeyPub)
+                sealed = try Envelope.seal(
+                    header: header, body: content.body, deviceKey: sender.key, recipientPrekey: target.prekey.prekey.prekeyPub, resend: kind == .repair
+                )
             } catch { throw Failure(reason: "seal") }
             envelopes.append(.init(
                 deviceID: target.device, prekeyID: target.prekey.prekey.prekeyID, envelopeClass: cls, notify: notify, enc: sealed.enc, ct: sealed.ct

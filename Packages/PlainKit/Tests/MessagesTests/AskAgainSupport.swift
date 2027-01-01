@@ -86,9 +86,11 @@ struct AskScene: Sendable {
 
     /// Nothing is on its way.
     func quiet() async throws {
-        for d in [ana!, ben!] {
-            try await until("nothing on its way") { try await d.int("SELECT count(*) FROM outbox") == 0 }
-        }
+        for d in [ana!, ben!] { try await quiet(d) }
+    }
+
+    func quiet(_ d: TestDevice) async throws {
+        try await until("nothing on its way") { try await d.int("SELECT count(*) FROM outbox") == 0 }
     }
 
     /// `eventually` with a check that may throw.
@@ -140,18 +142,43 @@ struct AskScene: Sendable {
         }
     }
 
+    /// Ben's phone asks Ana's for these, whatever it holds itself.
+    func request(_ targets: [String], in chat: String, from device: TestDevice) async throws {
+        let conversation = try #require(ID16(uuidString: chat)), now = clock.now, ana = await ana.accountID
+        let content = OutboxContent(
+            body: BodyEncoder.resendRequest(targets: targets.compactMap(ID16.init(uuidString:))), envelopeClass: EnvelopeClass.control.rawValue,
+            audience: .account, toAccount: ana
+        )
+        let store = try #require(await device.engine.store)
+        try await store.write { db in
+            let row = try #require(try db.conversationRowID(conversation))
+            try MessagesEngine.enqueue(
+                content, kind: .control, clientID: Identifiers.makeClientID(nowMs: now), conversationRow: row, messageID: nil, nowMs: now, in: db
+            )
+        }
+        await device.engine.wakeOutbox()
+    }
+
     /// What `device` was sent by `sender`'s phones and can open, in order.
     func bodies(to device: TestDevice, from sender: String) async throws -> [Body] {
+        try await plaintexts(to: device, from: sender).map { try Body.parse($0.body) }
+    }
+
+    func headers(to device: TestDevice, from sender: String) async throws -> [EnvelopeHeader] {
+        try await plaintexts(to: device, from: sender).map(\.header)
+    }
+
+    private func plaintexts(to device: TestDevice, from sender: String) async throws -> [EnvelopePlaintext] {
         let own = try #require(await device.engine.own)
-        var bodies = [Body]()
+        var all = [EnvelopePlaintext]()
         for data in try await server.envelopeRows(to: own.device, from: sender) {
             let row = try JSONDecoder().decode(Wire.EnvelopeRow.self, from: data)
             guard let prekey = await device.engine.cachedPrekey(try row.prekey()),
                   let opened = try? Envelope.open(try row.sealed(), prekey: prekey, recipientAccount: own.account, recipientDevice: own.device)
             else { continue }
-            bodies.append(try Body.parse(opened.body))
+            all.append(opened)
         }
-        return bodies
+        return all
     }
 
     /// The same phone under a new device id.
@@ -172,6 +199,11 @@ struct AskScene: Sendable {
             await d.probe.stop()
         }
     }
+}
+
+extension MessagesEngine {
+    /// As a request that came in does.
+    func noteAsked() { scope?.answersMayWait = true }
 }
 
 extension TestDevice {

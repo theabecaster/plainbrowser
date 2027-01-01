@@ -954,6 +954,9 @@ struct OutboxContent: Codable, Sendable, Equatable {
     var toAccounts: [String]?
     /// A `repair`'s one device, of `toAccount`.
     var toDevice: String?
+    /// For an answer: the client id of the send it repeats. Its body is made when it is sealed, so
+    /// what was unsent or deleted by then is in no row of the outbox.
+    var resend: String?
     var replyClientID: String?
     var replyAuthor: String?
     /// A reaction's target author gets `quiet`; everyone else `none`.

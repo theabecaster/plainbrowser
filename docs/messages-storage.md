@@ -1180,6 +1180,12 @@ Accepted limits:
   only with Plain in front, asked again before each POST whether it still holds, removed when it is
   refused or too old, never "Not Delivered". Under a new device id (S5.4) nobody would answer for
   what was sent to the old one: nothing of before is asked for.
+  A request that comes in marks the `sent_audience` rows it may have (`asked_at`) and nothing else.
+  Once the outbox has nothing due, the oldest mark becomes one `repair` item, `messagesAnswerGap`
+  after the one before; taking the mark, the count (`answers`, `answered_at`) and the item are one
+  transaction. The item names the kept send: its body is made when it is sealed, so an unsend or a
+  delete before that leaves nothing to send. An answer that Plain's way to the background cut off
+  keeps its sealed bytes and goes again, the same, with Plain in front.
 - **S6.17 Receipts and read positions.** A queue batch makes one `receipt` item per sender and state
   (up to 100 messages each), and a group's `read` one for each new position. None replaces an older
   one: each names messages of its own. They are the exception to S6.16's order: they keep it among

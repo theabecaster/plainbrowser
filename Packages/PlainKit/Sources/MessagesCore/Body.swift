@@ -244,6 +244,9 @@ public enum Body: Equatable, Sendable {
         public let notify: Notify
         public let reply: ReplyTarget?
         public let body: Data
+        /// By the device that sealed the original, over the header the original has for this recipient
+        /// (protocol §9 `resend`).
+        public let sig: Data
     }
 
     public enum SyncOp: Equatable, Sendable {
@@ -396,13 +399,14 @@ public enum Body: Equatable, Sendable {
             let body = try r.data("body_b64")
             let clientID = try r.id("client_id")
             let ts = try r.int("sender_ts")
+            let sig = try r.data("sig")
             // The original was an envelope: its body was 1 to 15,000 bytes and its time its id's.
-            guard (1...MessagesRules.maxBodyBytes).contains(body.count), Identifiers.clientIDTimestamp(clientID) == ts
+            guard (1...MessagesRules.maxBodyBytes).contains(body.count), Identifiers.clientIDTimestamp(clientID) == ts, sig.count == 64
             else { throw BodyError.malformed }
             return .resend(
                 ResendOriginal(
                     clientID: clientID, senderTs: ts, membershipVersion: try r.int("membership_version"),
-                    envelopeClass: c, notify: n, reply: reply, body: body
+                    envelopeClass: c, notify: n, reply: reply, body: body, sig: sig
                 )
             )
         case .sync:

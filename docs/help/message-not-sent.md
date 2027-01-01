@@ -13,6 +13,8 @@ A message that didn't go shows Not sent: tap it, then Retry (Try Again if it fai
 
 Sends when Ana accepts means your friend request isn't accepted yet: it goes the moment they accept. Under their name you see Hasn't accepted yet. Not delivered, with Review, means a key change is waiting for your Accept.
 
+Waiting to send means it goes by itself: after the photo or file before it, or once your friend's phone can receive again.
+
 To drop a message that didn't send, touch and hold it and tap Delete.
 
 The line at the top of Messages says what's wrong: you're offline, cellular data is off for Plain, or Messages can't be reached right now. Turn on cellular data for Plain in the iPhone's Settings app, or try again later.
@@ -22,6 +24,8 @@ The line at the top of Messages says what's wrong: you're offline, cellular data
 Un mensaje que no salió muestra Not sent: tócalo y luego Retry. Sin conexión, los mensajes esperan y salen al volver. Para quitar un mensaje que no salió, mantenlo pulsado y toca Delete. La línea de arriba en Messages dice qué pasa.
 
 Sends when Ana accepts quiere decir que tu solicitud de amistad aún no se aceptó: sale en cuanto la acepte. Bajo su nombre ves Hasn't accepted yet. Not delivered, con Review, quiere decir que hay un cambio de clave pendiente: tócalo y toca Accept.
+
+Waiting to send quiere decir que sale solo: después de la foto o el archivo anterior, o cuando el teléfono de tu amigo pueda recibir otra vez.
 
 Para quitar un mensaje que no salió, mantenlo pulsado y toca Delete.
 

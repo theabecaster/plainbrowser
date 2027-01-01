@@ -1,4 +1,3 @@
 ---
 version: 1.1.0
 ---
-- Changed messages: Messages sent to you now wait up to 6 months while your phone is away. Photos, videos and files still wait 30 days.

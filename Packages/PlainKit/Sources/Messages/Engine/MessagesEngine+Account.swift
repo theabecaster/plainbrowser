@@ -770,14 +770,16 @@ extension MessagesEngine {
     /// For the windows this device lacks. The private halves are in the Keychain before anything is
     /// sent.
     private func makePrekeys(account: ID16, device: ID16, listVersion: UInt64, key: DeviceKey, existing: [Prekey]) throws -> [SignedPrekey] {
-        try PrekeyRules.windowsToCreate(existing: existing, nowMs: nowMs).map { notBefore in
-            let secret = PrekeyPrivate()
-            try config.secrets.store(secret)
-            let prekey = try Prekey(
-                accountID: account, deviceID: device, listVersion: listVersion, prekeyPub: secret.publicKey, notBefore: notBefore
-            )
-            return try SignedPrekey(signing: prekey, with: key)
+        try PrekeyRules.windowsToCreate(existing: existing, nowMs: nowMs).map {
+            try makePrekey(account: account, device: device, listVersion: listVersion, key: key, notBefore: $0)
         }
+    }
+
+    func makePrekey(account: ID16, device: ID16, listVersion: UInt64, key: DeviceKey, notBefore: UInt64) throws -> SignedPrekey {
+        let secret = PrekeyPrivate()
+        try config.secrets.store(secret)
+        let prekey = try Prekey(accountID: account, deviceID: device, listVersion: listVersion, prekeyPub: secret.publicKey, notBefore: notBefore)
+        return try SignedPrekey(signing: prekey, with: key)
     }
 
     /// One enrollment at a time: a second beside it would make two device keys and leave the store
@@ -1330,6 +1332,9 @@ extension MessagesEngine {
                 // gone. It reads the log again from the start and sends its recent messages, and
                 // the places of the unsent ones, up again.
                 try db.execute(sql: "DELETE FROM engine_value WHERE key = 'history.cursor'")
+                // Long keeping was promised to the device before, and its queue was another.
+                try db.setEngineValue(Self.longKeepingKey, nil)
+                try db.setEngineValue(Self.queueReadToEndKey, nil)
                 // The restore may also have lost deletion records.
                 try db.setEngineValue("history.resend-deletions", Data([1]))
                 // The restored log has its own trim point.
@@ -1345,15 +1350,7 @@ extension MessagesEngine {
                         arguments: [reseedFrom]
                     )
                 }
-                for p in ownPrekeys {
-                    try db.execute(
-                        sql: "INSERT OR REPLACE INTO own_prekey (prekey_id, public_key, not_before, not_after, state, delete_by) VALUES (?, ?, ?, ?, 0, ?)",
-                        arguments: [
-                            p.prekey.prekeyID.bytes, p.prekey.prekeyPub.raw, Int64(p.prekey.notBefore), Int64(p.prekey.notAfter),
-                            Int64(p.prekey.notAfter + MessagesRules.prekeyHardDeleteMs),
-                        ]
-                    )
-                }
+                try Self.storePrekeys(ownPrekeys, state: 0, deleteAfterMs: Keeping.standard.prekeyHardDeleteMs, in: db)
             }
         } catch {
             // The server has this device now, and every launch would come back to this write.
@@ -1382,6 +1379,10 @@ extension MessagesEngine {
             s.provisionalStores.removeAll { $0 === rawOpened }
         }
         s.store = store
+        s.longKeeping = nil
+        s.queueReadToEnd = nil
+        s.keepingLoaded = false
+        s.prekeysRestUntil = nil
         noteStoreSuccess(.enrollment, in: store)
         s.deviceKey = key
         s.own = OwnIdentity(account: account, device: device, handle: session.handle)
@@ -1871,14 +1872,16 @@ extension MessagesEngine {
     }
 
     /// Keeps 5 prekey windows ahead (protocol §7 rule 1) and deletes private prekeys that are past
-    /// their use (rule 6).
+    /// their use (rule 6). It runs before the first connect, so it does no more than that: the
+    /// windows after the fifth are `keepPrekeysLong`'s.
     ///
     /// New prekeys are recorded as pending (state 3, with their signed bytes) before the upload: a
     /// lost answer retries the same keys, which the server takes as a no-op, instead of new ones it
     /// would refuse for overlap.
     func maintainPrekeys() async {
-        guard let s = scope, !s.prekeyUpkeep, s.stored?.enrolled == true, let startStore = s.store, let own = s.own,
-              let deviceKey = s.deviceKey, let token = s.token
+        // Not read: a key may be one that a promise keeps.
+        guard let s = scope, await loadKeeping(s), s.live, !s.prekeyUpkeep, s.stored?.enrolled == true, let startStore = s.store,
+              let own = s.own, let deviceKey = s.deviceKey, let token = s.token
         else { return }
         s.prekeyUpkeep = true
         defer { s.prekeyUpkeep = false }
@@ -1912,13 +1915,18 @@ extension MessagesEngine {
             var existing = [Prekey]()
             var held = [(id: ID16, notAfter: UInt64)](), retired = [(id: ID16, watermark: UInt64)]()
             var pending = [SignedPrekey]()
+            // Where the sixth window begins: pending ones from there on wait for the far upkeep.
+            let far = Set(rows.filter { $0.notAfter > Int64(now) }.map(\.notBefore)).sorted().dropFirst(Keeping.standard.prekeyWindows).first ?? .max
             for row in rows {
                 guard let id = ID16(row.id), let pub = Bytes32(row.pub) else { continue }
                 let notBefore = UInt64(row.notBefore), notAfter = UInt64(row.notAfter)
-                if row.state == Self.prekeyPending {
+                // A new key for a window that has one: the far upkeep's, until the window is over by
+                // the server's clock.
+                if row.state == Self.prekeyReplacing, notAfter > sampledServerNowMs ?? 0 { continue }
+                if row.state == Self.prekeyPending || row.state == Self.prekeyReplacing {
                     // Still within its window: sent again as it was.
-                    if notAfter > now, let pk = row.pk, let sig = row.sig, let signed = try? SignedPrekey(pk: pk, sig: sig) {
-                        pending.append(signed)
+                    if row.state == Self.prekeyPending, notAfter > now, let pk = row.pk, let sig = row.sig, let signed = try? SignedPrekey(pk: pk, sig: sig) {
+                        if row.notBefore < far { pending.append(signed) }
                         existing.append(signed.prekey)
                         continue
                     }
@@ -1928,7 +1936,7 @@ extension MessagesEngine {
                     try await writeStore.write { db in
                         try db.execute(
                             sql: "UPDATE own_prekey SET state = 0, signed_pk = NULL, signed_sig = NULL WHERE prekey_id = ? AND state = ?",
-                            arguments: [row.id, Self.prekeyPending]
+                            arguments: [row.id, row.state]
                         )
                     }
                 }
@@ -1939,7 +1947,13 @@ extension MessagesEngine {
                 }
             }
             guard s.live, let activeStore = s.store, startStore.sameLease(activeStore) else { return }
-            let deletable = PrekeyRules.deletable(held: held, retired: retired, queueCommitted: UInt64(committed), nowMs: now)
+            // A row may wait to the last hour of its life: only the server's clock ends a long one's
+            // key, and while it is not known the key stays.
+            let isLong = s.kept != .standard
+            let deletable = PrekeyRules.deletable(
+                held: held, retired: retired, queueCommitted: UInt64(committed), nowMs: isLong ? sampledServerNowMs ?? 0 : now, keeping: s.kept,
+                readToEndMs: isLong ? s.queueReadToEnd?.serverAt : nil
+            )
             if !deletable.isEmpty {
                 for id in deletable {
                     s.prekeyCache.removeValue(forKey: id)
@@ -1955,58 +1969,30 @@ extension MessagesEngine {
             guard !upload.isEmpty else { return }
             // A sign-in or erase meanwhile: these keys belong to a device that is gone.
             guard s.live, s.token == token, s.stored != nil, let prekeyStore = s.store, startStore.sameLease(prekeyStore) else {
-                for p in fresh {
-                    s.prekeyCache.removeValue(forKey: p.prekey.prekeyID)
-                    try? config.secrets.delete(.prekey(p.prekey.prekeyID))
-                }
+                forgetPrivate(fresh.map(\.prekey.prekeyID), s)
                 return
             }
             if !fresh.isEmpty {
-                try await prekeyStore.write { db in
-                    for p in fresh {
-                        try db.execute(
-                            sql: """
-                                INSERT OR REPLACE INTO own_prekey (prekey_id, public_key, not_before, not_after, state, delete_by, signed_pk, signed_sig)
-                                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                                """,
-                            arguments: [
-                                p.prekey.prekeyID.bytes, p.prekey.prekeyPub.raw, Int64(p.prekey.notBefore), Int64(p.prekey.notAfter),
-                                Self.prekeyPending, Int64(p.prekey.notAfter + MessagesRules.prekeyHardDeleteMs), p.pk, p.sig,
-                            ]
-                        )
-                    }
-                }
+                let deleteAfter = s.kept.prekeyHardDeleteMs
+                try await prekeyStore.write { db in try Self.storePrekeys(fresh, state: Self.prekeyPending, deleteAfterMs: deleteAfter, in: db) }
             }
             guard s.live, s.token == token else { return }
-            do {
-                try await api.run(
-                    "POST", "/v1/devices/me/prekeys", token: token, body: Wire.PrekeysRequest(prekeys: upload.map(Wire.SignedPK.init))
-                )
-            } catch let error as APIError where !error.isUnknownOutcome && error.status != 401 && error.status != 403 && error.status != 429 {
+            do { try await uploadPrekeys(upload, s, device: own.device, token: token) } catch let error where Self.isRefusedForGood(error) {
                 // Refused for good (a window that overlaps one the server holds): this upkeep's new
                 // keys are dropped, and the next makes keys for whatever windows are still free.
                 // Keys sent before stay pending: an earlier answer may have been lost after the
                 // server took them.
                 guard s.live, let dropStore = s.store, startStore.sameLease(dropStore) else { throw error }
                 let dropped = fresh.filter { p in upload.contains { $0.prekey.prekeyID == p.prekey.prekeyID } }
-                for p in dropped {
-                    s.prekeyCache.removeValue(forKey: p.prekey.prekeyID)
-                    try? config.secrets.delete(.prekey(p.prekey.prekeyID))
-                }
+                forgetPrivate(dropped.map(\.prekey.prekeyID), s)
                 try await dropStore.write { db in
                     for p in dropped { try db.execute(sql: "DELETE FROM own_prekey WHERE prekey_id = ? AND state = ?", arguments: [p.prekey.prekeyID.bytes, Self.prekeyPending]) }
                 }
                 throw error
             }
             guard s.live, let finalStore = s.store, startStore.sameLease(finalStore) else { return }
-            try await finalStore.write { db in
-                for p in upload {
-                    try db.execute(
-                        sql: "UPDATE own_prekey SET state = 0, signed_pk = NULL, signed_sig = NULL WHERE prekey_id = ? AND state = ?",
-                        arguments: [p.prekey.prekeyID.bytes, Self.prekeyPending]
-                    )
-                }
-            }
+            let takenAt = serverNowMs
+            try await finalStore.write { db in try Self.confirmPrekeys(upload, at: takenAt, in: db) }
         } catch {
             handleSessionError(error, token: token)
             Self.logFailure("messages.prekeyUpkeep", error)
@@ -2162,6 +2148,8 @@ extension MessagesEngine {
             guard !Task.isCancelled else { return }
             // The Share sheet's list, fresh for when Plain was not opened in a while.
             await writeTrustSnapshotIfNeeded(force: true)
+            // Last: these keys are for weeks from now.
+            await keepPrekeysLong(until: start + .seconds(config.awayCollectLimit))
         }
     }
 

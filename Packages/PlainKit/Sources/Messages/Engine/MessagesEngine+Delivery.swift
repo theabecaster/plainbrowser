@@ -27,6 +27,12 @@ extension MessagesEngine {
             await self.resendOwedExclusions()
             self.connectWorks -= 1
         }
+        // Keys for the weeks after the next five: nothing waits for them either.
+        connectWorks += 1
+        Task {
+            await self.keepPrekeysLong()
+            self.connectWorks -= 1
+        }
         if let pushToken, pushSentKey != pushKey(pushToken.token, sandbox: pushToken.sandbox) {
             await registerPushToken(pushToken.token, sandbox: pushToken.sandbox)
         }

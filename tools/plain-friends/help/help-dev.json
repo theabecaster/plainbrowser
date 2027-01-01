@@ -17265,8 +17265,8 @@
    ]
   },
   {
-   "build": 0,
-   "order": 0,
+   "build": 2701010543,
+   "order": 2701010543,
    "version": "1.1.0",
    "lines": [
     {
@@ -17278,6 +17278,18 @@
      "kind": "Fixed",
      "article": "privacy-report",
      "text": "It always names the page its trackers were blocked on, and its last 30 days update at once after a clear in another window."
+    }
+   ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Changed",
+     "article": "messages",
+     "text": "Messages sent to you now wait up to 6 months while your phone is away. Photos, videos and files still wait 30 days."
     }
    ]
   }

@@ -234,7 +234,7 @@ import Testing
         let o = try await Self.open(), server = o.pair.server
         try await Self.sendWithOutcomeBehind(o)
         let drain = try await Self.secondAsked(o)
-        await server.timeOut(Self.queue, times: 1)
+        await server.timeOut(Self.ask, times: 1)
         await server.release(Self.ask)
         #expect(await !drain.value)
         #expect(await o.pair.ben.texts(in: o.chat) == Self.firstWords)

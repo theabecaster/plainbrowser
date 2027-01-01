@@ -297,6 +297,41 @@ extension MessagesEngine {
         await g.pair.stop()
     }
 
+    /// Ben's server keeps rows for 182 days, and he was told so.
+    private func keepLong(_ g: Group) async throws {
+        await g.server.setKeepsLong(true)
+        try await g.engine.askForLongKeepingNow()
+        #expect(await g.engine.keepsLong)
+    }
+
+    /// A removal heard of outside the queue, and then a phone that did not read its queue for longer
+    /// than the 30 days that make one final: what the removed phone did before still counts, and
+    /// what came after its removal's row does not.
+    @Test func rowsFromBeforeAnUnreadRemovalCount() async throws {
+        let g = try await group(), second = newPhone()
+        await g.server.useClock(g.pair.clock)
+        try await keepLong(g)
+        try await publish([try await list(g, adding: [second])], g)
+        #expect(await g.engine.drainQueue())
+        let version = try #require(await g.version())
+        // All of this waits unread.
+        let change = try await commit(.promote, by: second, g)
+        await g.server.injectCommit(g.id, commit: change, to: "ben")
+        try await say("before", from: second, after: change, g)
+        try await publish([try await list(g, removing: [second])], g)
+        try await say("after", from: second, after: change, g)
+        try await say("mine", from: g.first, after: change, g)
+        _ = try await g.engine.refreshDevices(g.ana)
+        #expect(await g.engine.pin(of: g.ana)?.removed.count == 1)
+
+        g.pair.clock.advance(40 * 86_400)
+        _ = await g.engine.drainQueue()
+        #expect(await g.version() == version + 1)
+        #expect(try await g.int("SELECT state FROM conversation WHERE server_id = '\(g.text)'") == StoredConversationState.active.rawValue)
+        #expect(await g.ben.said(in: g.text) == ["before", "mine"])
+        await g.pair.stop()
+    }
+
     /// A list's row and what it says of a phone are stored together: a stored place is never past
     /// the queue's own.
     @Test func aListAndItsRowAreStoredTogether() async throws {

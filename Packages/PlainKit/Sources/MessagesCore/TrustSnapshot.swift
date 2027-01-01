@@ -321,7 +321,7 @@ public enum NSEOpening {
         }
         guard let device = list.list.device(h.senderDevice), p.isSigned(by: device.deviceKey) else { return failure }
         // 4. Step 7 (time).
-        guard h.senderTs <= nowMs + MessagesRules.clockSkewAheadMs, h.senderTs >= nowMs - min(nowMs, MessagesRules.recipientMaxAgeMs)
+        guard h.senderTs <= nowMs + MessagesRules.clockSkewAheadMs, h.senderTs >= nowMs - min(nowMs, Keeping.standard.recipientMaxAgeMs)
         else { return failure }
         // 5. The conversation is in the snapshot, `accepted`; version and hash equal; a member.
         guard let conversation = snapshot.conversation(h.conversationID), conversation.state == .accepted,

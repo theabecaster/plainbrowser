@@ -180,14 +180,23 @@ extension Wire {
     /// `POST /v1/devices/me/prekeys`, 1 to 10 prekeys (wire §4).
     public struct PrekeysRequest: Wire.Model {
         public let prekeys: [SignedPK]
+        /// Every upload asks for long keeping: one that does not, ends it.
+        public let keepLong: Bool
 
-        public init(prekeys: [SignedPK]) { self.prekeys = prekeys }
+        enum CodingKeys: String, CodingKey { case prekeys, keepLong = "keep_long" }
+
+        public init(prekeys: [SignedPK], keepLong: Bool = true) {
+            self.prekeys = prekeys
+            self.keepLong = keepLong
+        }
     }
 
     public struct PrekeysResponse: Wire.Model {
         public let windowsAhead: UInt64
+        /// The yes to `keep_long`: how long rows wait for this device.
+        public let rowLifeS: UInt64?
 
-        enum CodingKeys: String, CodingKey { case windowsAhead = "windows_ahead" }
+        enum CodingKeys: String, CodingKey { case windowsAhead = "windows_ahead", rowLifeS = "row_life_s" }
     }
 
     /// `PUT /v1/devices/me/push` (wire §4).

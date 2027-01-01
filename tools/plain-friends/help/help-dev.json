@@ -17334,6 +17334,18 @@
      "text": "A photo, video or file whose upload was cut off finishes sooner once its bar is full."
     }
    ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Changed",
+     "article": "message-not-sent",
+     "text": "When Plain's server is busy, your messages wait and then send by themselves."
+    }
+   ]
   }
  ]
 }

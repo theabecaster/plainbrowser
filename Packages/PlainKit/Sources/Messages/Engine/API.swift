@@ -32,6 +32,12 @@ enum APIError: Error, Sendable {
         }
     }
 
+    /// The time the server named before which it wants no such request (a 429 or a 5xx).
+    var askedWait: AskedWait? {
+        guard case .http(let status, _, _, let asked?) = self, status == 429 || status >= 500, asked > 0 else { return nil }
+        return AskedWait(asked, isLimited: status >= 500)
+    }
+
     /// Says nothing about the thing asked for: whatever needs it waits and asks again.
     var mustWait: Bool { isUnknownOutcome || status == 401 || status == 429 }
 

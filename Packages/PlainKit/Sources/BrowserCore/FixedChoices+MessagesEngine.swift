@@ -107,7 +107,8 @@ extension FixedChoices {
     public static let messagesRenewIDAfter: TimeInterval = 28 * 86_400
     /// Once the server can be reached again, a send that waited only for want of an answer goes at a
     /// random moment within this long: the phones an outage held do not all come back at once, and
-    /// a second is still at once to a person.
+    /// a second is still at once to a person. A wait the server named ends the same way, this much
+    /// later at most and never sooner.
     public static let messagesOutboxReturnSpread: TimeInterval = 1
     /// One send is brought forward that way at most once in this long, the ladder's longest wait: a
     /// link that comes and goes must not turn into a fast retry loop.
@@ -408,6 +409,14 @@ extension FixedChoices {
     /// erase never hangs on a slow network, and what did not go is kept with the pending sign-out
     /// and sent later.
     public static let messagesSignOutFlushWait: TimeInterval = 3
+    /// A wait named by a 5xx holds every send of every chat, and what stands before the server (a proxy,
+    /// a maintenance page) may name an hour: it is believed for twice the ladder's longest wait, then
+    /// one send asks again.
+    public static let messagesServerWaitLimit: TimeInterval = 60
+    /// A wait cut to that limit ends up to this much later, at random: the server wanted more time, so
+    /// the phones refused together come back over more than `messagesOutboxReturnSpread`. Beside a
+    /// minute a person does not notice it.
+    public static let messagesServerWaitLimitSpread: TimeInterval = 10
     /// A server's "try again after" is believed up to a day: no limit of Plain's is longer.
     public static let messagesRetryAfterRange: ClosedRange<TimeInterval> = 0...86_400
 }

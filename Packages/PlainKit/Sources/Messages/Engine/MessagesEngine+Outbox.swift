@@ -182,7 +182,7 @@ extension MessagesEngine {
             )
             return (uploads, next)
         }
-        guard let next = waiting?.next else { return waiting?.uploads.contains { !s.cutUploads.contains($0) } ?? false }
+        guard let next = waiting?.next else { return waiting?.uploads.contains { !s.cutUploads.contains($0) && !s.places.isWaiting(message: $0) } ?? false }
         // The loop is asked again, never a second one started: a rest that ended in the background
         // woke nobody.
         if next <= Int64(now), s.live, !s.draining { wakeOutbox() }
@@ -1944,7 +1944,7 @@ extension MessagesEngine {
                     """,
                 arguments: [since]
             ) {
-                guard try Self.requeueUploads(message: message, nowMs: now, in: db) else { continue }
+                guard try Self.requeueUploads(message: message, byPerson: false, nowMs: now, in: db) else { continue }
                 try db.execute(sql: "UPDATE message SET state = 0 WHERE id = ? AND state = 2", arguments: [message])
                 count += 1
             }

@@ -313,6 +313,71 @@ import Testing
         await o.pair.stop()
     }
 
+    /// The early answer comes when its read has ended: the next read starts anew. By then new rows have
+    /// passed the old place, and nothing else would tell.
+    @Test(arguments: [false, true]) func anEarlyAnswerAfterItsReadLosesNothing(isRefused: Bool) async throws {
+        let o = try await Self.open(link: Self.weak), server = o.pair.server, ben = o.ben
+        let device = try #require(await ben.own?.device)
+        try await Self.sendWithOutcomeBehind(o)
+        let place = await ben.committedQueue()
+        let isFirst = Mutex(true), lent = Mutex<SessionStore?>(nil)
+        await ben.setQueueBatchAfterStageForTest { _ in
+            guard isFirst.withLock({ first in defer { first = false }; return first }) else { return }
+            try? await eventually("the next is asked") { await server.waitingCount(Self.ask) == 1 }
+            // The page is not stored, which ends the read.
+            let store = await ben.lendStoreForTest()
+            lent.withLock { $0 = store }
+        }
+        await server.hold(Self.ask, of: "ben")
+        let drain = Task { await ben.drainQueue() }
+        try await eventually("the first page is asked") { await server.waitingCount(Self.ask) == 1 }
+        await server.releaseNext(Self.ask)
+        #expect(await !drain.value)
+        await ben.setQueueBatchAfterStageForTest(nil)
+        await ben.returnStoreForTest(try #require(lent.withLock { $0 }))
+        #expect(await ben.committedQueue() == place)
+
+        await server.takeBackQueue(of: device, by: place + 5)
+        if isRefused { await server.refuse(Self.ask, times: 1, status: 400, code: "ack_ahead") }
+        await server.release(Self.ask)
+        try await eventually("a reset is owed") { await ben.owesQueueResetForTest() }
+        try await Self.newRowsPass(place, device, o)
+    }
+
+    /// The held page tells that the queue began again while the store is lent out: it comes back with
+    /// the old place.
+    @Test func aResetWithTheStoreLentOutLosesNothing() async throws {
+        let o = try await Self.open(), server = o.pair.server, ben = o.ben
+        let device = try #require(await ben.own?.device)
+        try await Self.sendWithOutcomeBehind(o)
+        let drain = try await Self.secondAsked(o)
+        await server.takeBackQueue(of: device, by: 1000)
+        let lent = Mutex<SessionStore?>(nil)
+        await ben.setQueuePageAppliedForTest { [weak ben] in
+            await ben?.toldForTest()
+            let store = await ben?.lendStoreForTest()
+            lent.withLock { $0 = store }
+        }
+        await server.release(Self.ask)
+        #expect(await !drain.value)
+        await ben.setQueuePageAppliedForTest(nil)
+        await ben.returnStoreForTest(try #require(lent.withLock { $0 }))
+        let place = await ben.committedQueue()
+        #expect(place > 0, "the held page is stored")
+        try await Self.newRowsPass(place, device, o)
+    }
+
+    private static func newRowsPass(_ place: UInt64, _ device: ID16, _ o: Open) async throws {
+        let server = o.pair.server, before = await o.pair.ben.texts(in: o.chat)
+        let new = (0..<Int(place) + 3).map { "new \($0)" }
+        for text in new { _ = await o.pair.ana.send(text, in: o.chat) }
+        try await eventually("they wait") { await server.queuedRows(of: device) == new.count }
+        #expect(await o.ben.drainQueue())
+        #expect(await o.pair.ben.texts(in: o.chat) == before + new)
+        try await eventually("all acknowledged") { await server.queuedRows(of: device) == 0 }
+        await o.pair.stop()
+    }
+
     private static func stream(_ o: Open, behind rows: UInt64 = 0) async throws -> Task<Void, Never> {
         let ben = o.ben, place = await ben.committedQueue() + rows
         let request = try await ben.api.request("GET", "/v1/events?after=\(place)", token: #require(ben.token))
@@ -613,6 +678,15 @@ extension MessagesEngine {
     /// Returns once what the last batch owes the server was tried.
     fileprivate func hasStoppedAcksForTest() -> Bool { scope?.acksStopped == true }
     fileprivate func toldForTest() async { await scope?.telling?.value }
+    fileprivate func owesQueueResetForTest() -> Bool { scope?.queueResetOwed == true }
+
+    /// As while the ledger is made again: the session has another lease for a while, then its own.
+    fileprivate func lendStoreForTest() -> SessionStore? {
+        guard let s = scope, let store = s.store else { return nil }
+        s.store = SessionStore(base: store.base)
+        return store
+    }
+    fileprivate func returnStoreForTest(_ store: SessionStore) { scope?.store = store }
 
     /// The store it had, still to be closed.
     /// True when another store is open now.

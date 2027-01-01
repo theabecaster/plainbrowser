@@ -385,6 +385,7 @@ extension MessagesEngine {
                                         {
                                             let captureKey = self.current.key
                                             let savedStore = self.current.store
+                                            let savedMarked = self.current.transfersRecovered
                                             let savedToken = self.current.token
                                             let savedDeviceKey = self.current.deviceKey
                                             let savedOwn = self.current.own
@@ -409,7 +410,6 @@ extension MessagesEngine {
                                                 sessionStore.lease.revoke()
                                                 sessionStore.close()
                                                 if self.current.key == captureKey {
-                                                    self.current.store = savedStore
                                                     self.current.token = savedToken
                                                     self.current.deviceKey = savedDeviceKey
                                                     self.current.own = savedOwn
@@ -421,6 +421,7 @@ extension MessagesEngine {
                                                     self.current.lastSettings = savedLastSettings
                                                     self.current.profilePhoto = savedProfilePhoto
                                                     self.current.profilePhotoLoaded = savedProfilePhotoLoaded
+                                                    self.takeBack(savedStore, transfersMarked: savedMarked)
                                                 }
                                             }
                                             do {

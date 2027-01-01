@@ -40,6 +40,7 @@ Plain's own SQLite layer (`PlainSQLite`).
 | `messages.sqlite`, `-wal`, `-shm` | `Library/Application Support/Messages/` | app | app | `completeUntilFirstUserAuthentication` | included |
 | Stored attachments | `Library/Application Support/Messages/Attachments/<2 hex>/<name>` | app | app | same | included |
 | Objects on their way down (sealed, S12.6) | `Library/Application Support/Messages/Attachments/Incoming/` | app | app | same | excluded |
+| Objects on their way up in parts (sealed, S12.7) | `Library/Application Support/Messages/Attachments/Sending/` | app | app | same | excluded |
 | Outgoing originals | `Library/Application Support/Messages/Outgoing/` | app | app | same | excluded |
 | Thumbnails and decoded caches | `Library/Caches/Messages/` | app | app | same | excluded (system) |
 | Trust snapshot | App Group `Messages/trust.snapshot` | app | both extensions | same | excluded |
@@ -1732,6 +1733,24 @@ and the session token are this-device-only Keychain items.
   load that gets nowhere. After a relaunch it counts from what is here: a server that never sends a
   rest then gets one more ladder at most. Where the folder can't be excluded from the backup, no part
   is kept and each try starts from zero.
+- **S12.7 Objects on their way up in parts** are sealed files in `Attachments/Sending/`, named by
+  the row and the object's server id, excluded from the device's backup. A sealing key is used once,
+  so every part is read from this file. One transaction gives the staged file its name there and
+  stores `server_id`, `key`, `sha256` and the plaintext's `byte_size` on the row, before the first
+  part leaves, and the upload's end as the row's `expires_at`; a transaction that fails leaves the
+  staged file, which is kept again and never sealed again. The object's length follows from
+  `byte_size`. Its size is checked at each try and its hash once per launch; a missing or damaged
+  one is replaced under a fresh key. It is deleted once no outgoing row in state 10 or 11 names its
+  server id. The upload is given up (its values leave the row, the file goes, the server gets one
+  `DELETE`) once its end has passed while its message is "Not Delivered" or waits for an accept or a
+  friend's keys, or when another item needs its place (api §9 "Places"); one that still has tries
+  asks the server instead. A restored phone has the row and not the file: what the server has whole
+  is finalized, anything else replaced. A store that is made again starts with no upload: the folder
+  goes with it, and the server ends what it had. Where the folder can't be excluded from the backup,
+  the object goes up whole. Engine migration `m30.upload-parts` adds `whole_cut` (a whole upload was
+  cut), `replaced` (how often the upload was replaced) and the table `upload_end`: the server ids of
+  uploads that ended before they were finalized, which triggers write when such a row is deleted or
+  gets another server id. It only adds, so the write floor stays.
 
 ## 13. Maintenance
 
@@ -1740,7 +1759,7 @@ chunks of 500 rows per write transaction, so no write blocks the writer for long
 
 | Step | Rule |
 |---|---|
-| S13.1 Files | Files in `Attachments/` or `Outgoing/` that no `attachment.file_name` references, older than 1 hour and not being installed, deleted; `.tmp` files older than 1 hour deleted; S12.5's pending removals |
+| S13.1 Files | Files in `Attachments/` or `Outgoing/` that no `attachment.file_name` references, older than 1 hour and not being installed, deleted; `.tmp` files older than 1 hour deleted; S12.5's pending removals; files in `Attachments/Sending/` by S12.7 |
 | S13.2 Replay records | `DELETE FROM replay WHERE sent_at < now − 213 days − 10 minutes`. Safe because no device takes timestamps more than 213 days behind (protocol §11: 30 days of accepted age, 182 in the queue, 1 of margin), and a handoff record that old is never imported (S6.21), so a deleted record can never be needed, but for one whose envelope waits in `held_envelope`, where no age is checked again: that one stays. The engine deletes none yet, which is as safe |
 | S13.3 Parked effects, failure records, unanswered sends | `outbox.unanswered` records older than 213 days dropped; `pending_effect` parked longer than 213 days ago deleted (its target can no longer arrive), but for one in a conversation with a `held_envelope`, which may be its target; `receive_failure` rows older than 213 days may go, and the engine keeps them |
 | S13.4 Evidence | `message_evidence` past `keep_until` deleted |

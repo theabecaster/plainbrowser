@@ -208,6 +208,8 @@ struct TestDevice: Sendable {
         config.countdownLabelShortener = countdownLabelShortener
         // Typing's waits poll, so they end soon after a test moves the clock.
         config.typingWait = { _ in try? await Task.sleep(for: .milliseconds(10)) }
+        // The middle, where a wait has its plain length.
+        config.random = { 0.5 }
         if let sleep { config.sleep = sleep }
         if let revocationSleep { config.revocationSleep = revocationSleep }
         if let now { config.now = now }

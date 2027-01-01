@@ -29,6 +29,6 @@ struct ReserveWaits: Codable, Equatable, Sendable {
     /// The furthest an upload can be asked to wait, by the server or by its ladder. A time past it was
     /// stored before this device's clock went back.
     static func furthest(from now: UInt64) -> UInt64 {
-        now + UInt64(max(FixedChoices.messagesRetryAfterRange.upperBound, FixedChoices.messagesTransferRetries.max() ?? 0) * 1000)
+        now + UInt64((FixedChoices.messagesRetryAfterRange.upperBound + FixedChoices.messagesTransferServerSpread) * 1000)
     }
 }

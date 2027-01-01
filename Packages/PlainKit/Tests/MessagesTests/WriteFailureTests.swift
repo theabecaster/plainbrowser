@@ -504,7 +504,8 @@ extension TestDevice {
 extension Pair {
     /// The DM is accepted on both sides, so profiles may go.
     static func friends(beforeSleep: (@Sendable (TimeInterval) async -> Void)? = nil) async throws -> Pair {
-        let pair = try await make(beforeSleep: beforeSleep)
+        // Off the middle: a test that holds the waits of one length holds no reconnect with them.
+        let pair = try await make(beforeSleep: beforeSleep, configureAna: { $0.random = { 0.6 } })
         _ = await pair.ana.send("one", in: pair.conversation)
         try await eventually("one arrives") { await pair.ben.texts(in: pair.conversation) == ["one"] }
         _ = await pair.ben.send("two", in: pair.conversation)

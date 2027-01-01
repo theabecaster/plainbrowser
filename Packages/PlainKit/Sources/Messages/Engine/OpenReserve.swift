@@ -19,6 +19,8 @@ struct OpenReserve: Sendable {
     let key: Data
     let size: Int
     let sha256: Bytes32
+    /// Asked for an upload in parts; the request's body, so it stays with the key.
+    var isInParts = false
     /// The sealed object, until the server has it whole.
     var file: URL?
     /// The server's object, from the start of its PUT.

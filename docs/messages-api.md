@@ -1088,35 +1088,89 @@ deletion time.
 
 **Clients.** Photos reserve as `image`, videos and files as `video`; the server never sees a type or
 a name. The client seals a file to disk chunk by chunk and uploads it from the file, so a 100 MB
-video is never in memory; each try is sealed under a fresh key and reserves again, with two
-exceptions. A reserve without an answer is repeated with the same `Idempotency-Key`, body and sealed
-file, until its address has run out; after a PUT without an answer or with a 5xx, and after a
-finalize without an answer or whose answer could not be stored, finalize is asked first, and only
-`not_uploaded` repeats the reserve and the PUT. `gone`, `not_found` and `checksum_mismatch` there
-start the item over within the same try. The sealed files kept for that are at most
-`messagesOpenReservesMaxBytes`. An item whose object ends within `messagesUploadedObjectMargin` when
-the message's body is written is uploaded again. A transient failure (network, 5xx, 429,
-`not_uploaded`, a 400, 403 or 408 of the PUT) retries on `FixedChoices.messagesTransferRetries` and on each reconnect; past it the
-message shows "Not Delivered" with Retry. Each item of a message counts its own tries. A 429 or 5xx
-with `Retry-After` sets a time before which no reconnect, Retry or relaunch asks again, and no other
-item: it is looked at right before each reserve and finalize. `quota` refuses by size, so it holds
-only objects at least as large as the one refused. A stored time further off than any the server or
-the ladder can ask for (the device's clock went back) is over. Downloads stream to a file with the
-ref's sealed `size` as the limit, check the SHA-256 over the whole object before opening a chunk,
-and refuse the object whole on any mismatch. One that was cut keeps its bytes and asks for the rest
-with `Range: bytes=<n>-` (the presigned URL signs only the host): a 206 counts only when its
-`Content-Range` starts at n and
-names the ref's size, and one that ends before the object does is followed by a request for what is
-still missing. One that ends before its own `Content-Range` says is a cut. A 200 starts the file over.
-A whole object put together from parts that fails the check is fetched once more from zero. The URL
-is used again for `messagesDownloadAddressKeep`; a 403 on a kept one asks for a new one.
-Card, profile and group pictures come down the same way; as long as each try gets further, a cut
-one goes on after the ladder's first wait. A profile or group picture may hear nothing for
-`messagesPictureUploadTimeout` on its way up, and past `messagesPictureUploadShare` it goes on only
-until a text is sent. A card's picture has the `messagesCardUploadWait` its card waits.
-The notification extension makes the same two calls for a photo's picture: `GET /v1/attachments/{id}` with the shared session token, then the presigned URL,
-for the first photo of a `media` push up to 4 MiB sealed, with the same checks. The server sees
-one more download, from a device it already pushed to; nothing else changes.
+video is never in memory; each try is sealed under a fresh key and reserves again, with three
+exceptions: parts, below, and these two. A reserve without an answer is repeated with the same
+`Idempotency-Key`, body and sealed file, until its address has run out; after a PUT without an
+answer or with a 5xx, and after a finalize without an answer or whose answer could not be stored,
+finalize is asked first, and only `not_uploaded` repeats the reserve and the PUT. `gone`,
+`not_found` and `checksum_mismatch` there start the item over within the same try. The sealed files
+kept for that are at most `messagesOpenReservesMaxBytes`. An item whose object ends within
+`messagesUploadedObjectMargin` when the message's body is written is uploaded again. A transient
+failure (network, 5xx, 429, `not_uploaded`, a 400, 403 or 408 of the PUT) retries on
+`FixedChoices.messagesTransferRetries`, each wait moved by up to 20 % either way
+(`messagesTransferJitter`), and on each reconnect; past it the message shows "Not Delivered" with
+Retry. Each item of a message counts its own tries. A 429 or 5xx with `Retry-After` sets a time,
+that one or a little later (`messagesTransferServerSpread`), before which no reconnect, Retry or
+relaunch asks again, and no other item: it is looked at right before each reserve and finalize.
+`quota` refuses by size, so it holds only objects at least as large as the one refused. A stored
+time further off than any the server or the ladder can ask for (the device's clock went back) is
+over.
+
+An item whose whole PUT got no answer, or a 400 or 408 (a body that stood still), goes on in parts,
+and so does one the app was ended in. Finalize is asked first; on `not_uploaded` the same sealed
+file is reserved again with `resumable`, under another key. An `upload` in the answer means an older
+server: it gets the whole PUT. The upload is kept on the phone before its first part leaves (storage
+S12.7), so every later try, also after a relaunch, begins with `GET …/parts`: `complete` is
+finalized, and needs no local file; else the first gap is sent, one part under way at a time
+("Places", below). The message's bundle goes only once each of its objects is `final`.
+
+- A part is as large as the link carries in `messagesPartAim`, at most `messagesPartGrowth` times the
+  last one (`messagesPartFirstGrowth` until `messagesPartsUntilKnown` were answered on this network), in
+  whole units. The first part, and the one after a part without an answer or a 400, is one unit. After a
+  503 the next ones are at most `messagesPartCrowdedBytes`. Once the pace is known, a part chosen by it
+  may hear nothing for `messagesRequestTimeout`; any other has the time its size needs on a slow link.
+- No answer, 400, `idempotency_in_progress`, 429 and 5xx on a part: the retry ladder, then the question.
+  The ladder starts over when the server has more than when a try was last counted. A `Retry-After` on a
+  part, a question or a `DELETE` holds all of these, and no reserve; one on a finalize holds finalizes
+  and reserves, and no part. A full quota holds no part.
+- 404 or 405: everything is kept, no try is counted, and the server is asked once more after
+  `messagesPartsUnknownWait`: while one build replaces another, some requests meet the older one.
+- The upload is replaced, sealed under a fresh key, after a second 404 or 405 with no part stored in
+  between, `gone`, `checksum_mismatch`, two `part_conflict` in a row, a `size` that is not the
+  sealed file's, an object that was `final` already and ends within `messagesUploadedObjectMargin`,
+  or when a part is missing and the sealed file is gone or damaged. After
+  `messagesUploadReplacements` of these the item is "Not Delivered"; a reconnect does not bring it
+  back, and Retry starts the count over.
+- Finalize while the parts are put together is asked again after each of `messagesPartsFinalWaits`, then
+  on the ladder. After `not_uploaded` the gap is sent; a second time without more than the server ever
+  had, on the ladder.
+- An upload that ends on the phone (replaced, given up, its message deleted or unsent) gets one `DELETE`,
+  best effort. After a sign-out there is none.
+- **Places.** At most `messagesUploadPlaces` items go up in parts, and at most one is larger than
+  `messagesUploadSmallBytes`. An item has its place from before it is sealed and reserved until it
+  is finalized or its upload ends, also between tries and after a relaunch; the others wait with
+  nothing sealed, and no try is counted. A free place and each turn to send a part go to the
+  smallest (by size; by bytes left; the part's size is set at its turn), and every
+  `messagesUploadFairTurn`th to the one that waited longest. When none is free, the upload of a
+  message that is "Not Delivered", or waits for an accept or for a friend's keys, is given up; never
+  one that still has tries. Whole PUTs take no place. Of one message, an open upload goes before an
+  earlier item that has to go up again.
+- Parts, their question and their finalize have connections of their own, so a text never waits behind
+  a part on its connection.
+- Before each part, a text, reaction, edit or unsend that would go now goes first, for at most
+  `messagesHistoryHoldLimit`. Texts behind the photo in its own chat still wait for it.
+- Each try of an open upload asks first whether the friend can get it, as a whole one does. A message
+  that waits for its friend holds no place and no turn.
+- In a background wake no upload starts in parts or goes on, none is finalized, and no try is counted.
+  It is looked for right before each request, so a wake that begins while a try waits ends the try there.
+- "Not Delivered" keeps the upload, so Retry goes on from the stored parts, until its end has
+  passed (the `ends_at` last heard, or counted from a part stored since) or another item needs its place.
+
+Downloads stream to a file with the ref's sealed `size` as the limit, check the SHA-256 over the
+whole object before opening a chunk, and refuse the object whole on any mismatch. One that was cut
+keeps its bytes and asks for the rest with `Range: bytes=<n>-` (the presigned URL signs only the
+host): a 206 counts only when its `Content-Range` starts at n and names the ref's size, and one that
+ends before the object does is followed by a request for what is still missing. One that ends before
+its own `Content-Range` says is a cut. A 200 starts the file over. A whole object put together from
+parts that fails the check is fetched once more from zero. The URL is used again for
+`messagesDownloadAddressKeep`; a 403 on a kept one asks for a new one. Card, profile and group
+pictures come down the same way; as long as each try gets further, a cut one goes on after the
+ladder's first wait. A profile or group picture may hear nothing for `messagesPictureUploadTimeout`
+on its way up, and past `messagesPictureUploadShare` it goes on only until a text is sent. A card's
+picture has the `messagesCardUploadWait` its card waits. The notification extension makes the same
+two calls for a photo's picture: `GET /v1/attachments/{id}` with the shared session token, then the
+presigned URL, for the first photo of a `media` push up to 4 MiB sealed, with the same checks. The
+server sees one more download, from a device it already pushed to; nothing else changes.
 
 **Download.** A presigned GET valid 5 minutes (authorization in §3). Not `final`, or past 30 days: 410
 `gone` ("No longer available"). An upload in parts whose row is `reserved` or `finalizing` can still

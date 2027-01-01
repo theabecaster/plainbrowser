@@ -154,6 +154,7 @@ import Testing
         final class Left: @unchecked Sendable {
             weak var requests: RequestSessions?
             weak var session: URLSession?
+            weak var partSession: URLSession?
         }
         let left = Left()
         func use() async throws {
@@ -161,10 +162,11 @@ import Testing
             #expect(try await link.send() == 1)
             left.requests = link.transport.requests
             left.session = link.transport.requests.session
-            #expect(left.requests != nil && left.session != nil)
+            left.partSession = link.transport.partRequests.session
+            #expect(left.requests != nil && left.session != nil && left.partSession != nil)
         }
         try await use()
-        try await eventually("the transport and its session are gone") { left.requests == nil && left.session == nil }
+        try await eventually("the transport and its sessions are gone") { left.requests == nil && left.session == nil && left.partSession == nil }
     }
 
     /// Requests start while sessions are renewed: none lands in a session that takes no more, and
@@ -226,6 +228,64 @@ import Testing
         }
     }
 
+    // MARK: The parts' own session
+
+    @Test func partsAndTextsRenewApart() async throws {
+        let link = Link { _ in .answer }
+        await link.expectTimeOut(.timeOut, body: 12_000, isPart: true)
+        #expect(link.partSessions == 2 && link.sessions == 1)
+        #expect(try await link.send() == 1)
+        // The limit of one does not hold the other.
+        await link.expectTimeOut(.timeOut)
+        #expect(link.partSessions == 2 && link.sessions == 2)
+        #expect(try await link.send(isPart: true) == 2)
+    }
+
+    /// A text that is answered says nothing of the connection the parts are on.
+    @Test func anAnsweredTextDoesNotKeepADeadPartSession() async throws {
+        let link = Link { _ in .answer }
+        let part = Task { try await link.send(.hold("part"), body: 12_000, isPart: true) }
+        await link.held("part")
+        #expect(try await link.send() == 1)
+        link.release("part", .timeOut)
+        await #expect(throws: URLError.self) { try await part.value }
+        #expect(try await link.send(isPart: true) == 2)
+    }
+
+    /// Without an answer in between, the second dead connection is replaced once the limit has passed.
+    @Test func twoDeadPartConnectionsInARow() async throws {
+        let link = Link { $0 <= 2 ? .timeOut : .answer }
+        await link.expectTimeOut(body: 12_000, isPart: true)
+        await link.expectTimeOut(isPart: true)
+        await link.expectTimeOut(body: 12_000, isPart: true)
+        #expect(link.partSessions == 2)
+        link.advance(FixedChoices.messagesSessionRenewalInterval)
+        await link.expectTimeOut(isPart: true)
+        #expect(try await link.send(body: 12_000, isPart: true) == 3)
+    }
+
+    /// With one, both are replaced at once: a part's time limit follows its size.
+    @Test func twoDeadPartConnectionsWithAnAnswerInBetween() async throws {
+        let link = Link { _ in .answer }
+        await link.expectTimeOut(.timeOut, body: 8192, isPart: true)
+        #expect(try await link.send(isPart: true) == 2)
+        await link.expectTimeOut(.timeOut, body: 8192, isPart: true)
+        #expect(try await link.send(isPart: true) == 3)
+    }
+
+    /// Whatever the size, an answer since the part began shows that the connection lives.
+    @Test func aSlowLinkThatAnswersKeepsItsPartSession() async throws {
+        let link = Link { _ in .answer }
+        #expect(try await link.send(isPart: true) == 1)
+        let part = Task { try await link.send(.hold("part"), body: 8192, isPart: true) }
+        await link.held("part")
+        #expect(try await link.send(isPart: true) == 1)
+        link.release("part", .timeOut)
+        await #expect(throws: URLError.self) { try await part.value }
+        await link.expectTimeOut(.timeOutInside, body: 8192, isPart: true)
+        #expect(try await link.send(isPart: true) == 1)
+    }
+
     /// With the pages of a list: the time-out asks for fewer rows, and quick pages in the new
     /// session bring the whole page back.
     @Test func aPageCutOffOnADeadConnectionGrowsBack() async throws {
@@ -263,6 +323,7 @@ private final class Link: Sendable {
     let answers: @Sendable (Int) -> Meets
     let transport: URLSessionTransport
     private let made: Counter
+    private let madeForParts: Counter
     private let clock: Clock
     private let wishes = Mutex<[String: Meets]>([:])
     private let lock = NSLock()
@@ -273,13 +334,18 @@ private final class Link: Sendable {
 
     init(answers: @escaping @Sendable (Int) -> Meets) {
         self.answers = answers
-        let made = Counter(), clock = Clock(), id = id
+        let made = Counter(), madeForParts = Counter(), clock = Clock(), id = id
         self.made = made
+        self.madeForParts = madeForParts
         self.clock = clock
         transport = URLSessionTransport(
             protocolClasses: [Stub.self],
             eachRequestSession: { configuration in
                 let number = made.value.withLock { (n: inout Int) -> Int in n += 1; return n }
+                configuration.httpAdditionalHeaders = ["X-Link": id, "X-Session": String(number)]
+            },
+            eachPartSession: { configuration in
+                let number = madeForParts.value.withLock { (n: inout Int) -> Int in n += 1; return n }
                 configuration.httpAdditionalHeaders = ["X-Link": id, "X-Session": String(number)]
             },
             // Each look is a little later, so no two events share a moment.
@@ -291,11 +357,12 @@ private final class Link: Sendable {
     deinit { Self.all.withLock { _ = $0.removeValue(forKey: id) } }
 
     var sessions: Int { made.value.withLock { $0 } }
+    var partSessions: Int { madeForParts.value.withLock { $0 } }
     func advance(_ time: Duration) { clock.value.withLock { $0 += time } }
 
     /// The number of the session that was answered.
     @discardableResult
-    func send(_ wish: Meets? = nil, to host: String = "fake.invalid", body: Int = 0) async throws -> Int {
+    func send(_ wish: Meets? = nil, to host: String = "fake.invalid", body: Int = 0, isPart: Bool = false) async throws -> Int {
         var request = URLRequest(url: try #require(URL(string: "https://\(host)")))
         if body > 0 {
             request.httpMethod = "POST"
@@ -306,7 +373,7 @@ private final class Link: Sendable {
             wishes.withLock { $0[key] = wish }
             request.setValue(key, forHTTPHeaderField: "X-Wish")
         }
-        let (data, _) = try await transport.data(for: request)
+        let (data, _) = try await isPart ? transport.partData(for: request) : transport.data(for: request)
         return try #require(Int(String(decoding: data, as: UTF8.self)))
     }
 
@@ -316,9 +383,9 @@ private final class Link: Sendable {
         return try #require(Int(String(decoding: data, as: UTF8.self)))
     }
 
-    func expectTimeOut(_ wish: Meets? = nil, body: Int = 0) async {
+    func expectTimeOut(_ wish: Meets? = nil, body: Int = 0, isPart: Bool = false) async {
         do {
-            _ = try await send(wish, body: body)
+            _ = try await send(wish, body: body, isPart: isPart)
             Issue.record("answered")
         } catch { #expect((error as? URLError)?.code == .timedOut) }
     }

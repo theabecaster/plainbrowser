@@ -379,6 +379,8 @@ actor MessagesEngine: MessagesBackend {
     let leftoversUpload = PageSize(whole: FixedChoices.messagesHistoryUpload, quick: FixedChoices.messagesUploadQuick)
     let linkPace: LinkPace
     nonisolated let pagePace = PagePace()
+    let partPace = PartPace()
+    let partTurn = PartTurn()
     let api: MessagesAPI
     /// The live session's, for answers, which come in outside the actor.
     nonisolated let liveReach: Mutex<ServerReach>
@@ -1254,6 +1256,9 @@ actor MessagesEngine: MessagesBackend {
     /// Tests: called when a photo or file is sealed, before its reserve.
     var uploadSealedForTest: (@Sendable () async -> Void)? // test seam
     func setUploadSealedForTest(_ hook: (@Sendable () async -> Void)?) { uploadSealedForTest = hook } // test seam
+    /// Tests: called when a part is read from the sealed file, before it is sent.
+    var partReadForTest: (@Sendable () async -> Void)? // test seam
+    func setPartReadForTest(_ hook: (@Sendable () async -> Void)?) { partReadForTest = hook } // test seam
     /// Tests: called when a message's upload is stored as failed, before its task ends.
     var uploadFailedForTest: (@Sendable () async -> Void)? // test seam
     func setUploadFailedForTest(_ hook: (@Sendable () async -> Void)?) { uploadFailedForTest = hook } // test seam

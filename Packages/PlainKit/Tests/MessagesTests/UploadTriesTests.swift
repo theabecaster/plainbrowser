@@ -3,6 +3,7 @@ import Foundation
 @testable import Messages
 import MessagesCore
 import PlainSQLite
+import Synchronization
 import Testing
 
 /// When a photo or file that did not go up tries again: each item counts its own tries, and the
@@ -241,6 +242,43 @@ import Testing
         let day = UInt64(FixedChoices.messagesRetryAfterRange.upperBound * 1000)
         waits.add(until: 10 * day, bytes: 0, now: 9 * day)
         #expect(waits.until(bytes: 1, now: 9 * day) == 10 * day)
-        #expect(waits.until(bytes: 1, now: 9 * day - 1) == nil)
+        let spread = UInt64(FixedChoices.messagesTransferServerSpread * 1000)
+        #expect(waits.until(bytes: 1, now: 9 * day - spread) == 10 * day)
+        #expect(waits.until(bytes: 1, now: 9 * day - spread - 1) == nil)
+    }
+
+    /// Phones that failed together ask again at different times, and none before the server said.
+    @Test func theWaitsOfATransferAreSpread() async throws {
+        let random = Mutex(0.0)
+        let pair = try await Pair.make(configureAna: { $0.random = { random.withLock { $0 } } })
+        let ana = pair.ana.engine, step = FixedChoices.messagesTransferRetries[1]
+        for (value, share, named) in [(0.0, 0.8, 60.0), (0.5, 1.0, 66.0), (1.0, 1.2, 72.0)] {
+            random.withLock { $0 = value }
+            #expect(abs(await ana.transferWait(1) - step * share) < 0.001)
+            let now = await ana.nowMs, time = await ana.timeNamed(60)
+            #expect(time >= now + UInt64(named * 1000) && time < now + UInt64(named * 1000) + 5000)
+            // A long one by no more than the limit, which a stored time may have too.
+            let day = await ana.timeNamed(FixedChoices.messagesRetryAfterRange.upperBound)
+            #expect(day <= ReserveWaits.furthest(from: await ana.nowMs))
+        }
+        await pair.stop()
+    }
+
+    @Test(arguments: [true, false]) func aTransferThatFailedWaitsASpreadTime(isUpload: Bool) async throws {
+        let pair = try await Pair.make(configureAna: { $0.random = { 1 } })
+        let picks = MediaTests.Picks(), (from, to) = isUpload ? (pair.ana, pair.ben) : (pair.ben, pair.ana)
+        try await media.introduce(pair)
+        if isUpload { await pair.server.refuse("POST /v1/attachments", times: 1, status: 500, code: "internal") }
+        let file = OutgoingAttachment(kind: .file, file: picks.file("a.bin", bytes: 20_000), name: "a.bin")
+        let id = await media.send([file], from: from, in: pair.conversation)
+        try await eventually("the message is there") { MediaTests.file(await media.item(id, on: to, in: pair.conversation)) != nil }
+        if !isUpload {
+            await pair.server.cutDownloads(after: [0])
+            await to.engine.loadAttachment(messageID: id, index: 0, conversationID: pair.conversation)
+            try await eventually("the file is here") { MediaTests.file(await media.item(id, on: to, in: pair.conversation))?.state == .ready }
+        }
+        let first = FixedChoices.messagesTransferRetries[0], longest = first * (1 + FixedChoices.messagesTransferJitter)
+        #expect(pair.sleeps.all.contains { $0 > first && $0 <= longest })
+        await pair.stop()
     }
 }

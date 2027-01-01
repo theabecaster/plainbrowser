@@ -763,6 +763,23 @@ final class MessagesStore: Sendable {
                     """)
             }
         }
+        m.registerMigration("m30.upload-parts") { db in
+            // S12.7. Triggers, so an id is also kept when a message goes with its rows, or under a
+            // build that does not know of parts.
+            try db.execute(sql: """
+                ALTER TABLE attachment ADD COLUMN whole_cut INTEGER NOT NULL DEFAULT 0;
+                ALTER TABLE attachment ADD COLUMN replaced INTEGER NOT NULL DEFAULT 0;
+                CREATE TABLE upload_end (server_id TEXT PRIMARY KEY NOT NULL) WITHOUT ROWID;
+                CREATE TRIGGER attachment_upload_ad AFTER DELETE ON attachment
+                  WHEN old.direction = 1 AND old.state IN (10, 11) AND old.server_id IS NOT NULL BEGIN
+                  INSERT OR IGNORE INTO upload_end (server_id) VALUES (old.server_id);
+                END;
+                CREATE TRIGGER attachment_upload_au AFTER UPDATE OF server_id ON attachment
+                  WHEN old.direction = 1 AND old.state IN (10, 11) AND old.server_id IS NOT NULL AND new.server_id IS NOT old.server_id BEGIN
+                  INSERT OR IGNORE INTO upload_end (server_id) VALUES (old.server_id);
+                END;
+                """)
+        }
         // Long keeping (S13.2): a far key is replaced a week after the server took it, and a chat
         // may hold six times as much, which is counted at each row it holds.
         m.registerMigration("m31.long-keeping") { db in

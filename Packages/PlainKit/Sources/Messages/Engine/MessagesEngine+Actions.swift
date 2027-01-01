@@ -829,7 +829,7 @@ extension MessagesEngine {
                 guard let ref = try Self.messageRef(messageID, conversation: conversation, in: db), ref.state == .failed else { return }
                 try db.execute(sql: "UPDATE message SET state = 0 WHERE id = ?", arguments: [ref.rowID])
                 // Items that did not all go up go up again first.
-                if try Self.requeueUploads(message: ref.rowID, nowMs: now, in: db) { return }
+                if try Self.requeueUploads(message: ref.rowID, byPerson: true, nowMs: now, in: db) { return }
                 // The same client id: a bundle the server did take answers `duplicate` (wire §5).
                 try db.execute(
                     sql: "UPDATE outbox SET state = CASE WHEN bundle IS NULL THEN 1 ELSE 2 END, attempts = 0, next_attempt_at = ?, created_at = ?, last_error = NULL WHERE message_id = ? AND state = 3",

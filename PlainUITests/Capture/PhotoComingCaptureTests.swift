@@ -31,6 +31,16 @@ final class PhotoComingCaptureTests: XCTestCase {
             return true
         }
     }
+    /// For every screen: taking shape, no signal, three more of an album; then what stays.
+    func testLooks() throws {
+        var left = [(12.0, "slow-photos-shape"), (25, "slow-photos-signal"), (47.5, "slow-photos-album")]
+        try play("stall,album") { _, elapsed in
+            guard let next = left.first, elapsed >= next.0 else { return left.isEmpty }
+            left.removeFirst()
+            shot(next.1)
+            return left.isEmpty
+        }
+    }
     func testCostOfNoneAndOne() throws { try play("cost0-120,cost1-300", limit: 460) }
     func testCostOfSix() throws { try play("cost6-300", limit: 340) }
 
@@ -63,11 +73,15 @@ final class PhotoComingCaptureTests: XCTestCase {
         print("[slow-photos] \(name)\n\(written())[slow-photos end]")
         XCTAssertTrue(written().hasSuffix("end\n"), "every scene played")
         // A film's last frame can be one of a fade: this is what stays.
+        shot("slow-photos-end")
+        app.terminate()
+    }
+
+    private func shot(_ name: String) {
         let still = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-        still.name = "slow-photos-end"
+        still.name = name
         still.lifetime = .keepAlways
         add(still)
-        app.terminate()
     }
 }
 

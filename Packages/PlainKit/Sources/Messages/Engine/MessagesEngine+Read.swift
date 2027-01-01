@@ -450,7 +450,7 @@ extension MessagesEngine {
             if serverMs >= serverNow { return wallNow + (serverMs - serverNow) }
             return wallNow - min(wallNow, serverNow - serverMs)
         }
-        let attachments = attachmentsFolder(), waiting = Set((scope?.openChatWaits ?? [:]).keys)
+        let attachments = attachmentsFolder(), waiting = openChatWaiting
         let waits = waitsSQL()
         let page = try? await store.read { db -> (items: [MessageItem], hasEarlier: Bool, latestSeq: Int64, newestPage: String?) in
             guard let conversation = try Row.fetchOne(

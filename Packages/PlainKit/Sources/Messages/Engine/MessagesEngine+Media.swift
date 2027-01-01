@@ -470,6 +470,8 @@ extension MessagesEngine {
         scope?.stoppingLoads = []
         scope?.askedLoads = []
         scope?.openChatWaits = [:]
+        scope?.tellingLoads = []
+        scope?.loadsShown = [:]
         transferWake?.cancel()
         transferWake = nil
         transferWakeAt = .max
@@ -1507,19 +1509,19 @@ extension MessagesEngine {
         guard let s = scope else { return }
         let open = networkIsFree && active ? s.visibleConversations : []
         for (row, conversation) in s.openChatLoads where !open.contains(conversation) { stopOpenChatLoad(row, in: s) }
-        setOpenChatWaits(s.openChatWaits.filter { open.contains($0.value) }, in: s)
+        setOpenChatWaits(s.openChatWaits.filter { open.contains($0.value.conversation) }, in: s)
         guard !open.isEmpty, let store = s.store else { return }
-        let now = nowMs
-        let found = try? await store.read { db -> [(row: Int64, conversation: ID16, size: Int64, next: Int64)] in
-            try open.flatMap { conversation -> [(row: Int64, conversation: ID16, size: Int64, next: Int64)] in
+        let now = nowMs, known = Set(s.openChatWaits.keys)
+        let found = try? await store.read { db -> [(row: Int64, wait: OpenChatWait, size: Int64, next: Int64)] in
+            try open.flatMap { conversation -> [(row: Int64, wait: OpenChatWait, size: Int64, next: Int64)] in
                 guard let conversationRow = try db.conversationRowID(conversation) else { return [] }
                 // The newest few are chosen first and what is missing of them loads: one that is
                 // here now never brings an older one in its place.
                 return try Row.fetchAll(
                     db,
                     sql: """
-                        SELECT id, byte_size, next_attempt_at FROM (
-                          SELECT a.id, a.byte_size, a.state, a.key, a.expires_at, a.attempts, a.next_attempt_at FROM attachment a JOIN message m ON m.id = a.message_id
+                        SELECT id, server_id, byte_size, next_attempt_at FROM (
+                          SELECT a.id, a.server_id, a.byte_size, a.state, a.key, a.expires_at, a.attempts, a.next_attempt_at FROM attachment a JOIN message m ON m.id = a.message_id
                           WHERE m.conversation_id = ? AND m.state != 4 AND a.kind = 1 AND a.byte_size > ? AND a.state IN (0, 1, 2)
                           ORDER BY m.sort_key DESC, a.position LIMIT ?
                         ) WHERE state = 0 AND key IS NOT NULL AND attempts < ? AND (expires_at = 0 OR expires_at > ?)
@@ -1528,35 +1530,44 @@ extension MessagesEngine {
                         conversationRow, Int64(FixedChoices.messagesAutoLoadVideoBytes), FixedChoices.messagesOpenChatVideos,
                         FixedChoices.messagesTransferRetries.count, Int64(now) + 3_600_000,
                     ]
-                ).map { (row: $0["id"], conversation: conversation, size: $0["byte_size"] ?? 0, next: $0["next_attempt_at"] ?? 0) }
+                ).map {
+                    (row: $0["id"], wait: OpenChatWait(conversation: conversation, serverID: $0["server_id"] ?? ""), size: $0["byte_size"] ?? 0, next: $0["next_attempt_at"] ?? 0)
+                }
             }
         }
         // Left, or on cellular, while the store was read.
         guard s.live, networkIsFree, active, let found else { return }
         var room = roomForOpenChatLoads(in: store)
-        // One whose try is just ending is in neither state yet.
-        var waits = s.openChatWaits.filter { s.loadTasks[$0.key] != nil }
-        for video in found where s.visibleConversations.contains(video.conversation) {
-            if s.openChatLoads[video.row] != nil { waits[video.row] = video.conversation }
+        // One whose try is just ending, or ended during the read, is not in what was read.
+        var waits = s.openChatWaits.filter { s.loadTasks[$0.key] != nil || !known.contains($0.key) }
+        for video in found where s.visibleConversations.contains(video.wait.conversation) {
+            if s.openChatLoads[video.row] != nil { waits[video.row] = video.wait }
             guard s.loadTasks[video.row] == nil, !s.loadQueue.contains(video.row), video.size <= room else { continue }
-            waits[video.row] = video.conversation
+            waits[video.row] = video.wait
             guard video.next <= Int64(now) else {
                 wakeTransfers(at: UInt64(video.next))
                 continue
             }
             room -= video.size
-            s.openChatLoads[video.row] = video.conversation
+            s.openChatLoads[video.row] = video.wait.conversation
             s.loadQueue.append(video.row)
         }
-        setOpenChatWaits(waits, in: s)
         startQueuedLoads()
+        setOpenChatWaits(waits, in: s)
     }
 
-    /// One that no longer tries by itself says "Tap to load" again.
-    private func setOpenChatWaits(_ waits: [Int64: ID16], in s: AccountSession) {
-        let ended = s.openChatWaits.filter { waits[$0.key] == nil }
+    /// One that no longer tries by itself says "Tap to load" again, and one that does no longer says it. One
+    /// that loads now says so itself.
+    private func setOpenChatWaits(_ waits: [Int64: OpenChatWait], in s: AccountSession) {
+        let before = s.openChatWaits
         s.openChatWaits = waits
-        for conversation in Set(ended.values) { emit(.messagesChanged(conversationID: conversation.uuidString)) }
+        var changed: Set<ID16> = []
+        for (row, wait) in before where waits[row] == nil && s.loadTasks[row] == nil {
+            endLoad(wait.serverID)
+            changed.insert(wait.conversation)
+        }
+        for (row, wait) in waits where before[row] == nil && s.loadTasks[row] == nil { changed.insert(wait.conversation) }
+        for conversation in changed { emit(.messagesChanged(conversationID: conversation.uuidString)) }
     }
 
     /// What iOS lets go to things nobody asked for: on a full phone, nothing loads by itself.
@@ -1611,6 +1622,7 @@ extension MessagesEngine {
             guard let row = row ?? nil else { return }
             // Asked for: leaving the chat no longer stops it.
             s.openChatLoads[row] = nil
+            s.openChatWaits[row] = nil
             // Told to stop a moment ago: it starts again as soon as that has ended.
             if s.stoppingLoads.contains(row) { s.askedLoads.insert(row) }
             startLoads([row], conversation: conversation)
@@ -1633,7 +1645,9 @@ extension MessagesEngine {
 
     private func download(_ row: Int64, id: UUID) async {
         guard let s = scope else { return }
+        var nextTry: UInt64?
         defer {
+            s.tellingLoads.remove(id)
             if s.loadTasks[row]?.id == id {
                 s.loadTasks[row] = nil
                 let isOpenChats = s.openChatLoads.removeValue(forKey: row) != nil
@@ -1648,6 +1662,8 @@ extension MessagesEngine {
                     // task ended passed it over.
                     if isOpenChats { _ = Self.$bound.withValue(s.key) { Task { await self.syncOpenChatLoads() } } }
                 }
+                // Not before: a wake passes over a row whose task still runs.
+                if let nextTry, s.live { wakeTransfers(at: nextTry) }
             }
         }
         guard let startStore = s.store, let token = s.token, let folder = attachmentsFolder() else { return }
@@ -1704,6 +1720,7 @@ extension MessagesEngine {
         func finish(
             state: StoredAttachmentState, stagedFile: URL? = nil, file: String? = nil, retryAt: UInt64? = nil, moved: Bool = false, givesUp: Bool = false
         ) async {
+            s.tellingLoads.remove(id)
             func removeStaged() {
                 if let stagedFile { try? FileManager.default.removeItem(at: stagedFile) }
             }
@@ -1736,7 +1753,7 @@ extension MessagesEngine {
                                 UPDATE attachment SET state = ?, file_name = ?, attempts = CASE WHEN ? THEN 1 ELSE attempts + ? END, next_attempt_at = ?, updated_at = ?,
                                   key = CASE WHEN ? = 4 THEN NULL ELSE key END, auto = CASE WHEN ? THEN 0 ELSE auto END WHERE id = ?
                                 """,
-                            arguments: [state.rawValue, file, moved, retryAt == nil ? 0 : 1, Int64(retryAt ?? 0), Int64(stamp), state.rawValue, givesUp, row]
+                            arguments: [state.rawValue, file, moved, retryAt == nil && !givesUp ? 0 : 1, Int64(retryAt ?? 0), Int64(stamp), state.rawValue, givesUp, row]
                         )
                     } catch {
                         if let destination = movedDestination, let stagedFile {
@@ -1751,7 +1768,7 @@ extension MessagesEngine {
                 if installed != nil || attempt == 3 { break }
                 await config.sleep(FixedChoices.messagesWriteRetryDelay)
             }
-            if installed == nil, await giveBack() { wakeTransfers(at: nowMs + UInt64(FixedChoices.messagesWriteRetryDelay * 1000)) }
+            if installed == nil, await giveBack() { nextTry = nowMs + UInt64(FixedChoices.messagesWriteRetryDelay * 1000) }
             // Unsent or deleted while it came, or failed to install: only the staging file is
             // cleaned up.
             if installed != true { removeStaged() }
@@ -1759,9 +1776,14 @@ extension MessagesEngine {
             // What came stays only for a row that loads again.
             if installed == false || installed == true && state != .remote { dropIncoming(row: row, serverID: load.serverID) }
             // A photo or video that tries again by itself keeps the share it shows.
-            if retryAt == nil || load.kind == StoredAttachmentKind.file.rawValue { endLoad(load.serverID) }
+            if installed != true || retryAt == nil || load.kind == StoredAttachmentKind.file.rawValue || s.stoppingLoads.contains(row) {
+                endLoad(load.serverID)
+                s.openChatWaits[row] = nil
+            } else if let conversation = s.openChatLoads[row] {
+                s.openChatWaits[row] = OpenChatWait(conversation: conversation, serverID: load.serverID)
+            }
             emit(.messagesChanged(conversationID: conversation))
-            if let retryAt { wakeTransfers(at: retryAt) }
+            if installed == true { nextTry = retryAt }
         }
         // Gone on the server (S12.1, its hour of margin): "No longer available".
         guard UInt64(max(0, load.expiresAt)) > now + 3_600_000 || load.expiresAt == 0 else { return await finish(state: .expired) }
@@ -1772,6 +1794,7 @@ extension MessagesEngine {
         var decryptStarted = false
         defer { if decryptStarted { afterDecrypt?() } }
         func releaseClaim() async {
+            s.tellingLoads.remove(id)
             _ = await giveBack()
             // In a task of its own, for the same reason.
             await Task { await self.sweepIncoming() }.value
@@ -1782,6 +1805,7 @@ extension MessagesEngine {
         }
         do {
             let sealedFile: URL
+            s.tellingLoads.insert(id)
             do {
                 sealedFile = try await fetchSealed(object, token: token, onlyWhereFree: byItself) { here in
                     emitLoad(load.serverID, message: messageID, index: load.position, here * 0.95)
@@ -1789,8 +1813,7 @@ extension MessagesEngine {
                     Task {
                         guard let self else { return }
                         await self.inSession(sessionKey) {
-                            // One late behind its download's end is nobody's.
-                            await self.loadMoved(row, id: id, load.serverID, message: messageID, index: load.position, fraction * 0.95)
+                            await self.loadMoved(id, load.serverID, message: messageID, index: load.position, fraction * 0.95)
                         }
                     }
                 }
@@ -1873,8 +1896,9 @@ extension MessagesEngine {
         emit(.load(messageID: shown.message, index: shown.index, fraction: nil))
     }
 
-    private func loadMoved(_ row: Int64, id: UUID, _ serverID: String, message: String, index: Int, _ fraction: Double) {
-        guard scope?.loadTasks[row]?.id == id else { return }
+    /// One late behind its download's end is nobody's.
+    private func loadMoved(_ id: UUID, _ serverID: String, message: String, index: Int, _ fraction: Double) {
+        guard scope?.tellingLoads.contains(id) == true else { return }
         emitLoad(serverID, message: message, index: index, fraction)
     }
 
@@ -1887,10 +1911,10 @@ extension MessagesEngine {
         let ladder = FixedChoices.messagesTransferRetries, attempts = moved ? 0 : attempts
         // Tapped while it loaded by itself: the person's own by now.
         let auto = auto || byItself && scope?.openChatLoads[row] == nil
-        let next = (auto || byItself) && Int(attempts) < ladder.count ? nowMs + UInt64(ladder[Int(attempts)] * 1000) : nil
-        // Before the chat reads its rows again.
-        if !auto, next != nil, let s = scope, let conversation = s.openChatLoads[row] { s.openChatWaits[row] = conversation }
-        await finish(.remote, nil, nil, next, moved && next != nil, next == nil && auto)
+        // An open chat's video has one try less (`syncOpenChatLoads`): none is promised that never comes.
+        let isSpent = Int(attempts) + (auto ? 0 : 1) >= ladder.count
+        let next = (auto || byItself) && !isSpent ? nowMs + UInt64(ladder[Int(attempts)] * 1000) : nil
+        await finish(.remote, nil, nil, next, moved && next != nil, next == nil && (auto || byItself))
         await sweepIncoming()
     }
 

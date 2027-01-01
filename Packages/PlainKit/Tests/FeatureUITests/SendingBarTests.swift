@@ -71,7 +71,9 @@ import UIKit
         #expect(ChatMeasurer.measure(edited.rows, width: 390, isGroup: false, fonts: fonts).last?.footerIsSendRow == false && waits.footerIsSendRow)
         // The plan carries it on from one change to the next.
         #expect(ChatRowsPlan.make(old: [], new: [loads], basis: 0).sending.received == [theirs(.ready).id])
-        #expect(ChatRowsPlan.make(old: [loads], new: [here], basis: 0).sending.received == [theirs(.ready).id])
+        let came = ChatRowsPlan.make(old: [loads], new: [here], basis: 0)
+        #expect(came.sending.received == [theirs(.ready).id])
+        #expect(came.changedInPlace == [0], "a cell kept off screen hears that it came, though its size stays")
 
         let cell = ChatMessageCell(frame: CGRect(x: 0, y: 0, width: 390, height: loads.height)), pictures = ChatMediaPictures()
         func show(_ layout: ChatRowLayout, _ fraction: Double?) {
@@ -84,8 +86,17 @@ import UIKit
         cell.setTransfer(0.5)
         #expect(cell.comingForTest?.textForTest == MessagesWording.takingShape && cell.accessibilityValue == MessagesWording.share(50))
         #expect(cell.comingForTest?.isLitForTest == false, "off screen no light runs")
+        #expect(pictures.comings[theirs(.loading).id]?.share == 0 && pictures.heardAt == 0, "made ready ahead, it counts for nothing yet")
+        cell.comeInSight()
+        cell.setTransfer(0.5)
+        #expect(pictures.comings[theirs(.loading).id]?.share == 0.5 && pictures.heardAt > 0)
         show(waits, nil)
         #expect(cell.comingForTest?.textForTest == nil && cell.accessibilityValue == nil)
+        #expect(pictures.comings[theirs(.loading).id] == nil, "a tap starts anew")
+        show(loads, nil)
+        cell.setTransfer(0.5)
+        cell.prepareForReuse()
+        #expect(cell.accessibilityValue == nil, "a row of another kind says nothing of it")
     }
 
     /// Once the photo in front is here, the words are about the ones that are not.

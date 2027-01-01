@@ -366,7 +366,10 @@ extension MessagesEngine {
                 kept.append((file.url, file.serverID, attributes[.size] as? Int ?? 0, date, isInUse))
             } else {
                 try? FileManager.default.removeItem(at: file.url)
-                if wanted[file.row] == file.serverID { s.downloadReach[file.serverID] = nil }
+                if wanted[file.row] == file.serverID {
+                    s.downloadReach[file.serverID] = nil
+                    endLoad(file.serverID)
+                }
             }
         }
         var total = kept.reduce(0) { $0 + $1.size }, count = kept.count
@@ -375,6 +378,7 @@ extension MessagesEngine {
             guard (try? FileManager.default.removeItem(at: file.url)) != nil else { continue }
             // It starts from zero through no fault of the server: each step counts again.
             s.downloadReach[file.serverID] = nil
+            endLoad(file.serverID)
             total -= file.size
             count -= 1
         }

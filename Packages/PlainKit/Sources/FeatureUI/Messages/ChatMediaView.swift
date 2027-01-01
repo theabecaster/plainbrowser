@@ -801,6 +801,8 @@ final class ChatMediaTile: UIView {
         }
         switch item.state {
         case .remote:
+            // Its tries are spent: a tap starts a wait of its own.
+            pictures.endWait(for: item.id)
             let badge = ensureBadge()
             badge.isHidden = false
             if isCompact { badge.attributedText = Self.glyphText("arrow.down") } else { badge.text = "↓ " + MessagesWording.tapToLoad }
@@ -868,8 +870,10 @@ final class ChatMediaTile: UIView {
 
     /// How much of the item is here, 0 to 1.
     func follow(_ fraction: Double, animated: Bool) {
-        guard let item, let pictures, item.shown == nil, let seconds = pictures.report(fraction, for: item.id) else { return }
-        soft?.follow(pictures.wait(for: item.id).reached, over: animated ? seconds : 0)
+        guard let item, let pictures, item.shown == nil else { return }
+        // Nil: another tile of the same photo has shown it, and this one may be behind.
+        let seconds = pictures.report(fraction, for: item.id)
+        soft?.follow(pictures.wait(for: item.id).reached, over: animated ? seconds ?? 0 : 0)
     }
 
     /// One that was waited for clears from the blur it stands in; one here at once only fades in.
@@ -1377,7 +1381,7 @@ final class ChatMediaView: UIView {
         for tile in tiles + cards where !tile.isHidden {
             guard let item = tile.item, item.state == .loading else { continue }
             // The message's one number is an item's only while no other is on its way: a picture never clears ahead of its bytes.
-            guard let own = items[item.index] ?? (loading.count == 1 ? fraction : nil) else { continue }
+            guard let own = items[item.index] ?? (items.isEmpty && loading.count == 1 ? fraction : nil) else { continue }
             tile.follow(own, animated: animated)
         }
     }

@@ -7,7 +7,7 @@ import UIKit
 /// bytes come. The cell says it to VoiceOver.
 final class ChatComingLine: UIView {
     private var sheet: Sheet?
-    private var words: PhotoComing.Words?
+    private(set) var words: PhotoComing.Words?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -22,6 +22,9 @@ final class ChatComingLine: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
+    /// Out of sight, though still in the window: no light runs.
+    var rests = false
+
     @objc private nonisolated func conditionsChanged() {
         Task { @MainActor [weak self] in self?.light() }
     }
@@ -33,7 +36,7 @@ final class ChatComingLine: UIView {
         isHidden = false
         alpha = 1
         if let sheet, self.words == words, !wasHidden {
-            sheet.label.text = text
+            if sheet.label.text != text { sheet.label.text = text }
             sheet.frame = bounds
             return light()
         }
@@ -77,7 +80,7 @@ final class ChatComingLine: UIView {
 
     private func light() {
         let process = ProcessInfo.processInfo
-        sheet?.isLit = window != nil && words != .waiting && !Motion.prefersCrossfade && !process.isLowPowerModeEnabled
+        sheet?.isLit = window != nil && !rests && words != .waiting && !Motion.prefersCrossfade && !process.isLowPowerModeEnabled
             && process.thermalState.rawValue < ProcessInfo.ThermalState.serious.rawValue
     }
 
@@ -90,9 +93,11 @@ final class ChatComingLine: UIView {
     private final class Sheet: UIView {
         let label = UILabel()
         private let ink = CAGradientLayer()
+        private let trailing: Bool
         private static let pass = "light"
 
         init(_ text: String, font: UIFont, trailing: Bool) {
+            self.trailing = trailing
             super.init(frame: .zero)
             label.text = text
             // Its share counts up without the words beside it moving.
@@ -105,7 +110,7 @@ final class ChatComingLine: UIView {
             mask = label
             let band = Motion.comingLightWidth
             // As wide as to cover the words wherever its light stands.
-            ink.bounds = CGRect(x: 0, y: 0, width: 2 * (Motion.comingLightTravel + 2 * band) + 400, height: 200)
+            ink.bounds = CGRect(x: 0, y: 0, width: 2 * (Motion.comingLightTravel + 2 * band + CGFloat(FixedChoices.messagesColumnMaxWidth)), height: 200)
             ink.startPoint = CGPoint(x: 0, y: 0.5)
             ink.endPoint = CGPoint(x: 1, y: 0.5)
             let half = Double(band / 2 / ink.bounds.width)
@@ -140,27 +145,36 @@ final class ChatComingLine: UIView {
             label.frame = bounds
             CATransaction.begin()
             CATransaction.setDisableActions(true)
-            ink.position = CGPoint(x: -Motion.comingLightWidth, y: bounds.midY)
+            ink.position = CGPoint(x: start - Motion.comingLightWidth, y: bounds.midY)
             CATransaction.commit()
+            if isLit, litFrom != start { light() }
         }
+
+        /// The light crosses the end the words stand at.
+        private var start: CGFloat { trailing ? max(0, bounds.width - Motion.comingLightTravel) : 0 }
+        private var litFrom: CGFloat?
 
         var isLit = false {
             didSet {
                 guard isLit != oldValue else { return }
-                guard isLit else { return ink.removeAnimation(forKey: Self.pass) }
-                let start = -Motion.comingLightWidth, end = Motion.comingLightTravel + Motion.comingLightWidth
-                let pass = CAKeyframeAnimation(keyPath: "position.x")
-                pass.values = effectiveUserInterfaceLayoutDirection == .rightToLeft ? [end, start, start] : [start, end, end]
-                pass.keyTimes = [0, NSNumber(value: Motion.comingLightPass), 1]
-                pass.duration = Motion.comingLightPeriod
-                pass.repeatCount = .infinity
-                // Counted from one clock, so all the lines on screen are lit as one.
-                pass.beginTime = (CACurrentMediaTime() / Motion.comingLightPeriod).rounded(.down) * Motion.comingLightPeriod
-                pass.isRemovedOnCompletion = false
-                // Slow enough that nobody sees the rate, and the screen may rest.
-                pass.preferredFrameRateRange = CAFrameRateRange(minimum: 15, maximum: 30, preferred: 30)
-                ink.add(pass, forKey: Self.pass)
+                if isLit { light() } else { ink.removeAnimation(forKey: Self.pass) }
             }
+        }
+
+        private func light() {
+            litFrom = start
+            let start = self.start - Motion.comingLightWidth, end = start + Motion.comingLightTravel + 2 * Motion.comingLightWidth
+            let pass = CAKeyframeAnimation(keyPath: "position.x")
+            pass.values = effectiveUserInterfaceLayoutDirection == .rightToLeft ? [end, start, start] : [start, end, end]
+            pass.keyTimes = [0, NSNumber(value: Motion.comingLightPass), 1]
+            pass.duration = Motion.comingLightPeriod
+            pass.repeatCount = .infinity
+            // Counted from one clock, so all the lines on screen are lit as one.
+            pass.beginTime = (CACurrentMediaTime() / Motion.comingLightPeriod).rounded(.down) * Motion.comingLightPeriod
+            pass.isRemovedOnCompletion = false
+            // Slow enough that nobody sees the rate, and the screen may rest.
+            pass.preferredFrameRateRange = CAFrameRateRange(minimum: 15, maximum: 30, preferred: 30)
+            ink.add(pass, forKey: Self.pass)
         }
     }
 }

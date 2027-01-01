@@ -39,7 +39,7 @@ final class ChatSoftView: UIView {
 
     /// - Parameter seconds: 0 puts it there.
     func follow(_ reached: Double, over seconds: TimeInterval) {
-        guard !isClearing else { return }
+        guard !isClearing, reached * waitingLevels > glide.to else { return }
         move(to: reached * waitingLevels, over: window == nil ? 0 : seconds, eases: false)
     }
 

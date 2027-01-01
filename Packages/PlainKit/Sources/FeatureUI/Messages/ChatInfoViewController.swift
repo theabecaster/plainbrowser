@@ -4357,7 +4357,10 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             return
         }
         var fractions: [String: Double?] = [:]
-        for item in loading { fractions[item.id] = model.transfer(of: item.message) }
+        for item in loading {
+            let items = model.transfers(of: item.message)
+            fractions[item.id] = item.media.flatMap { items[$0.index] } ?? (items.isEmpty || item.media == nil ? model.transfer(of: item.message) : nil)
+        }
         self.fractions = fractions
         for (id, rings) in fileRings {
             guard let fraction = fractions[id] else { continue }

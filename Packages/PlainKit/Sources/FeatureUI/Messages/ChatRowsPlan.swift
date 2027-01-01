@@ -95,6 +95,10 @@ nonisolated struct ChatRowsPlan: @unchecked Sendable {
         }
     }
 
+    private static func media(_ row: ChatRowLayout) -> [ChatMedia] {
+        if case .bubble(_, let bubble) = row.row { bubble.message.media } else { [] }
+    }
+
     static func make(old: [ChatRowLayout], new: [ChatRowLayout], basis: Int) -> ChatRowsPlan {
         let capacity = new.count + FixedChoices.messagesSendTailLimit * 2
         var heights: [CGFloat] = []
@@ -145,7 +149,9 @@ nonisolated struct ChatRowsPlan: @unchecked Sendable {
                 // A bar gives way to words as tall as it: a cell kept off screen must hear of it too, or it comes
                 // back with its bar.
                 let footerMoved = (a.footerBar == nil) != (b.footerBar == nil) || a.footerText != b.footerText
-                if a.height != b.height || a.cover != b.cover || seen || footerMoved || a.reactionText != b.reactionText { plan.changedInPlace.append(i) }
+                // A photo that came, or waits for a tap, changes no size.
+                let mediaMoved = b.media != nil && Self.media(a) != Self.media(b)
+                if a.height != b.height || a.cover != b.cover || seen || footerMoved || mediaMoved || a.reactionText != b.reactionText { plan.changedInPlace.append(i) }
                 if seen { plan.seenMoved = true }
                 if a.reactionText != b.reactionText, a.cover == nil, b.cover == nil { plan.reacted.append(i) }
                 if a.footer == nil, b.footer != nil, case .bubble(_, let bubble) = b.row, bubble.message.isOwn { plan.lineArrives = true }

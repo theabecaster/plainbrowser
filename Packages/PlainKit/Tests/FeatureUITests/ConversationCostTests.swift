@@ -213,7 +213,13 @@ import UIKit
             }
         }
         let screen = try await open(messages)
-        for message in messages where !message.media.isEmpty { screen.model.transfers[message.id] = 0.3 }
+        func report(_ share: Double) {
+            for message in messages where !message.media.isEmpty {
+                screen.model.transfers[message.id] = share
+                screen.model.itemTransfers[message.id] = Dictionary(uniqueKeysWithValues: message.media.map { ($0.index, share) })
+            }
+        }
+        report(0.3)
         let list = screen.controller.collectionView
         let bottom = list.contentOffset.y, top = -list.adjustedContentInset.top
         #expect(bottom - top > 2000)
@@ -243,7 +249,7 @@ import UIKit
         Self.report("photos.scroll.pass", messages.count, passes)
         var reports: [Double] = []
         for step in 1...20 {
-            for message in messages where !message.media.isEmpty { screen.model.transfers[message.id] = 0.3 + Double(step) * 0.02 }
+            report(0.3 + Double(step) * 0.02)
             try await run(screen, for: .milliseconds(30))
             reports.append(Self.milliseconds(screen.controller.lastTransfers))
         }

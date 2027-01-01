@@ -1,5 +1,6 @@
 import BrowserCore
 import Foundation
+import MessagesCore
 
 /// How much of one item on its way here was last told, and when.
 struct LoadShown: Sendable {
@@ -20,4 +21,10 @@ struct LoadShown: Sendable {
         (self.fraction, at) = (fraction, now)
         return true
     }
+}
+
+/// A large video of an open chat, waiting for a try of its own (`AccountSession.openChatWaits`).
+struct OpenChatWait: Equatable, Sendable {
+    let conversation: ID16
+    let serverID: String
 }

@@ -905,6 +905,7 @@ actor MessagesEngine: MessagesBackend {
         }
     }
     var openChatLoads: [Int64: ID16] { scope?.openChatLoads ?? [:] }
+    var openChatWaiting: Set<Int64> { Set((scope?.openChatWaits ?? [:]).keys) }
     var loadsShown: [String: LoadShown] { scope?.loadsShown ?? [:] }
     var loadTasks: [Int64: (id: UUID, task: Task<Void, Never>)] {
         get { scope?.loadTasks ?? [:] }

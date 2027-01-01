@@ -184,7 +184,7 @@ Every text field lays out on every screen Plain supports with the keyboard up
   light passes through the words (ui-motion §3). A second says nothing, so a quick photo shows no words; then "Developing…",
   "Taking shape…" from a third, "Getting clearer…" from two thirds (at once where a middle version shows, which looks
   sharp), "Almost there…" from 90%. After 10 s the share stands beside them. With nothing new for any photo on screen for 15 s it says "Waiting for signal · 45%",
-  at rest, and so between two tries Plain makes by itself: "Tap to load" shows only where a person has to tap.
+  at rest. Between two tries Plain makes by itself picture and line stay: "Tap to load" shows only where a person has to tap.
   Once a message's front photo is here, the line counts the others: "3 more on the way…". Each line
   stays at least 1.5 s. VoiceOver says "Loading" and the percent. The row stays, empty, until the chat is next
   opened: nothing a person reads moves for it. The info screen's gallery keeps its ring. Files are bubbles with their

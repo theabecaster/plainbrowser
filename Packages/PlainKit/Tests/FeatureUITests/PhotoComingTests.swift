@@ -2,6 +2,9 @@ import BrowserCore
 import CoreGraphics
 import Foundation
 import Testing
+#if os(iOS)
+import UIKit
+#endif
 @testable import FeatureUI
 
 /// The words under a photo on its way, and how its picture clears.
@@ -139,6 +142,57 @@ struct PhotoComingTests {
             if let index = part.first, index + 1 < 3 { #expect(PhotoSoftness.opacity(index + 1, at: level) == 1) }
         }
     }
+
+    /// The few points an even move is drawn with say the same as the move itself.
+    @Test func anEvenMoveNeedsOnlyItsTurns() {
+        for (from, to) in [(0.0, 3.0), (0.2, 0.4), (0.5, 1.5), (1, 2), (2.9, 3)] {
+            for index in 0..<3 {
+                let times = PhotoSoftness.turns(index, from: from, to: to)
+                #expect(times.first == 0 && times.last == 1 && times == times.sorted())
+                let values = times.map { PhotoSoftness.opacity(index, at: from + (to - from) * $0) }
+                for step in 0...40 {
+                    let t = Double(step) / 40
+                    let next = max(1, times.firstIndex { $0 >= t } ?? 1)
+                    let drawn = values[next - 1] + (values[next] - values[next - 1]) * (t - times[next - 1]) / (times[next] - times[next - 1])
+                    #expect(abs(drawn - PhotoSoftness.opacity(index, at: from + (to - from) * t)) < 1e-9)
+                }
+            }
+        }
+    }
+
+    #if os(iOS)
+    @Test @MainActor func aLineThatComesBackSaysOnlyTheNewWords() {
+        let line = ChatComingLine(frame: CGRect(x: 0, y: 0, width: 200, height: 16)), font = UIFont.preferredFont(forTextStyle: .caption1)
+        line.say("one", words: .stage(0), font: font, trailing: false, animated: false)
+        let sheet = line.subviews.first
+        line.say("two", words: .stage(1), font: font, trailing: false, animated: false)
+        #expect(line.subviews.count == 1 && line.subviews.first !== sheet, "words in sight give way to others")
+        line.hide(over: 0)
+        #expect(line.isHidden && line.textForTest == nil && line.words == nil && !line.isLitForTest)
+        let kept = line.subviews.first
+        line.say("three", words: .rest(2), font: font, trailing: true, animated: false)
+        #expect(line.subviews.count == 1 && line.subviews.first === kept, "made once")
+        #expect(line.textForTest == "three" && line.subviews.first?.alpha == 1)
+    }
+
+    /// The same view for the next photo: nothing of the last one is in it, and it has its own number of pictures.
+    @Test @MainActor func aSoftViewStandsForTheNextPhoto() throws {
+        let images = try (0..<5).map { _ in UIImage(cgImage: try picture(8, 8) { $0.fill(CGRect(x: 0, y: 0, width: 8, height: 8)) }) }
+        func shown(_ view: ChatSoftView) -> [UIImage?] { view.subviews.reversed().map { ($0 as? UIImageView)?.image } }
+        let soft = ChatSoftView()
+        soft.stand(Array(images[0..<4]), reached: 0.5)
+        #expect(shown(soft) == Array(images[0..<3]) && soft.levelForTest == 1.5)
+        soft.clear(through: [images[3], images[4]]) {}
+        #expect(soft.isClearing && soft.sheetsForTest == 5)
+        soft.rest()
+        #expect(soft.isHidden && !soft.isClearing && shown(soft).allSatisfy { $0 == nil })
+        let before = soft.stands
+        soft.stand([images[4], images[3], images[2]], reached: 0)
+        #expect(soft.stands == before + 1 && !soft.isHidden)
+        #expect(shown(soft) == [images[4], images[3]] && soft.levelForTest == 0)
+        #expect(soft.subviews.allSatisfy { $0.alpha == 1 && $0.layer.animationKeys() == nil })
+    }
+    #endif
 
     private func picture(_ width: Int, _ height: Int, _ draw: (CGContext) -> Void) throws -> CGImage {
         let context = try #require(CGContext(

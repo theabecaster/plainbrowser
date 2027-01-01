@@ -1,5 +1,6 @@
 import Foundation
 import os
+import Synchronization
 
 nonisolated enum MessagesWording {
     static let title = String(localized: "Messages")
@@ -242,7 +243,16 @@ nonisolated enum MessagesWording {
     static let almostThere = String(localized: "Almost there…")
     static func moreOnTheWay(_ count: Int) -> String { String(localized: "\(count) more on the way…") }
     static func waitingForSignal(_ share: String) -> String { String(localized: "Waiting for signal · \(share)") }
-    static func share(_ percent: Int) -> String { (Double(percent) / 100).formatted(.percent.precision(.fractionLength(0))) }
+    static func share(_ percent: Int) -> String {
+        shares.withLock { shares in
+            if let known = shares[percent] { return known }
+            let text = (Double(percent) / 100).formatted(.percent.precision(.fractionLength(0)))
+            shares[percent] = text
+            return text
+        }
+    }
+    /// Photos on their way say theirs with each report, and as they scroll in.
+    private static let shares = Mutex<[Int: String]>([:])
 
     static func coming(_ line: PhotoComing.Line, video: Bool) -> String {
         func withShare(_ words: String) -> String { line.percent.map { "\(words) \(share($0))" } ?? words }

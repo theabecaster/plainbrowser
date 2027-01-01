@@ -23,7 +23,7 @@ final class ChatComingLine: UIView {
     required init?(coder: NSCoder) { fatalError() }
 
     /// Out of sight, though still in the window: no light runs.
-    var rests = false
+    var rests = false { didSet { if rests != oldValue { light() } } }
 
     @objc private nonisolated func conditionsChanged() {
         Task { @MainActor [weak self] in self?.light() }
@@ -37,14 +37,16 @@ final class ChatComingLine: UIView {
         alpha = 1
         if let sheet, self.words == words, !wasHidden {
             if sheet.label.text != text { sheet.label.text = text }
-            sheet.frame = bounds
-            return light()
+            if sheet.frame != bounds { sheet.frame = bounds }
+            return
         }
         self.words = words
-        let old = sheet
-        let new = Sheet(text, font: font, trailing: trailing)
+        // Nobody sees the one of a line that was hidden: it takes the new words.
+        let old = wasHidden ? nil : sheet
+        let new = (wasHidden ? sheet : nil) ?? Sheet()
+        new.set(text, font: font, trailing: trailing)
         new.frame = bounds
-        addSubview(new)
+        if new.superview == nil { addSubview(new) }
         sheet = new
         light()
         guard animated, window != nil else {
@@ -58,16 +60,19 @@ final class ChatComingLine: UIView {
         UIView.animate(withDuration: Motion.crossfadeDuration, delay: leaves, options: [.curveLinear, .allowUserInteraction]) { new.alpha = 1 }
     }
 
+    /// At once, it keeps its sheet: making one costs more than all else a photo scrolled into view does.
     func hide(over seconds: TimeInterval) {
-        let sheet = sheet
-        self.sheet = nil
         words = nil
         guard seconds > 0 else {
-            for view in subviews { view.removeFromSuperview() }
+            guard !isHidden else { return }
             isHidden = true
-            return
+            for view in subviews where view !== sheet { view.removeFromSuperview() }
+            sheet?.layer.removeAnimation(forKey: "opacity")
+            sheet?.alpha = 1
+            return light()
         }
-        guard let sheet else { return }
+        guard !isHidden, let sheet else { return }
+        self.sheet = nil
         UIView.animate(withDuration: seconds, delay: 0, options: [.curveEaseIn, .allowUserInteraction]) { sheet.alpha = 0 } completion: { _ in
             sheet.removeFromSuperview()
         }
@@ -80,7 +85,7 @@ final class ChatComingLine: UIView {
 
     private func light() {
         let process = ProcessInfo.processInfo
-        sheet?.isLit = window != nil && !rests && words != .waiting && !Motion.prefersCrossfade && !process.isLowPowerModeEnabled
+        sheet?.isLit = window != nil && !rests && words != nil && words != .waiting && !Motion.prefersCrossfade && !process.isLowPowerModeEnabled
             && process.thermalState.rawValue < ProcessInfo.ThermalState.serious.rawValue
     }
 
@@ -93,18 +98,13 @@ final class ChatComingLine: UIView {
     private final class Sheet: UIView {
         let label = UILabel()
         private let ink = CAGradientLayer()
-        private let trailing: Bool
+        private var trailing = false
+        private var font: UIFont?
         private static let pass = "light"
 
-        init(_ text: String, font: UIFont, trailing: Bool) {
-            self.trailing = trailing
+        init() {
             super.init(frame: .zero)
-            label.text = text
-            // Its share counts up without the words beside it moving.
-            label.font = UIFont(descriptor: font.fontDescriptor.addingAttributes([.featureSettings: [[
-                UIFontDescriptor.FeatureKey.type: kNumberSpacingType, UIFontDescriptor.FeatureKey.selector: kMonospacedNumbersSelector,
-            ]]]), size: 0)
-            label.textAlignment = trailing ? .right : .left
+            label.textAlignment = .left
             label.adjustsFontSizeToFitWidth = true
             label.minimumScaleFactor = 0.6
             mask = label
@@ -122,6 +122,21 @@ final class ChatComingLine: UIView {
 
         @available(*, unavailable)
         required init?(coder: NSCoder) { fatalError() }
+
+        func set(_ text: String, font: UIFont, trailing: Bool) {
+            if label.text != text { label.text = text }
+            if self.font != font {
+                self.font = font
+                // Its share counts up without the words beside it moving.
+                label.font = UIFont(descriptor: font.fontDescriptor.addingAttributes([.featureSettings: [[
+                    UIFontDescriptor.FeatureKey.type: kNumberSpacingType, UIFontDescriptor.FeatureKey.selector: kMonospacedNumbersSelector,
+                ]]]), size: 0)
+            }
+            guard self.trailing != trailing else { return }
+            self.trailing = trailing
+            label.textAlignment = trailing ? .right : .left
+            setNeedsLayout()
+        }
 
         override func didMoveToWindow() {
             super.didMoveToWindow()

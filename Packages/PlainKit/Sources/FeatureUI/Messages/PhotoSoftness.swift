@@ -55,6 +55,13 @@ nonisolated enum PhotoSoftness {
 
     /// The opacity of the soft picture `index` at `level`.
     static func opacity(_ index: Int, at level: Double) -> Double { 1 - min(1, max(0, level - Double(index))) }
+
+    /// When, in an even move between two levels, its opacity turns: 0, where it starts to go, where it is gone, 1.
+    static func turns(_ index: Int, from: Double, to: Double) -> [Double] {
+        guard to > from else { return [0, 1] }
+        let times = [Double(index), Double(index + 1)].map { ($0 - from) / (to - from) }
+        return [0] + times.filter { $0 > 0 && $0 < 1 } + [1]
+    }
 }
 
 /// A level on its way: known at any moment without asking Core Animation, so a new report goes on

@@ -714,6 +714,7 @@ final class ChatMediaTile: UIView {
     private var shownKey: String?
     /// Over the preview while the photo is on its way.
     private(set) var soft: ChatSoftView?
+    private var keptSoft: ChatSoftView?
     private weak var pictures: ChatMediaPictures?
     /// A gallery tile: what waits on it is a glyph, not words.
     var isCompact = false
@@ -857,14 +858,16 @@ final class ChatMediaTile: UIView {
               imageView.image != nil, let pictures else { return }
         let steps = pictures.softSteps(item)
         guard !steps.isEmpty else { return }
-        let soft = ChatSoftView(steps: steps, reached: pictures.wait(for: item.id).reached)
+        let soft = keptSoft ?? ChatSoftView()
+        keptSoft = soft
         soft.frame = imageView.bounds
-        imageView.addSubview(soft)
+        soft.stand(steps, reached: pictures.wait(for: item.id).reached)
+        if soft.superview == nil { imageView.addSubview(soft) }
         self.soft = soft
     }
 
     private func dropSoft() {
-        soft?.removeFromSuperview()
+        soft?.rest()
         soft = nil
     }
 
@@ -883,14 +886,15 @@ final class ChatMediaTile: UIView {
         if let soft, soft.isClearing { return imageView.image = image }
         let waited = CACurrentMediaTime() - pictures.wait(for: item.id).since
         guard let soft, window != nil, waited >= FixedChoices.messagesUnblurAfter else { return fadeIn(image) }
+        let stand = soft.stands
         pictures.clearSteps(of: image, for: item.id) { [weak self] steps in
             guard let self, self.shownKey == key, pictures.mayStart?(item.id) ?? true, self.imageView.image !== image else { return }
-            guard self.soft === soft, !soft.isClearing, let preview = self.imageView.image, !steps.isEmpty, self.window != nil else {
+            guard self.soft === soft, soft.stands == stand, !soft.isClearing, let preview = self.imageView.image, !steps.isEmpty, self.window != nil else {
                 return self.fadeIn(image)
             }
             pictures.endWait(for: item.id)
             soft.clear(through: [preview] + steps) { [weak self, weak soft] in
-                guard let self, let soft, self.soft === soft else { return }
+                guard let self, let soft, self.soft === soft, soft.stands == stand else { return }
                 self.dropSoft()
             }
             self.imageView.image = image

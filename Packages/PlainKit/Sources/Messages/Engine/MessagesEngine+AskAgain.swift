@@ -371,6 +371,75 @@ extension MessagesEngine {
         return BodyEncoder.resend(kept.body, header: header, sig: sig)
     }
 
+    // MARK: Take in
+
+    /// The `heldID` of the original inside an answer.
+    nonisolated static let recoveredID: Int64 = -2
+
+    struct Placeholder: Sendable {
+        let seq: UInt64
+        let at: UInt64
+    }
+
+    /// Where a message stands that did not open, was not unsent and never came any other way.
+    nonisolated static func openPlaceholder(_ f: Wire.EnvelopeFields, in db: Database) throws -> Placeholder? {
+        try Row.fetchOne(
+            db,
+            sql: """
+                SELECT m.seq, m.server_at FROM receive_failure f JOIN message m ON m.id = f.message_id
+                WHERE f.conversation_server_id = ?1 AND f.sender_account = ?2 AND f.sender_device = ?3 AND f.client_id = ?4
+                  AND f.result = 0 AND m.client_id = ?4 AND m.kind = 4 AND m.state != 4 AND m.seq IS NOT NULL AND m.server_at IS NOT NULL
+                  AND NOT EXISTS (SELECT 1 FROM replay r WHERE r.sender_account = ?2 AND r.sender_device = ?3 AND r.client_id = ?4)
+                """,
+            arguments: [f.conversationID.uuidString, f.senderAccount.uuidString, f.senderDevice.uuidString, f.clientID.bytes]
+        ).map { Placeholder(seq: UInt64($0["seq"] as Int64), at: UInt64($0["server_at"] as Int64)) }
+    }
+
+    nonisolated static func dropFailure(_ f: Wire.EnvelopeFields, in db: Database) throws {
+        try db.execute(
+            sql: "DELETE FROM receive_failure WHERE conversation_server_id = ? AND sender_account = ? AND sender_device = ? AND client_id = ?",
+            arguments: [f.conversationID.uuidString, f.senderAccount.uuidString, f.senderDevice.uuidString, f.clientID.bytes]
+        )
+    }
+
+    /// The original inside an answer, when it is the message a placeholder of this phone stands for
+    /// (protocol §11 rule 3); nil passes the answer over. Its header is made here: the chat, the
+    /// accounts, the devices and the prekey are the answer's own, which was checked, the group's hash
+    /// is this phone's chain's, the body's that of the body it got. Only the sender's device could
+    /// have signed that.
+    func recover(_ original: Body.ResendOriginal, from carrier: EnvelopeHeader) async throws -> PreparedApply? {
+        guard let s = scope, let store = s.store, let own = s.own, carrier.senderAccount != own.account, original.envelopeClass == .message else { return nil }
+        var header = carrier
+        header.envelopeClass = .message
+        header.notify = original.notify
+        header.membershipVersion = original.membershipVersion
+        header.clientID = original.clientID
+        header.senderTs = original.senderTs
+        header.reply = original.reply
+        header.bodyLen = UInt32(original.body.count)
+        header.bodyHash = Crypto.sha256(original.body)
+        let named = Wire.EnvelopeFields(q: 0, seq: 0, at: 0, conversationID: header.conversationID, header: header)
+        guard let place = try await store.read({ db in try Self.openPlaceholder(named, in: db) }),
+              header.senderTs <= place.at + MessagesRules.clockSkewAheadMs, !Opening.isTooOld(header, nowMs: place.at, keeping: s.kept),
+              let json = try? StrictJSON.parse(original.body), let body = try? Body.parse(json),
+              EnvelopeMatrix.allows(kind: body.kind, envelopeClass: .message, notify: original.notify)
+        else { return nil }
+        // The group as it was at the placeholder's place.
+        guard let chain = try await storedChain(of: header.conversationID), let covering = chain.receive.last(where: { $0.seq < place.seq }) else { return nil }
+        header.membershipHash = covering.hash
+        guard case .member = chain.check(version: header.membershipVersion, hash: covering.hash, sender: header.senderAccount, seq: place.seq) else { return nil }
+        let bytes = header.encoded()
+        guard let key = currentActorKey(header.senderAccount, header.senderDevice), Envelope.isSigned(header: bytes, sig: original.sig, by: key) else { return nil }
+        return prepareApplyBody(
+            // It alerts nobody.
+            OpenedEnvelope(
+                plaintext: EnvelopePlaintext(header: header, headerBytes: bytes, body: original.body, sig: original.sig, bucket: MessagesRules.paddingBuckets[0]),
+                body: body, notify: .none, mentionRanges: MessageMentions.ranges(inBody: json)
+            ),
+            fields: Wire.EnvelopeFields(q: 0, seq: place.seq, at: place.at, conversationID: header.conversationID, header: header), heldID: Self.recoveredID
+        )
+    }
+
     // MARK: Both ways
 
     /// A device this phone trusts now, of an account with nothing to accept.

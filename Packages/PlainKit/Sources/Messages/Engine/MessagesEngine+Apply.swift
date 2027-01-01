@@ -56,8 +56,8 @@ extension MessagesEngine {
         try await applyBody(opened, fields: Wire.EnvelopeFields(row), heldID: nil)
     }
 
-    /// `heldID`: nil for a queue row, a held envelope's id, or -1 for a parked effect applied
-    /// again. `history`: a record from the account's history log (no queue, no receipts).
+    /// `heldID`: nil for a queue row, a held envelope's id, -1 for a parked effect applied again, or
+    /// `recoveredID` for the original inside an answer. `history`: a record from the account's history log (no queue, no receipts).
     /// `replayTarget`: for a parked effect, the client id of the message it waited for.
     func applyBody(
         _ opened: OpenedEnvelope, fields: Wire.EnvelopeFields, heldID: Int64?, history: HistoryApply? = nil,
@@ -67,11 +67,15 @@ extension MessagesEngine {
             opened, fields: fields, heldID: heldID, history: history, keys: preloadedKeys, replayTarget: replayTarget
         ) else { return }
         let isRow = heldID == nil && history == nil
-        let result = try await store.write { db in
+        let recovered: PreparedApply? = if case .resend(let original) = opened.body, history == nil { try await recover(original, from: opened.header) } else { nil }
+        let (result, original) = try await store.write { db -> (ApplyResult, ApplyResult?) in
             if isRow { try self.checkQueuePosition() }
-            return try prepared.write(db)
+            let result = try prepared.write(db)
+            guard let recovered, try Self.openPlaceholder(recovered.fields, in: db) != nil else { return (result, nil) }
+            return (result, try recovered.write(db))
         }
         await finishApplyBody(prepared, result: result, emitCommitted: true)
+        if let recovered, let original { await finishApplyBody(recovered, result: original, emitCommitted: true) }
     }
 
     /// The database write of `applyBody`, so callers can combine local-only rows into one
@@ -307,6 +311,25 @@ extension MessagesEngine {
                 return true
             }
 
+            /// Whole now, and no message: nothing stands at its place.
+            func dropPlaceholder() throws {
+                guard !fromMe, let row = try target(fields.clientID, author: fields.senderAccount),
+                      (row["kind"] as Int64) == StoredMessageKind.undecryptable.rawValue
+                else { return }
+                try Self.dropFailure(fields, in: db)
+                try db.execute(sql: "DELETE FROM message WHERE id = ?", arguments: [row["id"] as Int64])
+                try Self.recountUnread(conversationID, in: db)
+                try Self.relist(conversationID, in: db)
+                result.removed[fields.conversationID, default: []].append(fields.clientID)
+                result.changed = true
+            }
+
+            /// An edit waits for the words it changes.
+            func isPlaceholder(_ message: Row) -> Bool {
+                (message["kind"] as Int64) == StoredMessageKind.undecryptable.rawValue
+                    && (message["state"] as Int64) != StoredMessageState.unsent.rawValue
+            }
+
             /// `words`: an edit, whose record carries words of its message.
             func park(_ targetClient: ID16, author targetAuthor: ID16, words: Bool = false) throws {
                 // Its message was deleted for me: it never comes, so nothing waits for it, and an
@@ -348,6 +371,7 @@ extension MessagesEngine {
             case .text, .card, .media, .file, .unknown:
                 if metN != nil {
                     // `met` shows as nothing.
+                    try dropPlaceholder()
                     result.metFrom = fromMe || history != nil ? nil : fields.senderAccount
                     return result
                 }
@@ -382,22 +406,45 @@ extension MessagesEngine {
                     )
                 }
                 let existing = try target(fields.clientID, author: fields.senderAccount)
-                if let existing, (existing["kind"] as Int64) == StoredMessageKind.undecryptable.rawValue, kind != .undecryptable {
+                var replyID: Int64?
+                var replyAuthor: Int64?
+                func findReply() throws {
+                    guard let reply = header.reply else { return }
+                    replyAuthor = try db.contactID(reply.senderAccount, nowMs: now)
+                    replyID = try db.int(
+                        "SELECT id FROM message WHERE conversation_id = ? AND author_id = ? AND client_id = ?",
+                        [conversationID, replyAuthor, reply.clientID.bytes]
+                    )
+                }
+                func waiting() throws -> [ParkedEffect] {
+                    try Row.fetchAll(
+                        db, sql: "SELECT id, effect, seq, target_client_id FROM pending_effect WHERE conversation_id = ? AND target_author_id = ? AND target_client_id = ? ORDER BY seq",
+                        arguments: [conversationID, author, fields.clientID.bytes]
+                    ).map { ParkedEffect(id: $0["id"], bytes: $0["effect"], seq: UInt64($0["seq"] as Int64), target: $0["target_client_id"]) }
+                }
+                if let existing, isPlaceholder(existing) {
                     // A placeholder this device could not open, filled from another device's copy
-                    // (the history log), where the bubble already stands.
+                    // (the history log) or from its sender's answer, where the bubble already
+                    // stands. It was counted when it came, and keeps no copy to report.
+                    try findReply()
                     try db.execute(
                         sql: """
                             UPDATE message SET kind = ?, body = ?, card_url = ?, card_title = ?, card_caption = ?, card_author = ?, card_data = ?,
-                              sent_at = ?, membership_version = ?, author_device = ?, mentions = ? WHERE id = ?
+                              sent_at = ?, membership_version = ?, author_device = ?, mentions = ?,
+                              reply_to_id = ?, reply_to_author_id = ?, reply_to_client_id = ? WHERE id = ?
                             """,
                         arguments: [
                             kind.rawValue, text, card?.url, card?.title ?? mediaTitle, card?.caption, card?.author, cardExtras.flatMap { try? JSONEncoder().encode($0) },
                             Int64(header.senderTs), Int64(header.membershipVersion), fields.senderDevice.uuidString,
                             try Self.storedMentions(received, words: text, sender: fields.senderAccount, conversationRow: conversationID, in: db),
-                            existing["id"] as Int64,
+                            replyID, replyAuthor, header.reply?.clientID.bytes, existing["id"] as Int64,
                         ]
                     )
                     result.loads += try Self.insertIncoming(body, messageID: existing["id"], nowMs: now, in: db)
+                    if let ref = card?.image {
+                        try Self.recordCardImage(ref, messageID: existing["id"], nowMs: now, in: db)
+                        result.image = existing["id"]
+                    }
                     // Its countdown or change too.
                     if kind == .text || kind == .card {
                         if let cdKey = try Self.recordCountdown(
@@ -420,10 +467,12 @@ extension MessagesEngine {
                             result.countdownTouched = true
                         }
                     }
-                    try db.execute(
-                        sql: "DELETE FROM receive_failure WHERE sender_account = ? AND sender_device = ? AND client_id = ?",
-                        arguments: [fields.senderAccount.uuidString, fields.senderDevice.uuidString, fields.clientID.bytes]
-                    )
+                    try Self.dropFailure(fields, in: db)
+                    if !fromMe, history == nil {
+                        result.deliveredTo = fields.senderAccount
+                        result.landed = true
+                    }
+                    result.parked = try waiting()
                     result.changed = true
                     return result
                 }
@@ -494,15 +543,7 @@ extension MessagesEngine {
                 if fromMe, try db.int("SELECT 1 FROM message_exclusion WHERE copy_client_id = ?", [fields.clientID.bytes]) != nil {
                     return result
                 }
-                var replyID: Int64?
-                var replyAuthor: Int64?
-                if let reply = header.reply {
-                    replyAuthor = try db.contactID(reply.senderAccount, nowMs: now)
-                    replyID = try db.int(
-                        "SELECT id FROM message WHERE conversation_id = ? AND author_id = ? AND client_id = ?",
-                        [conversationID, replyAuthor, reply.clientID.bytes]
-                    )
-                }
+                try findReply()
                 // Others' messages count toward unread, from the queue or the log alike. One from
                 // the log is unread only past the account's read position; the history pass
                 // recounts once it has that position.
@@ -581,13 +622,11 @@ extension MessagesEngine {
                     sql: "UPDATE message SET reply_to_id = ? WHERE conversation_id = ? AND reply_to_author_id = ? AND reply_to_client_id = ? AND reply_to_id IS NULL",
                     arguments: [messageID, conversationID, author, fields.clientID.bytes]
                 )
-                result.parked = try Row.fetchAll(
-                    db, sql: "SELECT id, effect, seq, target_client_id FROM pending_effect WHERE conversation_id = ? AND target_author_id = ? AND target_client_id = ? ORDER BY seq",
-                    arguments: [conversationID, author, fields.clientID.bytes]
-                ).map { ParkedEffect(id: $0["id"], bytes: $0["effect"], seq: UInt64($0["seq"] as Int64), target: $0["target_client_id"]) }
+                result.parked = try waiting()
                 result.changed = true
 
             case .reaction(let targetClient, let targetAuthor, let emoji, let remove):
+                try dropPlaceholder()
                 guard let message = try target(targetClient, author: targetAuthor) else {
                     // Kept now, with this row's own server time: the parked copy is applied later
                     // without it.
@@ -674,7 +713,7 @@ extension MessagesEngine {
             case .editText(let targetClient, let text):
                 try noteRef(targetClient, author: fields.senderAccount)
                 // Only the target's author edits it (the target is looked up under the sender).
-                guard let message = try target(targetClient, author: fields.senderAccount) else {
+                guard let message = try target(targetClient, author: fields.senderAccount), !isPlaceholder(message) else {
                     try park(targetClient, author: fields.senderAccount, words: true)
                     return result
                 }
@@ -717,10 +756,13 @@ extension MessagesEngine {
                 // A text edit below one already applied changes no text and still counts (S6.6).
                 if Int64(fields.seq) > (message["last_effect_seq"] as Int64) {
                     let oldBody = message["body"] as String?
-                    try db.execute(
-                        sql: "INSERT OR REPLACE INTO message_edit (message_id, edit_index, body, edited_at, seq) VALUES (?, ?, ?, ?, ?)",
-                        arguments: [id, count, oldBody, Int64(header.senderTs), Int64(fields.seq)]
-                    )
+                    // Sent again, a message has its newest words already: no earlier ones to keep.
+                    if oldBody != text {
+                        try db.execute(
+                            sql: "INSERT OR REPLACE INTO message_edit (message_id, edit_index, body, edited_at, seq) VALUES (?, ?, ?, ?, ?)",
+                            arguments: [id, count, oldBody, Int64(header.senderTs), Int64(fields.seq)]
+                        )
+                    }
                     // The new text's ranges replace the old (none sent: none).
                     try db.execute(
                         sql: "UPDATE message SET body = ?, edit_count = edit_count + 1, edited_at = ?, last_effect_seq = ?, mentions = ? WHERE id = ?",
@@ -745,7 +787,7 @@ extension MessagesEngine {
 
             case .editCard(let targetClient, let card):
                 try noteRef(targetClient, author: fields.senderAccount)
-                guard let message = try target(targetClient, author: fields.senderAccount) else {
+                guard let message = try target(targetClient, author: fields.senderAccount), !isPlaceholder(message) else {
                     try park(targetClient, author: fields.senderAccount, words: true)
                     return result
                 }
@@ -816,6 +858,11 @@ extension MessagesEngine {
                     device: (message["author_device"] as String?).flatMap(ID16.init(uuidString:)), client: targetClient
                 ))
                 try Self.eraseMessage(message["id"], in: db)
+                // An edit that waited for its words.
+                try db.execute(
+                    sql: "DELETE FROM pending_effect WHERE conversation_id = ? AND target_author_id = ? AND target_client_id = ?",
+                    arguments: [conversationID, author, targetClient.bytes]
+                )
                 // On any countdown row, so the one-running-per-chat rule knows whether the unsend
                 // came before or after a later countdown. The smallest seq makes duplicate
                 // deliveries deterministic.
@@ -1059,6 +1106,7 @@ extension MessagesEngine {
                     if db.changesCount > 0 { result.isAsked = true }
                 }
 
+            // An answer's original is applied beside it (`recover`).
             case .resend, .typing:
                 break
             }
@@ -1215,7 +1263,7 @@ extension MessagesEngine {
                 sql: """
                     SELECT p.id, p.effect, p.seq, p.target_client_id, c.server_id FROM pending_effect p JOIN conversation c ON c.id = p.conversation_id
                     WHERE EXISTS (SELECT 1 FROM message m WHERE m.conversation_id = p.conversation_id
-                      AND m.author_id = p.target_author_id AND m.client_id = p.target_client_id)
+                      AND m.author_id = p.target_author_id AND m.client_id = p.target_client_id AND m.kind != 4)
                     ORDER BY p.seq
                     """
             ).map { (ParkedEffect(id: $0["id"], bytes: $0["effect"], seq: UInt64($0["seq"] as Int64), target: $0["target_client_id"]), $0["server_id"] as String) }

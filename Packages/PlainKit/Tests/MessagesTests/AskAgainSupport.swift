@@ -103,9 +103,9 @@ struct AskScene: Sendable {
         throw TimedOut(what: what)
     }
 
-    /// The next message Ben's phones get does not open.
-    func damageNext(to name: String = "ben") async {
-        await server.damageNextMessage(to: name, ["ct": Base64URL.encode(Data(repeating: 7, count: 272))])
+    /// The next message Ben's phones get, or the one named, does not open.
+    func damageNext(to name: String = "ben", device: ID16? = nil) async {
+        await server.damageNextMessage(to: name, ["ct": Base64URL.encode(Data(repeating: 7, count: 272))], device: device)
     }
 
     /// Sent by Ana, and a placeholder at Ben's: its client id.
@@ -115,6 +115,13 @@ struct AskScene: Sendable {
         let id = await ana.send(text, in: chat)
         try await until("it did not open") { try await ben.int("SELECT count(*) FROM receive_failure") == before + 1 }
         return id
+    }
+
+    /// Ana's phone keeps nothing it sends from here on, so it answers nobody.
+    func keepNothing() async throws {
+        try await ana.run(
+            "CREATE TRIGGER keep_nothing AFTER INSERT ON sent_audience BEGIN DELETE FROM sent_audience WHERE client_id = new.client_id; END"
+        )
     }
 
     /// As a message of Ana's under `client` that did not open at Ben's, which never was sent.
@@ -157,6 +164,25 @@ struct AskScene: Sendable {
             )
         }
         await device.engine.wakeOutbox()
+    }
+
+    /// Ana's phone sends Ben's this body as an answer, whatever it kept.
+    func answer(_ body: @Sendable (SealTarget) throws -> Data) async throws {
+        let conversation = try #require(ID16(uuidString: chat)), now = clock.now
+        let own = try #require(await ana.engine.own), account = try #require(ID16(uuidString: await ben.accountID))
+        let audience = try await ana.engine.planAudience(members: [account], own: own.account, nowMs: now).get()
+        let content = OutboxContent(
+            body: try body(try #require(audience.targets.first { $0.account == account })), envelopeClass: EnvelopeClass.control.rawValue,
+            audience: .account, toAccount: account.uuidString
+        )
+        let store = try #require(await ana.engine.store)
+        try await store.write { db in
+            let row = try #require(try db.conversationRowID(conversation))
+            try MessagesEngine.enqueue(
+                content, kind: .control, clientID: Identifiers.makeClientID(nowMs: now), conversationRow: row, messageID: nil, nowMs: now, in: db
+            )
+        }
+        await ana.engine.wakeOutbox()
     }
 
     /// What `device` was sent by `sender`'s phones and can open, in order.

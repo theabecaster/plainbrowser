@@ -1272,10 +1272,10 @@ actor FakeServer: MessagesTransport {
         }
     }
 
-    /// The next message envelope queued for `name` carries these members instead, on the stream and
-    /// in the queue alike.
-    private var damages: [String: [String: String]] = [:]
-    func damageNextMessage(to name: String, _ members: [String: String]) { damages[name] = members }
+    /// The next message envelope queued for `name`, or for that one device of theirs, carries these
+    /// members instead, on the stream and in the queue alike.
+    private var damages: [String: (members: [String: String], device: ID16?)] = [:]
+    func damageNextMessage(to name: String, _ members: [String: String], device: ID16? = nil) { damages[name] = (members, device) }
     /// The next message envelope reaches `name`'s streams cut off; the queue has it whole.
     private var cuts: Set<String> = []
     func cutNextMessage(to name: String) { cuts.insert(name) }
@@ -1288,7 +1288,10 @@ actor FakeServer: MessagesTransport {
         row["q"] = q
         var isCut = false
         if row["class"] as? String == "message", let name = accounts.first(where: { $0.value.devices[device] != nil })?.key {
-            for (member, value) in damages.removeValue(forKey: name) ?? [:] { row[member] = value }
+            if let damage = damages[name], damage.device == nil || damage.device == device {
+                damages[name] = nil
+                for (member, value) in damage.members { row[member] = value }
+            }
             isCut = cuts.remove(name) != nil
         }
         queues[device, default: []].append(row)

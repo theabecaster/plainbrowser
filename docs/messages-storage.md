@@ -877,14 +877,18 @@ Accepted limits:
     more than 213 days behind or 10 minutes ahead of now (opened, it would be `stale`, and its
     replay key may be gone, S13.2); (c) the claimed sender device is this device (it holds the
     content itself, in its outbox or a handoff record). The engine sends `resend_request`s by the
-    counters in the failure row (protocol §11). A message or a `resend` that later opens for the
+    counters in the failure row (protocol §11). A message, its history record or a `resend` that later opens for the
     same conversation, sender and client id fills the placeholder row in place and deletes the
-    failure row. A `resend` is applied only when its original's failure row in the resend's own
-    conversation still has its placeholder and the original has no replay key; otherwise it is dropped and writes
-    nothing. When the recovered body is not a message (an edit, reaction, unsend or other
-    kind), the placeholder is deleted and the body is applied as its S6.6 effect at the
+    failure row: its place, `counted` and the unread count stay, nothing alerts, and no evidence
+    for a report is kept. A `resend` is applied only when its original's failure row in the resend's own
+    conversation still has its placeholder, not unsent, and the original has no replay key; otherwise only its own
+    replay key is written. It and its original are one transaction. When the recovered body is not a
+    message (a reaction, `met`), the placeholder is deleted, the unread count is made again and the
+    body is applied as its S6.6 effect at the
     placeholder's `seq` (the original row's, not the resend's), checked like any effect
-    released late (L5), in the transaction that writes the original's replay key (a placeholder deleted with its conversation keeps its failure row without a
+    released late (L5). An edit of a placeholder is parked (S6.6) until the placeholder is filled,
+    and goes when it is unsent; an edit whose words the message has already marks it edited and
+    keeps no earlier version (a placeholder deleted with its conversation keeps its failure row without a
     message, S6.6a). After 7 days the placeholder reads "This message couldn't be opened.";
   - **`malformed`, `forged`, `stale`, `not_member`, `membership_fork`**: a `receive_failure` row
     only, no content and no replay record (a redelivery fails the same way). An envelope that

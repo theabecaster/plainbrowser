@@ -63,12 +63,13 @@ extension MessagesEngine {
         await pair.stop()
     }
 
-    @Test func anEnvelopeThatNeverReadsLeavesItsPlaceholderOnTheStream() async throws {
+    /// Its place is kept, and its sender's phone sends it again.
+    @Test func anEnvelopeThatNeverReadsDoesNotEndTheStream() async throws {
         let pair = try await seeded()
         await pair.server.damageNextMessage(to: "ben", ["ct": "!!"])
         let connects = await pair.server.streamConnects
         try await send(["lost", "after"], pair)
-        try await eventually("ben sees where it was", seconds: 10) { await pair.ben.texts(in: pair.conversation) == ["seed", "<unreadable>", "after"] }
+        try await eventually("ben has both", seconds: 10) { await pair.ben.texts(in: pair.conversation) == ["seed", "lost", "after"] }
         try await eventually("acknowledged") { await pair.server.queuedEnvelopes("ben") == 0 }
         #expect(await pair.server.streamConnects == connects, "a row that never reads must not end the stream")
         await pair.stop()
@@ -111,11 +112,12 @@ extension MessagesEngine {
         await pair.stop()
     }
 
+    /// Only a new row is refused: sent again, it fills the place it has.
     @Test func aRowTheStoreRefusesDoesNotHoldBackTheStream() async throws {
         let pair = try await seeded()
         try await refuse("bad", pair)
         try await send(["bad", "after"], pair)
-        try await eventually("ben has the next one", seconds: 10) { await pair.ben.texts(in: pair.conversation) == ["seed", "<unreadable>", "after"] }
+        try await eventually("ben has the next one", seconds: 10) { await pair.ben.texts(in: pair.conversation) == ["seed", "bad", "after"] }
         try await eventually("acknowledged") { await pair.server.queuedEnvelopes("ben") == 0 }
         await pair.stop()
     }

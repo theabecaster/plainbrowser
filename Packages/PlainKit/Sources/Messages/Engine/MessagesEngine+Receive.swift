@@ -1091,7 +1091,7 @@ extension MessagesEngine {
                             switch outcome {
                             case .accepted(let opened):
                                 let deferToSingle: Bool = switch opened.body {
-                                case .unsend, .sync(.deleteConversation), .unknown(kind: "met"): true
+                                case .unsend, .sync(.deleteConversation), .unknown(kind: "met"), .resend: true
                                 default: false
                                 }
                                 if !deferToSingle,

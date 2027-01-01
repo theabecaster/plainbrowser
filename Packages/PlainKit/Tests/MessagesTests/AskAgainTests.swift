@@ -25,6 +25,7 @@ import Testing
     @Test func aMessageThatDidNotOpenIsAskedForFromThePhoneThatSentIt() async throws {
         let s = try await AskScene.make()
         let other = try await s.otherPhone(of: s.ana, name: "ana")
+        try await s.keepNothing()
         let id = try await s.lost("lost", in: s.chat)
         let ana = s.ana!
         try await s.until("asked") { try await self.asked(s, ana) == [[id]] }
@@ -41,6 +42,7 @@ import Testing
 
     @Test func onceADayAndThreeTimes() async throws {
         let s = try await AskScene.make()
+        try await s.keepNothing()
         let id = try await s.lost("lost", in: s.chat), ana = s.ana!
         try await s.until("asked") { try await self.asked(s, ana) == [[id]] }
         for (later, times) in [(0.9, 1), (0.2, 2), (1.1, 3), (1.1, 3), (4, 3)] {

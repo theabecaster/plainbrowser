@@ -1090,7 +1090,10 @@ none) and `at` when it was deleted (ms): no words. Zero padding to the smallest 
 `card`, `media`, unknown message kinds, `reaction`, `edit`, `unsend`, `receipt`, `profile`,
 `group_meta` when it is a change, `sync`; not `met`, `typing`, `resend_request`, `resend`, nor a
 `group_meta` that carries `of` or `want_photo`), from the queue or released
-from held, the device stores the record for upload. Messages stored before this rule go up once as
+from held, the device stores the record for upload. The original inside a `resend` (§11) is recorded
+as the envelope it is, under its own id, `seq` and time, with the `H` and `sig` that were checked;
+another device of the account may have recorded it with the first ones, and the record that came
+first stays. Messages stored before this rule go up once as
 snapshots, and so do the last 35 days of messages of a device that signs in again under a new
 device id (every phone does after a server restore: operations 7.4), with the place of each
 unsent one as kind 3. An unsend, a deleted conversation (by tap, `sync`, `conversation_state` or the
@@ -1597,13 +1600,19 @@ No rule looks at what the device still holds as pending.
    **current** membership version) to the requesting device only, carrying the original's client
    id, time, version, class, `notify`, reply target and body, and the original's header signed again
    for that device (§9 `sig`): the first signature went with the envelope that did not open. The
-   recipient accepts it only for a
-   client id it holds an `undecryptable` record for that still has its placeholder message, with
-   no replay record for the original, from the same sender device (storage S6.5), runs §9's checks
-   on the inner body, stores the message under the **original** client id and time without any
-   notification (an inner body that is not a message, such as an edit or reaction, is applied as
-   that effect at the original row's `seq`, storage S6.5), then writes the original's replay
-   record.
+   recipient accepts it only for a client id it holds an `undecryptable` record for that still has
+   its placeholder message, with no replay record for the original, from the same sender device, in
+   the same conversation, and only for class `message` (no other leaves a placeholder). It builds
+   the original's `H` itself: conversation, both accounts, both devices and `prekey_id` are those of
+   the answer's own checked header, `membership_hash` is that of its own chain at the placeholder's
+   `seq`, `body_len` and `body_hash` are those of the body it got; the client id names the
+   placeholder; only time, version, `notify` and reply target come from the answer. `sig` MUST
+   verify over that `H` with the device's key in the accepted list, the version MUST be the one at
+   that `seq` with the sender a member (§10), and §9's checks on the inner body MUST pass. Anything
+   else is passed over whole, and the placeholder stays. It stores the message under the
+   **original** client id, time and `seq` without any notification (a reaction is applied as that
+   effect at that `seq`, and the placeholder goes; storage S6.5) and writes the original's replay
+   record in the same transaction. An edit that came while the message was missing waits for it.
 
 ## 12. Reports
 

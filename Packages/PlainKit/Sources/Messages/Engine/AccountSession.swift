@@ -488,6 +488,8 @@ final class AccountSession {
     var loadsShown: [String: LoadShown] = [:]
     /// The downloads whose progress still counts: none once its end is known.
     var tellingLoads: Set<UUID> = []
+    /// When a download that is just ending tries again, by row.
+    var nextTries: [Int64: UInt64] = [:]
     /// Sends staging or committing their rows, by message client id.
     let pendingAdmissions = PendingAdmissions()
     /// Edits, unsends and reactions on their way into the outbox (`sendsGoing`).
@@ -826,6 +828,7 @@ final class AccountSession {
         transferShown = [:]
         loadsShown = [:]
         tellingLoads = []
+        nextTries = [:]
         for task in listHistoryFetches.values { task.cancel() }
         listHistoryFetches = [:]
         joins.task?.cancel()

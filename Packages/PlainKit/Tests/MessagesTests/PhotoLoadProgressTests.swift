@@ -129,7 +129,9 @@ import Testing
         _ attachments: [OutgoingAttachment], _ pair: Pair, _ gate: Gate, _ told: Told, opensChat: Bool = false
     ) async throws -> String {
         let ben = pair.ben.engine
-        await pair.server.cutDownloads(after: [5000, 5000])
+        // Past the step that is told: 5% of a large video, and a part of a photo.
+        let cut = opensChat ? FixedChoices.messagesAutoLoadVideoBytes / 20 : 5000
+        await pair.server.cutDownloads(after: [cut, cut])
         await pair.server.hold("GET /bucket/")
         let id = await media.send(attachments, from: pair.ana, in: pair.conversation)
         if opensChat {

@@ -471,6 +471,7 @@ extension MessagesEngine {
         scope?.askedLoads = []
         scope?.openChatWaits = [:]
         scope?.tellingLoads = []
+        scope?.nextTries = [:]
         scope?.loadsShown = [:]
         transferWake?.cancel()
         transferWake = nil
@@ -1645,7 +1646,6 @@ extension MessagesEngine {
 
     private func download(_ row: Int64, id: UUID) async {
         guard let s = scope else { return }
-        var nextTry: UInt64?
         defer {
             s.tellingLoads.remove(id)
             if s.loadTasks[row]?.id == id {
@@ -1663,7 +1663,7 @@ extension MessagesEngine {
                     if isOpenChats { _ = Self.$bound.withValue(s.key) { Task { await self.syncOpenChatLoads() } } }
                 }
                 // Not before: a wake passes over a row whose task still runs.
-                if let nextTry, s.live { wakeTransfers(at: nextTry) }
+                if let next = s.nextTries.removeValue(forKey: row), s.live { wakeTransfers(at: next) }
             }
         }
         guard let startStore = s.store, let token = s.token, let folder = attachmentsFolder() else { return }
@@ -1768,7 +1768,7 @@ extension MessagesEngine {
                 if installed != nil || attempt == 3 { break }
                 await config.sleep(FixedChoices.messagesWriteRetryDelay)
             }
-            if installed == nil, await giveBack() { nextTry = nowMs + UInt64(FixedChoices.messagesWriteRetryDelay * 1000) }
+            if installed == nil, await giveBack() { s.nextTries[row] = nowMs + UInt64(FixedChoices.messagesWriteRetryDelay * 1000) }
             // Unsent or deleted while it came, or failed to install: only the staging file is
             // cleaned up.
             if installed != true { removeStaged() }
@@ -1783,7 +1783,7 @@ extension MessagesEngine {
                 s.openChatWaits[row] = OpenChatWait(conversation: conversation, serverID: load.serverID)
             }
             emit(.messagesChanged(conversationID: conversation))
-            if installed == true { nextTry = retryAt }
+            if installed == true { s.nextTries[row] = retryAt }
         }
         // Gone on the server (S12.1, its hour of margin): "No longer available".
         guard UInt64(max(0, load.expiresAt)) > now + 3_600_000 || load.expiresAt == 0 else { return await finish(state: .expired) }

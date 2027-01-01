@@ -376,8 +376,7 @@ func (s *Service) ownerPushTx(ctx context.Context, tx pgx.Tx, body string, limit
 	if err != nil || tag.RowsAffected() == 0 {
 		return err
 	}
-	_, err = tx.Exec(ctx, `SELECT pg_notify($1, '')`, chanPush)
-	return err
+	return db.Notify(ctx, tx, chanPush, "")
 }
 
 // RemindReports is the hourly report_reminder job: one "Report waiting" push

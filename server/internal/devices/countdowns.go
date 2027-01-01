@@ -869,7 +869,7 @@ func (s *Service) applyCountdown(ctx context.Context, tx pgx.Tx, c *conversation
 			return nil, "", err
 		}
 	}
-	if _, err := tx.Exec(ctx, `SELECT pg_notify($1, '')`, chanPush); err != nil {
+	if err := db.Notify(ctx, tx, chanPush, ""); err != nil {
 		return nil, "", err
 	}
 	passive := map[ids.ID]bool{}
@@ -962,8 +962,7 @@ func endLingeringCountdown(ctx context.Context, tx pgx.Tx, key, by string, now t
 	if err != nil || tag.RowsAffected() == 0 {
 		return err
 	}
-	_, err = tx.Exec(ctx, `SELECT pg_notify($1, '')`, chanPush)
-	return err
+	return db.Notify(ctx, tx, chanPush, "")
 }
 
 // endLingeringAfterStart runs after the push-to-start job of key, while key
@@ -987,8 +986,7 @@ func endLingeringAfterStart(ctx context.Context, q db.Querier, key string, now t
 	if err != nil || tag.RowsAffected() == 0 {
 		return err
 	}
-	_, err = q.Exec(ctx, `SELECT pg_notify($1, '')`, chanPush)
-	return err
+	return db.Notify(ctx, q, chanPush, "")
 }
 
 // applyCountdownChange applies a `countdown_change`, only by the countdown's
@@ -1054,7 +1052,7 @@ func (s *Service) applyCountdownChange(ctx context.Context, tx pgx.Tx, c *conver
 		return false, err
 	}
 	if tag.RowsAffected() > 0 {
-		if _, err := tx.Exec(ctx, `SELECT pg_notify($1, '')`, chanPush); err != nil {
+		if err := db.Notify(ctx, tx, chanPush, ""); err != nil {
 			return false, err
 		}
 	}
@@ -1075,8 +1073,7 @@ func endCountdown(ctx context.Context, tx pgx.Tx, key, state string, now time.Ti
 	if err != nil || tag.RowsAffected() == 0 {
 		return err
 	}
-	_, err = tx.Exec(ctx, `SELECT pg_notify($1, '')`, chanPush)
-	return err
+	return db.Notify(ctx, tx, chanPush, "")
 }
 
 // deleteAccountCountdowns runs in Delete Account: the account's countdowns are
@@ -1170,7 +1167,7 @@ func deleteAccountCountdownsWithTargets(ctx context.Context, tx pgx.Tx, account 
 		return fmt.Errorf("delete account countdowns delete starts: %w", err)
 	}
 	if purgeCount > 0 {
-		if _, err := tx.Exec(ctx, `SELECT pg_notify($1, '')`, chanPush); err != nil {
+		if err := db.Notify(ctx, tx, chanPush, ""); err != nil {
 			return fmt.Errorf("delete account countdowns notify: %w", err)
 		}
 	}

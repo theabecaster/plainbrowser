@@ -142,6 +142,27 @@ import Testing
         #expect(store.state == .declined, "an answer is final: turning it on later changes nothing here")
     }
 
+    @Test func aClearDropsTheSiteAndKeepsTheSession() throws {
+        let suite = "plain.tests.darkPagesSuggestion.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = DarkPagesSuggestionStore(defaults: defaults)
+        store.forgetSite()
+        #expect(store.state == .neverAsked)
+
+        store.state = .ignored(site: "a.example", session: 3)
+        store.forgetSite()
+        #expect(store.state == .ignored(site: "", session: 3))
+        #expect(!store.state.mayShow(onSite: "a.example", session: 3), "not again in the same session")
+        #expect(store.state.mayShow(onSite: "a.example", session: 4), "any site, next time")
+
+        for answer in [DarkPagesSuggestion.declined, .accepted] {
+            store.state = answer
+            store.forgetSite()
+            #expect(store.state == answer)
+        }
+    }
+
     @Test func settingsSwitchCountsAsAccepted() throws {
         let suite = "plain.tests.darkPagesSuggestion.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))

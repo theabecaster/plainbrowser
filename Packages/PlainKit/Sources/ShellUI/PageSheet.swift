@@ -39,6 +39,14 @@ struct PageSheetModel {
     var rows: [Row] = []
 }
 
+/// The page an open sheet names: what it copies and shares, also once the tab shows another.
+struct NamedPage {
+    let url: URL
+    let title: String?
+    let tabID: TabID
+    let isPrivate: Bool
+}
+
 /// The page sheet's space above, between and under its rows: the regular one, or closed up as far as the rows need to show in a
 /// room too short for them.
 struct PageSheetSpacing: Equatable {

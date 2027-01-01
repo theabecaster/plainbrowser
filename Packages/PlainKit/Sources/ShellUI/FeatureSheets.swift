@@ -371,6 +371,7 @@ nonisolated struct LiveSettingsStore: SettingsStoring {
 nonisolated struct ShellHistoryStore: HistoryStoring {
     let database: AppDatabase
     let settle: @MainActor @Sendable () async -> Void
+    var suggestions = DarkPagesSuggestionStore()
 
     func visits(matching query: String, limit: Int) async throws -> [HistoryVisit] {
         await settle()
@@ -385,6 +386,7 @@ nonisolated struct ShellHistoryStore: HistoryStoring {
     func clearHistory(since start: Date?) async throws {
         await settle()
         try await database.clearHistory(since: start)
+        suggestions.forgetSite()
     }
 }
 
@@ -422,6 +424,7 @@ nonisolated struct LiveBrowsingDataClearer: BrowsingDataClearing {
     struct CommentMentionsNotCleared: Error {}
     /// Where the clear's notices go; a test's own center reaches only its own stores and icon services.
     var notices: NotificationCenter = .default
+    var suggestions = DarkPagesSuggestionStore()
 
     func clearHistoryAndData() async throws {
         let notices = notices
@@ -436,6 +439,8 @@ nonisolated struct LiveBrowsingDataClearer: BrowsingDataClearing {
         await MainActor.run { notices.post(name: FaviconService.storedIconsWillClear, object: nil) }
         #endif
         await settle()
+        // First: a clear that fails halfway leaves no name behind.
+        suggestions.forgetSite()
         let others = await otherProfiles()
         for history in [database] + others.map(\.1) {
             try await history.clearHistory(since: nil)

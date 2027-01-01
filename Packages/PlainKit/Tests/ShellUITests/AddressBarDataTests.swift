@@ -1,7 +1,8 @@
 import BrowserCore
 import Foundation
+import PlainSQLite
 @testable import ShellUI
-import Storage
+@testable import Storage
 import Testing
 
 @MainActor
@@ -176,6 +177,23 @@ struct AddressBarDataTests {
         #expect(await data.favorites().first?.title == nil, "a blank title falls back to the address")
         #expect(await data.setFavorite(false, url: url, title: nil))
         #expect(await data.isFavorite(url) == false)
+    }
+
+    /// "No favorite, not saved" would offer to add what is there already.
+    @Test func marksThatCannotBeReadAreNotKnown() async throws {
+        let database = try AppDatabase.inMemory()
+        let data = LiveAddressBarData()
+        let url = URL(string: "https://a.example/page")!
+        let early: PageMarks? = await data.pageMarks(for: url)
+        #expect(early == nil, "the database is not open yet")
+        await data.attach(database)
+        #expect(await data.setFavorite(true, url: url, title: "A"))
+        let read: PageMarks? = await data.pageMarks(for: url)
+        #expect(read?.isFavorite == true)
+        #expect(read?.isSaved == false)
+        try await database.writer.write { db in try db.execute(sql: "DROP TABLE \"\(Schema.readingListItem)\"") }
+        let failed: PageMarks? = await data.pageMarks(for: url)
+        #expect(failed == nil)
     }
 
     @Test func historyGoesThroughTheDatabaseRecorder() async throws {

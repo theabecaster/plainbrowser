@@ -223,7 +223,7 @@ extension BrowserViewController {
             tabsUI.toast.show(String(localized: "Added to Favorites"))
         case .readLater:
             guard let tab = currentTab, let url = pageAddress else { return }
-            saveForLater(tab, url: url)
+            saveForLater(tab, url: url, title: tab.title)
         case .nextTab:
             tabsUI.swipe.switchTab(side: 1)
         case .previousTab:

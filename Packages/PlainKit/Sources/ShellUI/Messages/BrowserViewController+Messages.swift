@@ -1456,10 +1456,10 @@ extension BrowserViewController {
     }
 
     /// The page as a card to a conversation (`ControlRules.sendInPlain`).
-    func sendInPlainMenuItem(_ rules: ControlRules) -> UIAction? {
+    func sendInPlainMenuItem(_ rules: ControlRules, page: NamedPage? = nil) -> UIAction? {
         guard rules.sendInPlain, let model = messagesModel, !model.conversations.isEmpty else { return nil }
         let action = UIAction(title: String(localized: "Send in Plain"), image: UIImage(systemName: "paperplane")) { [weak self] _ in
-            self?.showSendInPlain(source: "row")
+            self?.showSendInPlain(source: "row", page: page)
         }
         action.accessibilityIdentifier = "menu.sendInPlain"
         return action
@@ -1559,10 +1559,11 @@ extension BrowserViewController {
         }
     }
 
-    func showSendInPlain(source: String) {
-        guard let model = messagesModel, let url = pageAddress, presentedViewController == nil else { return }
+    /// `page`: the one the open More sheet names; none: the page on screen.
+    func showSendInPlain(source: String, page: NamedPage? = nil) {
+        guard let model = messagesModel, let url = page?.url ?? pageAddress, presentedViewController == nil else { return }
         Signposts.signposter.emitEvent(Signposts.messagesSendPage, "\(source)")
-        let title = currentTab?.title
+        let title = if let page { upToDate(page).title } else { currentTab?.title }
         let host = SendPageView.makeController(
             model: model, url: url, title: title,
             onCancel: { [weak self] in self?.closeSheet() },

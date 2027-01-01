@@ -370,6 +370,9 @@ simplified"). Columns are states of the tab on screen.
    Share; otherwise it is a page row that shows only where it applies.
 6. The default sheet on a page fits the SE and the Duo's outer screen at the default text size
    without scrolling.
+7. An open sheet copies, shares, sends and saves the page it names, address and title together, also
+   once the tab under it shows another (a redirect). Print and Save as PDF act on the page on screen.
+   Favorite and Read Later are left out while it is not known whether that page is there already.
 
 Layout, top to bottom:
 

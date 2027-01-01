@@ -36,10 +36,13 @@ public struct FocusContent: Equatable, Sendable {
 }
 
 public struct PageMarks: Hashable, Sendable {
+    /// The address they were read for: they say nothing of another.
+    public let url: URL
     public var isFavorite: Bool
     public var isSaved: Bool
 
-    public init(isFavorite: Bool, isSaved: Bool) {
+    public init(url: URL, isFavorite: Bool, isSaved: Bool) {
+        self.url = url
         self.isFavorite = isFavorite
         self.isSaved = isSaved
     }
@@ -63,7 +66,8 @@ public protocol AddressBarData: AnyObject {
     func isFavorite(_ url: URL) async -> Bool
     /// Adds `url` to the end of the favorites, or removes it. Returns false when it couldn't.
     func setFavorite(_ isFavorite: Bool, url: URL, title: String?) async -> Bool
-    func pageMarks(for url: URL) async -> PageMarks
+    /// Nil when they could not be read: not known, never "no favorite, not saved".
+    func pageMarks(for url: URL) async -> PageMarks?
     /// Saves the page for later (again: it moves to the top, unread). Returns false when it couldn't.
     func saveForLater(_ page: SavedPage) async -> Bool
     func removeFromReadingList(url: URL) async -> Bool
@@ -392,11 +396,9 @@ public final class LiveAddressBarData: AddressBarData {
         return (try? await database.favorite(for: url)) != nil
     }
 
-    public func pageMarks(for url: URL) async -> PageMarks {
-        guard let database = await database(for: profile), let marks = try? await database.marks(for: url) else {
-            return PageMarks(isFavorite: false, isSaved: false)
-        }
-        return PageMarks(isFavorite: marks.isFavorite, isSaved: marks.isSaved)
+    public func pageMarks(for url: URL) async -> PageMarks? {
+        guard let database = await database(for: profile), let marks = try? await database.marks(for: url) else { return nil }
+        return PageMarks(url: url, isFavorite: marks.isFavorite, isSaved: marks.isSaved)
     }
 
     public func saveForLater(_ page: SavedPage) async -> Bool {

@@ -32,6 +32,8 @@ extension MessagesEngine {
             }
             wakeOutbox()
         }
+        // The waits for friends from before Plain was away run again.
+        startFriendLooks()
         if s.pathTask == nil, let returns = config.networkReturns {
             // The watch does not tell what changed while Plain was away.
             linkPace.forget()
@@ -1078,6 +1080,7 @@ extension MessagesEngine {
             guard s.live, startStore.sameLease(s.store) else { return nil }
             await resumeHeldNow(from: r.accountID)
             guard s.live else { return nil }
+            friendMayBeBack(r.accountID, .devices)
             // A friend's new device learns this account's name and its groups' names.
             let after = Set(s.trust[r.accountID]?.head.list.devices.map(\.deviceID) ?? [])
             if r.accountID != own.account, !before.isEmpty, !after.subtracting(before).isEmpty { await resendAccountData(to: r.accountID) }
@@ -1090,6 +1093,8 @@ extension MessagesEngine {
         case .accountDeleted(let r):
             _ = try await settleTrust([TrustItem(account: r.accountID, event: .deleted(nil))]) { db in try self.commitQueue(r.q, in: db) }[0].get()
             guard s.live, startStore.sameLease(s.store) else { return nil }
+            // What waited for them says that it will not go.
+            friendMayBeBack(r.accountID, .devices)
             return r.accountID
         case .conversationState(let r):
             let state: StoredConversationState = switch r.state { case .accepted: .active; case .request: .request; case .deleted: .deleted }

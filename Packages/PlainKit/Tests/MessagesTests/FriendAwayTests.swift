@@ -98,6 +98,19 @@ import Testing
             await ben.engine.setActive(true)
         }
 
+        /// Time passes while he is away; the look it brings has ended.
+        func pass(days: Double) async throws {
+            time.pass(days * 86_400)
+            try await eventually("looked") { await rows().first.map { $0.next > now } == true }
+        }
+
+        /// He is back, and Ana opens the chat.
+        func backAndOpened() async {
+            await back()
+            time.pass(FixedChoices.messagesAwayLookGap + 1)
+            await ana.engine.setVisible(true, conversationID: conversation)
+        }
+
         /// Ben's texts from Ana since he went away.
         func came() async -> [String] { Array(await ben.texts(in: conversation).dropFirst(2)) }
 
@@ -253,12 +266,11 @@ import Testing
         try await a.ana.engine.unsend(messageID: three, conversationID: a.conversation)
         #expect(await a.ana.texts(in: a.conversation).suffix(2) == ["one, better", "two"])
         // Days later, a text that never left can still be taken back.
-        a.time.pass(3 * 86_400)
+        try await a.pass(days: 3)
         let two = try #require(await a.ana.item("two", in: a.conversation))
         #expect(two.canUnsend)
         try await a.ana.engine.unsend(messageID: two.id, conversationID: a.conversation)
-        await a.back()
-        await a.ana.engine.setVisible(true, conversationID: a.conversation)
+        await a.backAndOpened()
         try await eventually("Ben has the text as it is now", seconds: 30) { await a.came() == ["one, better"] }
         try await eventually("nothing is left") { await a.rows().isEmpty }
         #expect(await a.came() == ["one, better"])
@@ -312,10 +324,9 @@ import Testing
         #expect(await a.server.count("POST /v1/attachments") == 0)
         #expect(await media.item(photo, on: a.ana, in: a.conversation)?.delivery == .waitingToSend)
         _ = await a.ana.send("after", in: a.conversation)
-        a.time.pass(40 * 86_400)
+        try await a.pass(days: 40)
         #expect(await a.server.count("POST /v1/attachments") == 0)
-        await a.back()
-        await a.ana.engine.setVisible(true, conversationID: a.conversation)
+        await a.backAndOpened()
         try await eventually("both, in order", seconds: 30) { await a.came() == ["media:1:look", "after"] }
         await a.stop()
     }
@@ -354,7 +365,7 @@ import Testing
     @Test func aDeletedAccountEndsTheWait() async throws {
         let a = try await Away.make()
         let id = try await a.waiting("one")
-        try await a.ben.engine.deleteAccount()
+        await a.server.inject(["kind": "account_deleted", "at": a.time.clock.now, "account_id": a.account.uuidString], to: "ana")
         try await eventually("Ana knows") { await a.ana.engine.pin(of: a.account)?.deleted == true }
         try await eventually("not sent", seconds: 30) { await a.delivery("one") == .failed }
         #expect(await !a.posted(id))
@@ -372,16 +383,19 @@ import Testing
         let one = try await a.waiting("one")
         let two = await a.ana.send("two", in: a.conversation, replyTo: one)
         try await a.ana.engine.edit(messageID: one, conversationID: a.conversation, text: "one, better")
+        try await a.ana.engine.react(emoji: "👍", messageID: two, conversationID: a.conversation)
         let written = try #require(await a.ana.item("two", in: a.conversation)).sentAt
-        a.time.pass(75 * 86_400)
-        await a.back()
-        await a.ana.engine.setVisible(true, conversationID: a.conversation)
+        try await a.pass(days: 75)
+        await a.backAndOpened()
         try await eventually("Ben has both", seconds: 30) { await a.came() == ["one, better", "two"] }
         let posted = await a.server.postedBundleClientIDs
         #expect(!posted.contains { [one, two].contains($0.uuidString) })
         let got = await a.ben.engine.messages(conversationID: a.conversation, limit: 50).items.suffix(2)
         #expect(got.last?.reply?.messageID == got.first?.id)
         #expect(got.first?.editCount == 0)
+        try await eventually("the reaction found it") {
+            await a.ben.engine.messages(conversationID: a.conversation, limit: 50).items.last?.reactions.map(\.emoji) == ["👍"]
+        }
         try await eventually("sent here too") { await a.delivery("two") ?? .sending >= .sent }
         #expect(await a.ana.texts(in: a.conversation).suffix(2) == ["one, better", "two"])
         #expect(await a.ana.item("two", in: a.conversation)?.reply?.messageID == a.ana.item("one, better", in: a.conversation)?.id)
@@ -399,10 +413,9 @@ import Testing
     @Test func aLostTryAfterALongWaitGoesAgain() async throws {
         let a = try await Away.make()
         try await a.waiting("one")
-        a.time.pass(20 * 86_400)
+        try await a.pass(days: 20)
         await a.server.fail("/v1/bundles", times: 3, of: "ana")
-        await a.back()
-        await a.ana.engine.setVisible(true, conversationID: a.conversation)
+        await a.backAndOpened()
         try await eventually("Ben has it", seconds: 30) {
             a.time.pass(1)
             return await a.came() == ["one"]
@@ -411,6 +424,6 @@ import Testing
     }
 }
 
-private extension MessagesEngine {
+extension MessagesEngine {
     func forgetDevicesForTest() { scope?.offered = [:] }
 }

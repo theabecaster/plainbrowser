@@ -396,7 +396,7 @@ extension MessagesEngine {
                 db,
                 sql: """
                     SELECT m.id, m.client_id FROM outbox o JOIN message m ON m.id = o.message_id WHERE o.kind = 0 AND o.state = 6 AND o.message_id IS NOT NULL
-                      AND o.last_error IS NOT '\(Self.uploadHeld)' AND (
+                      AND o.last_error IS NOT '\(Self.uploadHeld)' AND NOT \(Self.waitsForFriend("o")) AND (
                       EXISTS (SELECT 1 FROM attachment a WHERE a.message_id = o.message_id AND a.direction = 1 AND a.state IN (10, 11))
                         AND NOT EXISTS (SELECT 1 FROM attachment a WHERE a.message_id = o.message_id AND a.direction = 1 AND a.state IN (10, 11) AND a.next_attempt_at > ? AND a.next_attempt_at <= ?)
                       OR NOT EXISTS (SELECT 1 FROM attachment a WHERE a.message_id = o.message_id AND a.direction = 1 AND a.state IN (10, 11))
@@ -440,7 +440,7 @@ extension MessagesEngine {
         if let next = due.next { wakeTransfers(at: UInt64(next)) }
     }
 
-    private func wakeTransfers(at time: UInt64) {
+    func wakeTransfers(at time: UInt64) {
         guard let s = scope, time < s.transferWakeAt else { return }
         let key = Self.bound ?? current.key
         s.transferWake?.cancel()
@@ -622,7 +622,7 @@ extension MessagesEngine {
         let read = try? await startStore.read { db -> (items: [UploadItem], client: Data, conversation: String, outboxID: Int64)? in
             guard let m = try Row.fetchOne(
                 db,
-                sql: "SELECT m.client_id, c.server_id, o.id AS outbox_id FROM message m JOIN conversation c ON c.id = m.conversation_id JOIN outbox o ON o.message_id = m.id AND o.kind = 0 WHERE m.id = ? AND m.client_id = ? AND o.state = 6 AND o.last_error IS NOT '\(Self.uploadHeld)'",
+                sql: "SELECT m.client_id, c.server_id, o.id AS outbox_id FROM message m JOIN conversation c ON c.id = m.conversation_id JOIN outbox o ON o.message_id = m.id AND o.kind = 0 WHERE m.id = ? AND m.client_id = ? AND o.state = 6 AND o.last_error IS NOT '\(Self.uploadHeld)' AND NOT \(Self.waitsForFriend("o"))",
                 arguments: [message, expected]
             ) else { return nil }
             let items = try Row.fetchAll(
@@ -655,6 +655,8 @@ extension MessagesEngine {
             wakeTransfers(at: UInt64(wait))
             return
         }
+        guard await friendTakesUpload(conversation, message: message, client: client) else { return }
+        if Task.isCancelled || !s.live { return }
         // An earlier item whose object ends before the message is surely sent goes up again.
         var items = read.items
         let expired = items.indices.filter { endsTooSoon(items[$0]) }

@@ -950,7 +950,9 @@ extension MessagesEngine {
             guard let ref = try Self.messageRef(messageID, conversation: conversation, in: db) else { return (.notFound, nil, nil) }
             guard ref.author == own.account, ref.state != .unsent else { return (.notAllowed, nil, nil) }
             let age = now - min(now, ref.sentAt)
-            guard Self.canUnsend(age: age, confirmed: ref.seq != nil) || (retracting && age <= MessagesRules.unsendAcceptWindowMs)
+            // One that waits for a friend never left, however long ago it was written.
+            guard try Self.canUnsend(age: age, confirmed: ref.seq != nil) || (retracting && age <= MessagesRules.unsendAcceptWindowMs)
+                || db.int("SELECT 1 FROM outbox o WHERE o.message_id = ? AND o.kind = 0 AND \(Self.heldByFriend("o"))", [ref.rowID]) != nil
             else { return (.tooLate, nil, nil) }
             // Undo Send of a countdown ends its Lock Screen cards on the server too.
             let unsendCountdown: Wire.BundleRequest.CountdownChange? = (try db.int("SELECT 1 FROM countdown WHERE message_id = ? AND void = 0", [ref.rowID]) != nil)
@@ -1591,6 +1593,7 @@ extension MessagesEngine {
                 // In the background nobody reads it: the return reads what shows then
                 // (`setActive`).
                 if active { await markRead(conversationID: conversationID) }
+                await friendMayBeBack(in: conversation)
                 startVisibleSignal()
                 await syncOpenChatLoads()
             } else if wasVisible {

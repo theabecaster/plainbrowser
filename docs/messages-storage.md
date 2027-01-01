@@ -1026,6 +1026,15 @@ Accepted limits:
   that commits before the request starts. Every retry sends those exact bytes, so the server's
   same-hash rule returns the first answer. The bundle is resealed only after a refusal
   that records nothing (D7); then `bundle` is cleared and the row returns to `ready`.
+  **A fresh client id.** The server takes a client id of at most 30 days, and `sender_ts` is its
+  time (protocol §8). A `ready` message of a chat of two whose id is older than
+  `messagesRenewIDAfter` gets a new one just before it is sealed, unless a try under the old one
+  had no answer (`outbox.unanswered`, S6.15). One transaction moves everything that names it here:
+  its `message` and `outbox` rows, its countdown, and the replies waiting behind it. The old id's
+  replay key is written (R4). Its edits become its words, and the queued ones go: an edit is as old
+  as the message. Nobody else ever saw the old id, so it stays one message everywhere. `sent_at`
+  stays the time it was written on this phone; every other device shows the new id's time, when it
+  went.
 - **S6.15 Outcomes.** An answer acts only through its outbox row: it is looked up by client id
   inside the outcome's transaction, and when it is gone (its envelope was ingested first, or it
   was deleted) the answer changes nothing (R3). Only an outbox item of kind `message` ever sets
@@ -1073,6 +1082,18 @@ Accepted limits:
 - **S6.16 Order.** One outbox item per conversation is in flight at a time, oldest `id` first, so
   the server's `seq` order is the send order. One item is in flight at a time across all
   conversations; one that waits holds back only its own.
+  **A message that waits for a friend** (protocol §7 rule 3) has `last_error` `prekey_wait` in a
+  chat of two, state `ready`, or `uploading` for photos and files, which go up only when the
+  message can go. The outbox passes it by, so no other chat waits for it; messages after it in its
+  chat wait behind it, and a reaction, edit or unsend of another message goes past. It never
+  becomes `failed` for waiting. Looks at the friend's devices let it go: one at a time, off the
+  outbox's path, all friends waited for in one pass, on the ladder `messagesAwayLooks`
+  (`attempts`, `next_attempt_at`). A connect, the chat opened, a new device list, an envelope from
+  them and their devices read for another reason look sooner, at most once in
+  `messagesAwayLookGap`. Nobody blocked is looked for. Once one can take it, every waiting message
+  of the chat begins its tries anew, and one whose uploaded objects end soon goes up again. It can
+  be edited and unsent for as long as it waits. A deleted account ends the wait: "Not
+  Delivered".
 - **S6.17 Receipts and read positions.** A queue batch makes one `receipt` item per sender and state
   (up to 100 messages each), and a group's `read` one for each new position. None replaces an older
   one: each names messages of its own. They are the exception to S6.16's order: they keep it among
@@ -1617,7 +1638,7 @@ chunks of 500 rows per write transaction, so no write blocks the writer for long
 | S13.3 Parked effects, failure records, unanswered sends | `outbox.unanswered` records older than 61 days dropped; `pending_effect` with `sent_at` older than 61 days deleted (its target can no longer arrive); `receive_failure` rows older than 61 days deleted |
 | S13.4 Evidence | `message_evidence` past `keep_until` deleted |
 | S13.5 Attachments | `remote` and `failed` past `expires_at` become `expired` |
-| S13.6 Outbox | items whose client id is older than 30 days become `expired` (S6.15); an `accepted` edit or reaction whose own envelope never came (its queue row expired) is deleted then, with its pending drawing (limit L4) |
+| S13.6 Outbox | items whose client id is older than 30 days become `expired` (S6.15), but for a message that never left a chat of two (S6.14); an `accepted` edit or reaction whose own envelope never came (its queue row expired) is deleted then, with its pending drawing (limit L4) |
 | S13.7 Holds | none expire on time alone; a hold ends when its attachment is stored, terminal, or past `expires_at` (S6.4, S12.1) |
 | S13.8 Own prekeys | The private key is deleted from the Keychain, and the row set to state 2, once every queue number up to its `watermark` is at or below `queue_committed`, and at `delete_by` at the latest (protocol §7 rule 6). Rows in state 2 are removed after `delete_by` |
 | S13.11 Held and sent | `held_envelope` rows are cleaned up by age only while their conversation is not here (S6.1); `sent_record` rows (and their audience) older than 7 days deleted |

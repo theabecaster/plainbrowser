@@ -83,12 +83,34 @@ import Testing
     }
 
     @Test(arguments: [
+        ("https://x.example/%s", "https://x.example/a%2Fb%40c"),
+        ("https://x.example?%s", "https://x.example?a%2Fb%40c"),
+        ("https://x.example/#q=%s", "https://x.example/#q=a%2Fb%40c"),
+        ("http://me:word@x.example:8080/find?q=%s", "http://me:word@x.example:8080/find?q=a%2Fb%40c"),
+    ])
+    func theWordsGoInThePathTheQueryOrTheFragment(template: String, expected: String) throws {
+        let engine = try SearchEngine.custom(name: "X", template: template)
+        #expect(engine.resultsURL(for: "a/b@c")?.absoluteString == expected)
+    }
+
+    @Test(arguments: [
         ("Name", "https://example.com/search?q=", SearchEngine.TemplateError.missingPlaceholder),
         ("Name", "example.com/search?q=%s", .notAWebURL),
         ("Name", "ftp://example.com/?q=%s", .notAWebURL),
         ("Name", "javascript:alert(%s)", .notAWebURL),
         ("Name", "https:///?q=%s", .notAWebURL),
         ("  ", "https://example.com/?q=%s", .emptyName),
+        ("Name", "https://%s/", .notAWebURL),
+        ("Name", "https://%s.example.com/", .notAWebURL),
+        ("Name", "https://example.%s/?q=%s", .notAWebURL),
+        ("Name", "https://example.com%s", .notAWebURL),
+        ("Name", "https://%s\u{301}.example.com/?q=%s", .notAWebURL),
+        ("Name", "https://%s@example.com/?q=%s", .notAWebURL),
+        ("Name", "https://me:%s@example.com/?q=%s", .notAWebURL),
+        ("Name", "https://example.com:%s/?q=%s", .notAWebURL),
+        ("Name", "https://example.com:80%s/?q=%s", .notAWebURL),
+        ("Name", "%s://example.com/?q=%s", .notAWebURL),
+        ("Name", "http%s://example.com/?q=%s", .notAWebURL),
     ])
     func invalidCustomTemplates(name: String, template: String, error: SearchEngine.TemplateError) {
         #expect(throws: error) { try SearchEngine.custom(name: name, template: template) }

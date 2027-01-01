@@ -137,6 +137,19 @@ import Testing
         #expect(try await database.settings().searchEngine == .google)
     }
 
+    @Test func aStoredEngineWithTheWordsInItsHostIsNone() async throws {
+        let database = try AppDatabase.inMemory()
+        try await database.writer.write { db in
+            try db.execute(sql: """
+                INSERT OR REPLACE INTO setting (key, value) VALUES ('searchEngine', 'custom'), ('tabLayout', 'right'),
+                ('customSearchEngine', '{"name":"Mine","template":"https://%s.search.example/?q=%s"}')
+                """)
+        }
+        #expect(try await database.settings().searchEngine == .google)
+        #expect(try await database.settings().tabLayout == .right)
+        #expect(try await database.savedCustomSearchEngine() == nil)
+    }
+
     /// Before Above/Left/Right, Tab Layout stored "regular" or "sideTabs".
     @Test func olderTabLayoutValuesMapToTheNewOnes() async throws {
         let database = try AppDatabase.inMemory()

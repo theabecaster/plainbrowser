@@ -223,6 +223,93 @@ extension MessagesEngine {
         await s.pair.stop()
     }
 
+    /// What takes a store back to before a migration.
+    struct Missing: Sendable, CustomTestStringConvertible {
+        let migration: String, undo: [String]
+        var testDescription: String { migration }
+
+        static let parts = Missing(migration: "m30.upload-parts", undo: [
+            "DROP TRIGGER attachment_upload_ad", "DROP TRIGGER attachment_upload_au", "DROP TABLE upload_end",
+            "ALTER TABLE attachment DROP COLUMN whole_cut", "ALTER TABLE attachment DROP COLUMN replaced",
+        ])
+        static let heldRoom = Missing(migration: "m32.held-room", undo: [
+            "DROP INDEX held_envelope_on_conversation", "DROP INDEX held_envelope_on_version", "DROP INDEX held_envelope_on_sender",
+            "DROP INDEX held_commit_on_actor", "ALTER TABLE held_envelope DROP COLUMN membership_version",
+            "CREATE INDEX held_envelope_on_conversation ON held_envelope(conversation_server_id, reason)",
+        ])
+    }
+
+    /// A phone may have any two of the last three migrations: the one it lacks is applied late, the
+    /// store is then as a new one, and the whole upload that waited goes on.
+    @Test(.timeLimit(.minutes(2)), arguments: [Missing.parts, .heldRoom])
+    func aStoreTakesAMigrationItLacksLate(missing: Missing) async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "upload-late-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let s = try await send(folder: folder) { server in
+            await server.fail("PUT /bucket/", times: 0)
+            await server.hold("PUT /bucket/")
+        }
+        try await eventually("on its way") { await s.server.waitingCount("PUT /bucket/") == 1 }
+        let copy = folder.appending(path: "again"), clock = s.pair.clock
+        await s.pair.ana.engine.setActive(false)
+        await s.pair.ana.probe.stop()
+        try await s.pair.ana.engine.copyForTest(folder.appending(path: "ana"), to: copy)
+        await s.server.dropCancelledRequests()
+        await s.pair.ana.engine.stopTransfers()
+
+        // Every table, column, index and trigger, and every row.
+        let schema: @Sendable (Database) throws -> [String] = { db in
+            try Row.fetchAll(db, sql: "SELECT type, name, tbl_name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name").map {
+                let sql: String? = $0["sql"]
+                return "\($0["type"] as String) \($0["name"] as String) \($0["tbl_name"] as String) "
+                    + (sql ?? "").split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            }
+        }
+        let columns: @Sendable (Database) throws -> [String: [String]] = { db in
+            var out: [String: [String]] = [:]
+            for table in try String.fetchAll(db, sql: "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name != 'grdb_migrations'") {
+                out[table] = try String.fetchAll(db, sql: "SELECT name FROM pragma_table_info('\(table)') ORDER BY cid")
+            }
+            return out
+        }
+        let contents: @Sendable (Database) throws -> [String: [String]] = { db in
+            try columns(db).reduce(into: [:]) { out, table in
+                let list = table.value.map { "quote(\"\($0)\")" }.joined(separator: " || '|' || ")
+                out[table.key] = try String.fetchAll(db, sql: "SELECT \(list) FROM \"\(table.key)\" ORDER BY 1")
+            }
+        }
+        let fresh = try MessagesStore.inMemory()
+        let new = try await fresh.read { try schema($0) }, newColumns = try await fresh.read { try columns($0) }
+        let pool = try DatabasePool(path: copy.appending(path: "messages.sqlite").path, label: "upload.late") { _ in }
+        let rows = try await pool.read { try contents($0) }
+        #expect(rows["attachment"]?.count == 1 && rows["outbox"]?.isEmpty == false)
+        try await pool.write { db in
+            for sql in missing.undo { try db.execute(sql: sql) }
+            try db.execute(sql: "DELETE FROM grdb_migrations WHERE identifier = ?", arguments: [missing.migration])
+        }
+        #expect(try await pool.read { try MessagesStore.migrator.appliedMigrations($0) } == MessagesStore.migrator.identifiers.filter { $0 != missing.migration })
+        #expect(try await pool.read { try schema($0) } != new)
+        try MessagesStore.migrator.migrate(pool)
+        #expect(try await pool.read { try schema($0) } == new)
+        #expect(try await pool.read { try columns($0) } == newColumns)
+        #expect(try await pool.read { try contents($0) } == rows)
+        #expect(try await pool.read { try MessagesStore.migrator.appliedMigrations($0) } == MessagesStore.migrator.identifiers)
+        try pool.close()
+
+        let back = await TestDevice.make(
+            transport: s.server, baseURL: Pair.base, secret: "x", secrets: s.pair.ana.secrets, directory: copy, sleep: s.pair.sleep, now: { clock.now }
+        )
+        await back.engine.boot()
+        await s.server.release("PUT /bucket/")
+        await back.engine.setActive(true)
+        try await eventually("Ben has the message", seconds: 60) { MediaTests.file(await media.item(s.id, on: s.pair.ben, in: s.pair.conversation)) != nil }
+        #expect(await s.server.resumableReserves == 1)
+        await checkParts(s)
+        await back.engine.setActive(false)
+        await back.probe.stop()
+        await s.pair.stop()
+    }
+
     /// The parts are all there and the phone has neither file any more: a restored phone, or one that
     /// was cleaned.
     @Test(.timeLimit(.minutes(2))) func aWholeUploadNeedsNoFile() async throws {

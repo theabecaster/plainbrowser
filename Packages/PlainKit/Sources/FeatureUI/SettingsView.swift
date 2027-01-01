@@ -75,7 +75,7 @@ public struct SettingsView: View {
         }
         .tint(Style.accent)
         .task { await model.load() }
-        .task { await privacyReport?.load() }
+        .task { await privacyReport?.follow() }
         .task { await autoFill?.load() }
         // Back from the system's Settings, which an iPad can show beside Plain, so a return to the
         // foreground is not enough. Only this window's return counts: another one's says nothing of
@@ -86,10 +86,6 @@ public struct SettingsView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: DefaultBrowserPrompts.changed)) { _ in
             withAnimation(Motion.orCrossfade(Motion.content)) { offersDefaultBrowser = DefaultBrowserPrompts.showsSettingsRow() }
-        }
-        // Clear History and Data empties the report too.
-        .onChange(of: model.isClearing) { _, clearing in
-            if !clearing { Task { await privacyReport?.load() } }
         }
     }
 

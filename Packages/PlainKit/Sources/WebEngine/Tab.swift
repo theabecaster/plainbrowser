@@ -200,7 +200,7 @@ public final class Tab: Identifiable {
     /// The title of the page `onVisit` reported last arrived or changed.
     @ObservationIgnored public var onVisitTitleChange: ((URL, String) -> Void)?
     /// Called on the main thread when trackers the page had not had are blocked on it, with the
-    /// page's host and when the page reported them. The shell never records a private tab's.
+    /// page's host and when they were blocked. The shell never records a private tab's.
     @ObservationIgnored public var onTrackersBlocked: ((_ pageHost: String, _ trackers: [String], _ blockedAt: Date) -> Void)?
 
     @ObservationIgnored weak var pool: WebViewPool?

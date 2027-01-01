@@ -371,8 +371,9 @@ simplified"). Columns are states of the tab on screen.
 6. The default sheet on a page fits the SE and the Duo's outer screen at the default text size
    without scrolling.
 7. An open sheet copies, shares, sends and saves the page it names, address and title together, also
-   once the tab under it shows another (a redirect). Print and Save as PDF act on the page on screen.
-   Favorite and Read Later are left out while it is not known whether that page is there already.
+   once the tab under it shows another (a redirect). Its Privacy Report is that page's too. Print and
+   Save as PDF act on the page on screen. Favorite and Read Later are left out while it is not known
+   whether that page is there already.
 
 Layout, top to bottom:
 
@@ -413,7 +414,7 @@ rows from the window's chips on.
 | Desktop Site (checked while on) | — | http(s) | http(s) | http(s) | — | — | Stays on a failed page, where a remembered choice can be the cause: the switch back retries the load. Checked when the page that shows is the desktop site, whatever the next page will be. A choice is remembered for the site and wins over the fold (§7). |
 | Content Blocking (checked while on) | — | http(s) | http(s) | http(s) (blocking can cause the failure) | — | — | Applies by reloading. Private tabs: kept for the private session only; a site a private tab has not decided follows the regular choice. Off stops ad and tracker blocking; the cookie list follows Cookie Banner Blocking. |
 | Open Blocked Pages (Site Settings, under Content Blocking) | — | on a site where the user chose Open Anyway, blocking on | on a site where the user chose Open Anyway, blocking on | as Loaded (the address tried) | — | — | Checked while the site is remembered; a tap forgets it and reloads, so a blocked page shows its error page again. Private tabs: the private session's choice (`ContentBlocker.openPageAnyway`; docs/decisions.md, "Open Anyway on a page Plain blocked"). |
-| Privacy Report (Site Settings, under Content Blocking) | — | when a tracker was blocked on this page | when a tracker was blocked on this page | — | — | — | Subtitle "3 trackers blocked". Hidden at 0 and where blocking is off for the site. Opens the page's report (the trackers by domain); in a regular tab its "Last 30 Days" row opens the 30-day report. Private tabs: the page's count only, in memory, never stored. Counts only loads Plain's rules blocked for certain (docs/decisions.md, "Privacy Report"). |
+| Privacy Report (Site Settings, under Content Blocking) | — | when a tracker was blocked on this page | when a tracker was blocked on this page | — | — | — | Subtitle "3 trackers blocked". Hidden at 0, where blocking is off for the site, and until the next page commits. Opens the page's report (the trackers by domain); in a regular tab its "Last 30 Days" row opens the 30-day report. Private tabs: the page's count only, in memory, never stored. Counts only loads Plain's rules blocked for certain (docs/decisions.md, "Privacy Report"). |
 | Cookie Banner Blocking (checked while on) | — | http(s) | http(s) | — | — | — | Applies by reloading. Private tabs: kept for the private session only. Off stops answering the site's banner and leaves the EasyList Cookie List out, while ad and tracker blocking stays. |
 | Page Appearance (Site Settings, a submenu) | — | as Loaded | On every web page: the control's menu (Dark, Light, Off; Use for All Sites) | — | — | — | The way in while the pill shows no control. Private tabs: kept for the private session only, never the default. |
 | Pop-ups (Site Settings; checked while allowed, subtitle Allowed or Blocked) | — | as Loaded | While the site is allowed, or once this page load held one back (`PagePopups.showsSiteSetting`) | as Loaded (the address tried) | — | — | A tap allows or takes it back from the next pop-up on, without a reload. Allowed, the site's pop-ups open as its child tabs, at most `FixedChoices.popupsOpenedPerPage` per page load, and never take the screen from a page out of sight. Private tabs: read through the regular choice, their own kept for the private session only. Not synced; Clear History and Data forgets it. |

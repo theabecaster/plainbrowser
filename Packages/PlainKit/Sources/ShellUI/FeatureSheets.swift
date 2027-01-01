@@ -398,6 +398,8 @@ nonisolated struct ShellPrivacyReportStore: PrivacyReportStoring {
         await settle()
         return try await database.privacyReport()
     }
+
+    func privacyReportChanges() -> AsyncStream<Void> { database.privacyReportChanges() }
 }
 
 /// Settings > Clear History and Data (docs/privacy.md): history, site icons, every site's remembered choices, then the

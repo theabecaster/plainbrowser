@@ -202,6 +202,60 @@ import UIKit
         }
     }
 
+    private func trackers(_ name: String, on page: URL) -> PageTrackers {
+        var trackers = PageTrackers()
+        trackers.add([BlockedTracker(tracker: name, host: "cdn." + name)], onPageHost: page.host() ?? "")
+        return trackers
+    }
+
+    private func privacyReport(in browser: BrowserViewController) -> UIAction? {
+        func find(_ elements: [UIMenuElement]) -> UIAction? {
+            elements.lazy.compactMap { element in
+                if let menu = element as? UIMenu { return find(menu.children) }
+                return (element as? UIAction).flatMap { $0.accessibilityIdentifier == "menu.privacyReport" ? $0 : nil }
+            }.first
+        }
+        return find(browser.pageSheetModel(marks: nil).rows.flatMap { row -> [UIMenuElement] in
+            if case .menu(let menu) = row { return [menu] }
+            return []
+        })
+    }
+
+    @Test func thePrivacyReportNamesThePageItsTrackersWereBlockedOn() async throws {
+        try await withPage { browser, tab, _ in
+            tab.blockedTrackers = trackers("first.example", on: named)
+            let item = try #require(privacyReport(in: browser))
+            redirect(tab)
+            tab.blockedTrackers = trackers("second.example", on: after)
+            item.performWithSender(nil, target: nil)
+            let host = try #require(browser.presentedViewController)
+            let report = try #require(Self.find(PageTrackersReport.self, in: host))
+            #expect(report.site == "named.example")
+            #expect(report.trackers.map(\.tracker) == ["first.example"])
+        }
+    }
+
+    /// The tab holds the trackers of the page before: of another site, or another page of the same one.
+    @Test(arguments: ["https://after.example/b", "https://named.example/b"])
+    func thePrivacyReportIsNotOfferedForAPageThatHasNotCommitted(next: String) async throws {
+        try await withPage { browser, tab, _ in
+            let next = try #require(URL(string: next))
+            tab.blockedTrackers = trackers("first.example", on: named)
+            #expect(privacyReport(in: browser) != nil)
+            tab.uncommittedFrom = .some(named)
+            tab.url = next
+            #expect(privacyReport(in: browser) == nil, "on its way")
+            tab.uncommittedFrom = nil
+            tab.loadError = LoadError(NSError(
+                domain: NSURLErrorDomain, code: NSURLErrorTimedOut, userInfo: [NSURLErrorFailingURLErrorKey: next]
+            ))
+            #expect(privacyReport(in: browser) == nil, "failed")
+            tab.loadError = nil
+            tab.blockedTrackers = trackers("second.example", on: next)
+            #expect(privacyReport(in: browser) != nil)
+        }
+    }
+
     @Test func aRebuiltSheetNeverTakesAnotherPagesMarks() async throws {
         try await withPage { browser, tab, database in
             try await database.addFavorite(url: named, title: "Named")

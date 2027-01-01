@@ -36,6 +36,9 @@ public protocol TrackerJudging: Sendable {
 
 /// The trackers blocked on the page a tab shows, kept in memory for that page only.
 public struct PageTrackers: Sendable, Equatable {
+    /// The page's, as it reported them: the tab's address may already be the next page's. Nil with
+    /// no trackers.
+    public private(set) var pageHost: String?
     /// Each tracker's hosts the page asked.
     public private(set) var hosts: [String: Set<String>] = [:]
 
@@ -50,7 +53,8 @@ public struct PageTrackers: Sendable, Equatable {
 
     /// Adds `blocked`; returns the trackers this page had not had before.
     @discardableResult
-    public mutating func add(_ blocked: [BlockedTracker]) -> [String] {
+    public mutating func add(_ blocked: [BlockedTracker], onPageHost host: String) -> [String] {
+        if !blocked.isEmpty { pageHost = host }
         var new: [String] = []
         for item in blocked {
             if hosts[item.tracker] == nil { new.append(item.tracker) }

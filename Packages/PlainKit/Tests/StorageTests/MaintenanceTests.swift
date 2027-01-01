@@ -94,6 +94,17 @@ import Testing
         #expect(reports.compactMap(\.self).count == 1)
     }
 
+    /// A removed profile's database is let go this way.
+    @Test func cancelledWhileItWaitsItNeverRuns() async throws {
+        let database = try AppDatabase.inMemory()
+        let waiting = database.scheduleDailyMaintenance(after: .seconds(3600))
+        waiting.cancel()
+        await waiting.value
+        #expect(try await database.lastMaintenance() == nil)
+        await database.scheduleDailyMaintenance(after: .zero).value
+        #expect(try await database.lastMaintenance() != nil)
+    }
+
     @Test func bufferedVisitsAreWrittenBeforePruning() async throws {
         let database = try AppDatabase.inMemory()
         let maxAge = FixedChoices.historyMaxAge

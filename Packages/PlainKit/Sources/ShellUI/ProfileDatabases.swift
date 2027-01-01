@@ -14,14 +14,22 @@ public final class ProfileDatabases {
     private var removed: Set<ProfileID> = []
     /// Removing the profile waits for its release.
     private var releasing: [ProfileID: Task<Void, Never>] = [:]
+    /// Each opened database's daily upkeep. Removing the profile ends it first.
+    private(set) var upkeep: [ProfileID: Task<Void, Never>] = [:]
+    private let upkeepDelay: Duration
 
     /// - Parameters:
     ///   - main: the main database, once open.
     ///   - location: where the other profiles' databases live (a temporary folder, or memory, in
     ///     an isolated test run).
-    public init(main: @escaping @Sendable () async -> AppDatabase?, location: ProfileDataLocation) {
+    ///   - upkeepDelay: how long after a database opens its daily upkeep runs, if due.
+    public init(
+        main: @escaping @Sendable () async -> AppDatabase?, location: ProfileDataLocation,
+        upkeepDelay: Duration = FixedChoices.maintenanceLaunchDelay
+    ) {
         self.main = main
         self.location = location
+        self.upkeepDelay = upkeepDelay
     }
 
     /// Nil while the main database is not open or when it can't open.
@@ -34,7 +42,12 @@ public final class ProfileDatabases {
             let signposter = Signposts.signposter
             let interval = signposter.beginInterval(Signposts.profileDataOpen, id: signposter.makeSignpostID())
             defer { signposter.endInterval(Signposts.profileDataOpen, interval) }
-            return try? await location.open(id)
+            let database = try? await location.open(id)
+            // The main database has its own (`AppServices.openedDatabase`).
+            if let database, !self.removed.contains(id) {
+                self.upkeep[id] = database.scheduleDailyMaintenance(after: self.upkeepDelay)
+            }
+            return database
         }
         opened[id] = task
         let database = await task.value
@@ -73,11 +86,13 @@ public final class ProfileDatabases {
     func remove(_ id: ProfileID) async {
         guard id != Profile.defaultID else { return }
         removed.insert(id)
+        let upkeep = upkeep.removeValue(forKey: id)
+        upkeep?.cancel()
         // No release starts for it from now on; one already under way ends before its files go.
         await releasing[id]?.value
-        if let database = await opened.removeValue(forKey: id)?.value {
-            await database.historyRecorder.flush()
-        }
+        let database = await opened.removeValue(forKey: id)?.value
+        await upkeep?.value
+        await database?.historyRecorder.flush()
         await location.remove(id)
     }
 

@@ -598,7 +598,7 @@ After the first app launch of an `xcodebuild` run, a simulator may deliver no ke
 ### Writing UI tests that hold
 
 - Tap through window coordinates (`tapInWindow`, `windowPoint`), never the app's frame. On the Duo's inner screen XCUITest gives the frame in portrait axes.
-- Close things by intent (`closeSearchSheet()`, `tapOutsideOverlay()`), not by a place on the screen.
+- Close things by intent (`closeSearchSheet()`, `tapOutsideOverlay()`), not by a place on the screen. Never the search sheet by a typed Escape: with the field in focus the simulator gives Plain no key event for it (Command-period arrives), the sheet stays, and the page behind it is out of XCUITest's reach.
 - Use an identifier where two controls share a label.
 - A test of a loading page uses `/held`, which `TestServer` answers only on `releaseHeld()`.
 - `#expect(processExitsWith:)` does not exist on iOS, so exit tests sit in `#if os(macOS)`.

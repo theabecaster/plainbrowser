@@ -127,10 +127,11 @@ can't tell. Tests that fold the Duo themselves (through Device Hub) don't ask th
 
 A software keyboard that XCUITest sees while no field in Plain holds the focus is the simulator's,
 not Plain's. On a Mac with no real keyboard attached (the test Macs; this Mac has one, and its
-simulators hide the software keyboard), XCUITest's long press draws one over the context menu, and
-the menu and the lifted message move up for it. A real phone shows none. Check on the phone before
-calling it a bug. The iPhone Duo's simulator (its own runtime) draws it on this Mac too, where
-the iPhone 17 on this Mac shows none.
+simulators hide the software keyboard), it comes with a context menu, a message's and a list row's
+alike, and the menu and the lifted item move up for it. A hold where there is no menu brings none.
+UIKit's menu places it: no first responder, and nothing of Plain's in the call stack. A real phone
+shows none. Check on the phone before calling it a bug. The iPhone Duo's simulator (its own runtime)
+draws it on this Mac too, where the iPhone 17 on this Mac shows none.
 
 The hold tests (`MessageHoldTests`, `CountdownHoldTests`) check it right after the press
 (`skipForTheSimulatorsKeyboard`): a keyboard with a field in focus fails, and a keyboard with none
@@ -306,6 +307,15 @@ The test Macs run several lanes at once: load averages of 50 to 400 are normal. 
 test that passes on a quiet Mac and fails there is broken, not unlucky. The patterns that broke,
 and what replaced them:
 
+- **A capped number of tests at a time.** Swift Testing starts every test of a target together.
+  FeatureUITests share the main actor: each step then waits for hundreds of others, and the
+  product's own time limits run out. `scripts/test.sh` runs one per core, at most 8
+  (`PLAIN_TEST_WIDTH` changes it): every target on the simulator, FeatureUITests on macOS, in a run
+  of their own. A bare `swift test` has no cap. "passed after 60 seconds" in the log counts the wait
+  for a place: a test's own time is in the result bundle (`xcresulttool get test-results tests`).
+- **A long walk is many cases, not one test.** A time limit counts per case, and on the simulator one
+  that runs out ends the process with the tests beside it. Split the seeds into `arguments` with
+  `.serialized` (`PassportNamesPropertyTests`).
 - **Never sleep, then check.** A sleep is a guess about how long something takes. Wait for the
   thing the check reads: the model's own task (`HistoryModel.searchSettled()`), the text the page
   shows (`waitUntilAsync` in WebEngineTests, not "the translator was asked, sleep 100 ms"), the

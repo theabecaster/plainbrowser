@@ -16,7 +16,9 @@ import Testing
         service.script.accountDelay = .milliseconds(120)
     }
 
-    private func flow(on service: PassportFixtureService? = nil, sessionWait: Duration = .seconds(5)) -> PassportFlow {
+    /// `sessionWait`: long where the event is meant to come in time, so a loaded Mac never reads as
+    /// a late event. The tests of a late one pass a short wait.
+    private func flow(on service: PassportFixtureService? = nil, sessionWait: Duration = .seconds(60)) -> PassportFlow {
         PassportFlow(
             service: service ?? self.service, authorizer: authorizer, environment: .dev, isOnline: { true }, defaults: defaults,
             sessionWait: sessionWait

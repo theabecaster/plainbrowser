@@ -264,15 +264,26 @@ import Testing
         #expect(try await link.send(body: 12_000, isPart: true) == 3)
     }
 
-    /// With one, a part still keeps to the limit, and the question after it does not.
+    /// With one, both are replaced at once: a part's time limit follows its size.
     @Test func twoDeadPartConnectionsWithAnAnswerInBetween() async throws {
         let link = Link { _ in .answer }
-        await link.expectTimeOut(.timeOut, body: 12_000, isPart: true)
+        await link.expectTimeOut(.timeOut, body: 8192, isPart: true)
         #expect(try await link.send(isPart: true) == 2)
-        await link.expectTimeOut(.timeOut, body: 12_000, isPart: true)
-        #expect(link.partSessions == 2)
-        await link.expectTimeOut(.timeOut, isPart: true)
-        #expect(try await link.send(body: 12_000, isPart: true) == 3)
+        await link.expectTimeOut(.timeOut, body: 8192, isPart: true)
+        #expect(try await link.send(isPart: true) == 3)
+    }
+
+    /// Whatever the size, an answer since the part began shows that the connection lives.
+    @Test func aSlowLinkThatAnswersKeepsItsPartSession() async throws {
+        let link = Link { _ in .answer }
+        #expect(try await link.send(isPart: true) == 1)
+        let part = Task { try await link.send(.hold("part"), body: 8192, isPart: true) }
+        await link.held("part")
+        #expect(try await link.send(isPart: true) == 1)
+        link.release("part", .timeOut)
+        await #expect(throws: URLError.self) { try await part.value }
+        await link.expectTimeOut(.timeOutInside, body: 8192, isPart: true)
+        #expect(try await link.send(isPart: true) == 1)
     }
 
     /// With the pages of a list: the time-out asks for fewer rows, and quick pages in the new

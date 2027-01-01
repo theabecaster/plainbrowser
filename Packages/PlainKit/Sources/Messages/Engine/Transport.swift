@@ -234,7 +234,7 @@ final class URLSessionTransport: MessagesTransport {
             return URLSession(configuration: largeRow, delegate: router, delegateQueue: nil)
         }
         let part = configuration(resourceTimeout: FixedChoices.messagesRequestTimeout * 3)
-        partRequests = RequestSessions(now: now) { router in
+        partRequests = RequestSessions(limitsFollowSize: true, now: now) { router in
             eachPartSession?(part)
             return URLSession(configuration: part, delegate: router, delegateQueue: nil)
         }
@@ -346,6 +346,8 @@ final class URLSessionTransport: MessagesTransport {
 /// whatever their host.
 final class RequestSessions: @unchecked Sendable {
     private let lock = NSLock()
+    /// A large request has a longer time limit here, so its time-out says as much as a small one's.
+    private let limitsFollowSize: Bool
     private let now: @Sendable () -> ContinuousClock.Instant
     private let make: (SessionRouter) -> URLSession
     private(set) var session: URLSession!
@@ -358,7 +360,8 @@ final class RequestSessions: @unchecked Sendable {
     /// Until their open requests have ended.
     private var retired: [URLSession] = []
 
-    fileprivate init(now: @escaping @Sendable () -> ContinuousClock.Instant, make: @escaping (SessionRouter) -> URLSession) {
+    fileprivate init(limitsFollowSize: Bool = false, now: @escaping @Sendable () -> ContinuousClock.Instant, make: @escaping (SessionRouter) -> URLSession) {
+        self.limitsFollowSize = limitsFollowSize
         self.now = now
         self.make = make
         open()
@@ -397,7 +400,7 @@ final class RequestSessions: @unchecked Sendable {
     /// Before the request's caller hears of it, so its next try is already in the new session.
     fileprivate func ended(_ task: URLSessionTask, in session: URLSession, error: (any Error)?) {
         let origin = Self.origin(of: task)
-        let small = (task.originalRequest?.httpBody?.count ?? 0) <= FixedChoices.messagesSessionSmallRequestBytes
+        let small = limitsFollowSize || (task.originalRequest?.httpBody?.count ?? 0) <= FixedChoices.messagesSessionSmallRequestBytes
         let old = lock.withLock { () -> URLSession? in
             guard session === self.session, let start = begun.removeValue(forKey: task.taskIdentifier),
                   (error as? URLError)?.code == .timedOut, task.response == nil, task.countOfBytesReceived == 0

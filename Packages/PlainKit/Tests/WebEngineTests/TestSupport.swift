@@ -81,7 +81,8 @@ final class FakeHost: EngineHost {
     var resubmitAsks = 0
     /// Runs while the resend question is up, before the answer comes back.
     var whileResubmitAsks: ((Tab) -> Void)?
-    var permissionAnswer = true
+    /// Nil: the question ends with no tap on it.
+    var permissionAnswer: Bool? = true
     var permissionAsks: [(permissions: [SitePermission], site: String)] = []
     /// Runs while the prompt is up, before the answer comes back (a clear racing the prompt).
     var whilePermissionAsks: (() async -> Void)?
@@ -183,7 +184,7 @@ final class FakeHost: EngineHost {
         return resubmitAnswer
     }
 
-    func tab(_ tab: Tab, allow permissions: [SitePermission], forSite site: String) async -> Bool {
+    func tab(_ tab: Tab, allow permissions: [SitePermission], forSite site: String) async -> Bool? {
         permissionAsks.append((permissions, site))
         await whilePermissionAsks?()
         if holdsPermissionAsks { return await withCheckedContinuation { heldPermissionAsks.append($0) } }
@@ -192,15 +193,15 @@ final class FakeHost: EngineHost {
 
     /// Each prompt stays up until `answerPermissionAsk`.
     var holdsPermissionAsks = false
-    private var heldPermissionAsks: [CheckedContinuation<Bool, Never>] = []
+    private var heldPermissionAsks: [CheckedContinuation<Bool?, Never>] = []
 
     /// Answers the oldest prompt that is up.
-    func answerPermissionAsk(_ allowed: Bool) {
+    func answerPermissionAsk(_ allowed: Bool?) {
         if !heldPermissionAsks.isEmpty { heldPermissionAsks.removeFirst().resume(returning: allowed) }
     }
 
     /// Every prompt that is up, and each later one, gets this answer.
-    func answerAllPermissionAsks(_ allowed: Bool) {
+    func answerAllPermissionAsks(_ allowed: Bool?) {
         holdsPermissionAsks = false
         permissionAnswer = allowed
         while !heldPermissionAsks.isEmpty { answerPermissionAsk(allowed) }

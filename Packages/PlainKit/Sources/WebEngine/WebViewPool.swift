@@ -2342,7 +2342,7 @@ public final class WebViewPool {
             // A private ask belongs to its private session: a later session never shares it.
             let key = Self.answersKey(site, isPrivate: tab.isPrivate) + (tab.isPrivate ? " \(session)" : "")
             if let pending = pendingPermissionAsks[key] {
-                // A No holds also when it could not be stored.
+                // A No holds also when it could not be stored, or when nobody gave it.
                 let refused = await pending.value.refused
                 if permissions.contains(where: refused.contains) { return false }
                 continue
@@ -2357,7 +2357,8 @@ public final class WebViewPool {
 
     private struct PermissionAnswer {
         var allowed: Bool
-        /// What a No that counts from now on was given to.
+        /// What a No that counts from now on was given to, or what nobody answered: the requests that
+        /// waited for the question end with it.
         var refused: [SitePermission] = []
     }
 
@@ -2378,9 +2379,12 @@ public final class WebViewPool {
                 self?.pendingPermissionAsks[key] = nil
                 self?.endedPermissionAsks += 1
             }
-            let allowed = await Signposts.prompt("permission") {
+            let answer = await Signposts.prompt("permission") {
                 await host.tab(tab, allow: permissions, forSite: site)
             }
+            // Nobody answered: a No for this once, for what waited too (or its question would open at
+            // once), and nothing is remembered.
+            guard let allowed = answer else { return PermissionAnswer(allowed: false, refused: permissions) }
             guard let self else { return PermissionAnswer(allowed: allowed) }
             guard !tab.isPrivate || session == privateSessionGeneration else { return PermissionAnswer(allowed: false) }
             guard askedAt == siteSettingsGeneration else { return PermissionAnswer(allowed: allowed) }

@@ -352,6 +352,9 @@ final class AccountSession {
     let seenBox = SeenSettingsBox()
     var seenSettings: SeenSettings? { get { seenBox.value } set { seenBox.value = newValue } }
     var chains: [ID16: MembershipChain] = [:]
+    /// What the server said about the commits up to a version that a waiting envelope names
+    /// (`chainAhead`): each version is asked for once.
+    var commitsAhead: [ID16: (through: UInt64, commits: [MembershipChain.Fetched])] = [:]
 
     // Writes the disk refused, tried again later (`MessagesEngine+OwedWrites`).
     /// The last draft of a conversation, until the store has it.
@@ -373,6 +376,11 @@ final class AccountSession {
     var owedWritesRetry: Task<Void, Never>?
     var owedWriteTries = 0
 
+    /// Accounts with a copy that found no device to go to (`SendOutcome.reachesNobody`), and when
+    /// its newest try was made. Nil until the store is read, and again after each such try, which
+    /// `unreachedTries` counts.
+    var unreached: [ID16: UInt64]?
+    var unreachedTries = 0
     /// The prekeys last fetched for an account's devices, and when.
     var offered: [ID16: (at: UInt64, devices: [ID16: AudiencePlanner.Offered])] = [:]
 

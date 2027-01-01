@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prints the free space of the phone wired to this Mac, in whole MB: scripts/lib/phone-free.py <device id>
+"""Prints the free space of a phone this Mac reaches, in whole MB: scripts/lib/phone-free.py <device id>
 
 devicectl gives a phone's size, not its free space, so this asks Apple's MobileDevice library, as
 Finder does. It only reads. Exit 1 and no number when the phone does not answer within 10 s."""

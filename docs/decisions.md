@@ -636,7 +636,7 @@ A push to `dev` that changes the app becomes a TestFlight build (`.github/workfl
 - **The newest waiting push wins.** A build for every push would take 23 minutes each, and testers want the newest.
 - **The build number is the time,** or one above the highest Apple has. A counter in the repository could be wrong.
 - **A build waits when both the server and an app part that talks to it changed** since production's commit. A commit trailer clears it.
-- **The phone check comes after the upload,** as a status on the commit, because the test iPhone hangs on one Mac. A runner of our own on a public repository could run a stranger's code.
+- **The phone check comes after the upload,** as a status on the commit, because the test iPhone answers our own Macs only. A runner of our own on a public repository could run a stranger's code.
 
 `scripts/testflight.sh` still builds from a Mac by hand, and `--cloud` uses Xcode Cloud within its free hours. That workflow has no triggers, so it never spends hours by itself.
 
@@ -652,7 +652,7 @@ Every navigation stack keeps both of the system's pops, from the edge and across
 
 ### Content blocking lists
 
-The rules are generated WebKit JSON, bundled with the app. Sources, versions and attribution are in `ContentBlocking/Resources/BlockLists/NOTICE.txt`.
+The rules are generated WebKit JSON, bundled with the app. Sources, versions and attribution are in `ContentBlocking/Resources/BlockLists/NOTICE.txt`, with the GPL's text beside it (`GPL-3.0.txt`).
 
 | List | Licence | Why it may ship |
 |---|---|---|
@@ -694,7 +694,7 @@ Until the engine has answered, the probe hides the containers of the consent man
 
 ### Privacy Report
 
-Plain counts blocked trackers per page and for 30 days. WebKit tells apps nothing about blocked loads, so a listener in Plain's content world reports loads that failed, and `TrackerIndex` counts one only when Plain's own lists blocked it for certain. The count is therefore too low rather than too high.
+Plain counts blocked trackers per page and for 30 days. WebKit tells apps nothing about blocked loads, so a listener in Plain's content world reports loads that failed, and `TrackerIndex` counts one only when Plain's own lists blocked it for certain. The count is therefore too low rather than too high. The work one address may cost is counted, not timed (`FixedChoices.blockedLoadMatchCalls`), and an address that needs more is left out.
 
 A tracker is a domain, not a load or a company. The index is made from the compiled lists by `tools/blocklists`, and tests fail when the two drift apart. Private tabs count in memory only. Host names wrap anywhere without a hyphen (`HostWrapping`), because a hyphen makes another host.
 

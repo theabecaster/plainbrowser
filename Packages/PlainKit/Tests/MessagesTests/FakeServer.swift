@@ -217,6 +217,12 @@ actor FakeServer: MessagesTransport {
     private(set) var replaceEnded: [[String]?] = []
     /// Listed as dormant and signed out.
     private(set) var signedOut: Set<ID16> = []
+    /// A phone no one has opened for weeks, and its return.
+    func setDormant(_ device: ID16, _ on: Bool) { if on { signedOut.insert(device) } else { signedOut.remove(device) } }
+    /// What `GET .../devices` lists for `device` from now on.
+    func setPrekeys(_ name: String, _ device: ID16, _ prekeys: [SignedPrekey]) {
+        accounts[name]?.devices[device] = prekeys.map { ["pk": Base64URL.encode($0.pk), "sig": Base64URL.encode($0.sig)] }
+    }
     var banned: [String: Int] = [:]
     /// Their ban shows only in the status answer: nothing else is refused, so no refusal makes the
     /// phone ask for the status by itself.
@@ -647,6 +653,8 @@ actor FakeServer: MessagesTransport {
             ]))
         }
     }
+
+    func seq(of conversation: ID16) -> UInt64? { conversations[conversation]?.seq }
 
     /// Shown only by `GET .../commits`, at the next `seq`: its row expired from the queue.
     func showCommit(_ conversation: ID16, _ commit: SignedCommit) {

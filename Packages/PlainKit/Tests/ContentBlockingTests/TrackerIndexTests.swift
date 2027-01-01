@@ -186,4 +186,85 @@ import Testing
         #expect(name("https://www.google.com/", "image") == nil)
         #expect(name("https://cdn.jsdelivr.net/npm/x.js", "script") == nil)
     }
+
+    // MARK: The work an address may cost
+
+    /// The longest address that is judged, where each `.*` of a pattern has many places to end.
+    static func costly(_ start: String, _ pieces: [(text: String, count: Int)]) -> String {
+        let text = pieces.reduce(start) { $0 + String(repeating: $1.text, count: $1.count) }
+        return String((text + String(repeating: "a", count: FixedChoices.blockedLoadAddressLimit)).prefix(FixedChoices.blockedLoadAddressLimit))
+    }
+
+    static let costlyRule = costly(
+        "https://youtube.com/ptracking?html5=1&video_id=", [("&cpn=", 270), ("&ei=", 340), ("&ptk=youtube_", 100)]
+    )
+    static let costlyException = costly(
+        "https://www.google.com", [("/search?q=", 100), ("&oq=", 250), ("&aqs=chrome.", 80)]
+    )
+
+    /// The most costly pattern of the shipped lists stops, and the load is not counted.
+    @Test(.timeLimit(.minutes(1))) func aCostlyAddressIsLeftOut() throws {
+        let index = try TrackerIndex.bundled()
+        var calls = FixedChoices.blockedLoadMatchCalls
+        let load = BlockedLoad(url: Self.costlyRule, resourceType: "image")
+        #expect(index.tracker(for: load, pageHost: "news.test", pageIsSecure: true, calls: &calls) == nil)
+        #expect(calls == 0)
+    }
+
+    /// An exception that ran out counts as one that applies.
+    @Test(.timeLimit(.minutes(1))) func aCostlyExceptionLeavesTheLoadOut() throws {
+        let exceptions = #"[{"filter": "^[^:]+://+([^:/]+\\.)?www\\.google\\..*\\/search\\?q=.*&oq=.*&aqs=chrome\\..*&sourceid=chrome&"}]"#
+        let index = try TrackerIndex(trackers: Data("google.com\n".utf8), exceptions: Data(exceptions.utf8))
+        func name(_ url: String) -> String? {
+            index.tracker(for: BlockedLoad(url: url, resourceType: "image"), pageHost: "news.test", pageIsSecure: true)?.tracker
+        }
+        #expect(name("https://www.google.com/search?q=a&oq=b&aqs=chrome.1&sourceid=chrome&x=1") == nil, "the exception applies")
+        #expect(name("https://www.google.com/search?q=a&oq=b") == "google.com")
+        #expect(name(Self.costlyException) == nil)
+    }
+
+    /// Every host with a pattern, on an ordinary address of the longest length: the answer is the one
+    /// without a bound, with most of the work left.
+    @Test func ordinaryAddressesNeverRunOut() throws {
+        let index = try TrackerIndex.bundled()
+        let directory = try #require(RuleListManifest.bundledDirectory)
+        let text = try String(contentsOf: directory.appendingPathComponent("trackers.txt"), encoding: .utf8)
+        let hosts = Set(text.split(separator: "\n").filter { !$0.hasPrefix("#") }.compactMap { line -> String? in
+            let fields = line.split(separator: "\t", omittingEmptySubsequences: false)
+            return fields.count > 2 && fields[2] != "[/:]" ? String(fields[0]) : nil
+        })
+        #expect(hosts.count > 1000)
+        let query = (0..<400).map { "k\($0)=v\($0 &* 7919)" }.joined(separator: "&")
+        var least = FixedChoices.blockedLoadMatchCalls
+        for host in hosts {
+            for path in ["/pixel.gif?", "/js/v2/collect.php?site=1&s=2&"] {
+                let url = String("https://\(host)\(path)\(query)".prefix(FixedChoices.blockedLoadAddressLimit))
+                let load = BlockedLoad(url: url, resourceType: "image")
+                var calls = FixedChoices.blockedLoadMatchCalls, free = Int.max / 2
+                let bounded = index.tracker(for: load, pageHost: "news.test", pageIsSecure: true, calls: &calls)
+                let whole = index.tracker(for: load, pageHost: "news.test", pageIsSecure: true, calls: &free)
+                #expect(bounded == whole, "\(host)\(path)")
+                least = min(least, calls)
+            }
+        }
+        #expect(least >= FixedChoices.blockedLoadMatchCalls / 2, "left: \(least)")
+    }
+
+    /// A page's whole report at its worst: printed, and bounded.
+    @Test func theWorstPageEnds() throws {
+        let index = try TrackerIndex.bundled()
+        let long = "https://" + String(repeating: "a.", count: 2030) + "youtube.com/"
+        // On a tracker's host, for the exceptions that apply to every host.
+        let generic = Self.costly("https://doubleclick.net", [("/wp-content/plugins/bwp-minify/min/?", 110)])
+        for (name, url) in [("rule", Self.costlyRule), ("exception", Self.costlyException), ("generic exception", generic), ("host", long)] {
+            let start = ContinuousClock.now
+            for i in 0..<FixedChoices.blockedLoadsPerPage {
+                let load = BlockedLoad(url: String(url.dropLast(3)) + String(100 + i), resourceType: "image")
+                _ = index.tracker(for: load, pageHost: "news.test", pageIsSecure: true)
+            }
+            let took = ContinuousClock.now - start
+            print("worst page, \(name): \(took)")
+            #expect(took < .seconds(30))
+        }
+    }
 }

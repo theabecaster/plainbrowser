@@ -64,6 +64,7 @@ type notes struct {
 	mu          sync.Mutex
 	local       []string
 	onLocal     func(payload string)
+	onConnect   func()
 	stop        func()
 }
 
@@ -80,6 +81,9 @@ func newNotes(t *testing.T) *notes {
 		cfg.DialFunc = func(ctx context.Context, network, addr string) (net.Conn, error) {
 			c, err := dial(ctx, network, addr)
 			return stuckConn{c, &e.stuck}, err
+		}
+		if e.onConnect != nil {
+			e.onConnect()
 		}
 		return pgx.ConnectConfig(ctx, cfg)
 	}
@@ -219,6 +223,25 @@ func TestNotifierSendsWhatCommitted(t *testing.T) {
 	e.otherHears(longest)
 }
 
+// One statement sends at most notifyRound; the rest follows in the next ones,
+// in order.
+func TestNotifierRounds(t *testing.T) {
+	e := newNotes(t)
+	many := make([]string, 2*db.NotifyRound+500)
+	for i := range many {
+		many[i] = fmt.Sprint(i)
+	}
+	e.notify(e.ctx, e.pool, many...)
+	for _, want := range []int{db.NotifyRound, db.NotifyRound, 500, 0} {
+		if got := e.n.TakeRound(); got != want {
+			t.Fatalf("a round of %d, want %d", got, want)
+		}
+	}
+	e.notify(e.ctx, e.pool, many...)
+	e.run()
+	e.otherHears(many...)
+}
+
 // This process hears of a commit once it can be seen, and whoever asked for it
 // may be gone by then.
 func TestNotifierAfterTheCommit(t *testing.T) {
@@ -248,6 +271,74 @@ func TestNotifierAfterTheCommit(t *testing.T) {
 			t.Fatal(err)
 		}
 		e.otherHears(n)
+	}
+}
+
+// Once the listener was lost nothing is the notifier's own until it has a new
+// connection, and one it was just opening does not count as new.
+func TestNotifierListenerLost(t *testing.T) {
+	e := newNotes(t)
+	opened := 0
+	e.onConnect = func() {
+		if opened++; opened == 1 {
+			e.n.ListenerLost()
+		}
+	}
+	e.run()
+	send := func(payload string, own bool) uint32 {
+		t.Helper()
+		e.notify(e.ctx, e.pool, payload)
+		got, err := e.ear.WaitForNotification(e.ctx)
+		if err != nil || got.Payload != payload || e.n.Own(got.PID) != own {
+			t.Fatalf("%+v, %v; want %q, own %v", got, err, payload, own)
+		}
+		return got.PID
+	}
+	first := send("lost while it connects", false)
+	second := send("next round", true)
+	if third := send("same connection", true); first == second || second != third {
+		t.Errorf("connections %d, %d, %d", first, second, third)
+	}
+	e.n.ListenerLost()
+	if e.n.Own(second) {
+		t.Error("the old connection still counts as its own")
+	}
+	if fourth := send("after the loss", true); fourth == second {
+		t.Error("no new connection after the loss")
+	}
+}
+
+// A commit gives its connection back before its notifications reach the
+// notifier. One that stops just then still sends them.
+func TestNotifierStopsDuringACommit(t *testing.T) {
+	e := newNotes(t)
+	committed, goOn := make(chan struct{}), make(chan struct{})
+	e.onLocal = func(string) { close(committed); <-goOn }
+	e.run()
+	done := make(chan error, 1)
+	go func() {
+		done <- db.Tx(e.ctx, e.pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+			return db.Notify(e.ctx, tx, "test_notes", "late")
+		})
+	}()
+	<-committed
+	e.pool.Close()
+	stopped := make(chan struct{})
+	go func() { e.stop(); close(stopped) }()
+	select {
+	case <-stopped:
+		t.Error("it stopped before the commit was through")
+	case <-time.After(200 * time.Millisecond):
+	}
+	close(goOn)
+	<-stopped
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(e.ctx, 5*time.Second)
+	defer cancel()
+	if got, err := e.ear.WaitForNotification(ctx); err != nil || got.Payload != "late" {
+		t.Fatalf("%+v, %v", got, err)
 	}
 }
 

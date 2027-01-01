@@ -39,3 +39,6 @@ func (n *Notifier) Waiting() (count, bytes int) {
 
 // Forget takes the pool's notifier away, for one that never ran.
 func Forget(pool *pgxpool.Pool) { notifiers.Delete(pool) }
+
+// TakeRound takes the next round without sending it, and returns its size.
+func (n *Notifier) TakeRound() int { return len(n.take()) }

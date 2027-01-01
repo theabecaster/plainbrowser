@@ -78,6 +78,9 @@ type Hub struct {
 	Log     *slog.Logger
 	// Own reports a notification this process sent: Dispatch had it already.
 	Own func(pid uint32) bool
+	// Lost, when set, hears that the listening connection ended, before the
+	// next one listens.
+	Lost func()
 
 	mu        sync.Mutex
 	byDevice  map[ids.ID]map[*stream]struct{}
@@ -268,6 +271,9 @@ func (h *Hub) listen(ctx context.Context) {
 		return
 	}
 	defer func() {
+		if h.Lost != nil && ctx.Err() == nil {
+			h.Lost()
+		}
 		cctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		_ = conn.Close(cctx)
 		cancel()

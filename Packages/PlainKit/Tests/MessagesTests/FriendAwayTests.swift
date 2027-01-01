@@ -441,8 +441,9 @@ import Testing
     @Test(arguments: [true, false]) func aChangedKeyIsAskedAboutAsAlways(verified: Bool) async throws {
         let a = try await Away.make()
         if verified {
-            let key = try #require(await a.ana.engine.accountTrust(a.account)?.key)
-            await a.ana.engine.reconcileTrust(a.account, key: key, verified: true, auto: false)
+            let key = try #require(await a.ana.engine.pin(of: a.account)).head.list.accountKey
+            await a.ana.engine.reconcileTrust(a.account, key: Base64URL.encode(key.raw), verified: true, auto: false)
+            try #require(await a.ana.engine.pin(of: a.account)?.state == .verified)
         }
         try await a.waiting("one")
         a.time.release()

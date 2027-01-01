@@ -1127,7 +1127,9 @@ extension MessagesEngine {
                 asksAgain = true
                 let response: HTTPURLResponse, started = ContinuousClock.now
                 do {
-                    response = try await config.transport.upload(put, fromFile: sealedFile) { fraction in progress(.uploading(fraction)) }
+                    response = try await uploadPace.uploading {
+                        try await config.transport.upload(put, fromFile: sealedFile) { fraction in progress(.uploading(fraction)) }
+                    }
                 } catch {
                     try Task.checkCancellation()
                     if PageSize.isCutOff(error) { uploadPace.wasCutOff(open.size, after: ContinuousClock.now - started) }

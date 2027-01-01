@@ -2042,7 +2042,7 @@ actor MessagesEngine: MessagesBackend {
             },
             onPost: { bytes, time, wait in
                 pace.posted(bytes, in: wait == nil ? nil : time)
-                if let wait { uploadPace.sent(bytes, in: wait) } else { uploadPace.wasCutOff(bytes, after: time) }
+                if let wait { uploadPace.sent(bytes, in: wait, text: time) } else { uploadPace.wasCutOff(bytes, after: time) }
             }
         )
         countdownEffectsStore = CountdownAccountEffectsStore(storeDirectory: config.directory)

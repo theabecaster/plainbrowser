@@ -100,6 +100,8 @@ final class UploadPace: Sendable {
         var last: (isSlow: Bool, at: ContinuousClock.Instant)?
         /// When this network, as far as is known, began.
         var network: ContinuousClock.Instant?
+        /// Whole objects and parts of this phone that are under way, and when the last one ended.
+        var uploads = (now: 0, ended: ContinuousClock.Instant?.none)
     }
     private let slow: Duration
     private let now: @Sendable () -> ContinuousClock.Instant
@@ -116,8 +118,25 @@ final class UploadPace: Sendable {
 
     /// `bytes` went up in `time`, until now, a new connection's set-up left out of a text's: that takes
     /// seconds at 50 kbit/s too. Few bytes tell of the round trip and the server, not of the speed.
-    func sent(_ bytes: Int, in time: Duration) {
-        note(bytes, in: time, isSlow: time > slow && Double(bytes) / (time / .seconds(1)) < FixedChoices.messagesUploadSlowBytes)
+    /// - Parameter text: how long a text took in all. Beside an upload of this phone it waits for the
+    ///   upload's bytes on a good link too, so that it was slow says nothing; the upload's own time does.
+    func sent(_ bytes: Int, in time: Duration, text: Duration? = nil) {
+        let isSlow = time > slow && Double(bytes) / (time / .seconds(1)) < FixedChoices.messagesUploadSlowBytes
+        if isSlow, let text {
+            let start = now() - text
+            guard seen.withLock({ $0.uploads.now == 0 && $0.uploads.ended.map { $0 <= start } ?? true }) else { return }
+        }
+        note(bytes, in: time, isSlow: isSlow)
+    }
+
+    /// A whole object or a part is under way while `body` runs.
+    func uploading<T>(isolation: isolated (any Actor)? = #isolation, _ body: () async throws -> T) async rethrows -> T {
+        seen.withLock { $0.uploads.now += 1 }
+        defer {
+            let end = now()
+            seen.withLock { $0.uploads = ($0.uploads.now - 1, end) }
+        }
+        return try await body()
     }
 
     /// The link cut it off after `time`. At once, it is an old connection that had ended.
@@ -138,7 +157,7 @@ final class UploadPace: Sendable {
     /// Another network, or it may be another.
     func forget() {
         let time = now()
-        seen.withLock { $0 = Seen(network: time) }
+        seen.withLock { $0 = Seen(network: time, uploads: $0.uploads) }
     }
 
     func setSlowForTest(_ isSlow: Bool) { // test seam

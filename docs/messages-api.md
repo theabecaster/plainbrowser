@@ -1112,9 +1112,10 @@ and so does one the app was ended in. On a link known to be slow an item goes in
 first try, with one reserve: the last text, part or whole object of this phone took over
 `messagesSlowPost` (a text's connection set-up left out) and brought fewer than
 `messagesUploadSlowBytes` a second, or was cut off, less than `messagesUploadSpeedKept` ago, and it
-began on this network. A reserve is never asked twice for this: when
-the first slow request is the item's own reserve, it goes whole. A reserve without an answer is
-repeated as it was. After a cut, finalize is asked first; on `not_uploaded` the same sealed
+began on this network. A text that is slow while a part or whole object of a message is under way
+does not count: it waits for the upload's bytes on a good link too. A reserve is never asked twice
+for this: when the first slow request is the item's own reserve, it goes whole. A reserve without an
+answer is repeated as it was. After a cut, finalize is asked first; on `not_uploaded` the same sealed
 file is reserved again with `resumable`, under another key. An `upload` in the answer means an older
 server: it gets the whole PUT. The upload is kept on the phone before its first part leaves (storage
 S12.7), so every later try, also after a relaunch, begins with `GET …/parts`: `complete` is

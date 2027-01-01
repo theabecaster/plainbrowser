@@ -226,6 +226,31 @@ extension MessagesEngine {
         await s.pair.stop()
     }
 
+    /// A text that is slow beside an own upload tells nothing; the whole object or the part is held, and the
+    /// link is a good one.
+    @Test(.timeLimit(.minutes(2)), arguments: ["PUT /bucket/", part]) func aTextBesideAnUploadTellsNothing(upload: String) async throws {
+        let isWhole = upload != Self.part
+        let pair = try await Pair.make(configureAna: { $0.slowPost = .seconds(1) })
+        try await media.introduce(pair)
+        if isWhole { await pair.server.setTakesParts(true) } else { try await allInParts(pair) }
+        let pace = pair.ana.engine.uploadPace
+        pace.setSlowForTest(false)
+        await pair.server.hold(upload)
+        let id = try await sendFile("a.bin", bytes: 300_000, pair, MediaTests.Picks())
+        try await eventually("it goes up") { await pair.server.waitingCount(upload) == 1 }
+        await pair.server.setLink("ana", roundTrip: .milliseconds(1_400), perSecond: 1_000_000)
+        let hi = try #require(await pair.ana.engine.messages(conversationID: pair.conversation, limit: 50).items.first { $0.text == "hi" }?.id)
+        let sent = await pair.server.count("POST /v1/bundles")
+        try await pair.ana.engine.react(emoji: "👍", messageID: hi, conversationID: pair.conversation)
+        let store = try #require(await pair.ana.engine.store)
+        try await eventually("the reaction is sent") { (try? await store.read { try $0.int("SELECT count(*) FROM outbox WHERE kind != 0 AND state IN (1, 2)") }) == 0 }
+        #expect(await pair.server.count("POST /v1/bundles") > sent)
+        #expect(!pace.isSlow)
+        await pair.server.release(upload)
+        try await eventually("Ben has it", seconds: 60) { MediaTests.file(await media.item(id, on: pair.ben, in: pair.conversation)) != nil }
+        await pair.stop()
+    }
+
     /// A text the link cut off tells as much.
     @Test(.timeLimit(.minutes(2))) func aTextThatWasCutOffTellsOfTheLink() async throws {
         let pair = try await Pair.make(configureAna: { $0.slowPost = .zero })
@@ -391,6 +416,40 @@ extension MessagesEngine {
         #expect(!pace.isSlow, "they began on the network before")
         pace.sent(4_096, in: .seconds(7))
         #expect(pace.isSlow, "this one began on it")
+    }
+
+    /// Beside an own upload only a slow text is not heard.
+    @Test func aPaceBesideAnUpload() async {
+        let time = Mutex(ContinuousClock.now), text = 3_437, slow = Duration.seconds(2), quick = Duration.milliseconds(200)
+        func pass(_ passed: Duration) { time.withLock { $0 += passed } }
+        let pace = UploadPace(slow: .seconds(1)) { time.withLock { $0 } }
+        await pace.uploading {
+            await pace.uploading { pass(slow) }
+            pace.sent(text, in: slow, text: slow)
+            #expect(!pace.isSlow, "two were under way, and one is")
+            pace.forget()
+            pass(slow)
+            pace.sent(text, in: slow, text: slow)
+            #expect(!pace.isSlow, "another network ends no upload")
+            pace.sent(4_096, in: slow)
+            #expect(pace.isSlow, "a part that is slow")
+            pace.sent(text, in: slow, text: slow)
+            #expect(pace.isSlow, "nor does a slow text clear it")
+            pace.sent(text, in: quick, text: quick)
+            #expect(!pace.isSlow, "a quick text does")
+            pace.wasCutOff(text, after: slow)
+            #expect(pace.isSlow, "a text that was cut off")
+            pace.sent(text, in: quick, text: quick)
+        }
+        pass(.seconds(1))
+        pace.sent(text, in: slow, text: slow)
+        #expect(!pace.isSlow, "it began beside it")
+        pass(slow - .seconds(1))
+        pace.sent(text, in: slow, text: slow + .milliseconds(100))
+        #expect(!pace.isSlow, "the answer's last bytes took a little longer")
+        pass(slow)
+        pace.sent(text, in: slow, text: slow)
+        #expect(pace.isSlow, "it began after it")
     }
 
     /// A refusal is no cut, and where nothing may be kept nothing is asked for in parts.

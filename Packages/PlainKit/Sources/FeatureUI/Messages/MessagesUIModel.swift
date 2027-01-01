@@ -149,6 +149,8 @@ nonisolated public enum ChatDelivery: String, Hashable, Sendable {
     case sending
     /// Held until the other side accepts the request.
     case waitingForAccept
+    /// Held until the other person has a device that can take it.
+    case waitingToSend
     case sent, delivered, read, failed
 }
 

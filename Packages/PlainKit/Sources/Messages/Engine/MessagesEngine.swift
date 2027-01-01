@@ -3121,6 +3121,8 @@ actor MessagesEngine: MessagesBackend {
                 streamTask = nil
                 visibleTask?.cancel()
                 visibleTask = nil
+                scope?.friendTimer?.cancel()
+                scope?.friendTimer = nil
                 setConnection(.offline)
                 // Nothing waits in the background: card pictures wait for the next connect.
                 pauseCardImageRetries()
@@ -3437,6 +3439,8 @@ actor MessagesEngine: MessagesBackend {
         outboxWake = nil
         scope?.pathTask?.cancel()
         scope?.pathTask = nil
+        scope?.friendTimer?.cancel()
+        scope?.friendTimer = nil
         scope?.stopSettingsRetry()
         disarmServerTimeObserverForOutbox()
         cancelCountdownInFlightResetRetry(clearObligation: token == nil)

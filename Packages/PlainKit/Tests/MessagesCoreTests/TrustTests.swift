@@ -500,6 +500,29 @@ struct TestAccount {
         #expect(!plan.targets.contains { $0.account == ben.id })
     }
 
+    /// Someone with only dormant devices is named, so a chat of two can wait; one live device is
+    /// enough not to be.
+    @Test(arguments: [true, false]) func aMemberWithOnlyDormantDevicesIsNamed(hasLiveDevice: Bool) throws {
+        let ana = TestAccount(1)
+        var ben = TestAccount(2)
+        let old = ben.firstDevice
+        ben.publish(adding: [id(0x22)])
+        let trust: [ID16: ContactTrust] = [ana.id: try ContactTrust(firstContact: ana.head), ben.id: try ContactTrust(firstContact: ben.head)]
+        func offered(_ account: ID16, _ device: ID16) -> AudiencePlanner.Offered? {
+            let owner = [ana, ben].first { $0.id == account }!
+            guard let dk = owner.devices[device] else { return nil }
+            let version = owner.head.list.version
+            let p = try! SignedPrekey(signing: try! Prekey(accountID: account, deviceID: device, listVersion: version, prekeyPub: PrekeyPrivate().publicKey, notBefore: now - 5), with: dk)
+            return .init(dormant: account == ben.id && (device == old || !hasLiveDevice), prekeys: [p])
+        }
+        guard case .success(let plan) = AudiencePlanner.plan(
+            members: [ana.id, ben.id], ownAccount: ana.id, trust: { trust[$0] }, offered: offered, nowMs: now
+        ) else { Issue.record("no audience"); return }
+        #expect(plan.away == (hasLiveDevice ? [] : [ben.id]))
+        #expect(plan.waiting.isEmpty)
+        #expect(plan.targets.contains { $0.account == ben.id } == hasLiveDevice)
+    }
+
     @Test func audienceExcludesChangedAccountsAndSkipsDormantDevices() throws {
         var ana = TestAccount(1), ben = TestAccount(2), cat = TestAccount(3)
         let benPhone = ben.firstDevice

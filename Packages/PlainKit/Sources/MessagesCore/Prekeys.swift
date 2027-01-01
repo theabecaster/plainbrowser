@@ -35,14 +35,19 @@ public enum PrekeyRules {
         return .failure(needNewer ? .needNewerList : .noCurrentPrekey)
     }
 
-    /// The `not_before` of each window to sign so that 5 are ready (rule 1). With no usable window
-    /// the first starts now.
-    public static func windowsToCreate(existing: [Prekey], nowMs: UInt64) -> [UInt64] {
-        let live = existing.filter { $0.notAfter > nowMs }.sorted { $0.notBefore < $1.notBefore }
+    /// The `not_before` of each window to sign so that `windows` are ready (rule 1). With no usable
+    /// window the first starts now.
+    public static func windowsToCreate(existing: [Prekey], nowMs: UInt64, windows: Int = Keeping.standard.prekeyWindows) -> [UInt64] {
+        windowsToCreate(liveUntil: existing.map(\.notAfter), nowMs: nowMs, windows: windows)
+    }
+
+    /// The same, from the ends of the windows held.
+    public static func windowsToCreate(liveUntil ends: [UInt64], nowMs: UInt64, windows: Int) -> [UInt64] {
+        let live = ends.filter { $0 > nowMs }
         var count = live.count
-        var start = live.last?.notAfter ?? nowMs
+        var start = live.max() ?? nowMs
         var out = [UInt64]()
-        while count < MessagesRules.prekeyWindowsAhead {
+        while count < windows {
             out.append(start)
             start += MessagesRules.prekeyWindowMs
             count += 1
@@ -51,14 +56,18 @@ public enum PrekeyRules {
     }
 
     /// Rule 6: each retired prekey whose watermark this device has recorded and, whatever the
-    /// server says, each one 30 days and 1 hour past its `not_after`. The NSE never calls this
-    /// (rule 7).
+    /// server says, each one a row's life and 1 hour past its `not_after`. `readToEndMs`: the
+    /// server's time when this device last asked for the end of its queue and took all of it. What
+    /// was sealed to a window that ended an hour before is then in the store, so a key whose
+    /// watermark never comes goes too. The NSE never calls this (rule 7).
     public static func deletable(
-        held: [(id: ID16, notAfter: UInt64)], retired: [(id: ID16, watermark: UInt64)], queueCommitted: UInt64, nowMs: UInt64
+        held: [(id: ID16, notAfter: UInt64)], retired: [(id: ID16, watermark: UInt64)], queueCommitted: UInt64, nowMs: UInt64,
+        keeping: Keeping = .standard, readToEndMs: UInt64? = nil
     ) -> [ID16] {
         let drained = Set(retired.filter { $0.watermark <= queueCommitted }.map(\.id))
         return held.filter { p in
-            drained.contains(p.id) || (nowMs >= p.notAfter && nowMs - p.notAfter >= MessagesRules.prekeyHardDeleteMs)
+            drained.contains(p.id) || (nowMs >= p.notAfter && nowMs - p.notAfter >= keeping.prekeyHardDeleteMs)
+                || readToEndMs.map { $0 >= p.notAfter && $0 - p.notAfter >= MessagesRules.hourMs } ?? false
         }.map(\.id)
     }
 }

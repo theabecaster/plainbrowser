@@ -330,7 +330,7 @@ import Testing
             await ben.setActiveForTest()
             Task { _ = await ben.drainQueue() }
         }
-        await server.timeOut("/v1/queue", times: 1)
+        await server.timeOut(Self.ask, times: 1)
         await server.releaseNext(Self.ask)
         try await eventually("the other asks again") { await server.waitingCount(Self.ask) == 1 }
         let again = Task { await ben.drainQueue() }
@@ -356,7 +356,7 @@ import Testing
             await ben.setActive(false)
             front.cancel()
         } else {
-            await server.timeOut("/v1/queue", times: 1)
+            await server.timeOut(Self.ask, times: 1)
         }
         await server.releaseNext(Self.ask)
         #expect(await !front.value)

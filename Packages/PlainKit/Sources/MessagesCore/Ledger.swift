@@ -284,7 +284,7 @@ public struct ConversationLedger: Equatable, Sendable {
             || failures[failure] != nil  // (d) it has its placeholder, was refused one, or it was deleted
             || messages[key] != nil  // (a) already a message row…
             || replay.contains { $0.senderAccount == claimedSender && $0.clientID == clientID }  // …or consumed, under any device
-            || time.map { $0 > nowMs + MessagesRules.clockSkewAheadMs || $0 + MessagesRules.recipientMaxAgeMs < nowMs } ?? true  // (b)
+            || time.map { $0 > nowMs + MessagesRules.clockSkewAheadMs || $0 + Keeping.long.recipientMaxAgeMs < nowMs } ?? true  // (b)
             || claimedDevice == ownDevice  // (c) it holds the content itself
         if refuse {
             if failures[failure] == nil { failures[failure] = false }

@@ -17278,6 +17278,11 @@
      "kind": "Fixed",
      "article": "privacy-report",
      "text": "It always names the page its trackers were blocked on, and its last 30 days update at once after a clear in another window."
+    },
+    {
+     "kind": "Changed",
+     "article": "messages",
+     "text": "Messages sent to you now wait up to 6 months while your phone is away. Photos, videos and files still wait 30 days."
     }
    ]
   }

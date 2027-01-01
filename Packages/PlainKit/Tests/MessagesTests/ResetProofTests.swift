@@ -1617,7 +1617,7 @@ struct ResetProofTests {
             await server.refuse("POST /v1/account/identity/replace", times: 1, status: 403, code: "reauth_required")
             await server.hold("GET /v1/account/status")
             let replaceBefore = await server.count("POST /v1/account/identity/replace")
-            let devicesBefore = await server.count("POST /v1/devices")
+            let devicesBefore = await server.exact("POST /v1/devices")
             let identityBefore = await server.exact("POST /v1/account/identity")
 
             let failingStartFresh = Task { try await new.engine.replaceAccountKey() }
@@ -1638,7 +1638,7 @@ struct ResetProofTests {
             try await within("first activation finishes") { await activation.value }
 
             #expect(await server.count("POST /v1/account/identity/replace") == replaceBefore + 1)
-            #expect(await server.count("POST /v1/devices") == devicesBefore)
+            #expect(await server.exact("POST /v1/devices") == devicesBefore)
             #expect(await server.exact("POST /v1/account/identity") == identityBefore)
             try await eventually("setup step restored to keyMissing") { await new.probe.setupStep == .keyMissing }
             #expect(await new.engine.setupStep == .keyMissing)
@@ -1667,7 +1667,7 @@ struct ResetProofTests {
             await new.engine.setActive(false)
             await server.hold("GET /v1/account/status")
             let replaceBefore = await server.count("POST /v1/account/identity/replace")
-            let devicesBefore = await server.count("POST /v1/devices")
+            let devicesBefore = await server.exact("POST /v1/devices")
             let identityBefore = await server.exact("POST /v1/account/identity")
 
             let succeedingStartFresh = Task { try await new.engine.replaceAccountKey() }
@@ -1686,7 +1686,7 @@ struct ResetProofTests {
             try await within("second activation finishes") { await activation.value }
 
             #expect(await server.count("POST /v1/account/identity/replace") == replaceBefore + 1)
-            #expect(await server.count("POST /v1/devices") == devicesBefore)
+            #expect(await server.exact("POST /v1/devices") == devicesBefore)
             #expect(await server.exact("POST /v1/account/identity") == identityBefore)
             try await eventually("new phone ready") { await new.probe.account.isReady }
             try await eventually("new phone connected") { await new.probe.connection == .connected }

@@ -184,9 +184,12 @@ import Testing
             await server.carryRows(nil, to: "ben")
             if !isDone.isSet {
                 // Ends this read; the next starts at the place it left.
-                await server.timeOut(Self.queue, times: 1)
+                await server.timeOut(Self.ask, times: 1)
+                // One may still be on its way.
+                await ben.acknowledgeAgainForTest()
                 await server.releaseNext(Self.ask)
             }
+            try await eventually("this read ends") { isDone.isSet }
             results.append(await drain.value)
             #expect(await Self.count(pair) > pages)
         }
@@ -216,7 +219,7 @@ import Testing
         try await eventually("the first page is asked") { await server.waitingCount(Self.ask) == 1 }
         await server.releaseNext(Self.ask)
         try await eventually("the second is asked before the first is stored") { wasEarly.isSet }
-        await server.timeOut(Self.queue, times: 1)
+        await server.timeOut(Self.ask, times: 1)
         await server.release(Self.ask)
         #expect(await !drain.value)
         let shown = await pair.ben.texts(in: pair.conversation)
@@ -548,5 +551,14 @@ final class CrawlingLink: MessagesTransport, @unchecked Sendable {
             throw URLError(.timedOut)
         }
         return (data, response, AnswerTime(wait: .seconds(wait), transfer: .seconds(transfer)))
+    }
+}
+
+private extension MessagesEngine {
+    /// An acknowledgement that moves nothing.
+    func acknowledgeAgainForTest() async {
+        guard let token = scope?.token else { return }
+        let answer: Wire.AckResponse? = try? await api.call("POST", "/v1/queue/ack", token: token, body: Wire.AckRequest(through: 0))
+        #expect(answer != nil, "it is answered: only the page is cut off")
     }
 }

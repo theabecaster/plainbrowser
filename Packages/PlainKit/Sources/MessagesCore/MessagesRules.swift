@@ -19,17 +19,23 @@ public enum MessagesRules {
     /// known (protocol §7 rule 3): a phone a few minutes slow must still reach a device that
     /// enrolled moments ago. A small share of a week's window, so rotation holds.
     public static let prekeyClockAllowanceMs: UInt64 = 600_000
-    public static let prekeyWindowsAhead = 5
     public static let prekeyGraceMs: UInt64 = 600_000
     public static let maxPrekeyUpload = 10
-    /// A private prekey goes this long after its `not_after`, whatever the server says (§7 rule 6).
-    public static let prekeyHardDeleteMs: UInt64 = 30 * dayMs + hourMs
+    /// A key for a window that starts more than this ahead, and was stored this long ago, gives way
+    /// to a new one (§7 rule 1). The server takes one from 14 days ahead: the day between is for an
+    /// upload that waits.
+    public static let prekeyReplaceAheadMs: UInt64 = 15 * dayMs
+    public static let prekeyReplaceAgeMs: UInt64 = 7 * dayMs
     public static let clockSkewAheadMs: UInt64 = 600_000
     public static let submitMaxAgeMs: UInt64 = 30 * dayMs
     public static let queueTTLMs: UInt64 = 30 * dayMs
-    public static let recipientMaxAgeMs: UInt64 = 61 * dayMs
-    public static let replayRecordTTLMs: UInt64 = 61 * dayMs
-    /// A removal learned out of band becomes final this long after it was learned (§5).
+    /// For a device that asked and was told so (`Keeping`).
+    public static let longQueueTTLMs: UInt64 = 182 * dayMs
+    /// The longest any device takes an envelope, whatever it was promised, so no record of one ends
+    /// before the last time it could come.
+    public static let replayRecordTTLMs: UInt64 = Keeping.long.recipientMaxAgeMs
+    /// A removal learned out of band becomes final this long after it was learned (§5;
+    /// `Keeping.removalClockMs`).
     public static let pendingRemovalFinalMs: UInt64 = 30 * dayMs
     public static let resendRequestsPerMessage = 3
     public static let resendRequestSpacingMs: UInt64 = dayMs

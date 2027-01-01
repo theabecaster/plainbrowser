@@ -132,7 +132,7 @@ import Testing
             let store = try #require(await t.ben.engine.store)
             return try await store.read { db in
                 try String.fetchAll(
-                    db, sql: "SELECT m.text FROM message m JOIN conversation c ON c.id = m.conversation_id WHERE c.server_id = ? AND m.kind = 0 ORDER BY m.seq", arguments: [chat]
+                    db, sql: "SELECT m.body FROM message m JOIN conversation c ON c.id = m.conversation_id WHERE c.server_id = ? AND m.kind = 0 ORDER BY m.seq", arguments: [chat]
                 )
             }
         }
@@ -148,7 +148,7 @@ import Testing
 
         // Countdowns of months ago came ended.
         let store = try #require(await t.ben.engine.store)
-        let ids = try await store.read { db in try String.fetchAll(db, sql: "SELECT text FROM message WHERE id IN (SELECT message_id FROM countdown) ORDER BY seq DESC") }
+        let ids = try await store.read { db in try String.fetchAll(db, sql: "SELECT body FROM message WHERE id IN (SELECT message_id FROM countdown) ORDER BY seq DESC") }
         #expect(ids.count == said.filter { $0.hasPrefix("on in") }.count)
         let shown = await t.ben.engine.messages(conversationID: t.chat, limit: 500).items.compactMap(\.countdown)
         #expect(!shown.isEmpty && shown.allSatisfy { $0.phase == .ended })

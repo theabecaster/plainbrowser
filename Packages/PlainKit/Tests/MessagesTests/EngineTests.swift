@@ -138,7 +138,7 @@ import Testing
     @Test func migrationsEndWithTheGalleryOnes() async throws {
         let store = try MessagesStore.inMemory()
         let applied = try await store.read { db in try MessagesStore.migrator.appliedMigrations(db) }
-        #expect(Array(applied.suffix(10)) == ["m20.gallery", "m21.gallery-pin-time", "m22.countdown-unsent-seq", "m23.countdown-short-label", "m24.plain-team", "m25.empty-chat-list-time", "m26.friends-and-deletes", "m27.package-mentions", "m28.reaction-evidence", "m29.queue-count", "m31.long-keeping"])
+        #expect(Array(applied.suffix(11)) == ["m20.gallery", "m21.gallery-pin-time", "m22.countdown-unsent-seq", "m23.countdown-short-label", "m24.plain-team", "m25.empty-chat-list-time", "m26.friends-and-deletes", "m27.package-mentions", "m28.reaction-evidence", "m29.queue-count", "m31.long-keeping"])
     }
 
     @Test func aStoreAtM17TakesCountdownsAndMatchesAFreshStore() throws {

@@ -312,7 +312,7 @@ messages up again as snapshots, with the place of each unsent one as an **unsent
 costs one read of the log, once.
 
 **Housekeeping.** An effect parked for a message that never comes (a receipt from the log whose
-message was unsent, say) goes 61 days after it was parked (storage S13.3). Uploads wait 3 seconds
+message was unsent, say) goes 213 days after it was parked (storage S13.3). Uploads wait 3 seconds
 (`FixedChoices.messagesHistoryUploadDelay`), so a burst of stream rows goes up as one request.
 
 Backfill is this loop on a device whose cursor is 0. A phone already set up runs the same loop and

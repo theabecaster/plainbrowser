@@ -388,6 +388,7 @@ extension MessagesEngine {
             // Before anything new gets one.
             for item in open { s.places.hold(item) }
             s.places.isReady = true
+            await showHeldUploads()
             await sweepAttachmentFiles()
             await resumeCardImages()
         }
@@ -580,6 +581,7 @@ extension MessagesEngine {
 
     func emitTransfer(conversation: String, message: String, _ fraction: Double?) {
         guard let s = scope else { return }
+        if fraction == nil { s.heldUploads.remove(message) }
         // Only forward: ticks can arrive out of order, and a try after a dropped connection starts
         // its bytes again. What ends a transfer (nil) lets the next one start from the beginning.
         if let fraction, let shown = s.transferShown[message], fraction <= shown || (fraction < 1 && fraction - shown < 0.02) { return }
@@ -588,8 +590,9 @@ extension MessagesEngine {
         emit(.transfer(conversationID: conversation, messageID: message, fraction: fraction))
     }
 
-    private func uploadMoved(_ message: Int64, task: UUID, conversation: String, messageID: String, _ fraction: Double, mayGoBack: Bool) {
+    private func uploadMoved(_ message: Int64, task: UUID, conversation: String, messageID: String, _ fraction: Double, mayGoBack: Bool, goesUp: Bool) {
         guard let s = scope, s.uploadTasks[message]?.id == task else { return }
+        if goesUp { uploadGoesUp(messageID, in: conversation) }
         if mayGoBack, let shown = s.transferShown[messageID], shown > fraction { s.transferShown[messageID] = nil }
         emitTransfer(conversation: conversation, message: messageID, fraction)
     }
@@ -760,12 +763,13 @@ extension MessagesEngine {
             do {
                 let done = try await upload(item, message: message, client: expected, folder: folder, conversation: conversation, left: left) { [weak self] step in
                     let mayGoBack = if case .stored = step { true } else { false }
+                    let goesUp = if case .uploading(let sent) = step { sent > 0 } else { false }
                     Task {
                         guard let self else { return }
                         await self.inSession(sessionKey) {
                             await self.uploadMoved(
                                 message, task: task, conversation: conversation.uuidString, messageID: messageID, way.fraction(item: index, kind: kind, step),
-                                mayGoBack: mayGoBack
+                                mayGoBack: mayGoBack, goesUp: goesUp
                             )
                         }
                         if let hook = await self.uploadProgressHandledForTest {
@@ -1094,6 +1098,7 @@ extension MessagesEngine {
                     ),
                     token: token, replying: true, idempotencyKey: open.idempotencyKey
                 )
+                if let id = ID16(blob: client) { uploadGoesUp(id.uuidString, in: conversation.uuidString) }
                 if let parts = reserved.parts {
                     let object = SealedObject(row: rowID, serverID: reserved.attachmentID.uuidString, size: open.size, sha256: open.sha256)
                     guard try await keepOpenUpload(sealedFile, as: object, key: open.key, of: current, ends: parts.endsAt) else {
@@ -1187,7 +1192,7 @@ extension MessagesEngine {
             asksAgain = error.isUnknownOutcome || error.code == "idempotency_in_progress" || (error.status == 429 && open.object != nil)
             if case .http(let status, let code, _, let wait?) = error, wait > 0, status == 429 || status >= 500 {
                 let (time, isCut) = timeNamed(wait, status: status)
-                await noteReserveWait(until: time, bytes: code == "quota" ? open.size : 0)
+                await noteReserveWait(until: time, bytes: code == "quota" ? open.size : 0, isFailure: status >= 500)
                 throw isCut ? UploadError.waits(time) : .later(time)
             }
             if error.isUnknownOutcome { throw UploadError.transient }
@@ -1274,12 +1279,12 @@ extension MessagesEngine {
         return data.flatMap { try? JSONDecoder().decode(ReserveWaits.self, from: $0) }?.until(bytes: bytes, now: nowMs)
     }
 
-    func noteReserveWait(until: UInt64, bytes: Int, key: String = reserveWaitsKey) async {
+    func noteReserveWait(until: UInt64, bytes: Int, key: String = reserveWaitsKey, isFailure: Bool = false) async {
         let now = nowMs
         // Lost, this item still waits (`retryLater`); others ask, and are told the same.
         await store?.attempt("messages.reserveWait") { db -> Void in
             var waits = try db.engineValue(key).flatMap { try? JSONDecoder().decode(ReserveWaits.self, from: $0) } ?? ReserveWaits()
-            waits.add(until: until, bytes: bytes, now: now)
+            waits.add(until: until, bytes: bytes, now: now, isFailure: isFailure)
             try db.setEngineValue(key, try JSONEncoder().encode(waits))
         }
     }
@@ -1336,6 +1341,7 @@ extension MessagesEngine {
             )
         }
         if counts, stored != nil, let reach { noteCounted(reach, of: item.id) }
+        await showHeldUploads()
         // The bar waits where it stood: the next try goes on from there.
         wakeTransfers(at: next)
     }

@@ -1131,9 +1131,10 @@ finalized, and needs no local file; else the first gap is sent, one part under w
   or when a part is missing and the sealed file is gone or damaged. After
   `messagesUploadReplacements` of these the item is "Not Delivered"; a reconnect does not bring it
   back, and Retry starts the count over.
-- Finalize while the parts are put together is asked again after each of `messagesPartsFinalWaits`, then
-  on the ladder. After `not_uploaded` the gap is sent; a second time without more than the server ever
-  had, on the ladder.
+- Finalize while the parts are put together is asked again after each of `messagesPartsFinalWaits`, or
+  after the `Retry-After` where that is longer, then on the ladder. A `Retry-After` past the rest of
+  these waits ends the try and holds this upload's finalize, no other's. After `not_uploaded` the gap
+  is sent; a second time without more than the server ever had, on the ladder.
 - An upload that ends on the phone (replaced, given up, its message deleted or unsent) gets one `DELETE`,
   best effort. After a sign-out there is none.
 - **Places.** At most `messagesUploadPlaces` items go up in parts, and at most one is larger than

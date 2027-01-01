@@ -1153,6 +1153,14 @@ Accepted limits:
   | definitive refusal (blocked, not a member, too large) | outbox `failed`; message failed ("Not Delivered", Retry) | outbox row deleted. A refused edit or reaction changed nothing durable, so nothing is reverted; the pending drawing goes. An unsend stays erased on this device and the UI says it could not be unsent for everyone (string: D11) |
   | network error, timeout, 5xx | stays `sealed`; `next_attempt_at` by backoff 0.5, 1, 2, 5, 15, 30 s, then every 30 s; the UI shows "Sending". After 6 tries and 10 minutes it is `failed` ("Not Delivered", Retry) and keeps its bundle; each connect sends it again by itself within 24 h of the tap. A countdown answer never fails this way. After no answer at all (never after a 5xx) the wait is cut short once the server may be back, see below | same; a receipt is dropped after 6 tries and 10 minutes |
 
+  **The server names a wait.** After a 5xx with `Retry-After`, to the bundle or to what sealing it
+  asks for, nothing of the outbox goes before that time, in any chat (`engine_value`
+  `outbox.server-wait`). A connect, Retry and a relaunch leave it, and the outbox goes on by itself
+  up to 1 s later, at random. A 5xx is believed for at most 60 s (`messagesServerWaitLimit`): after a
+  longer time named, one send asks again 60 to 70 s later, and the others go once it got through. The refused item also keeps its own backoff when that is longer, and
+  never becomes `failed` by such an answer. A 429 holds only its own item. The acknowledgement keeps
+  a wait of its own in the same way, after a 429 too (`queue.ack-wait`).
+
   **The server is back.** An answer after a try that got none, the stream's opening, Plain's return
   to the front and a network path that came back or changed bring the sends forward that wait only
   for want of an answer (`last_error` `no_network`). They go at a random moment within 1 s; one

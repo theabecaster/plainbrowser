@@ -723,7 +723,8 @@ because something failed for a moment:
   `GET /v1/history/records` do the same.
 - A `head` below the cursor means the same as `ack_ahead`: the device's queue started again (a
   restore). The client goes back to cursor 0 and acknowledges nothing before it has read from there;
-  what it holds already it skips.
+  what it holds already it skips. `ack_ahead` to an acknowledgement makes it read at once, also with
+  the stream open, and once until an acknowledgement is taken again.
 
 ### Event stream
 
@@ -1131,9 +1132,10 @@ finalized, and needs no local file; else the first gap is sent, one part under w
   or when a part is missing and the sealed file is gone or damaged. After
   `messagesUploadReplacements` of these the item is "Not Delivered"; a reconnect does not bring it
   back, and Retry starts the count over.
-- Finalize while the parts are put together is asked again after each of `messagesPartsFinalWaits`, then
-  on the ladder. After `not_uploaded` the gap is sent; a second time without more than the server ever
-  had, on the ladder.
+- Finalize while the parts are put together is asked again after each of `messagesPartsFinalWaits`, or
+  after the `Retry-After` where that is longer, then on the ladder. A `Retry-After` past the rest of
+  these waits ends the try and holds this upload's finalize, no other's. After `not_uploaded` the gap
+  is sent; a second time without more than the server ever had, on the ladder.
 - An upload that ends on the phone (replaced, given up, its message deleted or unsent) gets one `DELETE`,
   best effort. After a sign-out there is none.
 - **Places.** At most `messagesUploadPlaces` items go up in parts, and at most one is larger than
@@ -1469,7 +1471,8 @@ whose card moved is not started again and not counted by `DeviceStartsPerHour`.
 
 | HTTP | `error` | Where | Client does |
 |---|---|---|---|
-| 400 | `malformed`, `bad_length`, `bad_class_notify`, `hash_mismatch`, `bad_signature`, `bad_version`, `bad_window`, `bad_retract`, `bad_seq`, `device_id_reused`, `ack_ahead` | any | A bug: log, mark the item "Not Delivered", never retry unchanged |
+| 400 | `malformed`, `bad_length`, `bad_class_notify`, `hash_mismatch`, `bad_signature`, `bad_version`, `bad_window`, `bad_retract`, `bad_seq`, `device_id_reused` | any | A bug: log, mark the item "Not Delivered", never retry unchanged |
+| 400 | `ack_ahead` | §6 | The queue started again: read it from cursor 0 |
 | 400 | `too_many_devices` | §4 | Show the account's devices; the user picks one to replace, and the app signs the enrollment list again without it (protocol §5) |
 | 400 | `clock_ahead` | §4, §5 | The outbox waits until the device clock is within 10 minutes, then retries |
 | 401 | `session_invalid` | any | Stop; "Sign in again to get messages." With `reason` (auth §7.7): `account_deleted` erases the account's data on the phone; `device_replaced` and `device_removed` say why on "Sign in again" |
@@ -1498,7 +1501,7 @@ whose card moved is not started again and not counted by `DeviceStartsPerHour`.
 | 426 | `upgrade_required` | any | "Update Plain to use Messages." |
 | 429 | `rate_limited`, `quota` | any | Wait `retry_after_s`, then retry; the outbox shows "Waiting to send" |
 | 503 | `not_ready` | §9 | The attachment's upload in parts has not finished: ask again after `retry_after_s` |
-| 5xx | `internal`, `unavailable` | any | Retry with the backoff of §6 |
+| 5xx | `internal`, `unavailable` | any | Retry with the backoff of §6, and not before `Retry-After` when it is there, believed for at most 60 s: bundles and acknowledgements each as a whole |
 
 Auth's endpoints answer with auth §10's codes (a malformed body there is `bad_request`).
 

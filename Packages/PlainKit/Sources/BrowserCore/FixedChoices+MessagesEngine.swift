@@ -107,7 +107,8 @@ extension FixedChoices {
     public static let messagesRenewIDAfter: TimeInterval = 28 * 86_400
     /// Once the server can be reached again, a send that waited only for want of an answer goes at a
     /// random moment within this long: the phones an outage held do not all come back at once, and
-    /// a second is still at once to a person.
+    /// a second is still at once to a person. A wait the server named ends the same way, this much
+    /// later at most and never sooner.
     public static let messagesOutboxReturnSpread: TimeInterval = 1
     /// One send is brought forward that way at most once in this long, the ladder's longest wait: a
     /// link that comes and goes must not turn into a fast retry loop.
@@ -425,6 +426,14 @@ extension FixedChoices {
     /// erase never hangs on a slow network, and what did not go is kept with the pending sign-out
     /// and sent later.
     public static let messagesSignOutFlushWait: TimeInterval = 3
+    /// A wait named by a 5xx holds every send of every chat, and what stands before the server (a proxy,
+    /// a maintenance page) may name an hour: it is believed for twice the ladder's longest wait, then
+    /// one send asks again.
+    public static let messagesServerWaitLimit: TimeInterval = 60
+    /// A wait cut to that limit ends up to this much later, at random: the server wanted more time, so
+    /// the phones refused together come back over more than `messagesOutboxReturnSpread`. Beside a
+    /// minute a person does not notice it.
+    public static let messagesServerWaitLimitSpread: TimeInterval = 10
     /// A server's "try again after" is believed up to a day: no limit of Plain's is longer.
     public static let messagesRetryAfterRange: ClosedRange<TimeInterval> = 0...86_400
 }
@@ -518,8 +527,10 @@ extension FixedChoices {
     /// After the server had no room for a part, the next few are at most this large: it keeps a share
     /// of its room for these.
     public static let messagesPartCrowdedBytes = 64 << 10
-    /// The server puts an upload together within seconds; asked for that long, then on the ladder.
-    public static let messagesPartsFinalWaits: [TimeInterval] = [1, 2, 5, 5, 5, 5, 5]
+    /// The server puts an upload together within seconds, 100 MB in under 10. Each pause is time the bar
+    /// stands full for nothing, so they are as short as the server allows (it names 1 s) for longer than
+    /// that, then grow; after half a minute the ladder takes over.
+    public static let messagesPartsFinalWaits: [TimeInterval] = Array(repeating: 1, count: 15) + [2, 3, 5, 5]
     /// An open upload the server does not know is asked for once more after this long: while the
     /// server is replaced by a new one, some requests meet the old one.
     public static let messagesPartsUnknownWait: TimeInterval = 120

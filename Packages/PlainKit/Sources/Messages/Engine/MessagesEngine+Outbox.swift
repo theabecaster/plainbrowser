@@ -158,6 +158,7 @@ extension MessagesEngine {
         // An answer marked as on its way while nothing is sent was left so by a lost write.
         let sending = s.draining
         let waiting = try? await store.read { db -> (uploads: [Int64], next: Int64?) in
+            let held = try db.serverWait(.bundles, now: now)
             let uploads = try Int64.fetchAll(
                 db,
                 sql: """
@@ -180,6 +181,7 @@ extension MessagesEngine {
                 """,
                 [Int64(soon), action?.lc]
             )
+            if let held { return (uploads, held > soon ? nil : next.map { max($0, Int64(held)) }) }
             return (uploads, next)
         }
         guard let next = waiting?.next else { return waiting?.uploads.contains { !s.cutUploads.contains($0) && !s.places.isWaiting(message: $0) } ?? false }
@@ -199,14 +201,15 @@ extension MessagesEngine {
     /// A message, edit, unsend or reaction that would go now: not one that waits for its next try, a
     /// key, an accept or a photo, nor one behind such a one.
     func isTextDue(in store: SessionStore) async -> Bool {
-        let now = Int64(nowMs)
+        let now = nowMs
         return (try? await store.read { db in
-            try db.int(
+            guard try db.serverWait(.bundles, now: now) == nil else { return false }
+            return try db.int(
                 """
                 SELECT 1 FROM outbox o WHERE o.kind IN (0, 1, 2, 3) AND o.state IN (1, 2) AND o.next_attempt_at <= ?
                   AND o.countdown_action_lc IS NULL AND \(Self.firstInLine) AND NOT \(Self.waitsForFriend("o")) LIMIT 1
                 """,
-                [now]
+                [Int64(now)]
             ) != nil
         }) ?? false
     }
@@ -290,6 +293,7 @@ extension MessagesEngine {
                 armCountdownHoldRetryIfNeeded(in: s)
             }
         }
+        if await serverWantsNoSend() { return }
         while !Task.isCancelled, let store, token != nil, session?.enrolled == true {
             let now = nowMs
             let sampledNow = sampledServerNowMs
@@ -425,6 +429,7 @@ extension MessagesEngine {
             let settled = await settle(item, outcome)
             sender?.isSending = false
             if case .stop = outcome { return }
+            if settled, case .retry = outcome, await serverWantsNoSend() { return }
             if case .hold(let writeFailure) = outcome {
                 if item.countdownActionLc != nil {
                     if writeFailure || scope?.countdownHoldRetryOwed == true {
@@ -448,6 +453,27 @@ extension MessagesEngine {
             }
             if case .gone = outcome {} else { noteStoreSuccess(.outbox, in: store) }
         }
+    }
+
+    /// The server named a time before which no send goes, whatever its kind.
+    private func serverWantsNoSend() async -> Bool {
+        guard await serverWantsNone(of: .bundles) else { return false }
+        await publishUnsent()
+        return true
+    }
+
+    /// The server failed and named a time. The send never gives up for it, and never goes sooner than
+    /// its ladder says: short waits would use up its tries early.
+    private func serverWaits(_ asked: AskedWait, _ item: OutboxItem) async -> SendOutcome {
+        guard let s = scope, let store = s.store else { return .stop }
+        let now = nowMs, end = await serverAsksToWait(.bundles, asked, s, in: store)
+        let ladder = item.countdownActionLc == nil ? Self.outboxDelay(attempts: item.attempts + 1) : Self.countdownOutboxDelay(attempts: item.attempts + 1)
+        return .retry(after: max(ladder, Double(end - min(end, now)) / 1000))
+    }
+
+    /// The longest time the server named in answers that failed (a 5xx).
+    private static func namedWait<T>(_ fetched: [(account: ID16, result: Result<T, APIError>)]) -> AskedWait? {
+        fetched.compactMap { if case .failure(let error) = $0.result, error.isUnknownOutcome { error.askedWait } else { nil } }.max { $0.time < $1.time }
     }
 
     /// For an answer to the session of `reach`, while it is live.
@@ -861,6 +887,7 @@ extension MessagesEngine {
                 do { bundle = try await seal(item, leaving: leftOut) } catch let refusal as SealRefusal {
                     switch refusal {
                     case .notNow: return .retry(after: nil)
+                    case .serverWaits(let asked): return await serverWaits(asked, item)
                     case .noAnswer: return .noAnswer
                     case .cannotSend(let why): return .failed(why)
                     case .waitForKey(let accounts): return .waitForKey(accounts)
@@ -900,7 +927,10 @@ extension MessagesEngine {
                 guard s.live, s.token == token else { return .stop }
                 if case .noLocalToken = error { return .stop }
                 if case .transport = error { return .noAnswer }
-                if error.isUnknownOutcome { return .retry(after: nil) }
+                if error.isUnknownOutcome {
+                    if let asked = error.askedWait { return await serverWaits(asked, item) }
+                    return .retry(after: nil)
+                }
                 if Self.untakenCodes.contains(error.code ?? ""), await dropUnsentElseReady(item) { return .unsent }
                 let wire = error.wire
                 switch error.code ?? "" {
@@ -1636,7 +1666,7 @@ extension MessagesEngine {
     /// fresh bundles, never failed for it.
     /// `noAnswer`: the network alone stopped it; `notNow`: the server failed or this device's store
     /// did.
-    enum SealRefusal: Error { case notNow, noAnswer, cannotSend(String), waitForKey([ID16]), waitForPrekey, waitForFriend(ID16), reachesNobody, stopped }
+    enum SealRefusal: Error { case notNow, serverWaits(AskedWait), noAnswer, cannotSend(String), waitForKey([ID16]), waitForPrekey, waitForFriend(ID16), reachesNobody, stopped }
 
     /// Who may get a group's `read` (`.others`): the members when it was queued, not blocked now. A
     /// store that cannot be read is tried again later.
@@ -1700,6 +1730,7 @@ extension MessagesEngine {
                 if case .failure(let error) = isStored ? result : result.flatMap({ _ in .failure(.notStored) }) {
                     if case .noLocalToken = error { throw SealRefusal.stopped }
                     if error.isUnknownOutcome {
+                        if let asked = Self.namedWait(fetched) { throw SealRefusal.serverWaits(asked) }
                         throw item.lastError == OutboxItem.prekeyWait ? SealRefusal.waitForPrekey : serverFailed ? SealRefusal.notNow : SealRefusal.noAnswer
                     }
                     if account == own.account { throw SealRefusal.cannotSend(error.code ?? "own_list") }
@@ -1719,7 +1750,7 @@ extension MessagesEngine {
             do { try await refreshDevices(account) } catch {
                 if case .noLocalToken = error { throw SealRefusal.stopped }
                 if case .transport = error { throw SealRefusal.noAnswer }
-                if error.isUnknownOutcome { throw SealRefusal.notNow }
+                if error.isUnknownOutcome { throw error.askedWait.map { SealRefusal.serverWaits($0) } ?? .notNow }
             }
             plan = planned()
         }
@@ -1736,7 +1767,7 @@ extension MessagesEngine {
                 guard scope != nil else { throw SealRefusal.stopped }
                 if case .failure(let error)? = fetched.first?.result {
                     if case .noLocalToken = error { throw SealRefusal.stopped }
-                    if error.isUnknownOutcome { throw SealRefusal.waitForFriend(peer) }
+                    if error.isUnknownOutcome { throw error.askedWait.map { SealRefusal.serverWaits($0) } ?? .waitForFriend(peer) }
                 }
                 guard isStored, case .success(let again) = planned() else { throw SealRefusal.waitForFriend(peer) }
                 reach = again
@@ -1760,7 +1791,7 @@ extension MessagesEngine {
                 guard case .failure(let error) = result else { continue }
                 if case .noLocalToken = error { throw SealRefusal.stopped }
                 // Offline while waiting: the wait's own backoff, never the give-up.
-                if error.isUnknownOutcome { throw SealRefusal.waitForPrekey }
+                if error.isUnknownOutcome { throw Self.namedWait(fetched).map { SealRefusal.serverWaits($0) } ?? .waitForPrekey }
             }
             guard isStored else { throw SealRefusal.waitForPrekey }
             guard scope != nil else { throw SealRefusal.stopped }

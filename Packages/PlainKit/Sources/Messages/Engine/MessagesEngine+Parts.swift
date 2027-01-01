@@ -78,7 +78,7 @@ extension MessagesEngine {
                 if isComplete {
                     endTurn()
                     waitsKey = Self.reserveWaitsKey
-                    let answer = try await finalizeParts(id, token: token)
+                    let answer = try await finalizeParts(id, row: object.row, token: token)
                     waitsKey = Self.partWaitsKey
                     guard let final = answer else {
                         // The server lost a part.
@@ -193,18 +193,29 @@ extension MessagesEngine {
     }
 
     /// Nil when a part is missing. While the server puts the object together it is asked again for a
-    /// short time.
-    private func finalizeParts(_ id: ID16, token: String) async throws -> Wire.AttachmentFinalizeResponse? {
-        for wait in [0] + FixedChoices.messagesPartsFinalWaits {
-            if wait > 0 { await config.sleep(wait) }
+    /// short time, and never before the time it names.
+    private func finalizeParts(_ id: ID16, row: Int64, token: String) async throws -> Wire.AttachmentFinalizeResponse? {
+        if let time = scope?.uploadReach[row]?.finalAfter, nowMs < time { throw UploadError.waits(time) }
+        let waits = FixedChoices.messagesPartsFinalWaits
+        var left = waits.reduce(0, +)
+        for own in waits + [0] {
             try Task.checkCancellation()
             guard scope?.live == true else { throw CancellationError() }
             do {
                 return try await finalizeUpload(id, token: token, inParts: true)
-            } catch let error as APIError where error.code == "idempotency_in_progress" {
-                continue
             } catch let error as APIError where error.code == "not_uploaded" {
                 return nil
+            } catch APIError.http(_, "idempotency_in_progress", _, let named) {
+                let wait = max(own, named ?? 0)
+                guard own > 0, wait <= left else {
+                    guard let named else { throw UploadError.transient }
+                    // It is about this upload alone, so no other waits for it.
+                    let time = timeNamed(named)
+                    scope?.uploadReach[row]?.finalAfter = time
+                    throw UploadError.later(time)
+                }
+                left -= wait
+                await config.sleep(wait)
             }
         }
         throw UploadError.transient

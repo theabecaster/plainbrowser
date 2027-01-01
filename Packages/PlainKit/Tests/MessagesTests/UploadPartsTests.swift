@@ -559,7 +559,7 @@ extension MessagesEngine {
 
     /// While the server puts the object together no message goes, however long it takes: apps in the
     /// field would meet an object that is not ready.
-    @Test(.timeLimit(.minutes(2)), arguments: [3, 12]) func theMessageWaitsForTheFinalObject(asks: Int) async throws {
+    @Test(.timeLimit(.minutes(2)), arguments: [3, 25]) func theMessageWaitsForTheFinalObject(asks: Int) async throws {
         let s = try await send { await $0.setAssemblyAsks(asks) }
         try await arrives(s)
         // One more asked for the whole upload.
@@ -570,6 +570,72 @@ extension MessagesEngine {
         let bundles = requests.indices.filter { requests[$0] == "POST /v1/bundles" }
         #expect(bundles.contains { $0 > final })
         #expect(requests[...final].filter { $0.hasPrefix("GET /v1/attachments/") && !$0.hasSuffix("/parts") }.isEmpty)
+        await s.pair.stop()
+    }
+
+    /// Whenever the server is done, it is asked within a second, and no more often than it says.
+    @Test(arguments: [0.3, 1.2, 3.6, 8.4, 14.9]) func theBarStandsFullOnlyForTheServer(serverTakes: TimeInterval) {
+        var asked: TimeInterval = 0
+        let waits = FixedChoices.messagesPartsFinalWaits
+        for wait in waits where asked < serverTakes { asked += wait }
+        #expect(asked >= serverTakes && asked - serverTakes <= 1)
+        #expect(waits.allSatisfy { $0 >= 1 })
+        // All tries of an upload the server never finishes, beside its 2,400 requests an hour.
+        #expect((waits.count + 1) * (ladder + 1) <= 240)
+    }
+
+    /// Once the first part is under way, the server answers finalizes with 409 and its time.
+    private func sendWhileJoining(times: Int, retryAfter: TimeInterval, beforeSleep: (@Sendable (TimeInterval) async -> Void)? = nil) async throws -> Sending {
+        let s = try await send(before: { await $0.hold(Self.part) }, beforeSleep: beforeSleep)
+        try await eventually("the first part") { await s.server.waitingCount(Self.part) == 1 }
+        await s.server.refuse("/finalize", times: times, status: 409, code: "idempotency_in_progress", retryAfter: retryAfter)
+        await s.server.release(Self.part)
+        return s
+    }
+
+    @Test(.timeLimit(.minutes(2))) func theServersTimeWhileItJoinsIsKept() async throws {
+        let s = try await sendWhileJoining(times: 4, retryAfter: 7)
+        try await arrives(s)
+        #expect(s.pair.sleeps.all.filter { $0 == 7 }.count == 4)
+        // In the same try: the server was not asked what it has.
+        #expect(await s.asks() == 0)
+        await s.pair.stop()
+    }
+
+    /// One longer than a try asks ends the try, and nothing asks before it.
+    @Test(.timeLimit(.minutes(2))) func aLongTimeWhileItJoinsEndsTheTry() async throws {
+        let over = Flag(), hold = ClockHold(bound: .seconds(60))
+        hold.set { !over.isSet }
+        defer { over.set() }
+        let s = try await sendWhileJoining(times: 1, retryAfter: 3_600, beforeSleep: { if $0 > 1_000 { await hold.wait() } })
+        try await eventually("the try ended") {
+            guard await s.server.refusalsLeft("/finalize") == 0 else { return false }
+            return await s.ana.uploadCount == 0
+        }
+        for _ in 0 ..< 3 {
+            await s.ana.requeueUnanswered()
+            await s.ana.startDueTransfers()
+            try await eventually("looked at") { await s.ana.uploadCount == 0 }
+        }
+        // The question for the whole upload, and the refused one.
+        #expect(await s.server.count("/finalize") == 2)
+        #expect(await s.ana.reserveWait(bytes: 0) == nil, "another upload waits for this one")
+        #expect(await !isNotDelivered(s))
+        over.set()
+        try await arrives(s)
+        await s.pair.stop()
+    }
+
+    /// A server that is never done: the tries end, as with any other failure.
+    @Test(.timeLimit(.minutes(2))) func aServerThatNeverEndsJoiningEndsTheTries() async throws {
+        let s = try await send { await $0.setAssemblyAsks(.max) }
+        try await eventually("Not Delivered", seconds: 60) { await isNotDelivered(s) }
+        #expect(await s.server.count("/finalize") <= (FixedChoices.messagesPartsFinalWaits.count + 1) * (ladder + 1) + 1)
+        #expect(await s.ana.reserveWait(bytes: 0) == nil)
+        await s.server.setAssemblyAsks(0)
+        await s.ana.retry(messageID: s.id, conversationID: s.pair.conversation)
+        try await arrives(s)
+        #expect(await s.server.resumableReserves == 1)
         await s.pair.stop()
     }
 

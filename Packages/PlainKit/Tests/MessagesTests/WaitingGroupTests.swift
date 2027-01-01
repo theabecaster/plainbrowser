@@ -275,6 +275,88 @@ import Testing
         }
     }
 
+    /// `count` rows that wait for groups that are not here.
+    private func fill(_ phone: WaitingPhone, _ count: Int, conversation: String, sender: String) async throws {
+        try await phone.execute("""
+            WITH RECURSIVE k(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM k WHERE n < \(count))
+            INSERT INTO held_envelope (queue_number, seq, conversation_server_id, sender_account, sender_device, client_id, reason, plaintext, received_at)
+            SELECT 1, 1, \(conversation), \(sender), 'd', CAST(\(sender) || 'i' || n AS BLOB), 3, x'00', \(phone.clock.now) FROM k
+            """)
+    }
+
+    enum Friendship: String, CaseIterable, Sendable { case server, accepted, blocked }
+
+    private func befriend(_ phone: WaitingPhone, _ account: ID16, _ how: Friendship) async throws {
+        let id = account.uuidString
+        switch how {
+        case .server: try await phone.execute("INSERT INTO friend (account_id, handle) VALUES ('\(id)', 'ana')")
+        case .accepted: try await phone.execute("INSERT INTO contact (account_id, state, updated_at) VALUES ('\(id)', 1, 1)")
+        case .blocked:
+            try await phone.execute("INSERT INTO friend (account_id, handle) VALUES ('\(id)', 'ana')")
+            try await phone.execute("INSERT INTO block (account_id, blocked_at) VALUES ('\(id)', 1)")
+        }
+    }
+
+    /// Accounts nobody here knows fill all they can, the friend's own group too.
+    @Test(arguments: Friendship.allCases) func waitingMessagesOfFriendsHaveARoomOfTheirOwn(_ how: Friendship) async throws {
+        try await with { phone in
+            var group = try await WaitingGroup(phone)
+            try await befriend(phone, group.ana, how)
+            try await fill(phone, FixedChoices.messagesHeldEnvelopesOfAbsentGroups, conversation: "'c' || (n % 5)", sender: "'s' || (n % 5)")
+            try await fill(phone, FixedChoices.messagesHeldEnvelopesPerConversation, conversation: "'\(group.text)'", sender: "'t' || n")
+            await take(phone, try group.said("hello", by: group.first))
+            #expect(try await group.failures() == (how == .blocked ? [4] : []))
+            await take(phone, group.invitation)
+            #expect(await group.said() == (how == .blocked ? [] : ["hello"]))
+        }
+    }
+
+    @Test func friendsTakeNoRoomOfOthers() async throws {
+        try await with { phone in
+            var group = try await WaitingGroup(phone)
+            try await phone.execute("INSERT INTO friend (account_id, handle) VALUES ('f1', 'f1'), ('f2', 'f2'), ('f3', 'f3'), ('f4', 'f4'), ('f0', 'f0')")
+            try await fill(phone, FixedChoices.messagesHeldEnvelopesOfAbsentGroups, conversation: "'c' || (n % 5)", sender: "'f' || (n % 5)")
+            await take(phone, try group.said("hello", by: group.first))
+            #expect(try await group.failures() == [])
+        }
+    }
+
+    /// Its header stays, never its words, and the group shows a message to ask for again.
+    @Test func aFriendsMessageWithNoRoomLeftIsAskedForAgain() async throws {
+        try await with { phone in
+            var group = try await WaitingGroup(phone)
+            try await befriend(phone, group.ana, .server)
+            try await fill(phone, FixedChoices.messagesHeldEnvelopesPerSender - 1, conversation: "'c' || n", sender: "'\(group.ana.uuidString)'")
+            await take(phone, try group.said("the last", by: group.first), try group.said("one more", by: group.first))
+            #expect(try await group.failures() == [])
+            #expect(try await phone.int("SELECT count(*) FROM held_envelope WHERE reason = 4") == 1)
+            let kept = try await phone.int("SELECT max(length(plaintext)) FROM held_envelope WHERE reason = 4")
+            #expect(try #require(kept) < 400)
+            // A name has nothing to ask for.
+            await take(phone, try group.named("Trip", by: group.first))
+            #expect(try await group.failures() == [4])
+            await take(phone, group.invitation)
+            #expect(await group.said().first == "the last")
+            #expect(try await phone.int("""
+                SELECT count(*) FROM receive_failure f JOIN message m ON m.id = f.message_id WHERE f.conversation_server_id = ? AND f.result = 0 AND m.kind = 4
+                """, [group.text]) == 1)
+            #expect(try await group.waiting().envelopes == 0)
+        }
+    }
+
+    @Test func aFriendsMessagesPastTheMarksAreFiled() async throws {
+        try await with { phone in
+            var group = try await WaitingGroup(phone)
+            try await befriend(phone, group.ana, .server)
+            try await fill(phone, FixedChoices.messagesHeldEnvelopesPerSender, conversation: "'c' || n", sender: "'\(group.ana.uuidString)'")
+            try await fill(phone, FixedChoices.messagesHeldMarksOfFriends - 1, conversation: "'m' || n", sender: "'\(group.ana.uuidString)'")
+            try await phone.execute("UPDATE held_envelope SET reason = 4 WHERE conversation_server_id LIKE 'm%'")
+            await take(phone, try group.said("marked", by: group.first), try group.said("filed", by: group.first))
+            #expect(try await group.waiting().envelopes == 1)
+            #expect(try await group.failures() == [4])
+        }
+    }
+
     @Test func whatWaitsTooLongForItsGroupIsFiled() async throws {
         try await with { phone in
             var group = try await WaitingGroup(phone)

@@ -255,9 +255,13 @@ extension FixedChoices {
     /// one conversation may hold, so one account never takes the others' room.
     public static let messagesHeldEnvelopesPerSender = 1000
     /// Envelopes that may wait for all conversations this phone does not hold: five full ones, about
-    /// 5 MB of text. Past it the server is filling the device, and a row is refused as one of a
-    /// conversation the account is not in.
+    /// 5 MB of text. Accounts this person accepted have a room of this size, with the same limits
+    /// inside, and all others one of theirs. Past it a row is refused as one of a conversation the
+    /// account is not in.
     public static let messagesHeldEnvelopesOfAbsentGroups = 5000
+    /// Messages of accepted accounts that came with their room full: the header alone waits, and the
+    /// chat asks for them again once it is here. One more full conversation, about 0.5 MB.
+    public static let messagesHeldMarksOfFriends = 1000
     /// Commit rows that may wait for all conversations this phone does not hold: more than an
     /// account's groups begin at once.
     public static let messagesHeldCommitsOfAbsentGroups = 1000

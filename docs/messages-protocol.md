@@ -1522,7 +1522,7 @@ Acknowledgement (`messages-api.md` §6) is cumulative, so no failure may block t
 | `undecryptable` | Failure record (sender, client id, time) | yes | "Waiting for this message." A `resend_request` goes to the sender's devices (below). Neither happens when the row's `seq` is at or below the conversation's deletion cutoff, a failure record for that conversation, sender and client id already exists, the row's claimed sender account and client id already have a message or a replay record (under any sender device), the client id's time is outside step 7's window, or the claimed sender is this device (storage S6.5): then only the failure record is kept |
 | `malformed`, `forged`, `stale`, `not_member`, `membership_fork` | Failure record only (no content) | yes | nothing, logged locally |
 | `duplicate` | nothing | yes | nothing |
-| `not_member` of a conversation that is not here | The decrypted envelope, marked as waiting for it, within the limits of storage S6.1 | yes | nothing until its first `commit` row |
+| `not_member` of a conversation that is not here | The decrypted envelope, marked as waiting for it, within the limits of storage S6.1; waiting messages of friends have a room of their own | yes | nothing until its first `commit` row |
 | `unverified` | The decrypted envelope, marked pending; no age limit but the time check of the re-check | yes | nothing until verified |
 | `held` | The decrypted envelope, marked held | yes | after Accept (§6) |
 

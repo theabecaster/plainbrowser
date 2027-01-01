@@ -548,7 +548,7 @@ END;
 | `contact.state` | 0 known (seen in a request or group), 1 accepted, 2 blocked, 3 deleted account (messages kept, protocol §10) |
 | `contact.key_state` | 0 `tofu`, 1 `verified`, 2 `changed` (protocol §5, §6) |
 | `own_prekey.state` | 0 active, 1 retired by the server (its `watermark` set), 2 private key deleted, 3 pending: signed and stored, not yet taken by the server (engine migration `m4.pending_prekeys` adds `signed_pk` and `signed_sig`, the bytes it is sent with; protocol §7 rule 1) |
-| `held_envelope.reason` | 0 `unverified` (pending), 1 `held` (contact `changed`), 2 behind a `held_commit` of its conversation (`m4.trust`), 3 its conversation is not here |
+| `held_envelope.reason` | 0 `unverified` (pending), 1 `held` (contact `changed`), 2 behind a `held_commit` of its conversation (`m4.trust`), 3 its conversation is not here, 4 the same, its header alone |
 | `receive_failure.result` | 0 `undecryptable`, 1 `malformed`, 2 `forged`, 3 `stale`, 4 `not_member`, 5 `membership_fork` |
 | `conversation.kind` | 0 direct, 1 group |
 | `conversation.state` | 0 active, 1 request, 2 left, 3 deleted (a tombstone: `cleared_seq` and replay keys keep old messages from returning, R4), 4 unverifiable ("Can't verify this group.", protocol §10: nothing more is accepted or sent) |
@@ -644,7 +644,12 @@ END;
     their queue number and `seq` for the re-check. The re-check runs at that place: the queue
     number for the sender's device, the `seq` for the membership version. For conversations that
     are not here they are at most 1,000 for each conversation, 1,000 for each sender and 5,000 in
-    all, and wait 30 days; past that the row is a `not_member` failure (`FixedChoices`).
+    all, and wait 30 days; past that the row is a `not_member` failure (`FixedChoices`). Waiting
+    messages of friends have a room of their own, with the same limits inside: the accounts in
+    `friend` or with `contact.state` 1, without the blocked ones, and the own account, judged when
+    a row is counted. With that room full, up to 1,000 more messages of friends keep their header
+    alone (`reason` 4); once the conversation is here each ends as `undecryptable`, with its
+    placeholder and resend request (protocol §11).
   - `receive_failure`: protocol §11's failure records, and the resend-request counters for
     `undecryptable`.
   - `sent_record`, `sent_audience`: `target_client_id` is the target of an edit, reaction or

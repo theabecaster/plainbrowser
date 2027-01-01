@@ -615,6 +615,7 @@ extension MessagesEngine {
             guard !Task.isCancelled, s.live, s.token == token, startStore.sameLease(s.store) else { return false }
             let took = UInt64(max(0, (ContinuousClock.now - began) / .milliseconds(1)))
             await noteQueueReadToEnd(at: readAt, serverAt: sampledServerNowMs.map { $0 - min($0, took) }, s)
+            guard !Task.isCancelled, s.live, s.token == token, startStore.sameLease(s.store) else { return false }
             await recordQueueReadCompletion(accountTag: drainAccountTag, readLc: drainReadLc, reachedHead: true, in: startStore.base)
             queueCaughtUpOnce = true
             queueDrainsCompleted += 1

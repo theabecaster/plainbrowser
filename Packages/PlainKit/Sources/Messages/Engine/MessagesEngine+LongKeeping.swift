@@ -117,7 +117,7 @@ extension MessagesEngine {
             answer = try await api.callOptional("POST", "/v1/devices/me/prekeys", token: token, body: Wire.PrekeysRequest(prekeys: prekeys.map(Wire.SignedPK.init)))
         } catch {
             // Refused whole: this one gave nothing. An earlier one without an answer still may have.
-            if Self.isRefusedForGood(error), !before.isOpen, s.live, store.sameLease(s.store), s.longKeeping != before { try? await keep(before, s, in: store) }
+            if Self.isRefusedForGood(error) || (error as? APIError)?.isFinalRefusal == true, !before.isOpen, s.live, store.sameLease(s.store), s.longKeeping != before { try? await keep(before, s, in: store) }
             throw error
         }
         guard s.live, store.sameLease(s.store) else { throw StoreWriteFailed() }
@@ -229,7 +229,10 @@ extension MessagesEngine {
             }
             return false
         } catch {
-            if Self.isRefusedForGood(error) { s.prekeysRestUntil = now + MessagesRules.dayMs }
+            // Answered, and not for the time being: the same upload would meet it at every connect.
+            if let status = (error as? APIError)?.status, (400..<500).contains(status), ![401, 408, 429].contains(status) {
+                s.prekeysRestUntil = now + MessagesRules.dayMs
+            }
             handleSessionError(error, token: token)
             Self.logFailure("messages.farPrekeys", error)
             return false

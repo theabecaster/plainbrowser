@@ -17237,6 +17237,11 @@
      "kind": "Changed",
      "article": "messages",
      "text": "On a weak connection, waiting messages now appear a few at a time within seconds."
+    },
+    {
+     "kind": "Changed",
+     "article": "messages",
+     "text": "Messages sent to you now wait up to 6 months while your phone is away. Photos, videos and files still wait 30 days."
     }
    ]
   }

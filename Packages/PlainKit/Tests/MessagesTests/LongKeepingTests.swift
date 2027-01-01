@@ -392,6 +392,21 @@ extension MessagesEngine {
         await t.stop()
     }
 
+    /// A first ask that was refused promised nothing: a no after it leaves every rule of 30 days.
+    @Test func aNoAfterARefusedAskPromisesNothing() async throws {
+        let t = try await Self.phones(long: false, beforeBen: {
+            await $0.refuse(Self.upload, times: 1, status: 404, code: "not_found", forAccount: "ben")
+        })
+        try await eventually("the connect's work is done") { await t.ben.engine.connectWorks == 0 }
+        #expect(await t.server.refusalsLeft(Self.upload) == 0)
+        #expect(await !t.ben.engine.keepsLong)
+        t.days(8)
+        try await Self.reopen(t.ben)
+        try await eventually("asked") { await !t.uploads().isEmpty }
+        #expect(await !t.ben.engine.keepsLong)
+        await t.stop()
+    }
+
     /// Only `bad_window` says that the server never took a replacement: after any other refusal of
     /// one sent again, both private keys stay.
     @Test func aReplacementRefusedForAnotherReasonKeepsBothKeys() async throws {
@@ -414,6 +429,9 @@ extension MessagesEngine {
         await t.server.refuse(Self.upload, times: 9, status: 404, code: "not_found", forAccount: "ben")
         await t.ben.engine.keepPrekeysLong()
         #expect(before.allSatisfy { t.hasPrivateKey($0) })
+        let sent = await t.server.count(Self.upload)
+        await t.ben.engine.keepPrekeysLong()
+        #expect(await t.server.count(Self.upload) == sent, "it rests for a day")
         #expect(await t.held().allSatisfy { t.hasPrivateKey($0) }, "the server may hand out the new ones")
         await t.server.refuse(Self.upload, times: 0, status: 404, code: "not_found", forAccount: "ben")
         t.days(2)

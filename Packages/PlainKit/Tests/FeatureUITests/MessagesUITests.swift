@@ -145,7 +145,8 @@ import Testing
             ChatTimeline(messages: after, isGroup: false, now: Self.noon, calendar: Self.calendar, acceptName: "Gabriela").rows,
             width: 390, isGroup: false, fonts: ChatFonts(category: .large)
         ).filter { $0.id.part == .message }
-        #expect(settled.map(\.footerWaits) == [false, false, false] && settled.map(\.footerText) == [nil, nil, "Delivered"])
+        #expect(settled.map(\.footerWaits) == [false, false, false] && settled.map(\.footerText) == [nil, nil, "Sent"])
+        #expect(settled.map(\.footerReceived) == [false, false, true])
         #endif
     }
 

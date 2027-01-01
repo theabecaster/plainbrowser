@@ -113,6 +113,7 @@ nonisolated enum MessagesWording {
     static let keyChangeSettled = String(localized: "Already accepted. It's on its way.")
     /// Review searched far back without reaching the row: it is further up still.
     static let keyChangeFarBack = String(localized: "The notice is further back. Scroll up to find it.")
+    /// Only spoken: on screen it is the mark after "Sent" (`Glyph.received`).
     static let delivered = String(localized: "Delivered")
     static let read = String(localized: "Read")
     static let sent = String(localized: "Sent")
@@ -409,8 +410,7 @@ nonisolated enum MessagesWording {
         case .sending: sending
         case .waitingForAccept: sendsWhenAccepted(by: nil)
         case .waitingToSend: waitingToSend
-        case .sent: sent
-        case .delivered: delivered
+        case .sent, .delivered: sent
         case .read: read
         case .failed: notSent
         }

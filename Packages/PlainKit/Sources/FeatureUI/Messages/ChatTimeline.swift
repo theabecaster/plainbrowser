@@ -34,7 +34,7 @@ nonisolated struct ChatTimeline: Sendable {
         /// Held until the other person accepts the request: the clock on every such message, and the words
         /// under the last of them (`name` is who).
         case waitingForAccept(name: String?, showsLine: Bool)
-        /// On their way up: the bar, in the row "Delivered" takes over.
+        /// On their way up: the bar, in the row "Sent" takes over.
         case uploading
         /// Waiting for an earlier upload (a chat keeps its order) or for a friend with no device to take
         /// it: under every photo, video or file that waits and the last message.

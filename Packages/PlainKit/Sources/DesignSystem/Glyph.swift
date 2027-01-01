@@ -107,6 +107,8 @@ public enum Glyph: String, CaseIterable, Sendable {
     /// A message waiting to send (offline, or held until the other person accepts a request).
     /// Clock means only this.
     case waiting = "clock"
+    /// After "Sent": the message is on the other person's phone. Said "Delivered".
+    case received = "checkmark"
     case muted = "bell.slash.fill"
     case pinned = "pin.fill"
     /// A person's safety key changed, waiting for Accept.

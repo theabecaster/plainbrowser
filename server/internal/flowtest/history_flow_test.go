@@ -359,8 +359,8 @@ func TestHistoryReadBudget(t *testing.T) {
 	e.want(e.call("GET", "/v1/history/records?after=0", b1.token, nil), 429, "quota")
 	e.want(e.call("GET", "/v1/history/records?after=0", a1.token, nil), 429, "quota")
 
-	// Concurrent reads cannot pass the budget by more than one page: each charges its page's
-	// largest size before reading. 20 at once against a fresh 2 MiB day, about 1.3 MiB a page.
+	// Concurrent reads cannot pass the budget by more than one page: each page is
+	// charged before it is sent. 20 at once against a fresh 2 MiB day, about 1.3 MiB a page.
 	e.clock.Advance(24 * time.Hour)
 	e.app.Devs.History = devices.HistoryCaps{ReadAccount: 2 << 20}
 	var wg sync.WaitGroup

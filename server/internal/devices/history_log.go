@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -35,6 +36,9 @@ const (
 	// the queue's 30-day row life and the app's 35-day snapshot re-upload
 	// window. Older ones go first when an account reaches historyForgetCap.
 	historyForgetKeep = 90 * 24 * time.Hour
+	// historyForgetKeepLong is the same past a row life of 182 days, for an
+	// account with a device that keeps long.
+	historyForgetKeepLong = longRowLife + 35*24*time.Hour
 	// historyRowOverhead is what a record costs on disk beside its blob (tuple,
 	// ids and index entries), so the caps hold real space. Migration 0020
 	// charges stored rows the same.
@@ -51,8 +55,12 @@ const (
 	settingsBlobVersion = 1
 	historyBlobVersion  = 1
 
-	// historySettleTimeout bounds giving back what a read did not use: the answer waits for it.
-	historySettleTimeout = 5 * time.Second
+	// historyChargeTimeout bounds counting a page that was read: as long as the
+	// app waits for an answer.
+	historyChargeTimeout = 20 * time.Second
+	// historyPagesAtOnce: a page can hold 16 MB before its JSON, so the others
+	// wait before they read.
+	historyPagesAtOnce = 8
 )
 
 var (
@@ -97,21 +105,50 @@ func (s *Service) historyReadUsed(ctx context.Context, q db.Querier, account ids
 	return mine, all, err
 }
 
+const (
+	historyMineUsed = "this account's history downloads for today are used up"
+	historyAllUsed  = "the service's history downloads for today are used up"
+)
+
+// historyReadLeft answers 429 quota once a daily budget is used up. It only
+// looks: a refused read takes no lock and reads no page.
+func (s *Service) historyReadLeft(ctx context.Context, account ids.ID, now time.Time) error {
+	mine, all := s.historyReadBudgets()
+	usedMine, usedAll, err := s.historyReadUsed(ctx, s.Pool, account, now)
+	switch {
+	case err != nil:
+		return err
+	case usedMine >= mine/1024:
+		return historyQuota(now, historyMineUsed)
+	case usedAll >= all/1024:
+		return historyQuota(now, historyAllUsed)
+	}
+	return nil
+}
+
 // chargeHistoryRead takes kib from the account's and the service's day, in that
 // order, in one transaction. Each upsert passes only while its counter is under
 // its budget, and the row lock orders concurrent readers; a refusal rolls both
-// back and answers 429 quota.
+// back and answers 429 quota. A page that was read counts also when the request
+// has ended.
 func (s *Service) chargeHistoryRead(ctx context.Context, account ids.ID, now time.Time, kib int) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), historyChargeTimeout)
+	defer cancel()
 	mine, all := s.historyReadBudgets()
 	return db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		// An account deleted while the page was read gets no counter again. No
+		// row lock: waiting readers could take the connections its deletion
+		// needs, and a counter that slips through expires with its day.
+		var exists bool
+		err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM accounts WHERE id = $1)`, account).Scan(&exists)
+		if err != nil || !exists {
+			return err
+		}
 		for _, c := range []struct {
 			id     ids.ID
 			budget int64
 			msg    string
-		}{
-			{account, mine, "this account's history downloads for today are used up"},
-			{ids.ID{}, all, "the service's history downloads for today are used up"},
-		} {
+		}{{account, mine, historyMineUsed}, {ids.ID{}, all, historyAllUsed}} {
 			tag, err := tx.Exec(ctx, `INSERT INTO rate_counters AS c (account_id, kind, scope, window_start, n)
 				VALUES ($1, $2, '', $3, $4)
 				ON CONFLICT (account_id, kind, scope, window_start) DO UPDATE SET n = c.n + $4 WHERE c.n < $5`,
@@ -127,19 +164,24 @@ func (s *Service) chargeHistoryRead(ctx context.Context, account ids.ID, now tim
 	})
 }
 
-// refundHistoryRead gives back kib a charged read did not use. The count follows the page, not
-// the client: it is settled also when the request has ended.
-func (s *Service) refundHistoryRead(ctx context.Context, account ids.ID, now time.Time, kib int) error {
-	if kib <= 0 {
-		return nil
-	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), historySettleTimeout)
-	defer cancel()
-	_, err := s.Pool.Exec(ctx, `UPDATE rate_counters SET n = greatest(n - $4, 0)
-		WHERE account_id IN ($1, $5) AND kind = $2 AND scope = '' AND window_start = $3`,
-		account, historyReadKind, historyDay(now), kib, ids.ID{})
-	return err
+// historyPages bounds the history pages held in memory until they are counted.
+type historyPages struct {
+	once  sync.Once
+	slots chan struct{}
 }
+
+// take waits for a slot; free gives it back.
+func (p *historyPages) take(ctx context.Context) error {
+	p.once.Do(func() { p.slots = make(chan struct{}, historyPagesAtOnce) })
+	select {
+	case p.slots <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (p *historyPages) free() { <-p.slots }
 
 // historyQuota is 429 quota until the UTC day ends. The app keeps its history cursor and reads
 // on at a later catch-up (api §4C).
@@ -378,35 +420,56 @@ func (s *Service) HandleHistoryGet(w http.ResponseWriter, r *http.Request) error
 	if err := ratelimit.HitAll(ctx, s.Pool, s.now(), sess.Account[:], limHistoryRead); err != nil {
 		return err
 	}
-	// The page's largest possible size is charged to both budgets, atomically,
-	// before the read, and what it did not use is given back after. Concurrent
-	// reads cannot pass a budget by more than one page, and a read the count
-	// cannot record is never sent.
-	now := s.now()
-	reserved := int((historyWireBytes(int64(limit)*historyBlobMax, int(limit)) + 1023) / 1024)
-	if maxBytes > 0 {
-		// One large record may pass maxBytes. Its room also covers what historyWireBytes counts
-		// over the real size, about 30 bytes a record.
-		reserved = min(reserved, int((maxBytes+historyWireBytes(historyBlobMax, 1)+1023)/1024))
-	}
-	if err := s.chargeHistoryRead(ctx, sess.Account, now, reserved); err != nil {
+	if err := s.historyReadLeft(ctx, sess.Account, s.now()); err != nil {
 		return err
 	}
-	type out struct {
-		Pos  int64 `json:"pos"`
-		ID   B64   `json:"id"`
-		Blob B64   `json:"blob"`
+	records, head, floor, err := s.historyPage(ctx, sess.Account, after, limit, maxBytes)
+	if err != nil {
+		return err
 	}
-	records := []out{}
-	var head, floor int64
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"records": records, "head": head, "floor": floor})
+	return nil
+}
+
+// historyEnds returns the last position the account's log gave out and the last
+// one trimmed away; an account without a log has neither.
+func historyEnds(ctx context.Context, q db.Querier, account ids.ID) (head, floor int64, err error) {
+	err = q.QueryRow(ctx, `SELECT head, floor FROM history_logs WHERE account_id = $1`, account).Scan(&head, &floor)
+	if errors.Is(err, pgx.ErrNoRows) {
+		err = nil
+	}
+	return head, floor, err
+}
+
+type historyRow struct {
+	Pos  int64 `json:"pos"`
+	ID   B64   `json:"id"`
+	Blob B64   `json:"blob"`
+}
+
+// historyPage reads one page and charges it to both budgets with what it holds,
+// between the read and the answer: concurrent reads pass a budget by at most one
+// page, and a page the count cannot record is never sent. A page without
+// records costs next to nothing and is not charged.
+func (s *Service) historyPage(ctx context.Context, account ids.ID, after, limit, maxBytes int64) (records []historyRow, head, floor int64, err error) {
+	records = []historyRow{}
+	// Nothing past the cursor: the one row that holds head and floor is the
+	// whole answer, without a slot.
+	if head, floor, err = historyEnds(ctx, s.Pool, account); err != nil || head <= after {
+		return records, head, floor, err
+	}
+	if err := s.historyPages.take(ctx); err != nil {
+		return nil, 0, 0, err
+	}
+	defer s.historyPages.free()
 	err = db.Tx(ctx, s.Pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		records = records[:0]
-		err := tx.QueryRow(ctx, `SELECT head, floor FROM history_logs WHERE account_id = $1`, sess.Account).Scan(&head, &floor)
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		var err error
+		if head, floor, err = historyEnds(ctx, tx, account); err != nil {
 			return err
 		}
 		query, args := `SELECT pos, record_id, blob FROM history_records WHERE account_id = $1 AND pos > $2
-			ORDER BY pos LIMIT $3`, []any{sess.Account, after, limit}
+			ORDER BY pos LIMIT $3`, []any{account, after, limit}
 		if maxBytes > 0 {
 			query, args = historyRecordsWithin, append(args, maxBytes)
 		}
@@ -414,7 +477,7 @@ func (s *Service) HandleHistoryGet(w http.ResponseWriter, r *http.Request) error
 		if err != nil {
 			return err
 		}
-		var o out
+		var o historyRow
 		_, err = pgx.ForEachRow(rows, []any{&o.Pos, &o.ID, &o.Blob}, func() error {
 			records = append(records, o)
 			return nil
@@ -422,36 +485,28 @@ func (s *Service) HandleHistoryGet(w http.ResponseWriter, r *http.Request) error
 		if err != nil || maxBytes == 0 {
 			return err
 		}
-		empty, err := jsonSize(map[string]any{"records": []out{}, "head": head, "floor": floor})
-		records = fit(records, empty, maxBytes, func(o out) int64 {
+		empty, err := jsonSize(map[string]any{"records": []historyRow{}, "head": head, "floor": floor})
+		records = fit(records, empty, maxBytes, func(o historyRow) int64 {
 			n, _ := jsonSize(o)
 			return n
 		})
 		return err
 	})
-	if err != nil {
-		if rerr := s.refundHistoryRead(ctx, sess.Account, now, reserved); rerr != nil {
-			s.Log.Error("history read refund failed", "error", rerr.Error())
-		}
-		return err
+	if err != nil || len(records) == 0 {
+		return records, head, floor, err
 	}
 	var blobs int64
 	for _, o := range records {
 		blobs += int64(len(o.Blob))
 	}
-	used := int((historyWireBytes(blobs, len(records)) + 1023) / 1024)
-	if err := s.refundHistoryRead(ctx, sess.Account, now, reserved-used); err != nil {
-		// Charged in full: the reader loses a little budget, never gains any.
-		s.Log.Error("history read refund failed", "error", err.Error())
-	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"records": records, "head": head, "floor": floor})
-	return nil
+	kib := int((historyWireBytes(blobs, len(records)) + 1023) / 1024)
+	return records, head, floor, s.chargeHistoryRead(ctx, account, s.now(), kib)
 }
 
 // HandleHistoryForget is POST /v1/history/forget {"ids": [...]}: the records go
 // and their ids are not stored again. It always deletes: forgotten ids are
 // bounded per account, and at the bound the ones forgotten more than
-// historyForgetKeep ago make room; if none are that old, only the refusal of a
+// historyForgetKeep (or historyForgetKeepLong) ago make room; if none are that old, only the refusal of a
 // late re-upload is lost for the new ids, and the app forgets such a copy again
 // when it sees it.
 func (s *Service) HandleHistoryForget(w http.ResponseWriter, r *http.Request) error {
@@ -491,8 +546,9 @@ func (s *Service) HandleHistoryForget(w http.ResponseWriter, r *http.Request) er
 		}
 		if forgotten+int64(len(list)) > historyForgetCap {
 			// At the bound: the oldest ids, past every re-upload window, make room.
-			tag, err := tx.Exec(ctx, `DELETE FROM history_forgotten WHERE account_id = $1 AND forgotten_at < $2`,
-				sess.Account, now.Add(-historyForgetKeep))
+			tag, err := tx.Exec(ctx, `DELETE FROM history_forgotten WHERE account_id = $1 AND forgotten_at < CASE WHEN EXISTS (
+					SELECT 1 FROM device_queues WHERE account_id = $1 AND keep_long) THEN $3::timestamptz ELSE $2::timestamptz END`,
+				sess.Account, now.Add(-historyForgetKeep), now.Add(-historyForgetKeepLong))
 			if err != nil {
 				return err
 			}

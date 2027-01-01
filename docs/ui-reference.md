@@ -46,10 +46,11 @@ Plain is fast, native and feature-rich, with no trade-off between them, and its 
   off for Plain", "Saving to Photos is off for Plain") with Settings, which opens Plain's page in
   the Settings app; on the error page, "Cellular data is off for Plain." with Open Settings. A
   site's request is explained once per site until the switch changes; Save Image and Dictate, the
-  user's own actions, every time. Screen Time's limits are explained with no button, since Plain's page can't
-  change them. Never an alert, never a dead button, never a repeated nag; silent where nothing
+  user's own actions, every time. Screen Time's limits and Location Services off for the whole iPhone
+  are explained with no button, since Plain's page can't change them. Never an alert, never a dead button, never a repeated nag; silent where nothing
   wanted is blocked (Spotlight, Handoff, Siri, Low Power Mode). Site Settings lists the
-  permissions a site asked for with their value, "Off in Settings" included.
+  permissions a site asked for with their value, "Off in Settings" included; one Plain's page can't
+  change is dimmed.
 - **Context menus on links, tabs and favorites:** a link's menu (`LinkMenuRules`): Open in New Tab, Open in Private Tab (web links on a regular page), Open in Background, Open in Other Pane (with a second pane on screen), Open in New Window (where the system takes another window); Copy Link, Share; Download File (web links); and on an image, Save Image and Copy Image. A tab card's menu: Open in Other Pane where a split can show, Copy Link, Share, then the close items below. A favorite's long press: Edit Favorites (renaming and order are in the editor). No menu pins a tab.
 - **The close items, in one order on every tab menu:** Close Tab (or a split's Close for each half), then Close N Other Tabs, then (the tabs button only) Close All N Tabs, in the menu's last section, destructive. Close Other Tabs is on the tabs menu, a switcher card's, a strip tab's, a sidebar row's and a split entry's menu, and ⌥⌘W; it closes the rest of that tab's list (its mode and profile; a split partner and pinned tabs stay).
 - **The pill's lead word:** the resting pill says one quiet word before the host, in the
@@ -170,7 +171,7 @@ Every text field lays out on every screen Plain supports with the keyboard up
   back into the bubble. A video opened by a tap plays by itself. The user's own plays from the
   moment its bubble is there, whatever its send does: nothing of the
   send stands in its middle. **The sending bar** is 3 pt high and as wide as
-  the picture, under it, in the row "Delivered" takes over, so nothing moves when it does. It is one
+  the picture, under it, in the row "Sent" takes over, so nothing moves when it does. It is one
   bar from Send to the server's answer and only moves forward; it shows only what happened, with no
   creep. A small × in the picture's top left corner cancels, as the message's menu does; on a file the
   × is its icon. Where the header covers that corner (the closed Duo with its keyboard up), the × stands
@@ -182,6 +183,11 @@ Every text field lays out on every screen Plain supports with the keyboard up
   it is here the bar fills and fades, and its row stays, empty, until the chat is next opened: nothing
   a person reads moves for it. Files are bubbles with their
   icon, name and size, opened in Quick Look.
+- **How a message stands**, under the user's last one: "Sent", then a small check right after the word
+  once it is on the other person's phone (`Glyph.received`), then "Read"; in a group, small faces. The
+  check has the footer's color and weight. Its room is kept from the first "Sent", so the word never
+  moves, and in a footer that wraps it stays beside the last word. VoiceOver says "Delivered" for it. In
+  a group it means that one member's phone has the message, not everyone's.
 - **A photo or video picked in Files goes as what it is**: by its content, the photo
   picker's way. What Plain can't show, an animated GIF, a picture of several pages, RAW and
   Photoshop files stay files. A photo or video that came as a file keeps its row, and a tap opens

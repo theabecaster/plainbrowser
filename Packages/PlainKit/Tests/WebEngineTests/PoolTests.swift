@@ -190,6 +190,31 @@ struct PoolTests {
         #expect(tab.url == harness.server.url("/links"))
     }
 
+    /// What the person typed goes back whole.
+    @Test func dialogTextsHaveALimitAndTheAnswerHasNone() async throws {
+        let harness = try await Harness()
+        defer { harness.cleanUp() }
+        let tab = harness.pool.makeTab()
+        harness.pool.attach(tab, to: harness.container)
+        try await harness.load("/a", in: tab)
+        let limit = FixedChoices.dialogTextLimit
+        _ = try await harness.evaluate("alert('a'.repeat(\(limit * 2))); 0", in: tab)
+        _ = try await harness.evaluate("confirm('b'.repeat(\(limit * 2)))", in: tab)
+        let typed = String(repeating: "t", count: limit * 2)
+        harness.host.promptAnswer = typed
+        let answer = try await harness.evaluate("prompt('c'.repeat(\(limit * 2)), 'd'.repeat(\(limit * 2)))", in: tab) as? String
+        #expect(harness.host.alerts.map(\.utf16.count) == [limit, limit, limit])
+        #expect(harness.host.promptDefaults.map { $0?.utf16.count } == [limit])
+        #expect(answer == typed)
+        _ = try await harness.evaluate("prompt('name?'); 0", in: tab)
+        #expect((harness.host.promptDefaults.last ?? nil) ?? "" == "")
+        // Cut before the character that would not fit whole.
+        _ = try await harness.evaluate("alert('e' + '\u{1F469}\u{200D}\u{1F4BB}'.repeat(\(limit))); 0", in: tab)
+        let cut = try #require(harness.host.alerts.last)
+        #expect(cut.utf16.count <= limit && cut.utf16.count > limit - 5)
+        #expect(cut.last == "\u{1F469}\u{200D}\u{1F4BB}")
+    }
+
     @Test func javaScriptDialogsReachTheShellOnlyForTheVisibleTab() async throws {
         let harness = try await Harness()
         defer { harness.cleanUp() }

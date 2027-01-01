@@ -48,6 +48,21 @@ public struct LoadError: Sendable, Equatable {
     public let failure: LoadFailure
 }
 
+/// Tells whether a thumbnail is still of the page its tab shows.
+struct ShownPage: Equatable {
+    /// Nil until a page is known.
+    let url: URL?
+    /// `Tab.documentCount` when it showed. Nil for a post, which is not the web view's page.
+    let document: Int?
+
+    /// The same document stays one page when it changes its own address (`pushState`), and so does
+    /// the same address loaded again.
+    func isOther(than page: ShownPage) -> Bool {
+        guard let url, let other = page.url, url != other else { return false }
+        return document == nil || document != page.document
+    }
+}
+
 /// One tab. The shell's `TabStore` owns it; the `WebViewPool` owns its web view.
 ///
 /// Observed properties change at most a few times per navigation. Progress changes every few
@@ -95,6 +110,10 @@ public final class Tab: Identifiable {
     public internal(set) var loadFailures = 0
     /// Bumped when a new thumbnail is stored; read it with `WebViewPool.thumbnail(for:)`.
     public internal(set) var thumbnailRevision = 0
+    /// The page the stored thumbnail is of. Nil when the tab has none.
+    @ObservationIgnored var thumbnailPage: ShownPage?
+    /// Counts the documents the tab's web views committed (`ShownPage`).
+    @ObservationIgnored var documentCount = 0
     /// A form result is waiting (restored with Don't Send, or its page's process ended): history is
     /// back but the page is not loaded, and nothing sends the form on its own; `reload()` does.
     public internal(set) var isAwaitingResubmit = false
@@ -222,7 +241,17 @@ public final class Tab: Identifiable {
             url = state.url
             title = state.title
             isFormResult = state.isFormResult
+            // A thumbnail on disk was taken of the saved page, as far as anything still tells.
+            thumbnailPage = ShownPage(url: state.url, document: documentCount)
         }
+    }
+
+    /// The page the tab shows, as its card names it: a post, not the page still under it.
+    var shownPage: ShownPage {
+        if showsPostFrame { return ShownPage(url: url, document: nil) }
+        // Discarded: the page it comes back to.
+        guard let slot = pool?.slot(for: self) else { return ShownPage(url: restoration?.url, document: documentCount) }
+        return ShownPage(url: slot.shownURL, document: documentCount)
     }
 
     // MARK: Commands

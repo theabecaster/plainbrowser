@@ -141,10 +141,10 @@ func (s *Service) streamState(ctx context.Context, sess *auth.Session, now time.
 			EXISTS (SELECT 1 FROM sessions s JOIN accounts a ON a.id = s.account_id
 				WHERE s.id = $2 AND s.device_id = $1 AND s.expires_at > $3 AND a.banned_at IS NULL AND a.state = 'active'),
 			q.last_q, q.expired_through,
-			(SELECT count(*) FROM prekeys WHERE device_id = $1 AND retired_at IS NOT NULL AND not_after > $4),
-			(SELECT coalesce(max(not_before), 0) FROM prekeys WHERE device_id = $1 AND retired_at IS NOT NULL AND not_after > $4)
+			(SELECT count(*) FROM prekeys p WHERE device_id = $1 AND `+retiredListed("$4", "$5")+`),
+			(SELECT coalesce(max(not_before), 0) FROM prekeys p WHERE device_id = $1 AND `+retiredListed("$4", "$5")+`)
 		FROM (SELECT 1) one LEFT JOIN device_queues q ON q.device_id = $1`,
-		*sess.Device, sess.ID, now, now.Add(-retiredPrekeyLife).UnixMilli()).Scan(&gen, &st.live, &head, &expired, &st.retired, &st.retiredLast)
+		*sess.Device, sess.ID, now, now.Add(-retiredPrekeyLife).UnixMilli(), now.Add(-longRetiredPrekeyLife).UnixMilli()).Scan(&gen, &st.live, &head, &expired, &st.retired, &st.retiredLast)
 	if err != nil {
 		return st, err
 	}

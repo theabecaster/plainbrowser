@@ -720,7 +720,7 @@ struct TierTests {
             slowRequests(harness).count == 2
         }
         try await harness.waitForLoad(of: url, in: tab)
-        #expect(tab.title == "B")
+        try await waitUntil("the title") { tab.title == "B" }
         #expect(tab.loadError == nil)
     }
 

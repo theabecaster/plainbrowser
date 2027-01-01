@@ -558,6 +558,32 @@ func TestUpgradeFromProduction(t *testing.T) {
 		checkTombstoneKey(t, pool, stoned, sharer, tagA, tagB)
 	}
 	checkAttachmentParts(t, pool)
+	checkLongKeep(t, pool)
+}
+
+// checkLongKeep is TestUpgradeFromProduction's check of 0054 during the
+// overlap: a queue and a prekey the old build writes name none of the new
+// columns; they read as a device that did not ask and as a key of unknown age.
+func checkLongKeep(t *testing.T, pool *pgxpool.Pool) {
+	t.Helper()
+	ctx := context.Background()
+	account, device := [16]byte{0xAC, 8}, [16]byte{0xDE, 8}
+	if _, err := pool.Exec(ctx, `INSERT INTO device_queues (device_id, account_id) VALUES ($1, $2)`, device, account); err != nil {
+		t.Fatalf("the old build's queue: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO prekeys (device_id, prekey_id, account_id, pk, sig, not_before, not_after)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)`, device, []byte{1}, account, []byte{2}, []byte{3}, int64(1), int64(2)); err != nil {
+		t.Fatalf("the old build's prekey: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO queue_rows (device_id, q, kind, at, body) VALUES ($1, 1, 'envelope', now(), '{}')`, device); err != nil {
+		t.Fatalf("the old build's row: %v", err)
+	}
+	var plain bool
+	if err := pool.QueryRow(ctx, `SELECT (SELECT NOT keep_long FROM device_queues WHERE device_id = $1)
+		AND (SELECT NOT from_request FROM queue_rows WHERE device_id = $1)
+		AND (SELECT stored_at IS NULL FROM prekeys WHERE device_id = $1)`, device).Scan(&plain); err != nil || !plain {
+		t.Fatalf("the old build's rows read as long keeping: %v", err)
+	}
 }
 
 // checkAttachmentParts is TestUpgradeFromProduction's check of 0053 during

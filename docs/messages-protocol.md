@@ -569,6 +569,11 @@ u64   not_after              = not_before + 604_800_000 (7 days)
    equals the previous `not_after` (a window holds `not_before` ≤ t < `not_after`); the first starts at registration. Whenever the app runs
    (launch, background refresh), it signs and uploads windows until 5 lie ahead. Pre-made future
    prekeys weaken nothing: a thief who reads them has the device key too. **[app]**
+   - **Long keeping.** A device whose server said yes to `keep_long` (`messages-api.md` §6) keeps 27
+     windows (the current one and 26 weeks), so a phone that is away for months stays reachable.
+     Prekeys that wait long are made anew: about once a week the device replaces those whose window
+     starts more than 15 days ahead, with new keys for the same windows, and deletes an old private
+     key only once the server has answered the upload that replaces it. Without the yes it keeps 5.
    - **Pending before upload**. New prekeys are recorded first, with
      their signed bytes, as pending (storage `own_prekey.state` 3). An upload without an answer
      is retried with the same bytes, which the server takes as a no-op (rule 2's identical
@@ -581,7 +586,8 @@ u64   not_after              = not_before + 604_800_000 (7 days)
      `FixedChoices.messagesBackgroundRefresh`) to run this rule while Plain is not opened, so a
      phone left alone for weeks stays reachable.
 2. The server stores signed prekeys, refuses any whose signature, owner or window length is wrong
-   or whose window overlaps an existing one of the same device, and returns for each device the
+   or whose window overlaps an existing one of the same device (but for a replacement more than 14
+   days ahead, `messages-api.md` §6 "Long keeping"), and returns for each device the
    prekey whose window contains server time and the next one. **[server]**
 3. A sender seals to the prekey whose window contains **server time**, as the app measures it
    (its own clock corrected by the offset of the server's `Date`), so a clock off either way picks
@@ -621,16 +627,19 @@ u64   not_after              = not_before + 604_800_000 (7 days)
    their watermarks. A device deletes its private prekey P once it has committed or recorded
    (§11) every row up to P's `watermark`. No clock is involved. Hard limit: P is deleted 30 days and
    1 hour after its `not_after`, whatever the server says, because queue rows expire after 30 days
-   and retirement runs every minute. **[app]**
+   and retirement runs every minute. With long keeping, rows live 182 days and the hard limit is
+   182 days and 1 hour; and since the page lists such an old prekey only while rows sealed to it may
+   wait, a device that has processed every row up to a page's `head` also deletes each prekey whose
+   `not_after` is more than 1 hour before that page was read. **[app]**
 7. The NSE never deletes or creates prekeys.
 8. A revoked device's prekeys are retired with it, and the server accepts no new prekey from a
    revoked device (its sessions are gone). With a malicious server this holds only as far as §5's
    revocation does.
 
 Forward secrecy, honestly: a stolen device key and prekeys open what was sealed to the prekeys the
-device still held: at most about 6 weeks of traffic (a window of 7 days plus up to 30 days of
-undelivered rows), usually the current week, and, with an honest server, nothing after the device
-is revoked. There is no per-message healing; the app says so.
+device still held: at most about 27 weeks for a phone that was away; for a phone in use, usually the
+current week; and, with an honest server, nothing after the device is revoked. Without long keeping
+it is at most about 6 weeks (a window of 7 days plus up to 30 days of undelivered rows). There is no per-message healing; the app says so.
 
 ## 8. Envelopes
 
@@ -742,7 +751,7 @@ In this order; the first failure decides (§11 says what each failure does):
    `unverified`. Contact in `changed` and the device is in the candidate list:
    `held`.
 6. Verify `sig` over `S` with that device key. Failure: `forged`.
-7. Time: `sender_ts` ≤ now + 10 min and ≥ now − 61 days. Failure: `stale`.
+7. Time: `sender_ts` ≤ now + 10 min and ≥ now − 61 days (213 with long keeping, §11). Failure: `stale`.
 8. Replay: `(sender_account, sender_device, client_id)` not already recorded. Failure:
    `duplicate`.
 9. The body parses under §9's JSON rules; kind, class and `notify` are in the matrix above;
@@ -1246,7 +1255,7 @@ Rules:
    was signed before its device was removed. A removed (revoked) device's commit makes the
    conversation "Can't verify this group."; an actor that is `changed` makes the row (or the
    envelope that needs the commits) wait for the Accept. Accepted limit: a phone offline past the
-   queue's 30 days whose gap holds a commit from a device removed since then shows "Can't verify
+   life of its queue's rows whose gap holds a commit from a device removed since then shows "Can't verify
    this group." for that group. The same recovery runs when an **envelope** names a version above
    the receive state (its commit rows expired and none followed, as in a DM): the device fetches
    and validates commits through that version, with their `seq`, before checking the envelope. This is not a fork: a fork is only a commit whose `pred_hash`
@@ -1491,7 +1500,7 @@ Limits, none claimed closed:
 
 ### Replay records [recipient]
 
-Kept per device: `(sender_account, sender_device, client_id)` for 61 days, in the same transaction
+Kept per device: `(sender_account, sender_device, client_id)` for 61 days (213 with long keeping), in the same transaction
 as the message, even if the message is later deleted or unsent. It is the one idempotency key: an
 envelope whose record exists is `duplicate` and changes nothing, whoever sent it. A device writes
 no record when it sends. It writes one when it commits an envelope from its queue (step 11), and
@@ -1499,7 +1508,7 @@ when a client id of its own account stops naming a message on it (the message is
 Retry gives it a new id; storage R4 is the complete rule), so a late copy cannot bring the
 message back. 61 days = 30 days the server
 accepts an old client id (`messages-api.md` §5) + 30 days a row may wait in the queue + 1 day of
-margin.
+margin. With long keeping a row may wait 182 days, so the same sum is 213 days.
 
 The server keeps its own dedup key `(sender_account, sender_device, client_id)` for 37 days
 (30 days of accepted age + 7 of margin). **[server]**
@@ -1509,7 +1518,7 @@ The server keeps its own dedup key `(sender_account, sender_device, client_id)` 
 | Check | Who | Window |
 |---|---|---|
 | `client_id` time vs server time at submit | server | not more than 10 min ahead, not more than 30 days behind (410 `expired`) |
-| `sender_ts` vs recipient clock | recipient | not more than 10 min ahead, not more than 61 days behind |
+| `sender_ts` vs recipient clock | recipient | not more than 10 min ahead, not more than 61 days behind (213 with long keeping) |
 | Device list, prekey and commit `issued_at` / windows | server | ± 10 min |
 | `typing` | recipient | not more than 30 s old |
 
@@ -1791,13 +1800,13 @@ reason.
 | `maxBodyBytes` | 15,000; 21,000 for `resend` |
 | `maxTextScalars` | 4,000 |
 | `prekeyWindow` | 7 days |
-| `prekeyWindowsAhead` | 5 |
+| `prekeyWindowsAhead` | 5; 27 with long keeping |
 | `prekeyGrace` | 10 min (server acceptance before `not_before` and after `not_after`, until retirement) |
-| `prekeyHardDelete` | `not_after` + 30 days + 1 hour; otherwise deletion follows the watermark (§7 rule 6) |
+| `prekeyHardDelete` | `not_after` + 30 days (182 with long keeping) + 1 hour; otherwise deletion follows the watermark (§7 rule 6) |
 | `clockSkewAhead` | 10 min |
 | `submitMaxAge` | 30 days (server) |
-| `queueTTL` | 30 days (server) |
-| `recipientMaxAge`, `replayRecordTTL` | 61 days |
+| `queueTTL` | 30 days; 182 with long keeping (server) |
+| `recipientMaxAge`, `replayRecordTTL` | 61 days; 213 with long keeping |
 | `serverDedupTTL` | 37 days |
 | `resendRequestsPerMessage` | 3, 24 h apart, within 7 days |
 | `editWindow`, `maxEdits` | 15 min, 5 |

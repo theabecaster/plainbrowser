@@ -370,6 +370,8 @@ simplified"). Columns are states of the tab on screen.
    Share; otherwise it is a page row that shows only where it applies.
 6. The default sheet on a page fits the SE and the Duo's outer screen at the default text size
    without scrolling.
+7. An open sheet copies, shares, sends and saves the page it names, address and title together, also
+   once the tab under it shows another (a redirect). Print and Save as PDF act on the page on screen.
 
 Layout, top to bottom:
 
@@ -415,7 +417,7 @@ rows from the window's chips on.
 | Page Appearance (Site Settings, a submenu) | — | as Loaded | On every web page: the control's menu (Dark, Light, Off; Use for All Sites) | — | — | — | The way in while the pill shows no control. Private tabs: kept for the private session only, never the default. |
 | Pop-ups (Site Settings; checked while allowed, subtitle Allowed or Blocked) | — | as Loaded | While the site is allowed, or once this page load held one back (`PagePopups.showsSiteSetting`) | as Loaded (the address tried) | — | — | A tap allows or takes it back from the next pop-up on, without a reload. Allowed, the site's pop-ups open as its child tabs, at most `FixedChoices.popupsOpenedPerPage` per page load, and never take the screen from a page out of sight. Private tabs: read through the regular choice, their own kept for the private session only. Not synced; Clear History and Data forgets it. |
 | Site permissions (Camera, Microphone, Location, Motion) | — | as Loaded | In Site Settings, only the permissions this site asked for, each with its value: Allowed (checked), Not Allowed Here, Off in Settings (iOS has it off for Plain: a tap opens Settings), Restricted (Screen Time: dimmed), Location Services are off (off for the whole iPhone: dimmed, as Plain's page in Settings has no switch for them) | — | — | — | Allowed and Not Allowed switch with a tap; taking one back reloads the page. A site that asked while the feature was off still gets its row, with what has it off, for the session. Private tabs: their own answers, for the private session only. |
-| Add to / Remove from Favorites | — | — | recordable page | — | — | shown (the page's address) | A page that never loaded is not a favorite. |
+| Add to / Remove from Favorites | — | — | recordable page | — | — | shown (the page's address) | A page that never loaded is not a favorite. Left out, as Read Later, while it is not known whether the page is there already (the read failed, or was for another address). |
 | Read Later / Remove from Reading List | — | — | recordable page | — (≠ its saved copy opens instead, below) | — | shown (the page's address; on a saved copy: Remove) | Add to Favorites' predicate (`ControlRules.readLater`). Saves the article as a reader copy when the page is readerable, else the link. |
 | Saved copy (reader over the error) | — | — | — | when the failed page is in the reading list with a copy and the failure is the network's (offline, host not found, not answering, timed out; not a certificate error) | — | it is the reader | Automatic, no switch (`ControlRules.opensSavedCopy`). Back or Hide Reader shows the error and Try Again. |
 | Open in Other Pane (window chip "Other Pane") | — | Duo split possible | Duo split possible | — | — | — | Only where width and height are both regular, and not while the side pane is open. A split pairs one mode and one profile: never offered for a tab of another profile, and a drop of one on a pane is not taken. With no other tab to keep the first pane, it keeps an empty tab. |

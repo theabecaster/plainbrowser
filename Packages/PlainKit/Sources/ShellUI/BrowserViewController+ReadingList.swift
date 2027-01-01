@@ -60,7 +60,7 @@ extension BrowserViewController {
                 signposter.endInterval(Signposts.readingListSave, state, "copy")
             }
             if ok { Haptic.success.play() } else { Haptic.nothingThere.play() }
-            if ok, self?.pageAddress == url { self?.lastPageMarks?.isSaved = true }
+            if ok, self?.lastPageMarks?.url == url { self?.lastPageMarks?.isSaved = true }
             if ok { self?.refreshFocusContent() }
         }
     }
@@ -82,7 +82,7 @@ extension BrowserViewController {
         Task { [weak self, data] in
             if await data.removeFromReadingList(url: url) {
                 Haptic.success.play()
-                if self?.pageAddress == url { self?.lastPageMarks?.isSaved = false }
+                if self?.lastPageMarks?.url == url { self?.lastPageMarks?.isSaved = false }
                 self?.refreshFocusContent()
             } else {
                 Haptic.nothingThere.play()

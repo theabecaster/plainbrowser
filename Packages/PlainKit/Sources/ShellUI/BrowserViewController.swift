@@ -2352,8 +2352,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             guard let self else { return }
             // No sheet arrives late over whatever is there now.
             guard stillWanted?() ?? true, self.presentedViewController == nil else { return self.endPageSheetShow() }
-            // The page changed meanwhile: the answer is for another page.
-            self.lastPageMarks = self.pageAddress == url ? marks : nil
+            self.lastPageMarks = marks
             self.presentPageSheet(from: source)
         }
     }
@@ -2503,6 +2502,9 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             model.rows = tail
             return model
         }
+        let page = namedPage(tab, url: url)
+        // Marks of the page before a redirect are not this one's.
+        let marks = marks?.url == url ? marks : nil
 
         var back: UIAction?
         if rules.back.isVisible {
@@ -2518,7 +2520,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             action.accessibilityIdentifier = "pageSheet.forward"
             forward = action
         }
-        let copy = UIAction(title: String(localized: "Copy Link"), image: UIImage(systemName: "link")) { [weak self] _ in self?.copyPageAddress() }
+        let copy = UIAction(title: String(localized: "Copy Link"), image: UIImage(systemName: "link")) { [weak self] _ in self?.copyPageAddress(url) }
         copy.accessibilityIdentifier = "menu.copyLink"
         var reload: UIAction?
         switch rules.reload {
@@ -2560,7 +2562,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         tiles += translateMenuItems(for: tab, item: rules.translate).compactMap { $0 as? UIAction }
         let share = UIAction(title: String(localized: "Share"), image: UIImage(systemName: "square.and.arrow.up")) { [weak self] _ in
             guard let self else { return }
-            self.share(from: self.moreSource)
+            self.share(page, from: self.moreSource)
         }
         share.accessibilityIdentifier = "menu.share"
         model.tiles = Array(tiles.prefix(3)) + [share]
@@ -2582,7 +2584,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             chips.append(readLaterMenuItem(for: tab, url: url, isSaved: isSaved))
         }
         if let package = savePackageMenuItem(for: tab, url: url) { chips.append(package) }
-        if let send = sendInPlainMenuItem(rules) { chips.append(send) }
+        if let send = sendInPlainMenuItem(rules, page: page) { chips.append(send) }
         if let comments = siteCommentsMenuItem(for: tab, rules: rules) { chips.append(comments) }
         var rows: [PageSheetModel.Row] = []
         switch chips.count {
@@ -2838,16 +2840,28 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         sheetDidClose()
     }
 
-    private func share(from source: (any UIPopoverPresentationControllerSourceItem)?) {
-        // A failed page shares the address that was tried.
-        guard let url = pageAddress else { return }
+    /// The page a More sheet built now names. A failed page is the address that was tried: the tab's title is the
+    /// page's before.
+    private func namedPage(_ tab: Tab, url: URL) -> NamedPage {
+        let title = tab.loadError == nil && !tab.title.isEmpty ? tab.title : nil
+        return NamedPage(url: url, title: title, tabID: tab.id, isPrivate: tab.isPrivate)
+    }
+
+    /// `page` with the title that came in since, while its tab still shows it.
+    func upToDate(_ page: NamedPage) -> NamedPage {
+        guard let tab = currentTab, tab.id == page.tabID, pageAddress == page.url else { return page }
+        return namedPage(tab, url: page.url)
+    }
+
+    /// Print and Save as PDF act on the page on screen: they need it drawn.
+    private func share(_ named: NamedPage, from source: (any UIPopoverPresentationControllerSourceItem)?) {
+        let page = upToDate(named)
         Signposts.signposter.emitEvent(Signposts.share)
-        let title = currentTab.flatMap { $0.loadError == nil && !$0.title.isEmpty ? $0.title : nil }
         // Without its tracking parameters.
-        let shared = LinkTracking.cleanedNoting(url, for: .sharing, at: "share")
-        let item = PageShareItem(url: shared, title: title)
+        let shared = LinkTracking.cleanedNoting(page.url, for: .sharing, at: "share")
+        let item = PageShareItem(url: shared, title: page.title)
         var items: [Any] = [item]
-        if let homeScreen = homeScreenItem(url: shared, title: title) { items.append(homeScreen) }
+        if let homeScreen = homeScreenItem(page, url: shared) { items.append(homeScreen) }
         let sheet = UIActivityViewController(activityItems: items, applicationActivities: exportActivities(currentRules()))
         sheet.completionWithItemsHandler = { [weak self, weak sheet] type, completed, _, _ in
             if completed, let type, let sheet { self?.runExportActivity(type, after: sheet) }
@@ -2858,10 +2872,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     }
 
     /// The site's icon comes from Plain's own store, read only once the sheet asks for it.
-    private func homeScreenItem(url: URL, title: String?) -> HomeScreenItem? {
-        // No tab yet (the launch's placeholder): not offered until the tab says what it is.
-        let isPrivate = currentTab?.isPrivate ?? true
-        let scope = currentTab.map { session.tabs.iconScope(of: $0.id) } ?? .profile(session.tabs.activeProfile)
+    private func homeScreenItem(_ page: NamedPage, url: URL) -> HomeScreenItem? {
+        let scope = session.tabs.iconScope(of: page.tabID)
         var icon: (@MainActor @Sendable () async -> UIImage?)?
         if let site = FaviconService.site(of: url) {
             let favicons = session.pool.favicons
@@ -2869,7 +2881,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
                 await favicons?.icon(site: site, scope: scope, pixelSize: FixedChoices.faviconStoredPixelSize)?.image
             }
         }
-        return HomeScreenItem.make(url: url, title: title, isPrivate: isPrivate, icon: icon)
+        return HomeScreenItem.make(url: url, title: page.title, isPrivate: page.isPrivate, icon: icon)
     }
 }
 #endif

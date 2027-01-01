@@ -383,7 +383,12 @@ Rules **[recipient, sender]**:
    exclusions, `messages-api.md` §5) and show "Not delivered to Ana" for it. In a DM the message
    instead waits whole until Accept and then goes under its own client id; elsewhere, after Accept
    the sender sends that account alone a copy (a new client id) of each message it was left out
-   of in the last 7 days, the user's Accept being the decision to trust the new key with them. Incoming envelopes
+   of in the last 7 days, the user's Accept being the decision to trust the new key with them. While
+   none of a group member's devices can take the copy (dormant, or no prekey for now), it is not posted and
+   holds nothing behind it: the message keeps "Not delivered to Ana", and within the 7 days the
+   copies go, in the chat's order, once that account shows a usable device again (a list with a new
+   device, a later envelope, or its bundles). Leaving the group ends the copies, also for someone who
+   joins again. Incoming envelopes
    that verify against the candidate list are decrypted, stored as `held`, and acknowledged; they
    show only after Accept. Block deletes them.
 3. Accept takes the candidate the user was shown, named by its newest list's `list_hash`; when
@@ -585,7 +590,8 @@ u64   not_after              = not_before + 604_800_000 (7 days)
    (`MessagesRules.prekeyClockAllowanceMs`; the same 10 minutes rule 4 lets a bundle use a window
    early): a phone a few minutes slow, or a recipient whose clock runs ahead of the server's,
    still reaches a device that just enrolled, whose first window starts at its own now. The own
-   clock is asked first, as before; server time and the allowance only add a window. Never an expired window, never one further ahead; the recipient
+   clock is asked first; server time and the allowance only add a window, device by device: a
+   device that either clock reaches gets its copy. Never an expired window, never one further ahead; the recipient
    already holds the private keys of its windows ahead. A sender MUST refuse a prekey
    whose signature does not verify with the device key from the accepted list, whose
    `account_id` or `device_id` disagree, or whose `list_version` exceeds the accepted list version
@@ -1218,7 +1224,13 @@ Rules:
    skipped (a returning device gets the head commit again at enrollment). The server orders every commit and envelope of a conversation by `seq` into each
    device's queue, so an honest server never delivers anything else; any other version is refused
    (`not_member`, or `membership_fork` for the same version with another hash). Pending and held
-   envelopes are re-checked against the version that covered their own `seq`.
+   envelopes are re-checked against the version that covered their own `seq`. Where a waiting
+   envelope of a group names a later version than the receive state, the commits up to it are
+   fetched first (rule 4) and those before the row's `seq` applied. The rows behind one waiting
+   envelope share one answer a session: a final refusal, or no such commit, leaves them judged by
+   the chain as it is, and commits that do not verify refuse them as `membership_fork`. A failure
+   that may pass keeps the row for the next try, and a commit whose actor waits for Accept keeps it
+   until then.
 4. **Gaps.** When rows expired (`expired_through` passed rows the device never processed), or the
    device's account rejoins after a removal (it got no commits while removed), a `commit` row can
    arrive whose `pred_version` is above the receive state. The device then fetches the missing

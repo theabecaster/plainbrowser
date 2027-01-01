@@ -550,7 +550,7 @@ func (s *Service) publish(ctx context.Context, tx pgx.Tx, p publication, now tim
 	// The enrolling device's prekeys.
 	if p.kind != publishUpdate {
 		dev, _ := l.Device(p.deviceID)
-		if _, err := s.storePrekeys(ctx, tx, account, dev, l.Version, p.prekeys, now); err != nil {
+		if _, err := s.storePrekeys(ctx, tx, account, dev, l.Version, p.prekeys, false, now); err != nil {
 			return 0, err
 		}
 	}
@@ -696,8 +696,9 @@ func (s *Service) enqueueHeads(ctx context.Context, tx pgx.Tx, account, device i
 // storePrekeys checks and stores signed prekeys of one device (protocol §7 rule
 // 2): signature, owner, the 7-day window, no overlap with another stored
 // window. An identical prekey is a no-op. It returns how many windows lie
-// ahead.
-func (s *Service) storePrekeys(ctx context.Context, tx pgx.Tx, account ids.ID, dev protocol.Device, listVersion uint64, prekeys []SignedPrekey, now time.Time) (int, error) {
+// ahead. A device that keeps long holds at most maxLongWindows, and its key for
+// a window more than replaceAhead away takes the stored one's place.
+func (s *Service) storePrekeys(ctx context.Context, tx pgx.Tx, account ids.ID, dev protocol.Device, listVersion uint64, prekeys []SignedPrekey, long bool, now time.Time) (int, error) {
 	if len(prekeys) < 1 || len(prekeys) > maxPrekeyUpload {
 		return 0, httpx.ErrMalformed
 	}
@@ -741,16 +742,31 @@ func (s *Service) storePrekeys(ctx context.Context, tx pgx.Tx, account ids.ID, d
 			return 0, err
 		}
 		if overlaps {
-			return 0, errBadWindow
+			if !long || int64(pk.NotBefore) <= now.Add(replaceAhead).UnixMilli() {
+				return 0, errBadWindow
+			}
+			// Nothing waits under a key this far ahead: bundles may not use it yet.
+			tag, err := tx.Exec(ctx, `DELETE FROM prekeys WHERE device_id = $1 AND not_before = $2 AND not_after = $3
+				AND retired_at IS NULL AND (stored_at IS NULL OR stored_at <= $4)`,
+				dev.ID, int64(pk.NotBefore), int64(pk.NotAfter), now.Add(-replaceAge))
+			if err != nil {
+				return 0, err
+			}
+			if tag.RowsAffected() != 1 {
+				return 0, errBadWindow
+			}
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO prekeys (device_id, prekey_id, account_id, pk, sig, not_before, not_after)
-			VALUES ($1, $2, $3, $4, $5, $6, $7)`, dev.ID, id[:], account, []byte(sp.PK), []byte(sp.Sig), int64(pk.NotBefore), int64(pk.NotAfter)); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO prekeys (device_id, prekey_id, account_id, pk, sig, not_before, not_after, stored_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`, dev.ID, id[:], account, []byte(sp.PK), []byte(sp.Sig), int64(pk.NotBefore), int64(pk.NotAfter), now); err != nil {
 			return 0, err
 		}
 	}
 	var ahead int
 	err := tx.QueryRow(ctx, `SELECT count(*) FROM prekeys WHERE device_id = $1 AND retired_at IS NULL AND not_after > $2`,
 		dev.ID, now.UnixMilli()).Scan(&ahead)
+	if err == nil && long && ahead > maxLongWindows {
+		return 0, errBadWindow
+	}
 	return ahead, err
 }
 

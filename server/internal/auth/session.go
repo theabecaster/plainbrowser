@@ -103,17 +103,15 @@ func (s *Service) authenticateHash(ctx context.Context, hash []byte, need Need) 
 		return nil, errSessionInvalid
 	}
 	if now.Sub(lastSeen) > slideAfter {
-		// A bound session slides to 90 days; an unbound one keeps its 24 hours
-		// from creation.
+		// A bound session slides to 90 days, 365 when its device keeps long; an
+		// unbound one keeps its 24 hours from creation.
 		if sess.Bound() {
-			exp := now.Add(boundLife)
-			tag, err := s.Pool.Exec(ctx, `UPDATE sessions SET last_seen_at = $2, expires_at = $3
-				WHERE id = $1 AND last_seen_at < $4`, sess.ID, now, exp, now.Add(-slideAfter))
-			if err != nil {
+			err := s.Pool.QueryRow(ctx, `UPDATE sessions s SET last_seen_at = $2, expires_at = CASE WHEN EXISTS (
+					SELECT 1 FROM device_queues q WHERE q.device_id = s.device_id AND q.keep_long) THEN $4::timestamptz ELSE $3::timestamptz END
+				WHERE id = $1 AND last_seen_at < $5 RETURNING expires_at`,
+				sess.ID, now, now.Add(boundLife), now.Add(longLife), now.Add(-slideAfter)).Scan(&sess.ExpiresAt)
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 				return nil, err
-			}
-			if tag.RowsAffected() == 1 {
-				sess.ExpiresAt = exp
 			}
 		}
 	}
@@ -323,6 +321,17 @@ func MoveSession(ctx context.Context, tx pgx.Tx, session, device ids.ID, now tim
 	return nil
 }
 
+// KeepLong gives a bound session the life of a device that keeps long, or the
+// usual one again, in the transaction that changes the device.
+func KeepLong(ctx context.Context, tx pgx.Tx, session ids.ID, long bool, now time.Time) error {
+	life := boundLife
+	if long {
+		life = longLife
+	}
+	_, err := tx.Exec(ctx, `UPDATE sessions SET expires_at = $2 WHERE id = $1`, session, now.Add(life))
+	return err
+}
+
 // Why a session ended, for the phone that still holds it (auth §7.6).
 const (
 	EndReplaced = "device_replaced"
@@ -359,7 +368,7 @@ func endedAnswer(ctx context.Context, q db.Querier, hash []byte, now time.Time) 
 				AND NOT EXISTS (SELECT 1 FROM retired_account_keys p WHERE p.account_id = r.account_id
 					AND p.retired_at < r.retired_at AND p.retired_at > r.retired_at - $3 * interval '1 second'))
 		FROM ended_sessions e WHERE e.token_hash = $1 AND e.ended_at > $4`,
-		hash, EndReplaced, int64(ResetRunGap/time.Second), now.Add(-boundLife)).Scan(&reason, &account, &ended, &proof)
+		hash, EndReplaced, int64(ResetRunGap/time.Second), now.Add(-endedLife)).Scan(&reason, &account, &ended, &proof)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			err = nil
@@ -380,9 +389,8 @@ func endedAnswer(ctx context.Context, q db.Querier, hash []byte, now time.Time) 
 // after the last starts a new run.
 const ResetRunGap = 24 * time.Hour
 
-// BoundLife is how long a bound session and its ended_sessions row live (auth
-// §7.2, §7.7, §7.8).
-const BoundLife = boundLife
+// EndedLife is how long an ended_sessions row lives (auth §7.7, §7.8).
+const EndedLife = endedLife
 
 // recordEnded keeps the reason for each ended session's token (auth §7.7).
 // account is the sessions' account while it still exists, so a later deletion
@@ -413,9 +421,9 @@ func endedAccountDeleted(ctx context.Context, tx pgx.Tx, account ids.ID, now tim
 	return err
 }
 
-// SweepEnded removes reasons older than the longest session life.
+// SweepEnded removes reasons older than EndedLife.
 func (s *Service) SweepEnded(ctx context.Context) error {
-	_, err := s.Pool.Exec(ctx, `DELETE FROM ended_sessions WHERE ended_at < $1`, s.now().Add(-boundLife))
+	_, err := s.Pool.Exec(ctx, `DELETE FROM ended_sessions WHERE ended_at < $1`, s.now().Add(-endedLife))
 	return err
 }
 

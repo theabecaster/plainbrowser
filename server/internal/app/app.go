@@ -565,6 +565,7 @@ func (a *App) buildAuth() error {
 	a.Jobs.Add(jobs.Job{Name: "sweep", Interval: 24 * time.Hour, Run: a.Devs.Sweep})
 	a.Jobs.Add(jobs.Job{Name: "expire_history", Interval: 24 * time.Hour, Run: a.Devs.ExpireHistory})
 	a.Jobs.Add(jobs.Job{Name: "expire_queue", Interval: 10 * time.Minute, Run: a.Devs.ExpireQueue})
+	a.Jobs.Add(jobs.Job{Name: "trim_long_queues", Interval: 24 * time.Hour, Run: a.Devs.TrimLongQueues})
 	a.Jobs.Add(jobs.Job{Name: "expire_ended_sessions", Interval: 24 * time.Hour, Run: a.Auth.SweepEnded})
 	a.Jobs.Add(jobs.Job{Name: "start_fresh_mail", Interval: time.Minute, Run: a.Auth.SendStartFreshMail})
 	a.Jobs.Add(jobs.Job{Name: "expire_joins", Interval: time.Minute, Run: a.Devs.ExpireJoins})

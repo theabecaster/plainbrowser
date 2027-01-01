@@ -529,7 +529,8 @@ func queryInt(r *http.Request, name string, def, min, max int64) (int64, bool) {
 	return n, true
 }
 
-// HandlePrekeys is POST /v1/devices/me/prekeys.
+// HandlePrekeys is POST /v1/devices/me/prekeys. keep_long asks for long
+// keeping; an upload without it ends it.
 func (s *Service) HandlePrekeys(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	sess, err := s.Auth.Authenticate(ctx, r, auth.NeedBound)
@@ -537,7 +538,8 @@ func (s *Service) HandlePrekeys(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	var req struct {
-		Prekeys []SignedPrekey `json:"prekeys"`
+		Prekeys  []SignedPrekey `json:"prekeys"`
+		KeepLong bool           `json:"keep_long"`
 	}
 	if err := httpx.Body(w, r, httpx.DefaultBodyLimit, &req); err != nil {
 		return err
@@ -569,13 +571,24 @@ func (s *Service) HandlePrekeys(w http.ResponseWriter, r *http.Request) error {
 		}
 		dev.ID = *sess.Device
 		copy(dev.Key[:], key)
-		ahead, err = s.storePrekeys(ctx, tx, sess.Account, dev, id.Version, req.Prekeys, now)
-		return err
+		ahead, err = s.storePrekeys(ctx, tx, sess.Account, dev, id.Version, req.Prekeys, req.KeepLong, now)
+		if err != nil {
+			return err
+		}
+		tag, err := tx.Exec(ctx, `UPDATE device_queues SET keep_long = $2 WHERE device_id = $1 AND keep_long <> $2`, dev.ID, req.KeepLong)
+		if err != nil || tag.RowsAffected() == 0 {
+			return err
+		}
+		return auth.KeepLong(ctx, tx, sess.ID, req.KeepLong, now)
 	})
 	if err != nil {
 		return err
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"windows_ahead": ahead})
+	answer := map[string]any{"windows_ahead": ahead}
+	if req.KeepLong {
+		answer["row_life_s"] = int64(longRowLife / time.Second)
+	}
+	httpx.WriteJSON(w, http.StatusOK, answer)
 	return nil
 }
 

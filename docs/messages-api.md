@@ -184,7 +184,7 @@ it as `PLAIN_AGENT_ACCOUNT`; with that or `PLAIN_AGENT_SECRET_HASH` unset the ro
 | `PUT /v1/account/devices` | `list` {`dl`, `sig`} | 200 `{"version": n}`. Removals and other changes by a bound device. 409 `version_conflict` with the current list |
 | `GET /v1/accounts/{account_id}/devices` | — | 200, below. 404 `not_found` |
 | `GET /v1/accounts/{account_id}/devices/history?after=v&limit=n` | — | 200 `{"lists": [{"dl", "sig"}]}`: lists with version > `v`, ascending, `limit` ≤ 100 (default 100). Includes lists signed by retired keys (protocol §5, §10) |
-| `POST /v1/devices/me/prekeys` | `prekeys` [{`pk`, `sig`}], 1 to 10 | 200 `{"windows_ahead": n}`. A prekey identical to a stored one is a no-op; a different one overlapping a stored window is 400 `bad_window` |
+| `POST /v1/devices/me/prekeys` | `prekeys` [{`pk`, `sig`}], 1 to 10; optional `keep_long` (bool, §6 "Long keeping") | 200 `{"windows_ahead": n}`, with `row_life_s` when `keep_long` is true. A prekey identical to a stored one is a no-op; a different one overlapping a stored window is 400 `bad_window`, but for the replacement in "Long keeping" |
 | `PUT /v1/devices/me/push` | `token` (hex), `environment` (`sandbox`, `production`: the APNs host of the profile the build was signed with, read by the app from that profile, not from its build configuration), `push_secret`, `filtering` (bool), optional `activity_token` and `activity_tag` (countdowns, §5 "Countdowns"), optional `activity_in_place` (bool, below) | 204. A token names one install: any other device row holding the same token loses it (and its activity token and tag) in the same transaction |
 | `DELETE /v1/devices/me/push` | — | 204. The activity token and tag go with the push token |
 | `GET /v1/handles/{handle}` | — | 200 `{"account_id", "handle"}`; 404 `not_found`. Exact match only. 60 lookups an hour per account |
@@ -312,7 +312,7 @@ account's devices accepted, kept once per record id, numbered per account by `po
 |---|---|---|
 | `POST /v1/history/records` | `{"records": [{"id": "<16 bytes, base64url>", "blob": "<base64url>"}]}`, 1 to 100 | 200 `{"head", "floor", "stored"}`. An id already stored or forgotten is skipped; new ones take the next `pos`. 400 `malformed` for an id not 16 bytes or a blob under 45 or over 32,829 bytes or not version 1. 507 `history_full` when what the write adds (after skipping ids already stored, and after the account's own trim) would take the server's total past its cap; a retry of records already stored is never 507 |
 | `GET /v1/history/records?after=pos&limit=n&bytes=b` | — | 200 `{"records": [{"pos", "id", "blob"}], "head", "floor"}`: records above `after`, ascending, `limit` 1 to 500 (default 200), `bytes` optional (§6 "Page size in bytes"), from one snapshot. 429 `quota` past the day's read budget (below), with `retry_after_s` to the end of the UTC day |
-| `POST /v1/history/forget` | `{"ids": [...]}`, 1 to 200 | 204, never 507 since migration 0027. The records go and their ids are not stored again. Forgotten ids are bounded at 200,000 per account, counting only ids not forgotten before: at the bound, the account's ids forgotten more than 90 days ago (past the queue's 30-day row life and the 35-day snapshot re-upload window) make room; if none are that old, the records still go and only the new ids are not remembered, so a late copy could be stored again (the app forgets it again when it sees it). Before 0027 the bound answered 507 `history_full` and deleted nothing; the app drops a batch refused that way, so it never holds back later forgets |
+| `POST /v1/history/forget` | `{"ids": [...]}`, 1 to 200 | 204, never 507 since migration 0027. The records go and their ids are not stored again. Forgotten ids are bounded at 200,000 per account, counting only ids not forgotten before: at the bound, the account's ids forgotten more than 90 days ago (past the queue's 30-day row life and the 35-day snapshot re-upload window; 217 days while a device of the account keeps long, §6) make room; if none are that old, the records still go and only the new ids are not remembered, so a late copy could be stored again (the app forgets it again when it sees it). Before 0027 the bound answered 507 `history_full` and deleted nothing; the app drops a batch refused that way, so it never holds back later forgets |
 
 - **Caller:** a bound session (`NeedBound`); 403 `device_required` otherwise. Each account sees
   only its own log.
@@ -562,7 +562,7 @@ order: 1 (the actor's and every added account's `account_guard`), 2, 3 (old and 
 (the bundle's prekeys), 5 (every device receiving the `commit` row or an envelope). It writes a
 `commit` row for every device of every account in the old or new member list, then the bundle at
 the new version. List publications, revocations and prekey uploads take 3 (`FOR UPDATE`), then 4, then
-5 for the `device_list` rows. Prekey retirement takes 4, then reads the device's `last_q` as the
+5 for the `device_list` rows and for `keep_long`. Prekey retirement takes 4, then reads the device's `last_q` as the
 watermark. Enrollment takes 2 for each conversation of the account (sorted), then 3, then 5.
 
 Because each device's counter row stays locked until commit, its queue numbers become visible in
@@ -597,8 +597,8 @@ except by acknowledgement, expiry, or revocation of the device; anything withdra
 | Method and path | Answer |
 |---|---|
 | `GET /v1/queue?after=q&limit=n&bytes=b` | `{"rows": [...], "head": h, "expired_through": x, "retired_prekeys": [{"prekey_id", "watermark"}]}`: rows with number > `after`, ascending, `limit` 1 to 500 (default 200), `bytes` optional ("Page size in bytes" below). All four members come from one `REPEATABLE READ` snapshot. `expired_through`: the expiry job deletes only a contiguous prefix: the largest `x` such that every
-unacknowledged row ≤ `x` is older than 30 days; all rows ≤ `expired_through` are gone, none above
-it were expired. `retired_prekeys` lists this device's retired prekeys not yet 31 days past `not_after` |
+unacknowledged row ≤ `x` is past its life (rule 4); all rows ≤ `expired_through` are gone, none above
+it were expired. `retired_prekeys` lists this device's retired prekeys not yet 31 days past `not_after` (longer with "Long keeping") |
 | `GET /v1/queue/rows/{q}` | The one row, for the NSE's fetch hint (protocol §8). 404 `not_found` if acknowledged or expired. Does not acknowledge |
 | `POST /v1/queue/ack` `{"through": q}` | 200 `{"acked_through": q}`. Deletes rows ≤ `q`. Lower than the stored value: no change. Above `head`: 400 `ack_ahead` |
 
@@ -631,9 +631,38 @@ Rules:
    `expired_through`. If `expired_through` exceeds its last processed `q`, the list shows "Some
    messages could not be delivered." once, and membership chains recover from their gap on the next
    `commit` row (protocol §10 rule 4).
-4. **[server]** Unacknowledged rows are deleted 30 days after insert; all of a revoked or
-   signed-out device's rows at once.
+4. **[server]** Unacknowledged rows are deleted 30 days after insert (182 with "Long keeping");
+   all of a revoked or signed-out device's rows at once.
 5. Pushes are wake-ups. The queue is the only source of messages.
+
+**Long keeping.** A device that sends `"keep_long": true` with `POST /v1/devices/me/prekeys` asks
+the server to keep what waits for it for 26 weeks. The answer's `row_life_s` (15,724,800: 182 days)
+is the yes. An answer without it is from a server that does not know `keep_long`: nothing below
+holds, and the device stays at 5 windows. Every upload says it again: one without `keep_long` ends
+long keeping. A device with no new prekey to upload sends one the server already holds. A device
+that never asks is answered as if none of this existed.
+
+For a device that asked, and until it is signed out or removed:
+
+- **Rows** live 182 days. The life belongs to the device, not to the row: rows already waiting when
+  it asks get it too, and rows past 30 days go at the next `expire_queue` after an upload that does
+  not ask. Either way only a contiguous prefix expires. Attachments keep their 30 days (§9), and
+  `client_id`, dedup keys and `unread_items` their own times.
+- **`retired_prekeys`** also lists a prekey until 183 days past `not_after` while its `watermark` is
+  above both the acknowledged row and `expired_through`. A device that reads its queue sees the same
+  short list as any other.
+- **The session** ends after 365 days without use instead of 90 (auth §7.3), from the moment the
+  device asks.
+- **Windows:** at most 27 that have not ended, the current one included; one more is 400 `bad_window`.
+- **Replacing a prekey:** an upload with `keep_long` may carry a new prekey for exactly the window of
+  a stored one. It takes the stored one's place when the window starts more than 14 days ahead and
+  the stored one is at least 24 hours old; otherwise 400 `bad_window`, and nothing of the upload is
+  stored. No envelope is lost: senders are handed the current window and the next only. The 24 hours
+  keep a late copy of an older upload from putting back a prekey whose private half is gone.
+- **Limits on rows past 30 days**, applied daily: the queue keeps at most 50,000 rows (`void` ones
+  not counted) and 64 MiB (each row's stored body and 100 bytes). Past either, the oldest rows go,
+  `expired_through` rises, and no row younger than 30 days goes. An envelope of a group that the
+  account holds only as a request becomes `void` in place at 30 days.
 
 **Rows that fail [app].** No row blocks the rows behind it for good, and none is passed over
 because something failed for a moment:
@@ -1420,7 +1449,8 @@ bundle (protocol §14), so the dedup key answers.
 | Stream | 1 per device (by generation); 256 events buffered; heartbeat 25 s; rollover 14 min |
 | Attachments | image 25 MiB, video 100 MiB (encrypted); 1 GiB and 200 a day per account; upload URL 5 min; download URL 5 min; staging 1 h; final 30 days |
 | Attachment parts | 1 MiB a part, 2,048 parts; 4 at once and 2,400 requests an hour per account; 64 MiB of bodies at once for all; 50 uploads and 512 MiB unfinished per account; 7 days; without a new part 1 h, 24 h once an eighth or 1 MiB is stored |
-| Queue rows | 30 days |
+| Queue rows | 30 days; with long keeping (§6) 182 days, and past 30 days at most 50,000 rows and 64 MiB per device |
+| Prekey windows | 10 an upload; with long keeping 27 that have not ended |
 | Dedup keys | 37 days; idempotency keys 24 h |
 | Invites, reports | moderation spec |
 

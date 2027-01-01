@@ -107,6 +107,43 @@ import WebKit
         #expect(tab.blockedTrackers.pageHost == nil)
     }
 
+    /// The page holds a batch for `blockedLoadBatchDelay`: a clear made meanwhile covers it only if
+    /// its time is the loads' own. The load comes after the page's others, as a lazy picture's does.
+    @Test func trackersCarryTheTimeTheirLoadsWereBlocked() async throws {
+        let (rules, storeURL) = try await makeRules()
+        defer { try? FileManager.default.removeItem(at: storeURL) }
+        let harness = try await Harness(contentRules: rules, route: Self.route)
+        defer { harness.cleanUp() }
+        let tab = harness.pool.makeTab()
+        harness.pool.attach(tab, to: harness.container)
+        var blocked: [Date] = []
+        tab.onTrackersBlocked = { _, _, at in blocked.append(at) }
+        try await harness.load("/plain", in: tab)
+        let asked = try #require(try await harness.evaluate("""
+            window.askedAt = Date.now();
+            const image = new Image();
+            image.onerror = () => { window.failedAt = Date.now(); };
+            image.src = '/tracker.gif?late=1';
+            document.body.append(image);
+            window.askedAt
+            """, in: tab) as? Double)
+        try await waitUntil("trackers reported") { !blocked.isEmpty }
+        let failed = try #require(try await harness.evaluate("window.failedAt", in: tab) as? Double)
+        let at = try #require(blocked.first).timeIntervalSince1970 * 1000
+        #expect(at >= asked - 1, "\(asked - at) ms before it was asked for")
+        #expect(at <= failed + 1, "\(at - failed) ms after it failed")
+    }
+
+    @Test func thePagesClockCountsOnlyBetweenItsStartAndNow() {
+        let start = Date(timeIntervalSince1970: 1_800_000_000), now = start.addingTimeInterval(60)
+        func at(_ failed: TimeInterval) -> TimeInterval {
+            WebViewPool.Slot.blockedAt(failedAt: start.addingTimeInterval(failed), documentStart: start, now: now).timeIntervalSince(start)
+        }
+        #expect(at(20) == 20)
+        #expect(at(3600) == 60, "never after now")
+        #expect(at(-3600) == 0, "never before the document")
+    }
+
     /// It loads nothing again, so its script reports what it reported before.
     @Test func aPageBackFromTheCacheShowsItsCountAgain() async throws {
         let (rules, storeURL) = try await makeRules()

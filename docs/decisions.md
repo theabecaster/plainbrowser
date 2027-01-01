@@ -698,6 +698,8 @@ Plain counts blocked trackers per page and for 30 days. WebKit tells apps nothin
 
 A tracker is a domain, not a load or a company. The index is made from the compiled lists by `tools/blocklists`, and tests fail when the two drift apart. Private tabs count in memory only. Host names wrap anywhere without a hyphen (`HostWrapping`), because a hyphen makes another host.
 
+The page sends its failed loads in batches, and a batch counts from its first failed load (`Slot.blockedAt`), so a clear made before it arrives covers it.
+
 ### Web engine: tab tiers, handlers and seams
 
 The pool (`WebViewPool`) owns every web view. `TabStore` owns the list of tabs, and a tab never holds a web view. The shell attaches a tab to a container.

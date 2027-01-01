@@ -3,10 +3,17 @@ import Foundation
 @testable import Messages
 import MessagesCore
 import PlainSQLite
+import Synchronization
 import Testing
 
 extension MessagesEngine {
     var keepsLong: Bool { scope?.kept == .long }
+
+    /// As a new start of the app.
+    func forgetKeepingForTest() {
+        scope?.longKeeping = nil
+        scope?.keepingLoaded = false
+    }
 
     /// The question alone, with the last key the server holds.
     func askForLongKeepingNow() async throws {
@@ -30,6 +37,7 @@ extension MessagesEngine {
         let clock: TestClock
         let device: ID16
         let secrets: InMemorySecretStore, folder: URL
+        let benAhead: Ahead
 
         func int(_ sql: String, _ arguments: StatementArguments = []) async throws -> Int64? {
             let store = try #require(await ben.engine.store)
@@ -50,6 +58,13 @@ extension MessagesEngine {
         }
     }
 
+    /// How far a phone's own clock runs ahead of everyone's.
+    final class Ahead: Sendable {
+        private let ms = Mutex<UInt64>(0)
+        var value: UInt64 { ms.withLock { $0 } }
+        func set(hours: Double) { ms.withLock { $0 = UInt64(hours * 3_600_000) } }
+    }
+
     /// The phone's server time runs with the test's clock.
     static func serverTime(_ clock: TestClock) -> ServerTime { ServerTime(continuousNs: { clock.now * 1_000_000 }) }
 
@@ -59,12 +74,12 @@ extension MessagesEngine {
         await server.useClock(clock)
         await server.setKeepsLong(long)
         let folder = FileManager.default.temporaryDirectory.appending(path: "plain-long-\(UUID().uuidString)")
-        let secrets = InMemorySecretStore()
+        let secrets = InMemorySecretStore(), benAhead = Ahead()
         let ana = await TestDevice.make(
             transport: server, baseURL: Pair.base, secret: "x", directory: folder.appending(path: "ana"), now: { clock.now }, serverTime: serverTime(clock)
         )
         let ben = await TestDevice.make(
-            transport: server, baseURL: Pair.base, secret: "x", secrets: secrets, directory: folder.appending(path: "ben"), now: { clock.now },
+            transport: server, baseURL: Pair.base, secret: "x", secrets: secrets, directory: folder.appending(path: "ben"), now: { clock.now + benAhead.value },
             serverTime: serverTime(clock)
         )
         try await ana.signUp(name: "ana", handle: "ana")
@@ -76,7 +91,7 @@ extension MessagesEngine {
         _ = await ana.send("hi", in: chat)
         try await eventually("Ben's receipt is in") { await ana.item("hi", in: chat)?.delivery == .delivered }
         let device = try #require(await ben.engine.own?.device)
-        return Phones(server: server, ana: ana, ben: ben, chat: chat, clock: clock, device: device, secrets: secrets, folder: folder)
+        return Phones(server: server, ana: ana, ben: ben, chat: chat, clock: clock, device: device, secrets: secrets, folder: folder, benAhead: benAhead)
     }
 
     static func open(_ d: TestDevice) async throws {
@@ -350,6 +365,87 @@ extension MessagesEngine {
         t.days(1)
         try await Self.say("early", t)
         t.days(45)
+        try await Self.open(t.ben)
+        try await eventually("it opens") { await t.ben.texts(in: t.chat) == ["hi", "early"] }
+        await t.stop()
+    }
+
+    /// The same, and the next answer is a no: what came in between still opens.
+    @Test func aNoAfterALostYesLosesNoMessage() async throws {
+        let t = try await Self.phones(beforeBen: { await $0.loseAnswer(Self.upload, times: 1) })
+        try await eventually("the ask reached the server") { await !t.uploads().isEmpty }
+        try await Self.close(t.ben)
+        t.days(1)
+        try await Self.say("early", t)
+        t.days(70)
+        await t.server.setKeepsLong(false)
+        // New windows go up before the queue is read, and bring the no.
+        try await Self.open(t.ben)
+        try await eventually("it opens") { await t.ben.texts(in: t.chat) == ["hi", "early"] }
+        await t.stop()
+    }
+
+    /// Only `bad_window` says that the server never took a replacement: after any other refusal of
+    /// one sent again, both private keys stay.
+    @Test func aReplacementRefusedForAnotherReasonKeepsBothKeys() async throws {
+        let t = try await Self.phones()
+        try await eventually("26 weeks ahead") { await isFull(t) }
+        try await eventually("the connect's work is done") { await t.ben.engine.connectWorks == 0 }
+        t.days(8)
+        // The week's new window is answered, the first replacement is not.
+        await t.ben.engine.maintainPrekeys()
+        let before = await t.held()
+        await t.server.loseAnswer(Self.upload, times: 1)
+        await t.ben.engine.keepPrekeysLong()
+        #expect(await t.held().map(\.pk) != before.map(\.pk), "the server took it")
+        #expect(try await t.int("SELECT count(*) FROM own_prekey WHERE state = 4") == 10)
+        await t.server.refuse(Self.upload, times: 9, status: 426, code: "upgrade_required", forAccount: "ben")
+        await t.ben.engine.keepPrekeysLong()
+        #expect(before.allSatisfy { t.hasPrivateKey($0) })
+        #expect(await t.held().allSatisfy { t.hasPrivateKey($0) }, "the server may hand out the new ones")
+        await t.server.refuse(Self.upload, times: 0, status: 426, code: "upgrade_required", forAccount: "ben")
+        t.days(2)
+        try await Self.reopen(t.ben)
+        try await eventually("full again") { await isFull(t) }
+        #expect(await t.held().allSatisfy { t.hasPrivateKey($0) })
+        await t.stop()
+    }
+
+    /// An answer that does not read ends the round: the same question does not go again at once.
+    @Test func anAnswerThatDoesNotReadIsNotAskedAgainAtOnce() async throws {
+        let t = try await Self.phones(long: false, beforeBen: { await $0.garble(Self.upload, times: 100) })
+        try await eventually("asked") { await !t.uploads().isEmpty }
+        try await Self.reopen(t.ben)
+        try await Self.reopen(t.ben)
+        #expect(await t.uploads().count <= 2)
+        await t.stop()
+    }
+
+    /// A record that does not read is taken for a promise: a row is never judged too old for it.
+    @Test func anUnreadableRecordLosesNoMessage() async throws {
+        let t = try await Self.phones()
+        try await eventually("26 weeks ahead") { await isFull(t) }
+        let store = try #require(await t.ben.engine.store)
+        try await Self.close(t.ben)
+        t.days(1)
+        try await Self.say("early", t)
+        t.days(90)
+        try await store.base.write { db in try db.setEngineValue(MessagesEngine.longKeepingKey, Data("?".utf8)) }
+        await t.ben.engine.forgetKeepingForTest()
+        try await Self.open(t.ben)
+        try await eventually("it opens") { await t.ben.texts(in: t.chat) == ["hi", "early"] }
+        await t.stop()
+    }
+
+    /// The last hours of a row's life, on a phone whose clock is ahead: its key is still there.
+    @Test func aFastClockDropsNoKeyEarly() async throws {
+        let t = try await Self.phones()
+        try await eventually("26 weeks ahead") { await isFull(t) }
+        try await Self.close(t.ben)
+        t.days(6.9)
+        try await Self.say("early", t)
+        t.days(181.6)
+        t.benAhead.set(hours: 14)
         try await Self.open(t.ben)
         try await eventually("it opens") { await t.ben.texts(in: t.chat) == ["hi", "early"] }
         await t.stop()

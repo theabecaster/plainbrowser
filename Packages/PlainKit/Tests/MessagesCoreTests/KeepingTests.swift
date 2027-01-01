@@ -74,6 +74,15 @@ import Testing
         #expect(isFinal(.long, after: 182, read: nil))
         #expect(!isFinal(.long, after: 29, read: learned + day))
         #expect(isFinal(.long, after: 30, read: learned), "read since: as strict as without")
+
+        // Long keeping begins: what was final by then stays final, the rest waits.
+        func clock(after days: UInt64, since begun: UInt64) -> UInt64 {
+            Keeping.long.removalClockMs(nowMs: learned + days * day, queueReadMs: nil, longSinceMs: learned + begun * day)
+        }
+        #expect(clock(after: 40, since: 40) - learned >= final)
+        #expect(clock(after: 90, since: 30) - learned >= final)
+        #expect(clock(after: 90, since: 29) < learned + final)
+        #expect(clock(after: 10, since: 40) == learned + 10 * day, "never ahead of now")
     }
 
     @Test func theUploadAsksAndTheAnswerMayBeSilent() throws {

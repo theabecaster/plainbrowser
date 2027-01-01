@@ -29,10 +29,11 @@ public struct Keeping: Hashable, Sendable {
 
     /// The time by which a removal learned out of band is judged (§5). It is final 30 days after it
     /// was learned, but not while rows from before it may wait unread: only once the queue was read
-    /// to its end since (`queueReadMs`), or a row's life after it was learned.
-    public func removalClockMs(nowMs: UInt64, queueReadMs: UInt64?) -> UInt64 {
+    /// to its end since (`queueReadMs`), or a row's life after it was learned. What was final when
+    /// rows began to wait longer (`longSinceMs`) stays final.
+    public func removalClockMs(nowMs: UInt64, queueReadMs: UInt64?, longSinceMs: UInt64? = nil) -> UInt64 {
         let read = (queueReadMs ?? 0) + MessagesRules.pendingRemovalFinalMs
         let unread = nowMs - min(nowMs, rowLifeMs - MessagesRules.queueTTLMs)
-        return min(nowMs, max(read, unread))
+        return min(nowMs, max(read, unread, longSinceMs ?? 0))
     }
 }

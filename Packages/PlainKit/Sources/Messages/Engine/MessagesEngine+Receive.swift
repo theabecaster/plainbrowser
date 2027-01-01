@@ -409,7 +409,6 @@ extension MessagesEngine {
             defer { queueDrains -= 1 }
             // Before its first page is asked for: what came to the queue since may not be in it.
             let readAt = nowMs, began = ContinuousClock.now
-            await loadKeeping(s)
             var asked: UInt64?
             var hasWaited = false
             if s.queueResetOwed { await resetQueueCursor() }
@@ -547,8 +546,9 @@ extension MessagesEngine {
         guard !rows.isEmpty else { return true }
         // The session these rows are read under: a late error never ends a newer one.
         guard let s = scope, let startStore = s.store, let used = s.token else { return false }
-        // Unread, the rows wait: one already taken would count as new.
-        guard var cursor = await committedQueue(in: startStore) else { return false }
+        // Unread, the rows wait: one already taken would count as new, and one that may be this old
+        // as too old.
+        guard await loadKeeping(s), var cursor = await committedQueue(in: startStore) else { return false }
         let before = cursor
         // The session changed while reading the cursor.
         guard s.live, s.token == used, startStore.sameLease(s.store) else { return false }
@@ -2147,7 +2147,7 @@ extension MessagesEngine {
 
     /// `resumeHeld` from inside queue processing.
     func resumeHeldNow(from account: ID16?) async {
-        if let s = scope { await loadKeeping(s) }
+        guard let s = scope, await loadKeeping(s) else { return }
         let moved = await resumeHeldCommits()
         if let account {
             await recheckHeld(.sender(account))
@@ -2356,7 +2356,7 @@ extension MessagesEngine {
     /// when the check runs (protocol §10 rule 3). It ends as its row would have ended, with the same
     /// failure line; one whose conversation cannot be read now, or that still waits, stays.
     func recheckHeld(_ scope: HeldScope) async {
-        guard let s = self.scope, let startStore = s.store, let own = s.own else { return }
+        guard let s = self.scope, await loadKeeping(s), let startStore = s.store, let own = s.own else { return }
         let now = nowMs
         let (filter, arguments): (String, [String]) = switch scope {
         case .sender(let account): ("sender_account = ?", [account.uuidString])

@@ -1879,11 +1879,10 @@ extension MessagesEngine {
     /// lost answer retries the same keys, which the server takes as a no-op, instead of new ones it
     /// would refuse for overlap.
     func maintainPrekeys() async {
-        guard let s = scope, !s.prekeyUpkeep, s.stored?.enrolled == true, let startStore = s.store, let own = s.own,
-              let deviceKey = s.deviceKey, let token = s.token
-        else { return }
         // Not read: a key may be one that a promise keeps.
-        guard await loadKeeping(s), !s.prekeyUpkeep, s.live else { return }
+        guard let s = scope, await loadKeeping(s), s.live, !s.prekeyUpkeep, s.stored?.enrolled == true, let startStore = s.store,
+              let own = s.own, let deviceKey = s.deviceKey, let token = s.token
+        else { return }
         s.prekeyUpkeep = true
         defer { s.prekeyUpkeep = false }
         do {
@@ -1921,11 +1920,12 @@ extension MessagesEngine {
             for row in rows {
                 guard let id = ID16(row.id), let pub = Bytes32(row.pub) else { continue }
                 let notBefore = UInt64(row.notBefore), notAfter = UInt64(row.notAfter)
-                // A new key for a window that has one: the far upkeep's.
-                if row.state == Self.prekeyReplacing, notAfter > now { continue }
+                // A new key for a window that has one: the far upkeep's, until the window is over by
+                // the server's clock.
+                if row.state == Self.prekeyReplacing, notAfter > sampledServerNowMs ?? 0 { continue }
                 if row.state == Self.prekeyPending || row.state == Self.prekeyReplacing {
                     // Still within its window: sent again as it was.
-                    if notAfter > now, let pk = row.pk, let sig = row.sig, let signed = try? SignedPrekey(pk: pk, sig: sig) {
+                    if row.state == Self.prekeyPending, notAfter > now, let pk = row.pk, let sig = row.sig, let signed = try? SignedPrekey(pk: pk, sig: sig) {
                         if row.notBefore < far { pending.append(signed) }
                         existing.append(signed.prekey)
                         continue
@@ -1947,7 +1947,13 @@ extension MessagesEngine {
                 }
             }
             guard s.live, let activeStore = s.store, startStore.sameLease(activeStore) else { return }
-            let deletable = PrekeyRules.deletable(held: held, retired: retired, queueCommitted: UInt64(committed), nowMs: now, keeping: s.kept, readToEndMs: s.kept == .standard ? nil : s.queueReadToEnd?.serverAt)
+            // A row may wait to the last hour of its life: only the server's clock ends a long one's
+            // key, and while it is not known the key stays.
+            let isLong = s.kept != .standard
+            let deletable = PrekeyRules.deletable(
+                held: held, retired: retired, queueCommitted: UInt64(committed), nowMs: isLong ? sampledServerNowMs ?? 0 : now, keeping: s.kept,
+                readToEndMs: isLong ? s.queueReadToEnd?.serverAt : nil
+            )
             if !deletable.isEmpty {
                 for id in deletable {
                     s.prekeyCache.removeValue(forKey: id)

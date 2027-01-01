@@ -634,7 +634,8 @@ END;
     (protocol §5 "Verification over time").
   - `peer_prekey`: the signed prekeys last fetched, the current and the next window.
     `own_prekey`: this device's windows; `watermark` and `retired_at` from the queue page;
-    `delete_by` = `not_after` + 30 days + 1 hour, or 182 days with long keeping (protocol §7 rule 6).
+    `delete_by` = `not_after` + 30 days + 1 hour, or 182 days with long keeping, as known when the
+    key was made; what the server has promised since decides when a key goes (S13.8).
     `engine_value` "prekeys.long" holds what the server said of long keeping and to which device;
     "queue.read-to-end" when the queue was last read to its end.
   - `membership_change`: the receive chain and, with `received` 0, commits validated ahead of
@@ -1671,8 +1672,8 @@ chunks of 500 rows per write transaction, so no write blocks the writer for long
 | Step | Rule |
 |---|---|
 | S13.1 Files | Files in `Attachments/` or `Outgoing/` that no `attachment.file_name` references, older than 1 hour and not being installed, deleted; `.tmp` files older than 1 hour deleted; S12.5's pending removals |
-| S13.2 Replay records | `DELETE FROM replay WHERE sent_at < now − 213 days − 10 minutes`. Safe because no device takes timestamps more than 213 days behind (protocol §11: 30 days of accepted age, 182 in the queue, 1 of margin), and a handoff record that old is never imported (S6.21), so a deleted record can never be needed |
-| S13.3 Parked effects, failure records, unanswered sends | `outbox.unanswered` records older than 213 days dropped; `pending_effect` parked longer than 213 days ago deleted (its target can no longer arrive, nor be accepted); `receive_failure` rows older than 213 days deleted |
+| S13.2 Replay records | `DELETE FROM replay WHERE sent_at < now − 213 days − 10 minutes`. Safe because no device takes timestamps more than 213 days behind (protocol §11: 30 days of accepted age, 182 in the queue, 1 of margin), and a handoff record that old is never imported (S6.21), so a deleted record can never be needed. The engine deletes none yet, which is as safe |
+| S13.3 Parked effects, failure records, unanswered sends | `outbox.unanswered` records older than 213 days dropped; `pending_effect` parked longer than 213 days ago deleted (its target can no longer arrive, nor be accepted); `receive_failure` rows older than 213 days may go, and the engine keeps them |
 | S13.4 Evidence | `message_evidence` past `keep_until` deleted |
 | S13.5 Attachments | `remote` and `failed` past `expires_at` become `expired` |
 | S13.6 Outbox | items whose client id is older than 30 days become `expired` (S6.15), but for a message that never left a chat of two (S6.14); an `accepted` edit or reaction whose own envelope never came (its queue row expired) is deleted then, with its pending drawing (limit L4) |
@@ -1721,7 +1722,8 @@ chunks of 500 rows per write transaction, so no write blocks the writer for long
 | Page | 200 messages | S9.3 |
 | List first load | 100 conversations | S9.3 |
 | Search results | 50 | S10.3 |
-| Replay records, failure records, parked effects | 213 days by sender time, plus 10 minutes | S13.2, S13.3 |
+| Replay records, failure records | at least 213 days by sender time, plus 10 minutes | S13.2, S13.3 |
+| Parked effects | 213 days after they were parked | S13.3 |
 | Held `unverified` envelopes | until their device is known | S6.1 |
 | Sent records for resends | 7 days | S13.11 |
 | Evidence | 30 days | S13.4 |

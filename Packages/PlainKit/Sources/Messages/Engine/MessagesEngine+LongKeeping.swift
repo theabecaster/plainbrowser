@@ -16,6 +16,8 @@ struct LongKeeping: Codable, Equatable, Sendable {
     var askedAt: UInt64?
     /// An upload that asks is on its way or its answer was lost: the server may have said yes.
     var isOpen = false
+    /// By the phone's clock: when `kept` last became more than what every device has.
+    var since: UInt64?
 
     var ahead: Keeping { Keeping(rowLifeMs: grantedMs) }
     var kept: Keeping { isOpen ? .long : Keeping(rowLifeMs: promisedMs) }
@@ -34,7 +36,7 @@ extension AccountSession {
     var kept: Keeping { longKeeping?.kept ?? .standard }
 
     /// For judging a removal that has no place in the queue yet (protocol §5).
-    func removalClockMs(_ nowMs: UInt64) -> UInt64 { kept.removalClockMs(nowMs: nowMs, queueReadMs: queueReadToEnd?.at) }
+    func removalClockMs(_ nowMs: UInt64) -> UInt64 { kept.removalClockMs(nowMs: nowMs, queueReadMs: queueReadToEnd?.at, longSinceMs: longKeeping?.since) }
 
     var heldCommitsRoom: Int {
         kept == .standard ? FixedChoices.messagesHeldCommitsPerConversation : FixedChoices.messagesHeldCommitsPerConversationKeptLong
@@ -56,7 +58,10 @@ extension MessagesEngine {
         guard let own = s.own, let store = s.store else { return false }
         guard let (keeping, read) = try? await store.read({ db in
             (
-                try db.engineValue(Self.longKeepingKey).flatMap { try? JSONDecoder().decode(LongKeeping.self, from: $0) },
+                // One that does not read may have been a promise.
+                try db.engineValue(Self.longKeepingKey).map { data in
+                    (try? JSONDecoder().decode(LongKeeping.self, from: data)) ?? LongKeeping(device: own.device.uuidString, isOpen: true)
+                },
                 try db.engineValue(Self.queueReadToEndKey).flatMap { try? JSONDecoder().decode(QueueReadToEnd.self, from: $0) }
             )
         }), s.live, store.sameLease(s.store), s.own?.device == own.device else { return false }
@@ -83,12 +88,15 @@ extension MessagesEngine {
 
     /// Only with long keeping: without, nothing asks for it.
     func noteQueueReadToEnd(at: UInt64, serverAt: UInt64?, _ s: AccountSession) async {
-        guard s.kept != .standard, let store = s.store, let data = try? JSONEncoder().encode(QueueReadToEnd(at: at, serverAt: serverAt)) else { return }
+        guard await loadKeeping(s), s.kept != .standard, let store = s.store, let device = s.own?.device,
+              let data = try? JSONEncoder().encode(QueueReadToEnd(at: at, serverAt: serverAt))
+        else { return }
         let done = await store.attempt("messages.queueReadToEnd") { db -> Bool in
+            try Self.requireDevice(device.uuidString, in: db)
             try db.setEngineValue(Self.queueReadToEndKey, data)
             return true
         }
-        if done == true, s.live { s.queueReadToEnd = QueueReadToEnd(at: at, serverAt: serverAt) }
+        if done == true, s.live, store.sameLease(s.store), s.own?.device == device { s.queueReadToEnd = QueueReadToEnd(at: at, serverAt: serverAt) }
     }
 
     // MARK: Uploading
@@ -100,6 +108,7 @@ extension MessagesEngine {
         if before.kept != .long {
             var asking = before
             asking.isOpen = true
+            if before.kept == .standard { asking.since = nowMs }
             try await keep(asking, s, in: store)
         }
         guard s.live, s.token == token, store.sameLease(s.store) else { throw StoreWriteFailed() }
@@ -112,21 +121,24 @@ extension MessagesEngine {
             throw error
         }
         guard s.live, store.sameLease(s.store) else { throw StoreWriteFailed() }
-        // Taken, and the answer does not read: what it said of long keeping stays open.
-        guard let answer else { return }
-        var told = before
+        // Taken, and the answer does not read: what it said of long keeping stays open, and the
+        // question rests.
+        guard let answer else {
+            s.prekeysRestUntil = serverNowMs + MessagesRules.dayMs
+            return
+        }
+        var told = s.longKeeping ?? before
         told.grantedMs = min(answer.rowLifeS ?? 0, MessagesRules.longQueueTTLMs / 1000) * 1000
-        told.promisedMs = max(told.promisedMs, told.grantedMs)
+        // An earlier ask without an answer may have been granted, whatever this one says.
+        told.promisedMs = max(told.promisedMs, told.grantedMs, before.isOpen ? MessagesRules.longQueueTTLMs : 0)
         told.askedAt = serverNowMs
         told.isOpen = false
         try await keep(told, s, in: store)
     }
 
-    /// The server judged the keys and stored none of them.
-    nonisolated static func isRefusedForGood(_ error: any Error) -> Bool {
-        guard let error = error as? APIError else { return false }
-        return !error.isUnknownOutcome && ![401, 403, 429].contains(error.status)
-    }
+    /// The server judged the keys and stored none of them. Another status (a timeout, an app too
+    /// old) says nothing of the keys.
+    nonisolated static func isRefusedForGood(_ error: any Error) -> Bool { (error as? APIError)?.status == 400 }
 
     // MARK: The far windows
 
@@ -138,7 +150,7 @@ extension MessagesEngine {
     /// (`maintainPrekeys`) leaves, one upload at a time. With long keeping the windows after the
     /// fifth and new keys for those far ahead; for every device the question itself, once a week.
     func keepPrekeysLong(until end: ContinuousClock.Instant? = nil) async {
-        guard let s = scope, !s.keepsPrekeysLong, s.stored?.enrolled == true, await loadKeeping(s) else { return }
+        guard let s = scope, await loadKeeping(s), s.live, !s.keepsPrekeysLong, s.stored?.enrolled == true else { return }
         s.keepsPrekeysLong = true
         defer { s.keepsPrekeysLong = false }
         func goesOn() -> Bool { s.live && !Task.isCancelled && (end.map { ContinuousClock.now < $0 } ?? active) }
@@ -149,11 +161,13 @@ extension MessagesEngine {
         }
     }
 
-    /// Texts go before far keys, but not for ever: one upload goes beside a text that hangs.
+    /// Texts go before far keys, but not for ever: one upload goes beside a text that hangs, and
+    /// none waits for an outbox that rests (as `holdsHistory`).
     private func textsWentFirst(_ s: AccountSession, while goesOn: () -> Bool) async -> Bool {
         let limit = ContinuousClock.now + .seconds(config.historyHoldLimit)
         while ContinuousClock.now < limit, let store = s.store {
             guard goesOn() else { return false }
+            guard s.draining || (s.outboxWoken && s.outboxTask != nil) else { return true }
             var waits = s.isSending
             if !waits { waits = await isTextDue(in: store) }
             guard waits else { return true }
@@ -308,7 +322,9 @@ extension MessagesEngine {
         guard let store = s.store else { throw StoreWriteFailed() }
         let windows = Set(keys.map { Int64($0.prekey.notBefore) }), ids = Set(keys.map(\.prekey.prekeyID))
         do { try await uploadPrekeys(keys, s, device: device, token: token) } catch {
-            guard Self.isRefusedForGood(error), kind == .fresh || kind == .replacing, s.live, store.sameLease(s.store) else { throw error }
+            // What the server took once is never `bad_window` again. Any other refusal says nothing
+            // of an earlier try whose answer was lost: both keys stay, and the new one goes again later.
+            guard (error as? APIError)?.code == "bad_window", kind == .fresh || kind == .replacing, s.live, store.sameLease(s.store) else { throw error }
             // None was taken. New windows are made again another day; an old key goes on serving
             // its window, and a new one is tried for it in a week.
             try await store.write { db in

@@ -216,6 +216,7 @@ Removal takes effect at a place in the queue, not at the moment a device hears o
   sets `removed_at_q`; a pending removal becomes final 30 days after it was learned (queue rows
   live 30 days). With long keeping (§7 rule 1) rows wait longer, so it becomes final only once the
   device has also read its queue to the end since it learned it, and 182 days after at the latest.
+  One that was final when long keeping began stays final.
 - An envelope at queue number `q` from device `D` verifies against `D`'s key if `D` is or was in an
   accepted list of the sender and either was never removed, is `pending`, or has `removed_at_q` >
   `q`. The server's ordering (above) puts every envelope `D` legitimately sent before its row.
@@ -579,15 +580,17 @@ u64   not_after              = not_before + 604_800_000 (7 days)
      Every upload asks, and a week without one asks by itself. The first 5 windows are seen to
      before the connect, as for every device; the rest after it, behind texts that wait. What was
      promised once is kept for: a yes taken back ends new far windows, and no key or row before its
-     time. While the answer to an ask is not known, the device keeps keys as with a yes.
+     time. While the answer to an ask is not known, the device keeps keys as with a yes, and goes on
+     so if the next answer is a no: the lost one may have been a yes.
    - **Pending before upload**. New prekeys are recorded first, with
      their signed bytes, as pending (storage `own_prekey.state` 3). An upload without an answer
      is retried with the same bytes, which the server takes as a no-op (rule 2's identical
      prekey), never with new keys for windows the server may already hold (refused as
      overlapping until those windows pass, up to 35 days without refresh). A final refusal drops
-     the pending keys. A key that is to replace another waits beside it (state 4), and its batch is
-     sent again whole: the server stores an upload whole or not at all, so a refusal drops the new
-     keys and leaves the old ones, for another week. An enrollment keeps its prekeys with the session until its answer is
+     the keys that were never sent before; one of an earlier try may be with the server. A key that is to replace another waits beside it (state 4), and its batch is
+     sent again whole: the server stores an upload whole or not at all, so `bad_window` drops the new
+     keys and leaves the old ones, for another week. After any other refusal both stay, and the
+     batch goes again later. An enrollment keeps its prekeys with the session until its answer is
      known, so an enrollment accepted while its answer was lost records the prekeys the server
      holds. Private prekeys in the Keychain that no row records are deleted at each upkeep.
    - **Background refresh.** iOS wakes Plain about daily (`BGAppRefreshTask`,

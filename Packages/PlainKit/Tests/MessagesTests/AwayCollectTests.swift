@@ -175,18 +175,29 @@ import Testing
     /// A row's own work hangs when iOS ends the wake: the wake does not wait for it, and the row
     /// comes again or is stored whole.
     @Test func aRowThatHangsDoesNotHoldTheWake() async throws {
-        let t = try await away(limit: 1, settle: 0.5)
+        let t = try await away(settle: 0.5), ben = t.ben.engine
         try await send(["one"], t)
-        let gate = Gate()
-        await t.ben.engine.setQueueRowHook { await gate.wait() }
-        try await wake(t.ben, seconds: 6)
+        let gate = Gate(), limit = Gate(), hangs = Flag()
+        await ben.setQueueRowHook {
+            hangs.set()
+            await gate.wait()
+        }
+        await ben.setAwayLimitForTest { await limit.wait() }
+        let waking = Task { await ben.backgroundRefresh() }
+        try await eventually("the row hangs") { hangs.isSet }
+        limit.open()
+        try await within("the wake ends", seconds: 6) { await waking.value }
+        #expect(await ben.isCollectingAway, "the row hangs on")
         #expect(await t.server.queuedRows(of: t.device) == 1)
         #expect(await t.ben.texts(in: t.chat) == ["hi"])
-        await t.ben.engine.setQueueRowHook(nil)
+        await ben.setAwayLimitForTest(nil)
+        await ben.setQueueRowHook(nil)
         gate.open()
+        // Until then another wake reads nothing.
+        try await eventually("the first wake's work is over") { await !ben.isCollectingAway }
         try await wake(t.ben)
         #expect(await t.ben.texts(in: t.chat) == ["hi", "one"])
-        #expect(await t.server.queuedRows(of: t.device) == 0)
+        try await eventually("acknowledged") { await t.server.queuedRows(of: t.device) == 0 }
         await t.stop()
     }
 

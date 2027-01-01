@@ -252,6 +252,7 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
                 if !tab.showsPostFrame, let url = webView.url { tab.set(\.url, url) }
             }
             slot.ground?.pageCommitted(isBlank: webView.url?.scheme == "about", isPDF: slot.pendingNavigationIsPDF)
+            tab.documentCount &+= 1
             pool.navigationLeftProvisional(slot, navigation)
             pool.savedStateNavigationCommitted(slot)
             slot.postView.pending = nil

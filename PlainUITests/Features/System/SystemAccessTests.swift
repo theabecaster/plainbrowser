@@ -49,6 +49,48 @@ final class SystemAccessTests: XCTestCase {
         XCTAssertFalse(toast.waitFor(timeout: 2), "no nag on the next page")
     }
 
+    /// Off for the whole phone: the line says where, with no button, since Plain's page in Settings
+    /// has no switch for them. The site's row is dimmed, and a tap on it leaves Plain on screen.
+    func testLocationServicesOffHasNoWayToPlainsSettings() throws {
+        server = try TestServer()
+        try server.start()
+        addTeardownBlock { [server] in server?.stop() }
+        let app = try launch([
+            "-PlainSystemAccess", "location=servicesOff",
+            "-PlainSeedSitePermissions", site, "location=true",
+        ])
+        go(app, to: "/location", heading: "Location denied")
+        let toast = app.staticTexts[L("Location Services are off. Turn them on in Settings.")]
+        XCTAssertTrue(toast.waitFor(timeout: 3))
+        XCTAssertFalse(app.buttons["toastButton"].isHittable)
+        attachShowingScreen("l3-location-services-off")
+        XCTAssertTrue(toast.waitForNonExistence(timeout: 14))
+
+        app.openSiteSettings()
+        let row = app.buttons["menu.permission.location"].firstMatch
+        // The menu's last row: at the largest text sizes the menu scrolls, here to its end.
+        if !row.waitFor(timeout: 3) {
+            var before = CGRect.null
+            for _ in 0 ..< 8 {
+                app.windowPoint(CGVector(dx: 0.5, dy: 0.7)).press(
+                    forDuration: 0.05, thenDragTo: app.windowPoint(CGVector(dx: 0.5, dy: 0.35)),
+                    withVelocity: .slow, thenHoldForDuration: 0.1
+                )
+                guard row.exists else { continue }
+                if row.waitForStableFrame(), row.frame == before { break }
+                before = row.frame
+            }
+        }
+        XCTAssertTrue(row.exists)
+        let value = L("Location Services are off")
+        XCTAssertTrue(row.label.contains(value) || (row.value as? String)?.contains(value) == true, row.label)
+        XCTAssertFalse(row.isEnabled)
+        XCTAssertTrue(row.waitForStableFrame())
+        attachShowingScreen("s2-location-services-off-row")
+        row.tap()
+        XCTAssertFalse(app.waitForBackground(timeout: 2))
+    }
+
     /// Switched off in Settings while Plain was away (here `-PlainSystemAccessOnReturn`): an iframe
     /// already loaded is watched at once, without a reload.
     func testFrameLoadedBeforeLocationWentOffSaysSo() throws {

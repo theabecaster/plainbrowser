@@ -6211,8 +6211,8 @@
     "es": "Abre More › Site Settings. Ahí está lo que el sitio pidió (Camera, Microphone, Location, Motion); toca uno para cambiarlo."
    },
    "body": {
-    "en": "Open More › Site Settings. It lists what this site asked for (Camera, Microphone, Location, Motion); tap one to switch between Allowed and Not Allowed Here.\n\nOff in Settings means your iPhone has it off for Plain: tap it to open Settings. Taking one back reloads the page.\n\nThe first time a site asks, Plain asks you: Allow or Don't Allow. A note saying Camera is off for Plain (or Location Services are off) has Settings, to turn it on. A link to another app asks Open this link in another app? first.",
-    "es": "Abre More › Site Settings. Ahí está lo que el sitio pidió (Camera, Microphone, Location, Motion); toca uno para cambiarlo.\n\nOff in Settings quiere decir que ese permiso está desactivado para Plain en tu iPhone: tócalo para abrir Settings. Quitar un permiso recarga la página.\n\nLa primera vez que un sitio lo pide, Plain te pregunta: Allow o Don't Allow. Un aviso de que Camera está apagada para Plain (o de que Location Services está apagado) tiene Settings, para encenderlo. Un enlace a otra app pregunta primero Open this link in another app?"
+    "en": "Open More › Site Settings. It lists what this site asked for (Camera, Microphone, Location, Motion); tap one to switch between Allowed and Not Allowed Here.\n\nOff in Settings means your iPhone has it off for Plain: tap it to open Settings. Location Services are off means they are off for the whole iPhone: turn them on in Settings › Privacy & Security › Location Services. Taking one back reloads the page.\n\nThe first time a site asks, Plain asks you: Allow or Don't Allow. A note saying Camera is off for Plain has Settings, to turn it on. A link to another app asks Open this link in another app? first.",
+    "es": "Abre More › Site Settings. Ahí está lo que el sitio pidió (Camera, Microphone, Location, Motion); toca uno para cambiarlo.\n\nOff in Settings quiere decir que ese permiso está desactivado para Plain en tu iPhone: tócalo para abrir Settings. Location Services are off quiere decir que la ubicación está apagada en todo el iPhone: enciéndela en Settings › Privacy & Security › Location Services. Quitar un permiso recarga la página.\n\nLa primera vez que un sitio lo pide, Plain te pregunta: Allow o Don't Allow. Un aviso de que Camera está apagada para Plain tiene Settings, para encenderlo. Un enlace a otra app pregunta primero Open this link in another app?"
    },
    "changed": []
   },
@@ -7278,6 +7278,7 @@
     "en": [
      "don't let friends see that i read their message",
      "what does delivered mean",
+     "what is the check next to sent",
      "how do i know they read it",
      "hide the seen status",
      "who has read my group message",
@@ -7288,6 +7289,7 @@
     "es": [
      "que mis amigos no vean que lei su mensaje",
      "que significa delivered",
+     "que es la palomita junto a sent",
      "como se si lo leyeron",
      "ocultar el visto",
      "quien leyo mi mensaje de grupo",
@@ -7299,11 +7301,11 @@
    "since": 2612091530,
    "answer": {
     "en": "That's Read Receipts in your Passport. It's on to start; when off, you don't send or see read receipts.",
-    "es": "Es Read Receipts en tu Passport. Si lo apagas, no envías ni ves confirmaciones de lectura. Bajo tu mensaje ves Sending, Sent, Delivered y Read. En un grupo, unas caritas muestran quién lo leyó."
+    "es": "Es Read Receipts en tu Passport. Si lo apagas, no envías ni ves confirmaciones de lectura. Bajo tu mensaje ves Sent cuando ya salió; junto a Sent aparece una pequeña marca de verificación cuando llega a su teléfono, y dice Read cuando lo leyó. En un grupo, unas caritas muestran quién lo leyó."
    },
    "body": {
-    "en": "That's Read Receipts in your Passport. It's on to start; when off, you don't send or see read receipts.\n\nUnder your message you see Sending while it goes, Sent once it has left, Delivered when it reaches their phone, and Read when they've seen it. In a group, small faces under it show who has read it (Seen by).",
-    "es": "Es Read Receipts en tu Passport. Si lo apagas, no envías ni ves confirmaciones de lectura. Bajo tu mensaje ves Sending, Sent, Delivered y Read. En un grupo, unas caritas muestran quién lo leyó."
+    "en": "That's Read Receipts in your Passport. It's on to start; when off, you don't send or see read receipts.\n\nUnder your message you see Sent once it has left. A small check appears next to Sent when it reaches their phone, and it says Read when they've seen it. In a group, small faces under it show who has read it (Seen by).",
+    "es": "Es Read Receipts en tu Passport. Si lo apagas, no envías ni ves confirmaciones de lectura. Bajo tu mensaje ves Sent cuando ya salió; junto a Sent aparece una pequeña marca de verificación cuando llega a su teléfono, y dice Read cuando lo leyó. En un grupo, unas caritas muestran quién lo leyó."
    },
    "changed": []
   },
@@ -12012,6 +12014,14 @@
    "where": "More › Site Settings › Camera …",
    "does": "your iPhone has it off for Plain; a tap opens Settings",
    "shows": "under a permission the site asked for while iOS has it off for Plain",
+   "article": "permissions"
+  },
+  {
+   "row": "Site Settings › Permissions",
+   "name": "Location Services are off",
+   "where": "More › Site Settings › Camera …",
+   "does": "off for the whole iPhone, not only Plain, so no site has location; dimmed (by design)",
+   "shows": "under Location, when the site asked for it and Location Services are off for the whole iPhone",
    "article": "permissions"
   },
   {
@@ -17114,6 +17124,40 @@
      "kind": "Fixed",
      "article": "messages",
      "text": "Messages reach a friend's new phone more reliably when your phones' clocks differ."
+    }
+   ]
+  },
+  {
+   "build": 2612312050,
+   "order": 2612312050,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "permissions",
+     "text": "With Location Services off for the whole iPhone, a site's Location row is gray and says so, and the note says where to turn them on."
+    },
+    {
+     "kind": "Fixed",
+     "article": "tab-switcher",
+     "text": "A tab's picture always shows the page the tab is on."
+    },
+    {
+     "kind": "Fixed",
+     "article": "panes",
+     "text": "Close Pane has its icon in the menu again."
+    }
+   ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Changed",
+     "article": "read-receipts",
+     "text": "A small check next to Sent shows that your message reached their phone."
     }
    ]
   }

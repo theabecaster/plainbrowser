@@ -46,7 +46,7 @@ public nonisolated enum SystemAccess: String, Sendable, Equatable, Codable {
 public nonisolated struct SystemAccessNotice: Sendable, Equatable {
     public var message: String
     /// "Settings" opens Plain's page in the Settings app. False where that page can't change it
-    /// (Screen Time).
+    /// (Screen Time, Location Services).
     public var opensSettings: Bool
 
     public init(message: String, opensSettings: Bool) {
@@ -65,6 +65,9 @@ public nonisolated enum SitePermissionValue: Sendable, Equatable {
     case offInSettings
     /// Screen Time or a profile doesn't allow it on this phone.
     case notAllowedOnPhone
+    /// Off for the whole phone. Plain's page in Settings has no switch for them, and iOS gives no
+    /// address for the page that has it.
+    case locationServicesOff
 
     /// The row's value. Not Allowed is this site's answer, where Off in Settings is all of Plain's.
     /// Kept short: "Not Allowed on This Site" wraps to two lines on the SE and the Duo's outer
@@ -75,11 +78,16 @@ public nonisolated enum SitePermissionValue: Sendable, Equatable {
         case .notAllowed: String(localized: "Not Allowed Here")
         case .offInSettings: String(localized: "Off in Settings")
         case .notAllowedOnPhone: String(localized: "Restricted", comment: "A site permission's value: Screen Time doesn't allow it")
+        case .locationServicesOff: String(localized: "Location Services are off")
         }
     }
 }
 
 public nonisolated enum SystemAccessRules {
+    public static var locationServicesOffNotice: SystemAccessNotice {
+        SystemAccessNotice(message: String(localized: "Location Services are off. Turn them on in Settings."), opensSettings: false)
+    }
+
     /// The line for a request that needs `features`, or nil when none of them is blocked. Names
     /// only the blocked ones.
     public static func notice(
@@ -94,7 +102,7 @@ public nonisolated enum SystemAccessRules {
             return SystemAccessNotice(message: restrictedLine(restricted), opensSettings: false)
         }
         if blocked == [.location], access(.location) == .servicesOff {
-            return SystemAccessNotice(message: String(localized: "Location Services are off"), opensSettings: true)
+            return locationServicesOffNotice
         }
         return SystemAccessNotice(message: offLine(blocked), opensSettings: true)
     }
@@ -109,19 +117,21 @@ public nonisolated enum SystemAccessRules {
 
     /// A site permission's row in Site Settings: the site's remembered answer under what iOS
     /// allows. A site that asked while the feature was off for Plain has no answer (WebKit refused
-    /// it) but still gets its row, Off in Settings. Nil when the site never asked.
+    /// it) but still gets its row, with what has it off. Nil when the site never asked.
     public static func siteValue(remembered: Bool?, askedWhileOff: Bool = false, system: SystemAccess) -> SitePermissionValue? {
         guard let remembered else {
             guard askedWhileOff else { return nil }
             switch system {
             case .restricted: return .notAllowedOnPhone
-            case .denied, .servicesOff: return .offInSettings
+            case .denied: return .offInSettings
+            case .servicesOff: return .locationServicesOff
             case .notDetermined, .allowed: return nil
             }
         }
         switch system {
         case .restricted: return .notAllowedOnPhone
-        case .denied, .servicesOff: return .offInSettings
+        case .denied: return .offInSettings
+        case .servicesOff: return .locationServicesOff
         case .notDetermined, .allowed: return remembered ? .allowed : .notAllowed
         }
     }

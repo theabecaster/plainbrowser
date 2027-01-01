@@ -47,7 +47,8 @@ public final class SystemAccessMonitor {
 
     /// True until the system's first answer. Debug's `-PlainNetworkPath offline` reports offline.
     public var isOnline: Bool { !forcesOffline && network.isOnline }
-    private var forcesOffline = false
+    /// Tests set it too.
+    var forcesOffline = false
 
     public init() {
         #if DEBUG

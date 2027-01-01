@@ -71,6 +71,7 @@ extension MessagesEngine {
 
     /// While Plain runs its own timer ends the wait, whatever the phone's clock does meanwhile.
     private func serverWaitRuns(_ kind: ServerWait, until end: UInt64, _ s: AccountSession) {
+        if kind == .bundles { s.serverHoldsSends = true }
         guard s.serverWaits[kind] ?? 0 < end else { return }
         s.serverWaits[kind] = end
         let key = s.key, wait = Double(end - min(end, nowMs)) / 1000
@@ -78,6 +79,44 @@ extension MessagesEngine {
             await sleep(wait)
             await self?.inSession(key) { [weak self] in await self?.serverWaitEnded(kind, end) }
         }
+    }
+
+    /// A wait never makes a text "Not Delivered", so one it holds for long says so: "Waiting to send".
+    nonisolated static func isLongHeld(queuedAt: Int64?, now: UInt64) -> Bool {
+        guard let queuedAt else { return false }
+        return Int64(now) - queuedAt >= Int64(FixedChoices.messagesOutboxGiveUpAfter * 1000)
+    }
+
+    /// Each refusal looks who is held for long now. Those told already are not told again.
+    func showLongHeld() async {
+        guard let s = scope, let store = s.store else { return }
+        let now = nowMs
+        let queued = try? await store.read { db in
+            try Row.fetchAll(
+                db,
+                sql: "SELECT o.id, o.created_at, c.server_id FROM outbox o JOIN conversation c ON c.id = o.conversation_id WHERE o.kind = 0 AND o.state IN (1, 2)"
+            ).map { (id: $0["id"] as Int64, at: $0["created_at"] as Int64, chat: $0["server_id"] as String) }
+        }
+        guard let queued, s.live, s.serverHoldsSends else { return }
+        let held = Dictionary(uniqueKeysWithValues: queued.filter { Self.isLongHeld(queuedAt: $0.at, now: now) }.map { ($0.id, $0.chat) })
+        let new = Set(held.filter { s.longHeld[$0.key] == nil }.values)
+        s.longHeld = held
+        await showHeld(new)
+    }
+
+    /// A send ended otherwise: what is still queued is sending again.
+    func serverHoldEnded() async {
+        guard let s = scope, s.serverHoldsSends else { return }
+        s.serverHoldsSends = false
+        let chats = Set(s.longHeld.values)
+        s.longHeld = [:]
+        await showHeld(chats)
+    }
+
+    private func showHeld(_ chats: Set<String>) async {
+        guard !chats.isEmpty else { return }
+        await publishAll()
+        for chat in chats { emit(.messagesChanged(conversationID: chat)) }
     }
 
     private func serverWaitEnded(_ kind: ServerWait, _ end: UInt64) async {

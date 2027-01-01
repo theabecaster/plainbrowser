@@ -12,6 +12,8 @@ nonisolated struct ChatFonts: @unchecked Sendable {
     let name: UIFont
     let footer: UIFont
     let footerStrong: UIFont
+    /// The small mark after "Sent".
+    let receivedMark: UIImage
     let separator: UIFont
     let quote: UIFont
     let quoteAuthor: UIFont
@@ -72,6 +74,7 @@ nonisolated struct ChatFonts: @unchecked Sendable {
         name = ChatMetrics.font(.caption1, weight: .medium, traits: traits)
         footer = ChatMetrics.font(.caption1, traits: traits)
         footerStrong = ChatMetrics.font(.caption1, weight: .semibold, traits: traits)
+        receivedMark = UIImage(glyph: .received)?.withConfiguration(UIImage.SymbolConfiguration(font: footer, scale: .small)) ?? UIImage()
         separator = ChatMetrics.font(.caption1, weight: .medium, traits: traits)
         quote = ChatMetrics.font(.footnote, traits: traits)
         quoteAuthor = ChatMetrics.font(.footnote, weight: .semibold, traits: traits)
@@ -401,11 +404,15 @@ nonisolated struct ChatRowLayout: @unchecked Sendable {
     /// The message waits for the other person to accept: the clock leads the footer, alone on all but the
     /// last such message.
     var footerWaits = false
+    /// The mark's place after "Sent", at the row's edge, kept from the first "Sent" so the word never moves for it.
+    var footerMark: CGRect?
+    /// The mark shows: the message is on the other person's phone.
+    var footerReceived = false
     /// The sending bar: the picture's width, in the middle of the row `footer` keeps for it.
     var footerBar: CGRect?
     /// The footer is the sending bar's row, with the bar or kept empty after it.
     var footerIsSendRow = false
-    /// What the footer says to VoiceOver when it differs from what it draws (a clock alone, a bar).
+    /// What the footer says to VoiceOver when it differs from what it draws (a clock alone, a bar, a mark).
     var footerSpoken: String?
 
     /// The room the footer's clock takes before its words.
@@ -504,7 +511,7 @@ nonisolated struct ChatRowLayout: @unchecked Sendable {
         covered.answerIntroText = nil
         covered.footerBar = nil
         covered.footerIsSendRow = false
-        covered.footerSpoken = nil
+        if !covered.footerReceived { covered.footerSpoken = nil }
         covered.cover = content
         return covered
     }
@@ -1066,7 +1073,7 @@ nonisolated enum ChatMeasurer {
             )
         }
 
-        var footerParts: [String] = []
+        var footerParts: [String] = [], keepsMark = false
         if message.isEdited {
             // Tappable, in the accent, when there is something earlier to show.
             footerParts.append(editsShown ? MessagesWording.hideEdits : MessagesWording.edited)
@@ -1090,6 +1097,9 @@ nonisolated enum ChatMeasurer {
         case .delivery(let delivery):
             if delivery == .sending { break }
             footerParts.append(MessagesWording.delivery(delivery))
+            keepsMark = delivery == .sent || delivery == .delivered
+            layout.footerReceived = delivery == .delivered
+            if layout.footerReceived { layout.footerSpoken = (footerParts.dropLast() + [MessagesWording.delivered]).joined(separator: " · ") }
         case .notDelivered(let names):
             footerParts.append(MessagesWording.notDelivered(to: names))
             // The way to the row whose Accept lets it through.
@@ -1106,12 +1116,12 @@ nonisolated enum ChatMeasurer {
         case .uploading, .keptRow, .receiving:
             let uploads = bubble.status == .uploading
             if uploads { layout.footerSpoken = (footerParts + [MessagesWording.sending]).joined(separator: " · ") }
-            // The row "Delivered" takes over, as tall: nothing moves when it does. An edited caption's word comes
+            // The row "Sent" takes over, as tall: nothing moves when it does. An edited caption's word comes
             // back with it.
             footerParts = []
             layout.footerEdits = false
             layout.footerIsSendRow = true
-            let row = ceil((MessagesWording.delivered as NSString).size(withAttributes: fonts.footerStrongAttrs).height)
+            let row = ceil((MessagesWording.sent as NSString).size(withAttributes: fonts.footerStrongAttrs).height)
             let wide = (layout.media ?? layout.bubble)?.width ?? 0
             let height = CGFloat(FixedChoices.messagesSendingBarHeight)
             let frame = place(CGSize(width: wide, height: row), at: y + 3)
@@ -1125,12 +1135,24 @@ nonisolated enum ChatMeasurer {
             let text = footerParts.joined(separator: " · ")
             let size = text.isEmpty ? CGSize(width: 0, height: fonts.footerStrong.lineHeight) : (text as NSString).size(withAttributes: fonts.footerStrongAttrs)
             let glyph = layout.footerWaits ? ChatRowLayout.footerGlyphSide(fonts) + (text.isEmpty ? 0 : ChatRowLayout.footerGlyphGap) : 0
-            let room = width - leading - margin - glyph
+            let mark = keepsMark ? fonts.receivedMark.size : .zero, markRoom = keepsMark ? ceil(mark.width) + ChatRowLayout.footerGlyphGap : 0
+            let room = width - leading - margin - glyph - markRoom
             // Too long for one line (large text): it wraps. An action is never cut.
             let footerHeight = size.width + 12 > room ? height(of: text, attributes: fonts.footerStrongAttrs, width: room) : ceil(size.height)
             let footerSize = CGSize(width: min(ceil(size.width) + 12, room) + glyph, height: footerHeight)
             var frame = place(footerSize, at: y + 3)
             if !own { frame.origin.x += insets.left }
+            if keepsMark {
+                // Beside the end of the last line, which is flush with the words' edge, on its baseline.
+                frame.origin.x -= markRoom
+                let line = fonts.footer.lineHeight
+                let drawn = (height(of: text, attributes: fonts.footerAttrs, width: frame.width) / line).rounded(.down) * line
+                let baseline = frame.midY + drawn / 2 + fonts.footer.descender
+                layout.footerMark = CGRect(
+                    origin: CGPoint(x: frame.maxX + ChatRowLayout.footerGlyphGap, y: baseline - mark.height + (fonts.receivedMark.baselineOffsetFromBottom ?? 0)),
+                    size: mark
+                )
+            }
             layout.footer = frame
             layout.footerText = text.isEmpty ? nil : text
             y = frame.maxY

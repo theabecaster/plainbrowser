@@ -7278,6 +7278,7 @@
     "en": [
      "don't let friends see that i read their message",
      "what does delivered mean",
+     "what is the check next to sent",
      "how do i know they read it",
      "hide the seen status",
      "who has read my group message",
@@ -7288,6 +7289,7 @@
     "es": [
      "que mis amigos no vean que lei su mensaje",
      "que significa delivered",
+     "que es la palomita junto a sent",
      "como se si lo leyeron",
      "ocultar el visto",
      "quien leyo mi mensaje de grupo",
@@ -7299,11 +7301,11 @@
    "since": 2612091530,
    "answer": {
     "en": "That's Read Receipts in your Passport. It's on to start; when off, you don't send or see read receipts.",
-    "es": "Es Read Receipts en tu Passport. Si lo apagas, no envías ni ves confirmaciones de lectura. Bajo tu mensaje ves Sending, Sent, Delivered y Read. En un grupo, unas caritas muestran quién lo leyó."
+    "es": "Es Read Receipts en tu Passport. Si lo apagas, no envías ni ves confirmaciones de lectura. Bajo tu mensaje ves Sending y luego Sent; junto a Sent aparece una pequeña marca de verificación cuando llega a su teléfono, y dice Read cuando lo leyó. En un grupo, unas caritas muestran quién lo leyó."
    },
    "body": {
-    "en": "That's Read Receipts in your Passport. It's on to start; when off, you don't send or see read receipts.\n\nUnder your message you see Sending while it goes, Sent once it has left, Delivered when it reaches their phone, and Read when they've seen it. In a group, small faces under it show who has read it (Seen by).",
-    "es": "Es Read Receipts en tu Passport. Si lo apagas, no envías ni ves confirmaciones de lectura. Bajo tu mensaje ves Sending, Sent, Delivered y Read. En un grupo, unas caritas muestran quién lo leyó."
+    "en": "That's Read Receipts in your Passport. It's on to start; when off, you don't send or see read receipts.\n\nUnder your message you see Sending while it goes, and Sent once it has left. A small check appears next to Sent when it reaches their phone, and it says Read when they've seen it. In a group, small faces under it show who has read it (Seen by).",
+    "es": "Es Read Receipts en tu Passport. Si lo apagas, no envías ni ves confirmaciones de lectura. Bajo tu mensaje ves Sending y luego Sent; junto a Sent aparece una pequeña marca de verificación cuando llega a su teléfono, y dice Read cuando lo leyó. En un grupo, unas caritas muestran quién lo leyó."
    },
    "changed": []
   },

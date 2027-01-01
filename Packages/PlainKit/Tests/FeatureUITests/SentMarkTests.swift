@@ -157,6 +157,7 @@ import UIKit
         let after = try shown(cell), mark = try #require(after.mark)
         #expect(after.words.frame == place && (after.words.layer.animationKeys() ?? []).isEmpty, "the word stands")
         #expect((mark.layer.animation(forKey: ChatMessageCell.markComes) != nil) == reduceMotion)
+        #expect(cell.marksDrawnForTest == (reduceMotion ? 0 : 1))
         mark.layer.removeAnimation(forKey: ChatMessageCell.markComes)
         // Filled in again (any change of the history does it), by fonts made anew: nothing starts over.
         let image = mark.image
@@ -164,10 +165,19 @@ import UIKit
         #expect(mark.image === image && mark.layer.animation(forKey: ChatMessageCell.markComes) == nil)
         cell.configure(try row(message(.read), fonts: fonts), fonts: fonts, pictures: ChatPictures())
         #expect(cell.markForTest == nil)
-        // Opened on a message that is there already: the mark simply stands.
+        // Its receipt came while the row was away, and the same cell comes back with it: the mark simply stands.
+        cell.configure(sent, fonts: fonts, pictures: ChatPictures())
         cell.prepareForReuse()
         cell.configure(received, fonts: fonts, pictures: ChatPictures())
         #expect(cell.markForTest?.layer.animation(forKey: ChatMessageCell.markComes) == nil && cell.markForTest?.alpha == 1)
+        #expect(cell.marksDrawnForTest == (reduceMotion ? 0 : 1))
+        // A word still on its way in after the sending bar takes the mark along.
+        cell.configure(sent, fonts: fonts, pictures: ChatPictures())
+        let come = CABasicAnimation(keyPath: "opacity")
+        come.duration = 60
+        try shown(cell).words.layer.add(come, forKey: ChatMessageCell.wordComes)
+        cell.configure(received, fonts: fonts, pictures: ChatPictures())
+        #expect(cell.markForTest != nil && cell.marksDrawnForTest == (reduceMotion ? 0 : 1))
     }
 
     @Test func rightToLeftTheMarkFollowsOnTheOtherSide() throws {

@@ -11,6 +11,6 @@ changed: {}
 ---
 That's Read Receipts in your Passport. It's on to start; when off, you don't send or see read receipts.
 
-Under your message you see Sending while it goes, and Sent once it has left. A small check appears next to Sent when it reaches their phone, and it says Read when they've seen it. In a group, small faces under it show who has read it (Seen by).
+Under your message you see Sent once it has left. A small check appears next to Sent when it reaches their phone, and it says Read when they've seen it. In a group, small faces under it show who has read it (Seen by).
 <!-- es -->
-Es Read Receipts en tu Passport. Si lo apagas, no envías ni ves confirmaciones de lectura. Bajo tu mensaje ves Sending y luego Sent; junto a Sent aparece una pequeña marca de verificación cuando llega a su teléfono, y dice Read cuando lo leyó. En un grupo, unas caritas muestran quién lo leyó.
+Es Read Receipts en tu Passport. Si lo apagas, no envías ni ves confirmaciones de lectura. Bajo tu mensaje ves Sent cuando ya salió; junto a Sent aparece una pequeña marca de verificación cuando llega a su teléfono, y dice Read cuando lo leyó. En un grupo, unas caritas muestran quién lo leyó.

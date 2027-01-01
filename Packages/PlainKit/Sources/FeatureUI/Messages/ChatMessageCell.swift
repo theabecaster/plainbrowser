@@ -340,6 +340,8 @@ final class ChatMessageCell: UICollectionViewCell {
     private let footerGlyph = UIImageView()
     /// After "Sent", once the message is on the other person's phone.
     private let footerMark = UIImageView()
+    /// Not filled in since it was last reused: what it shows first is simply there, nothing comes.
+    private var isFresh = true
     private let timeLabel = UILabel()
     private let replyGlyph = UIImageView(image: UIImage(systemName: "arrowshape.turn.up.left.circle.fill"))
 
@@ -527,6 +529,7 @@ final class ChatMessageCell: UICollectionViewCell {
         footerSpinner.stopAnimating()
         footerGlyph.isHidden = true
         restMark()
+        isFresh = true
         sendingBarMessage = nil
         sendingBar?.reset()
         bubbleView.alpha = 1
@@ -585,15 +588,18 @@ final class ChatMessageCell: UICollectionViewCell {
 
     #if DEBUG
     var markForTest: UIImageView? { footerMark.superview == nil || footerMark.isHidden ? nil : footerMark }
+    private(set) var marksDrawnForTest = 0
     #endif
 
     /// - Parameter comes: the receipt came while the row is on screen, under a "Sent" that stands there.
     private func showMark(_ layout: ChatRowLayout, fonts: ChatFonts, comes: Bool) {
-        guard layout.footerReceived, let place = layout.footerMark else { return restMark() }
-        if footerMark.superview == nil {
+        // In the row from the first "Sent": a word still on its way in takes the mark along.
+        if layout.footerMark != nil, footerMark.superview == nil {
             footerMark.tintColor = Palette.inkSecondary
+            footerMark.isHidden = true
             body.addSubview(footerMark)
         }
+        guard layout.footerReceived, let place = layout.footerMark else { return restMark() }
         // Set again, an image that draws itself would start over.
         if footerMark.image != fonts.receivedMark { footerMark.image = fonts.receivedMark }
         // On whole pixels, or its thin lines blur.
@@ -612,6 +618,9 @@ final class ChatMessageCell: UICollectionViewCell {
         } else {
             footerMark.addSymbolEffect(.drawOff, options: .default, animated: false)
             footerMark.addSymbolEffect(.drawOn, options: .nonRepeating)
+            #if DEBUG
+            marksDrawnForTest += 1
+            #endif
         }
     }
 
@@ -641,8 +650,9 @@ final class ChatMessageCell: UICollectionViewCell {
             for layer in [footerLabel.layer, footerGlyph.layer, footerMark.layer] { layer.removeAnimation(forKey: Self.wordComes) }
             restMark()
         }
-        let markComes = self.layout?.id == layout.id && self.layout?.footerMark != nil && self.layout?.footerReceived == false
-            && window != nil && UIView.areAnimationsEnabled
+        let markComes = !isFresh && self.layout?.id == layout.id && self.layout?.footerMark != nil && self.layout?.footerReceived == false
+            && window != nil && UIView.areAnimationsEnabled && footerLabel.layer.animation(forKey: Self.wordComes) == nil
+        isFresh = false
         let leftWaiting = self.layout?.footerWaits == true && !layout.footerWaits && self.layout?.id == layout.id && window != nil
         self.layout = layout
         let width = columnWidth

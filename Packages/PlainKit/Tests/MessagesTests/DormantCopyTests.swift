@@ -2,6 +2,7 @@ import Foundation
 @testable import Messages
 import MessagesCore
 import PlainSQLite
+import Synchronization
 import Testing
 
 /// The copy of a group message for someone it left out (protocol §6 rule 2), while none of their
@@ -15,6 +16,7 @@ import Testing
         let account: ID16
         let phone: ID16
         let group: String
+        let clock: Clock
         var devices: String { "GET /v1/accounts/\(account.uuidString)/devices" }
 
         func count(_ sql: String) async -> Int64 {
@@ -29,6 +31,42 @@ import Testing
         /// Nothing of Ben's is on its way: names and photos follow an Accept too.
         func sent() async throws {
             try await eventually("nothing on its way") { await count("SELECT count(*) FROM outbox") == 0 }
+        }
+
+        /// The texts whose copies the server took, in its order.
+        func taken() async -> [String] {
+            (try? await ben.engine.store?.read { db in
+                try String.fetchAll(db, sql: "SELECT m.body FROM message_exclusion x JOIN message m ON m.id = x.message_id WHERE x.copy_seq IS NOT NULL ORDER BY x.copy_seq")
+            }) ?? []
+        }
+
+        /// The copies' ids, by their message's place in the chat.
+        func copies() async -> [String] {
+            (try? await ben.engine.store?.read { db in
+                try Data.fetchAll(db, sql: "SELECT x.copy_client_id FROM message_exclusion x JOIN message m ON m.id = x.message_id WHERE x.copy_client_id IS NOT NULL ORDER BY m.sort_key")
+                    .compactMap { ID16($0)?.uuidString }
+            }) ?? []
+        }
+
+        /// The copies of Ben's that reached her phone, in the order of her queue.
+        func reached() async -> [String] {
+            let copies = await copies()
+            return await server.envelopeClients(to: phone, from: "ben").filter(copies.contains)
+        }
+
+        /// Her phone's only prekey is one whose window holds `time`, or begins then.
+        func offer(from time: UInt64, listVersion: UInt64 = 1) async throws {
+            await server.setPrekeys("ana", phone, [try SignedPrekey(
+                signing: Prekey(accountID: account, deviceID: phone, listVersion: listVersion, prekeyPub: PrekeyPrivate().publicKey, notBefore: time),
+                with: try #require(try ana.secrets.deviceKey())
+            )])
+        }
+
+        /// Ben's clock goes off by so many days, and his messages are as if sent under it.
+        func moveClock(_ days: Int64) async throws {
+            let ms = days * Int64(MessagesRules.dayMs)
+            try await ben.engine.store?.write { db in try db.execute(sql: "UPDATE message SET sent_at = sent_at + ?", arguments: [ms]) }
+            clock.move(ms)
         }
 
         /// Ben's next connect, with everything it does.
@@ -47,16 +85,27 @@ import Testing
         }
     }
 
+    /// Ben's phone's clock: the real one, moved by the test.
+    private final class Clock: Sendable {
+        private let offset = Mutex<Int64>(0)
+        var now: UInt64 { UInt64(Int64(Date().timeIntervalSince1970 * 1000) + offset.withLock { $0 }) }
+        func move(_ ms: Int64) { offset.withLock { $0 += ms } }
+    }
+
     /// Ana's key changed, so two of Ben's messages left her out. He accepts while no device of hers
     /// can take a message.
-    private func left(benAhead: UInt64 = 0, hasPrekeyLater: Bool = false) async throws -> Left {
-        let server = FakeServer()
+    private func left(
+        benAhead: UInt64 = 0, hasServerTime: Bool = true, hasPrekeyLater: Bool = false, texts: [String] = ["one", "two"],
+        sleep: (@Sendable (TimeInterval) async -> Void)? = nil
+    ) async throws -> Left {
+        let server = FakeServer(), clock = Clock()
+        clock.move(Int64(benAhead))
+        await server.setSendsDateHeader(hasServerTime)
         var phones: [TestDevice] = []
         for name in ["ana", "ben", "cy"] {
-            let ahead = name == "ben" ? benAhead : 0
-            let d = await TestDevice.make(
-                transport: server, baseURL: Pair.base, secret: "x", now: { UInt64(Date().timeIntervalSince1970 * 1000) + ahead }
-            )
+            let d = name == "ben"
+                ? await TestDevice.make(transport: server, baseURL: Pair.base, secret: "x", sleep: sleep, now: { clock.now })
+                : await TestDevice.make(transport: server, baseURL: Pair.base, secret: "x")
             try await d.signUp(name: name, handle: name)
             await d.engine.setActive(true)
             phones.append(d)
@@ -74,28 +123,24 @@ import Testing
         let ana2 = try await Pair.replaceKey(of: "ana", on: server)
         try await eventually("Ben sees the change") { await ben.engine.pin(of: account)?.state == .changed }
         let phone = try #require(await ana2.engine.own).device
-        let l = Left(server: server, ana: ana2, ben: ben, cy: cy, account: account, phone: phone, group: group)
-        for text in ["one", "two"] {
+        let l = Left(server: server, ana: ana2, ben: ben, cy: cy, account: account, phone: phone, group: group, clock: clock)
+        for text in texts {
             _ = await ben.send(text, in: group)
             try await eventually("Not delivered to ana") { await l.notDelivered(text) == ["ana"] }
             // Any word from Cy makes Ben's phone read whom no copy reached: none comes after the tries.
             try await receiptIsIn(for: text, from: ben, to: cy, in: group)
         }
         if hasPrekeyLater {
-            let start = UInt64(Date().timeIntervalSince1970 * 1000) + MessagesRules.hourMs
-            await server.setPrekeys("ana", phone, [try SignedPrekey(
-                signing: Prekey(accountID: account, deviceID: phone, listVersion: 1, prekeyPub: PrekeyPrivate().publicKey, notBefore: start),
-                with: try #require(try ana2.secrets.deviceKey())
-            )])
+            try await l.offer(from: UInt64(Date().timeIntervalSince1970 * 1000) + MessagesRules.hourMs)
             _ = try? await ben.engine.refreshDevices(account)
         } else {
             await server.setDormant(phone, true)
         }
         await ben.engine.acceptCandidate(account, verified: false)
-        try await eventually("both copies were tried") {
+        try await eventually("all copies were tried") {
             let made = await l.count("SELECT count(*) FROM message_exclusion WHERE copy_client_id IS NOT NULL")
             let left = await l.count("SELECT count(*) FROM outbox WHERE kind = 0")
-            return made == 2 && left == 0
+            return made == texts.count && left == 0
         }
         return l
     }
@@ -215,6 +260,161 @@ import Testing
         await l.stop()
     }
 
+    // MARK: One look a rest
+
+    /// Her phone shows a prekey, but none that can be used now. Each copy's own look at her devices is
+    /// no sign that she is back.
+    @Test(arguments: [2, 4]) func whatCannotBeUsedIsNoSign(_ count: Int) async throws {
+        let texts = (1...count).map { "text \($0)" }
+        let l = try await left(hasPrekeyLater: true, texts: texts)
+        let before = await l.copies(), tries = await l.ben.engine.triesForTest
+        for _ in 0..<5 {
+            _ = try await l.ben.engine.refreshDevices(l.account)
+            l.clock.move(60_000)
+        }
+        try await Task.sleep(for: .seconds(1))
+        #expect(await l.copies() == before)
+        #expect(await l.ben.engine.triesForTest == tries)
+        #expect(await l.notDelivered(texts[0]) == ["ana"])
+        // Back for real: each goes once, in order.
+        try await l.offer(from: Self.hourAgo)
+        _ = try await l.ben.engine.refreshDevices(l.account)
+        try await eventually("the server took all") { await l.taken().count == count }
+        try await l.sent()
+        #expect(await l.taken() == texts)
+        #expect(await l.reached() == l.copies())
+        await l.stop()
+    }
+
+    /// Two people left out of the same messages: a look at one is no sign of the other.
+    @Test func aLookAtOneIsNoSignOfAnother() async throws {
+        let l = try await left(hasPrekeyLater: true)
+        let cyID = await l.cy.accountID
+        let cy = try #require(ID16(uuidString: cyID)), phone = try #require(await l.cy.engine.own).device
+        await l.cy.engine.setActive(false)
+        await l.server.setPrekeys("cy", phone, [try SignedPrekey(
+            signing: Prekey(
+                accountID: cy, deviceID: phone, listVersion: 1, prekeyPub: PrekeyPrivate().publicKey,
+                notBefore: UInt64(Date().timeIntervalSince1970 * 1000) + MessagesRules.hourMs
+            ), with: try #require(try l.cy.secrets.deviceKey())
+        )])
+        let store = try #require(await l.ben.engine.store)
+        try await store.write { db in
+            try db.execute(
+                sql: "INSERT INTO message_exclusion (message_id, contact_id, content) SELECT message_id, (SELECT id FROM contact WHERE account_id = ?), content FROM message_exclusion",
+                arguments: [cyID]
+            )
+        }
+        await l.ben.engine.resendOwedExclusions()
+        try await eventually("all four were tried") {
+            let made = await l.copies().count, left = await l.count("SELECT count(*) FROM outbox WHERE kind = 0")
+            return made == 4 && left == 0
+        }
+        let before = await l.copies(), tries = await l.ben.engine.triesForTest
+        _ = try await l.ben.engine.refreshDevices(l.account)
+        _ = try await l.ben.engine.refreshDevices(cy)
+        try await Task.sleep(for: .seconds(1))
+        #expect(await l.copies() == before)
+        #expect(await l.ben.engine.triesForTest == tries)
+        await l.stop()
+    }
+
+    /// Her devices can be used as far as this phone knows, and still no copy reaches her: each look makes
+    /// at most one try a rest, and the rests get longer. What a rest held back is tried at its end, or at a
+    /// connect.
+    @Test func afterATryALookWaitsForItsRest() async throws {
+        let time = HandTime()
+        let l = try await left(texts: ["one"], sleep: { await time.wait($0) })
+        try await l.sent()
+        time.hold()
+        // Ben's store names her a member, the group's newest state does not.
+        try await l.ben.engine.changeGroup(conversationID: l.group, change: .remove([l.account.uuidString]))
+        let store = try #require(await l.ben.engine.store)
+        try await eventually("she left") { await l.count("SELECT count(*) FROM member WHERE left_version IS NOT NULL") == 1 }
+        try await store.write { db in try db.execute(sql: "UPDATE member SET left_version = NULL") }
+        await l.server.setDormant(l.phone, false)
+        var ids = Set(await l.copies())
+        let start = ids.count, asked = await l.server.count(l.devices)
+        for _ in 0..<60 {
+            _ = try await l.ben.engine.refreshDevices(l.account)
+            try await l.sent()
+            ids.formUnion(await l.copies())
+            l.clock.move(10_000)
+        }
+        // A clock set back is no way around a rest.
+        l.clock.move(-3_600_000)
+        let set = await l.copies()
+        _ = try await l.ben.engine.refreshDevices(l.account)
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(await l.copies() == set)
+        // Ten minutes: at once, then after 0.5, 1, 2, 5, 15, 30, 60 and 300 seconds at the earliest.
+        #expect(ids.count - start >= 5 && ids.count - start <= 9, "\(ids.count - start) tries")
+        let more = await l.server.count(l.devices) - asked - 61
+        #expect(more <= 2 * (ids.count - start), "\(more) requests beside the looks")
+        let last = await l.copies()
+        _ = try await l.ben.engine.refreshDevices(l.account)
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(await l.copies() == last, "a look in the rest made a try")
+        await l.ben.engine.resendOwedExclusions()
+        try await eventually("a connect tries at once") { await l.copies() != last }
+        await l.stop()
+    }
+
+    /// The list that signs her prekey is not known here: nothing is tried, so nothing is refused. The look
+    /// that brings the list makes the copies.
+    @Test func anUnknownListWaitsForTheLookThatBringsIt() async throws {
+        let l = try await left()
+        let now = UInt64(Date().timeIntervalSince1970 * 1000), before = await l.copies()
+        let head = try #require(await l.ana.engine.pin(of: l.account)).head
+        try await l.offer(from: Self.hourAgo, listVersion: head.list.version + 1)
+        await l.server.setDormant(l.phone, false)
+        _ = try await l.ben.engine.refreshDevices(l.account)
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(await l.copies() == before)
+        #expect(await l.count("SELECT count(*) FROM outbox WHERE kind = 0") == 0, "a copy was refused for good")
+        let next = try SignedDeviceList(
+            signing: try DeviceListBuilder.next(after: head, adding: [(ID16.random(), DeviceKey().publicKey)], nowMs: now),
+            with: try #require(try l.ana.secrets.accountKey(l.account))
+        )
+        await l.server.publishLists("ana", [next])
+        _ = try await l.ben.engine.refreshDevices(l.account)
+        try await eventually("the server took both") { await l.taken() == ["one", "two"] }
+        #expect(await l.reached() == l.copies())
+        await l.stop()
+    }
+
+    /// A clock off by more than a prekey's week, either way: the server's time says which prekey holds.
+    @Test(arguments: [-8, 8]) func theCopiesGoWithAClockDaysOff(_ days: Int64) async throws {
+        let l = try await left()
+        try await l.moveClock(days)
+        try await l.offer(from: Self.hourAgo)
+        await l.server.setDormant(l.phone, false)
+        _ = try await l.ben.engine.refreshDevices(l.account)
+        try await eventually("the server took both") { await l.taken() == ["one", "two"] }
+        #expect(await l.reached() == l.copies())
+        await l.stop()
+    }
+
+    /// With no time from the server the phone cannot tell, and tries nothing. Its first time makes the
+    /// next look count.
+    @Test(arguments: [-8, 8]) func aClockDaysOffAndNoServerTimeTriesNothing(_ days: Int64) async throws {
+        let l = try await left(hasServerTime: false)
+        try await l.moveClock(days)
+        try await l.offer(from: Self.hourAgo)
+        await l.server.setDormant(l.phone, false)
+        let before = await l.copies()
+        for _ in 0..<5 { _ = try await l.ben.engine.refreshDevices(l.account) }
+        try await Task.sleep(for: .seconds(1))
+        #expect(await l.copies() == before)
+        await l.server.setSendsDateHeader(true)
+        _ = try await l.ben.engine.refreshDevices(l.account)
+        try await eventually("the server took both") { await l.taken() == ["one", "two"] }
+        #expect(await l.reached() == l.copies())
+        await l.stop()
+    }
+
+    private static var hourAgo: UInt64 { UInt64(Date().timeIntervalSince1970 * 1000) - MessagesRules.hourMs }
+
     /// After the resend window nothing goes, and nothing says it was delivered.
     @Test func afterTheWindowItStaysNotDelivered() async throws {
         let l = try await left()
@@ -266,4 +466,6 @@ import Testing
 
 private extension MessagesEngine {
     var hasReadUnreached: Bool { scope?.unreached != nil }
+    /// How often a copy found nobody.
+    var triesForTest: Int { scope?.unreachedTries ?? -1 }
 }

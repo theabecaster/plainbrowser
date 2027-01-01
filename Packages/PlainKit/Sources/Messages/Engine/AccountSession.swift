@@ -381,6 +381,15 @@ final class AccountSession {
     /// `unreachedTries` counts.
     var unreached: [ID16: UInt64]?
     var unreachedTries = 0
+    /// The tries that a look at someone's devices made since a copy last reached them, and when the last
+    /// one was. `isOwed`: a look in the rest after it found a device.
+    struct CopyRest {
+        var tries: Int
+        var at: UInt64
+        var isOwed = false
+        var end: Task<Void, Never>?
+    }
+    var copyRests: [ID16: CopyRest] = [:]
     /// Whether a chat of two may wait for its friend (`MessagesEngine+FriendAway`): true until a look finds
     /// none, so a sign costs nothing when nobody is waited for. `friendWaits` counts new ones.
     var mayHaveFriendWaits = true
@@ -873,6 +882,10 @@ final class AccountSession {
         visibleTask = nil
         friendTimer?.cancel()
         friendTimer = nil
+        for account in copyRests.keys {
+            copyRests[account]?.end?.cancel()
+            copyRests[account]?.end = nil
+        }
         asking?.cancel()
         asking = nil
         collecting?.cancel()

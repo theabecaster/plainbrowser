@@ -1312,6 +1312,12 @@ extension MessagesEngine {
                 let state = try db.int("SELECT state FROM conversation WHERE id = ?", [item.conversationRow])
                 return (removedLinkClient, cleared, state == StoredConversationState.deleted.rawValue)
             }) else { return false }
+            if item.kind == .message, item.content.audience == .account, let to = item.content.toAccount.flatMap(ID16.init(uuidString:)), !excluded.contains(to) {
+                // One reached them, so what a rest held back goes now.
+                let isOwed = scope?.copyRests[to]?.isOwed == true
+                endCopyRest(to)
+                if isOwed { resendUnreached(to: to, isAsked: true) }
+            }
             cleared = settled.cleared
             if settled.chatGone { dropUnsavedDraft(conversationID: item.conversation.uuidString, through: .max) }
             if let removed = settled.removedEdit {
@@ -2072,9 +2078,14 @@ extension MessagesEngine {
     }
 
     /// At connect: copies still owed to accounts whose key this device took, made now. Idempotent.
-    /// One that already found no device is not made again here: it waits for `resendUnreached`.
+    /// One that already found no device is not made again here: it waits for `resendUnreached`. What a
+    /// rest held back (`mayTryAfterLook`) goes at once.
     func resendOwedExclusions() async {
         guard let store else { return }
+        for (account, rest) in scope?.copyRests ?? [:] where rest.isOwed {
+            endCopyRest(account)
+            await retryUnreached(account, seen: nil, isAsked: true)
+        }
         let accounts = (try? await store.read { db in
             try String.fetchAll(
                 db,
@@ -2094,7 +2105,7 @@ extension MessagesEngine {
     /// Someone whom copies could not reach shows a device again: the copies are made anew. `seenAt`:
     /// when the server took what shows it, which counts only after the last try. One sign makes one
     /// try, so nothing repeats while they stay away.
-    /// `isAsked`: their devices were just read.
+    /// `isAsked`: their devices were just read, by a copy's own try too (`mayTryAfterLook`).
     func resendUnreached(to account: ID16, seenAt: UInt64? = nil, isAsked: Bool = false) {
         friendMayBeBack(account, isAsked ? .devices : .ask)
         guard let s = scope, account != s.own?.account, s.unreached.map({ $0[account] != nil }) ?? true else { return }
@@ -2104,20 +2115,64 @@ extension MessagesEngine {
         let seen = seenAt.map { $0 + own - min(server, $0 + own) }
         Task { [weak self] in
             guard let self else { return }
-            await self.inSession(key) { await self.retryUnreached(account, seen: seen) }
+            await self.inSession(key) { await self.retryUnreached(account, seen: seen, isAsked: isAsked) }
         }
     }
 
-    private func retryUnreached(_ account: ID16, seen: UInt64?) async {
+    private func retryUnreached(_ account: ID16, seen: UInt64?, isAsked: Bool) async {
         guard let tried = await unreachedAccounts()[account], let s = scope, s.live, s.unreached?[account] != nil,
               seen.map({ $0 > tried }) ?? true
         else { return }
+        if isAsked {
+            guard await mayTryAfterLook(account, in: s), s.unreached?[account] != nil else { return }
+        } else {
+            endCopyRest(account)
+        }
         s.unreached?[account] = nil
         // Their devices as known here say there is none.
         if seen != nil { s.offered[account] = nil }
         // An identity change that waits for Accept: the Accept makes them.
         guard await pin(of: account)?.state != .changed else { return }
         await resendExcluded(to: account)
+    }
+
+    /// A look at their devices is a sign only when it shows one that can take a copy, as known here. Each
+    /// try looks again, so the next one from a look waits for its rest, whatever phone and server make of
+    /// those devices: the rests between looks for a friend (`FixedChoices.messagesAwayLooks`).
+    private func mayTryAfterLook(_ account: ID16, in s: AccountSession) async -> Bool {
+        guard await isAway(account) == false, s.live else { return false }
+        let now = nowMs
+        // A clock set back never shortens a rest.
+        if let rest = s.copyRests[account], now < rest.at { s.copyRests[account]?.at = now }
+        if let rest = s.copyRests[account], now - rest.at < Self.awayLookDelay(rest.tries) {
+            s.copyRests[account]?.isOwed = true
+            if rest.end == nil { armCopyRest(account, for: Self.awayLookDelay(rest.tries) - (now - rest.at), in: s) }
+            return false
+        }
+        let tries = s.copyRests[account]?.tries ?? 0
+        endCopyRest(account)
+        s.copyRests[account] = .init(tries: tries + 1, at: now)
+        return true
+    }
+
+    private func armCopyRest(_ account: ID16, for wait: UInt64, in s: AccountSession) {
+        // In the background nothing is sent: the next connect takes it (`resendOwedExclusions`).
+        guard s.outboxTask != nil, active else { return }
+        let key = s.key, sleep = config.sleep
+        s.copyRests[account]?.end = Task { [weak self] in
+            await sleep(Double(wait) / 1000)
+            guard !Task.isCancelled, let self else { return }
+            await self.inSession(key) { await self.copyRestEnded(account) }
+        }
+    }
+
+    private func copyRestEnded(_ account: ID16) async {
+        scope?.copyRests[account]?.end = nil
+        await retryUnreached(account, seen: nil, isAsked: true)
+    }
+
+    private func endCopyRest(_ account: ID16) {
+        scope?.copyRests.removeValue(forKey: account)?.end?.cancel()
     }
 
     private func unreachedAccounts() async -> [ID16: UInt64] {

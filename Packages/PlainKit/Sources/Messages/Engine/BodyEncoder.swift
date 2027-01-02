@@ -211,7 +211,7 @@ enum BodyEncoder {
 
     /// `seq`: a group's `read`, the reader's position (protocol §9 `receipt`).
     static func receipt(_ state: Body.ReceiptState, targets: [ID16], seq: UInt64? = nil) -> Data {
-        var o: [String: Any] = ["t": "receipt", "state": state.rawValue, "targets": targets.map(\.uuidString)]
+        var o: [String: Any] = ["t": "receipt", "state": state.rawValue, "targets": targets.map(\.uuidString), "can": abilities]
         if let seq { o["seq"] = NSNumber(value: seq) }
         return json(o)
     }
@@ -281,14 +281,20 @@ enum BodyEncoder {
         json(["t": "group_meta", "commit": Base64URL.encode(commit.raw), "want_photo": true])
     }
 
+    /// What this build takes, in every `receipt` and `sync`: one without it says that the device
+    /// went back to a build that does not (protocol §9 `receipt`).
+    static let abilities = [MessagesRules.canLater]
+
+    static func syncCan() -> Data { json(["t": "sync", "op": "can", "can": abilities]) }
+
     static func syncPrefs(readReceipts: Bool) -> Data {
-        json(["t": "sync", "op": "prefs", "read_receipts": readReceipts])
+        json(["t": "sync", "op": "prefs", "read_receipts": readReceipts, "can": abilities])
     }
 
     static func syncDeleteConversation(_ conversation: ID16, throughSeq: UInt64, deleteID: ID16) -> Data {
         json([
             "t": "sync", "op": "delete_conversation", "conversation_id": conversation.uuidString, "through_seq": NSNumber(value: throughSeq),
-            "delete_id": deleteID.uuidString,
+            "delete_id": deleteID.uuidString, "can": abilities,
         ])
     }
 

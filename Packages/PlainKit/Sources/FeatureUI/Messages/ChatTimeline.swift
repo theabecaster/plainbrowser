@@ -200,6 +200,10 @@ nonisolated struct ChatTimeline: Sendable {
                         status = .receiving(loads: true)
                     } else if message.media.contains(where: { $0.state == .remote }) {
                         status = .receiving(loads: false)
+                    } else if message.media.contains(where: { $0.state == .awaited }) {
+                        // Nothing is said of it yet: its line goes here, in the row kept for it, so the chat
+                        // does not move when the photo starts to come.
+                        status = .keptRow
                     } else if keepsRow.contains(message.id) {
                         status = .keptRow
                     }

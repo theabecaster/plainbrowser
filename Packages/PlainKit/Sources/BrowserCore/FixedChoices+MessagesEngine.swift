@@ -642,3 +642,20 @@ extension FixedChoices {
     /// behind it.
     public static let messagesAttachmentSweepChunkSize = 64
 }
+
+// A photo whose message came before its object (protocol §9, `later`).
+extension FixedChoices {
+    /// A chat that opens asks for such a photo itself, for the edit that says "it is up" can be lost: at
+    /// once, then after these gaps (seconds), the last of them again and again. Close together while an
+    /// upload usually ends, and rare after, since each tells the server that somebody waits.
+    public static let messagesAwaitedAskGaps: [TimeInterval] = [3600, 3600, 7200, 14_400, 28_800, 57_600, 86_400]
+    /// For this long after its message: an upload may take 7 days, and the server keeps an object for 30.
+    public static let messagesAwaitedAskFor: TimeInterval = 37 * 86_400
+    /// One album's worth: a chat full of them never floods the server at its opening.
+    public static let messagesAwaitedAskAtOnce = 10
+    /// A device's word that it takes such a message holds this long: people who write each other weekly
+    /// stay known, and one that went back to an older build in silence is not trusted for long.
+    public static let messagesAbilityLife: TimeInterval = 14 * 86_400
+    /// The account's own devices hear it again after half of that, so one lost word changes nothing.
+    public static let messagesAbilityRepeat: TimeInterval = 7 * 86_400
+}

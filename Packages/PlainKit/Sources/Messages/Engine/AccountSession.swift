@@ -523,12 +523,15 @@ final class AccountSession {
     var cardImageConnectTryAt: UInt64 = 0
     /// Attachment rows waiting for a download slot, in order (S12.3: at most 3 at once).
     var loadQueue: [Int64] = []
+    /// Asking for photos whose message came first (`askForAwaitedPhotos`).
+    var awaitedQuestions: Task<Void, Never>?
     /// Large videos that load only because their chat is open: they stop when it is left
     /// (`syncOpenChatLoads`).
     var openChatLoads: [Int64: ID16] = [:]
-    /// Of those, the ones told to stop whose task has not ended yet: none starts again before.
+    /// Of those, and of photos whose object got a new name, the ones told to stop whose task has not ended
+    /// yet: none starts again before.
     var stoppingLoads: Set<Int64> = []
-    /// Of those, the ones tapped meanwhile: they start again once their task has ended.
+    /// Of those, the ones asked for meanwhile: they start again once their task has ended.
     var askedLoads: Set<Int64> = []
     /// The large videos of the open chats that wait for a try of their own, with their chat and object.
     var openChatWaits: [Int64: OpenChatWait] = [:]
@@ -911,6 +914,8 @@ final class AccountSession {
         publishPump = nil
         transferWake?.cancel()
         transferWake = nil
+        awaitedQuestions?.cancel()
+        awaitedQuestions = nil
         typingExpiry?.cancel()
         typingExpiry = nil
         for running in uploadTasks.values { running.task.cancel() }

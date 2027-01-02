@@ -1438,6 +1438,7 @@ final class MessagesServiceModel: MessagesUIModel {
         case .ready, .uploading: .ready
         case .remote: .remote
         case .loading: .loading
+        case .awaited: .awaited
         case .unavailable: .unavailable
         }
     }

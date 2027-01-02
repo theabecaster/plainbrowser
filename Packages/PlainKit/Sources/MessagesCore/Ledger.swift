@@ -168,7 +168,7 @@ public struct ConversationLedger: Equatable, Sendable {
             }
             releaseParked(for: key)
             return .applied
-        case .editText(let target, _), .editCard(let target, _), .unsend(let target, _, _):
+        case .editText(let target, _), .editCard(let target, _), .editObject(let target, _), .unsend(let target, _, _):
             return applyEffect(e, on: MessageKey(author: e.sender, clientID: target), at: seq)
         case .reaction(let target, let author, _, _):
             return applyEffect(e, on: MessageKey(author: author, clientID: target), at: seq)
@@ -225,6 +225,9 @@ public struct ConversationLedger: Equatable, Sendable {
             else { return .dropped }
             row.content = .card(data, text: text)
             row.cardFilled = true
+        case .editObject:
+            // It changes the attachment's own row, which this model does not hold, and nothing here.
+            return .applied
         case .unsend:
             guard e.sentAt <= row.sentAt + MessagesRules.unsendAcceptWindowMs else { return .dropped }
             messages[target] = row

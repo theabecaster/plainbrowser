@@ -3139,6 +3139,7 @@ actor MessagesEngine: MessagesBackend {
                 // What iOS cut short while Plain was away goes on now, not at the ladder's next
                 // step.
                 kickTransfers()
+                askForAwaitedPhotos()
                 await syncOpenChatLoads()
             }
         } else {

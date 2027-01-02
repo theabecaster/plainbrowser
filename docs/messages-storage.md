@@ -558,6 +558,7 @@ END;
 | `message.state` | 0 queued, 1 sent, 2 failed, 3 received, 4 unsent |
 | `attachment.kind` | 0 photo, 1 video, 2 card image, 3 avatar, 4 file. Engine migration `m9.media-send` adds `title` (a file's name), `thumb` (the ref's stand-in), `prepared` (0 while an outgoing photo or video is still as picked), `next_attempt_at` and `auto` (an incoming item that loads by itself: photos, and videos up to 25 MiB) |
 | `attachment.kind` | 0 photo, 1 video, 2 card image, 3 avatar (a friend's profile photo: no `message_id`; the contact's `avatar_attachment_id` is the one shown, `photo_pending_id` the one on its way; engine migration `m8.profile-photos`, docs/decisions.md "Messages: profile photos") |
+| `attachment.later` | 1: an incoming photo whose message came before its object (S12.8). `object_n` is the `n` of the last edit that named it, `asked_at` and `asks` its questions |
 | `attachment.direction` | 0 incoming, 1 outgoing |
 | `attachment.state` | incoming: 0 remote, 1 downloading, 2 stored, 3 failed, 4 expired, 5 deleted; outgoing until accepted: 10 local, 11 uploading, 12 finalized, 14 cancelled; once accepted an outgoing row uses 0 to 5 like an incoming one (S12.4) |
 | `outbox.kind` | 0 message, 1 edit, 2 unsend, 3 reaction, 4 receipt, 5 control (membership), 6 repair (a resend request or its answer) |
@@ -1375,7 +1376,9 @@ Accepted limits:
   request that waits for its answer) and `answered_at` (the last answer), the index
   `sent_record_on_target`, one on each of the two times, `receive_failure_to_ask` (the failures that
   have a placeholder, so an account without one reads nothing), and the three triggers on `message`
-  that end `sent_record` rows. `m5.key-notice`:
+  that end `sent_record` rows. `m34.awaited-photo`: `attachment.later`, `object_n`, `asked_at` and
+  `asks`, the index `attachment_on_awaited` over the photos still waited
+  for, and `device_can`, what other devices said they take (S12.9); it only adds. `m5.key-notice`:
   `key_notice`, this device's "Ana's identity changed." row in each active conversation shared with
   a contact that moved to `changed`, placed at the conversation's `ingest_seq`; `accepted_at` set
   when the change is accepted (here or through the account's trust choice) settles it. Never sent,
@@ -1680,7 +1683,7 @@ and the session token are this-device-only Keychain items.
 | downloading | object gone, or hash mismatch | failed (3), terminal |
 | stored | file found missing, before `expires_at` | remote (0) |
 | stored | file found missing, at or after `expires_at` | expired (4) |
-| remote, failed, stored without file | `now >= expires_at` | expired (4); `key` NULL ("No longer available") |
+| remote, failed, stored without file | `now >= expires_at` | expired (4); `key` NULL ("No longer available"); not a photo still awaited, and one with `later` keeps its key (S12.8) |
 | any incoming | message unsent or deleted | deleted (5); file removed by S12.5 |
 | (outgoing row) | picked | local (10) |
 | local | reserve and PUT start | uploading (11) |
@@ -1762,6 +1765,25 @@ and the session token are this-device-only Keychain items.
   cut), `replaced` (how often the upload was replaced) and the table `upload_end`: the server ids of
   uploads that ended before they were finalized, which triggers write when such a row is deleted or
   gets another server id. It only adds, so the write floor stays.
+- **S12.8 A photo that comes later** (protocol §9) is a row with `later` = 1. It is awaited while
+  `object_n` = 0, `auto` = 0 and it is not stored: the chat keeps its place with the stand-in, and
+  nothing loads it, neither its arrival nor a tap. It is not in the gallery. No time and no answer of the
+  server ends it: its `expires_at` is provisional. The edit that names its object sets `server_id`,
+  `expires_at`, `object_n`, `state` 0 and `auto` 1 in one transaction, and from there it is a photo
+  like any other (S12.1, S12.3). A load that runs then ends without a word in the row, and the row
+  loads again after it; what is here of the same object is kept. Its key stays when it expires,
+  since a higher `n` can name another object. An edit before its message waits in `pending_effect`,
+  also behind a message that could not be opened. Its record leaves the history log with the
+  message, also when that goes before it came here.
+  Since an edit can be lost, a chat that opens, or shows when Plain comes back, asks the server for
+  the first id: at once, then on `messagesAwaitedAskGaps`, for at most `messagesAwaitedAskAtOnce`
+  photos, the longest unasked first and of those the newest, until `messagesAwaitedAskFor` after the message. A question that did not
+  reach the server does not count. An object that is there loads (`auto` 1); if the load finds it
+  gone, the photo is awaited again. Wrong bytes set `failed`, and only an edit asks again.
+- **S12.9 What a device takes** (protocol §9, `can`): `device_can` has a row per device that
+  said so or stopped saying so, with the time of each. A row goes when its device leaves the account's
+  list. `engine_value` `can.told` holds what this device last told the account's others, when, and
+  to which.
 
 ## 13. Maintenance
 
@@ -1774,7 +1796,7 @@ chunks of 500 rows per write transaction, so no write blocks the writer for long
 | S13.2 Replay records | `DELETE FROM replay WHERE sent_at < now − 213 days − 10 minutes`. Safe because no device takes timestamps more than 213 days behind (protocol §11: 30 days of accepted age, 182 in the queue, 1 of margin), and a handoff record that old is never imported (S6.21), so a deleted record can never be needed, but for one whose envelope waits in `held_envelope`, where no age is checked again: that one stays. The engine deletes none yet, which is as safe |
 | S13.3 Parked effects, failure records, unanswered sends | `outbox.unanswered` records older than 213 days dropped; `pending_effect` parked longer than 213 days ago deleted (its target can no longer arrive), but for one in a conversation with a `held_envelope`, which may be its target; `receive_failure` rows older than 213 days may go, and the engine keeps them |
 | S13.4 Evidence | `message_evidence` past `keep_until` deleted |
-| S13.5 Attachments | `remote` and `failed` past `expires_at` become `expired` |
+| S13.5 Attachments | `remote` and `failed` past `expires_at` become `expired`, but for a photo still awaited (S12.8) |
 | S13.6 Outbox | items whose client id is older than 30 days become `expired` (S6.15), but for a message that never left a chat of two (S6.14); an `accepted` edit or reaction whose own envelope never came (its queue row expired) is deleted then, with its pending drawing (limit L4) |
 | S13.7 Holds | none expire on time alone; a hold ends when its attachment is stored, terminal, or past `expires_at` (S6.4, S12.1) |
 | S13.8 Own prekeys | The private key is deleted from the Keychain, and the row set to state 2, once every queue number up to its `watermark` is at or below `queue_committed`; with long keeping also once the queue was read to its end an hour after its window; and 30 days (182 with long keeping) and 1 hour after its `not_after` at the latest (protocol §7 rule 6). Rows in state 2 are removed after `delete_by` |

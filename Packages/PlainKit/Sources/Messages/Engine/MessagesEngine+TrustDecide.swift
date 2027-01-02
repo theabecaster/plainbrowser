@@ -819,6 +819,7 @@ extension MessagesEngine {
             let keyState: Int64 = switch t.state { case .tofu: 0; case .verified: 1; case .changed: 2 }
             let head = t.head, live = Set(head.list.devices.map(\.deviceID)), record = t.record()
             bytes = Crypto.sha256(record)
+            try Self.forgetAbilities(of: t.accountID, except: live, in: db)
             try db.execute(
                 sql: """
                     UPDATE contact SET account_key = ?, key_state = ?, device_list_version = ?, device_list = ?, candidate_list = ?,

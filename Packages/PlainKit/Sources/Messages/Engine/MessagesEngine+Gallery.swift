@@ -403,7 +403,7 @@ extension MessagesEngine {
                 let canUnsend = sender.isMe && canUnsend(age: nowMs - min(nowMs, sentAt), confirmed: (r["seq"] as Int64?) != nil)
                 let unit = (attachments[r["id"]] ?? []).compactMap { attachment -> GalleryItem? in
                     let isFile = attachment.kind == .file
-                    guard isFile == (tab == .files) else { return nil }
+                    guard isFile == (tab == .files), attachment.state != .awaited else { return nil }
                     let key = galleryKey(message: client, attachment: Int64(attachment.index))
                     return GalleryItem(
                         key: key, messageID: client.uuidString, conversationID: chat, sender: sender, sentAt: date(sentAt),

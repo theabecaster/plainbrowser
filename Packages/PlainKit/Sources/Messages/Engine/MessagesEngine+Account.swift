@@ -1324,6 +1324,8 @@ extension MessagesEngine {
                 // bundles sealed by it (sealed again by this one) and envelopes held at its queue.
                 if queueEnded { try Self.noteEndedQueue(nowMs: now, in: db) }
                 try db.execute(sql: "DELETE FROM own_prekey")
+                // `membership_version` tells that one was sealed, also where an older row lacks it.
+                try db.execute(sql: "UPDATE outbox SET membership_version = 0 WHERE bundle IS NOT NULL AND membership_version IS NULL")
                 try db.execute(sql: "UPDATE outbox SET bundle = NULL, state = 1 WHERE state = 2")
                 try db.execute(sql: "UPDATE outbox SET bundle = NULL WHERE bundle IS NOT NULL")
                 try db.execute(sql: "DELETE FROM held_envelope")

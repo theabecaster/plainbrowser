@@ -1109,6 +1109,7 @@ Accepted limits:
   that commits before the request starts. Every retry sends those exact bytes, so the server's
   same-hash rule returns the first answer. The bundle is resealed only after a refusal
   that records nothing (D7); then `bundle` is cleared and the row returns to `ready`.
+  `membership_version` stays: a row without it was never sealed.
   **A fresh client id.** The server takes a client id of at most 30 days, and `sender_ts` is its
   time (protocol §8). A `ready` message of a chat of two whose id is older than
   `messagesRenewIDAfter` gets a new one just before it is sealed, unless a try under the old one
@@ -1365,7 +1366,7 @@ Accepted limits:
   or an Accept; later rows of its conversation wait behind it); `message_exclusion` (the accounts
   a sent message left out, with what was sent, for "Not delivered to Ana" and the copy after
   Accept; `copy_client_id` with no `copy_seq` and no `outbox` row is a copy that found no device,
-  made again when that account has one). All three only add, so the write floor stays. `m32.held-room`:
+  made again when that account has one, with the later copies whose `outbox` row was never sealed). All three only add, so the write floor stays. `m32.held-room`:
   `held_envelope.membership_version`, the version the envelope names (NULL in older rows: read from
   the header), with its index `held_envelope_on_version`, and indexes for counting:
   `held_envelope_on_conversation (conversation_server_id, reason, sender_account, sender_device)` and

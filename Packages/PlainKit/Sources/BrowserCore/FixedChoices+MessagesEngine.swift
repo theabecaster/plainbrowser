@@ -97,7 +97,8 @@ extension FixedChoices {
     /// The waits between looks for a friend with no device to take a message: the outbox's ladder for
     /// a prekey that is only minutes away, then fewer and fewer, four small requests a day at the
     /// end, and only while Plain is open. A connect, the chat opened or a word from them looks at
-    /// once, so the last wait holds up only a phone left open on something else.
+    /// once, so the last wait holds up only a phone left open on something else. The same rests stand
+    /// between the tries a look at someone's devices makes of the copies kept for them.
     public static let messagesAwayLooks: [TimeInterval] = [0.5, 1, 2, 5, 15, 30, 60, 300, 900, 3600, 21600]
     /// Such a sign looks at most once in this long for the same friend: opening a chat again and
     /// again asks for nothing new.

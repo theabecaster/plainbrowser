@@ -56,7 +56,7 @@ extension MessagesEngine {
     /// Whether a message to `account` needs to wait for a device of theirs, as known here. Nil when
     /// their list is not known. A changed key or a deleted account is no wait of this kind: sealing
     /// says what follows.
-    private func isAway(_ account: ID16) async -> Bool? {
+    func isAway(_ account: ID16) async -> Bool? {
         guard let own = scope?.own?.account else { return nil }
         if trust[account] == nil { _ = await pin(of: account) }
         guard case .success(let plan) = planAudience(members: [account], own: own, nowMs: nowMs) else { return nil }

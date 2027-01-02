@@ -60,6 +60,8 @@ public final class MessagesService {
     /// Messages sent while this device was away are gone for good: the list says so until it was
     /// read (`lossSeen`).
     public private(set) var hasLoss = false
+    public private(set) var history: MessagesHistoryState = .here
+    @ObservationIgnored private var historyTold = 0
     /// Uploads under way, by message id: how far each has come (0 to 1).
     public private(set) var transfers: [String: Double] = [:]
     /// What is on its way here, by message id and item: how much of each has come (0 to 1).
@@ -327,6 +329,18 @@ public final class MessagesService {
             if holdsJoinedKey != value { holdsJoinedKey = value }
         case .loss(let value):
             if hasLoss != value { hasLoss = value }
+        case .history(let value):
+            historyTold += 1
+            let told = historyTold, open = value == .here && history != .here ? threads.values.compactMap(\.thread) : []
+            guard !open.isEmpty else {
+                if history != value { history = value }
+                break
+            }
+            // An open chat shows what came before the wait ends, or it would be blank in between.
+            Task {
+                for thread in open { _ = await thread.load() }
+                if told == historyTold { history = value }
+            }
         case .quickReactions(let row):
             if quickReactions != row { quickReactions = row }
         }
@@ -1465,7 +1479,7 @@ public final class MessagesThread {
         return (slid, moved, cameIn)
     }
 
-    private func load() async -> Bool {
+    fileprivate func load() async -> Bool {
         generation += 1
         let mine = generation
         #if DEBUG

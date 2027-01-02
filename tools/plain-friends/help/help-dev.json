@@ -17416,6 +17416,18 @@
      "text": "Many videos sent at once all get ready."
     }
    ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "chat-list",
+     "text": "On a new phone, Messages shows that your chats are loading instead of an empty list."
+    }
+   ]
   }
  ]
 }

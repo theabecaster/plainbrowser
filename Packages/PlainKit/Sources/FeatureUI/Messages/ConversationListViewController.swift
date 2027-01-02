@@ -783,6 +783,7 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
         _ = model.pendingJoinIsPad
         _ = model.setupProblemIsOffline
         _ = model.hasLoss
+        _ = model.historyWait
     }
 
     private func refreshIfStale() {
@@ -851,7 +852,7 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
         let isEmpty = all.isEmpty && requestCount == 0
         emptyState.isHidden = !isEmpty
         emptyState.showsAction = host?.listCanAddFriend ?? false
-        emptyState.show(setup: setup, joinAvailable: joinAvailable, problemIsOffline: setupProblemIsOffline, scanIsPad: pendingJoinIsPad)
+        emptyState.show(setup: setup, joinAvailable: joinAvailable, problemIsOffline: setupProblemIsOffline, scanIsPad: pendingJoinIsPad, wait: model.historyWait)
         collectionView.isHidden = isEmpty
         isStale = false
 
@@ -2260,7 +2261,8 @@ final class PinnedTile: UIControl {
 }
 
 /// The empty list: the symbol, one sentence, one button. While this phone is still setting up it
-/// says that instead, with the way to the choices when there are any.
+/// says that instead, with the way to the choices when there are any. While the account's history
+/// is still to come: the spinner alone, or why it does not come. An empty chat shows that too.
 final class ListEmptyView: UIView {
     var onAction: () -> Void = {}
     /// The setup's button: Start Fresh (the Passport, its confirmation up), or the Passport.
@@ -2281,6 +2283,7 @@ final class ListEmptyView: UIView {
     /// Scrolls the card when it outgrows the space; centered while it fits.
     let scroll = UIScrollView()
     private var setup: ChatSetup?
+    private var wait: ChatHistoryWait?
 
     var showsAction = false {
         didSet { layoutButton() }
@@ -2293,6 +2296,7 @@ final class ListEmptyView: UIView {
         symbol.isAccessibilityElement = false
         spinner.color = Palette.inkSecondary
         spinner.isHidden = true
+        spinner.accessibilityIdentifier = "messages.busy"
         title.font = MessagesDesign.font(.headline, weight: .semibold)
         title.adjustsFontForContentSizeCategory = true
         title.textColor = Palette.ink
@@ -2399,27 +2403,35 @@ final class ListEmptyView: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    func show(setup: ChatSetup?, joinAvailable: Bool = false, problemIsOffline: Bool? = nil, scanIsPad: Bool? = nil) {
+    func show(setup: ChatSetup?, joinAvailable: Bool = false, problemIsOffline: Bool? = nil, scanIsPad: Bool? = nil, wait: ChatHistoryWait? = nil) {
+        let wait = setup == nil ? wait : nil
         guard setup != self.setup || joinAvailable != self.joinAvailable || problemIsOffline != self.problemIsOffline
-            || scanIsPad != self.scanIsPad
+            || scanIsPad != self.scanIsPad || wait != self.wait
         else { return }
         let announce = (setup != nil && setup != self.setup) || joinAvailable != self.joinAvailable || problemIsOffline != self.problemIsOffline
         self.setup = setup
         self.joinAvailable = joinAvailable
         self.problemIsOffline = problemIsOffline
         self.scanIsPad = scanIsPad
+        self.wait = wait
         // The spinner turns while the phone still looks for the key, also as it offers Start Fresh.
-        let busy = setup == .publishing || setup == .waitingForKey || setup == .keyMissing
-        symbol.image = UIImage(systemName: setup == nil ? "bubble.left.and.bubble.right" : "exclamationmark.icloud")
+        let busy = setup == .publishing || setup == .waitingForKey || setup == .keyMissing || wait == .coming
+        let held: ChatConnection? = if case .held(let connection) = wait { connection } else { nil }
+        symbol.image = UIImage(
+            systemName: held != nil ? Glyph.offline.rawValue : setup == nil ? "bubble.left.and.bubble.right" : "exclamationmark.icloud"
+        )
         symbol.isHidden = busy
         spinner.isHidden = !busy
+        spinner.accessibilityLabel = wait == .coming ? MessagesWording.loading : nil
         if busy { spinner.startAnimating() } else { spinner.stopAnimating() }
         title.isHidden = setup == nil
         title.text = setup.map(MessagesWording.setupTitle)
         let problem = problemIsOffline.map { $0 ? JoinWording.offline : JoinWording.unreachable }
-        label.text = setup == nil ? MessagesWording.emptyList : problem ?? setup.flatMap(MessagesWording.setupDetail)
+        label.text = if wait == .coming { nil } else if let held { MessagesWording.connection(held) } else {
+            setup == nil ? MessagesWording.emptyList : problem ?? setup.flatMap(MessagesWording.setupDetail)
+        }
         label.isHidden = label.text == nil
-        label.accessibilityIdentifier = setup == nil ? "messages.empty" : "messages.setup"
+        label.accessibilityIdentifier = setup != nil ? "messages.setup" : held != nil ? "messages.historyHeld" : "messages.empty"
         layoutButton()
         if announce, window != nil { UIAccessibility.post(notification: .layoutChanged, argument: title) }
     }
@@ -2447,7 +2459,7 @@ final class ListEmptyView: UIView {
         } else {
             secondary.isHidden = true
             button.isEnabled = true
-            button.isHidden = !showsAction
+            button.isHidden = !showsAction || wait != nil
             button.configuration?.title = MessagesWording.addFriend
             button.accessibilityIdentifier = "messages.addFriend"
         }

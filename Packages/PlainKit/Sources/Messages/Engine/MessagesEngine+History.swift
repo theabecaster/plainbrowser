@@ -907,13 +907,19 @@ extension MessagesEngine {
         }
         s.historyReading = true
         return await Self.$bound.withValue(key) {
-            var complete = false
+            var complete = false, reachedEnd = false
+            if s.historyRetry.first.isOwed {
+                s.historyRetry.first.began()
+                emitHistoryState()
+            }
             repeat {
                 guard let s = scope else { return false }
                 s.historyReadAgain = false
                 s.historyReadPasses &+= 1
+                let hadQueue = s.historyRetry.first.hasQueue
                 complete = await HistoryPass.$reading.withValue(true) { await readHistoryOnce() }
                 guard let s = scope else { return false }
+                if complete, hadQueue { reachedEnd = true }
                 let pass = s.historyReadPasses
                 let stop = s.historyRetry.stopped
                 let ended = stop ? s.historyReadWaiters : s.historyReadWaiters.filter { $0.pass <= pass }
@@ -926,8 +932,28 @@ extension MessagesEngine {
                 for waiter in ended { waiter.done.resume(returning: waiter.pass <= pass ? complete : false) }
             } while scope?.historyReadAgain == true && scope?.historyRetry.stopped != true
             scope?.historyReading = false
+            await settleFirstHistory(reachedEnd: reachedEnd, isComplete: complete)
             return complete
         }
+    }
+
+    func emitHistoryState() {
+        guard let s = scope else { return }
+        emit(.history(s.historyRetry.firstState))
+    }
+
+    /// `reachedEnd`: one of the passes did, after the queue's end. A later one may still have failed.
+    private func settleFirstHistory(reachedEnd: Bool, isComplete: Bool) async {
+        guard let s = scope, s.historyRetry.first.isOwed else { return }
+        if reachedEnd {
+            // Lost, the next launch reads to the end once more.
+            await s.store?.attempt("messages.firstHistory") { db -> Void in try db.setEngineValue(FirstHistoryRead.key, nil) }
+            guard s.live else { return }
+            s.historyRetry.first.ended()
+        } else if !isComplete, !s.historyRetry.pending.contains(.read), !s.historyReadLimit.pending {
+            s.historyRetry.first.stopped()
+        }
+        emitHistoryState()
     }
 
     private func readHistoryOnce() async -> Bool {
@@ -992,7 +1018,10 @@ extension MessagesEngine {
         guard s.live, store.sameLease(s.store) else { return false }
         // After a re-enrollment (a restored server), this phone's deletions go up again.
         if ((try? await store.read { db in try db.engineValue("history.resend-deletions") }) ?? nil) != nil {
-            if let error = await resendDeletions(keys, then: { db in try db.setEngineValue("history.resend-deletions", nil) }) {
+            if let error = await resendDeletions(keys, then: { db in
+                try db.setEngineValue("history.resend-deletions", nil)
+                try db.setEngineValue(FirstHistoryRead.key, Data([1]))
+            }) {
                 retryHistoryAfterWriteFailure(flush: false, error: error)
                 return false
             }
@@ -1431,6 +1460,7 @@ extension MessagesEngine {
         case .waiting:
             break
         case .stop:
+            if s.historyRetry.first.isOwed { emitHistoryState() }
             if !wasStopped || (s.historyRetry.terminal && !wasTerminal) {
                 let e = effectiveError as NSError
                 let code = "\(e.domain) \(e.code)"

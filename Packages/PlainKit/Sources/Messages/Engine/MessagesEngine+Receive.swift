@@ -627,6 +627,7 @@ extension MessagesEngine {
             guard !Task.isCancelled, s.live, s.token == token, startStore.sameLease(s.store) else { return false }
             await recordQueueReadCompletion(accountTag: drainAccountTag, readLc: drainReadLc, reachedHead: true, in: startStore.base)
             queueCaughtUpOnce = true
+            s.historyRetry.first.hasQueue = true
             queueDrainsCompleted += 1
             return true
         }

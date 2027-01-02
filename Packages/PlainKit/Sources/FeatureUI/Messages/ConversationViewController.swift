@@ -548,6 +548,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     var teamContextCheckPending = false
     var teamPlacesBridge: TeamPlacesBridge?
     var teamEmptyView: ChatAvatarView?
+    private(set) var historyWaitView: ListEmptyView?
     /// Plain Team's help chat. Asked again until found: at a cold launch the screen can open before the
     /// list knows its conversation.
     var team: TeamChat? {
@@ -988,6 +989,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         let room = composer.frame.maxY - header.frame.maxY
         if room > 0 { composer.setRoom(room) }
         placeTeamEmpty()
+        placeHistoryWait()
         let width = columnWidth
         if width > 0, width != measuredWidth {
             measure(shownMessages(), width: width)
@@ -1172,6 +1174,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             typingChanged(team.isWriting || (messages.isEmpty && team.awaitsWelcome && !team.isBlockedNow) ? summary.people : [])
             showTeamEmpty(messages.isEmpty ? summary.people.first : nil)
         }
+        showHistoryWait(messages.isEmpty && team == nil ? model.historyWait(in: conversationID) : nil)
         // A cover keeps who wrote it and its kind: the model's own messages answer for mentions.
         updateMentionPeople(messages)
         // A DM's other person, by first name, as the notification names them. A rename is an input of the
@@ -1192,6 +1195,28 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             return
         }
         measure(messages, patches: patches, width: columnWidth)
+    }
+
+    private func showHistoryWait(_ wait: ChatHistoryWait?) {
+        guard isViewLoaded else { return }
+        guard let wait else {
+            guard let shown = historyWaitView else { return }
+            historyWaitView = nil
+            if view.window == nil { return shown.removeFromSuperview() }
+            UIView.animate(withDuration: Motion.stepFadeOut) { shown.alpha = 0 } completion: { _ in shown.removeFromSuperview() }
+            return
+        }
+        let shown = historyWaitView ?? ListEmptyView()
+        shown.show(setup: nil, wait: wait)
+        guard historyWaitView == nil else { return }
+        shown.isUserInteractionEnabled = false
+        view.insertSubview(shown, aboveSubview: collectionView)
+        historyWaitView = shown
+        placeHistoryWait()
+    }
+
+    private func placeHistoryWait() {
+        historyWaitView?.frame = collectionView.frame.inset(by: collectionView.adjustedContentInset)
     }
 
     nonisolated enum Watched: Equatable, Sendable {

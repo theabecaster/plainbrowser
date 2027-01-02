@@ -250,16 +250,21 @@ docs/research/notes.md, "System integration", has the API facts.
    read once off the main thread by `prepare()`; a controller made earlier gets it when ready). It
    adds only `Readability-readerable.js` (about 4 KB) as a main-frame user script at document
    end, in the reader content world. Each page reports `isProbablyReaderable` through
-   `onAvailability`, and `isAvailable(in:)` returns the last report for the current URL.
+   `onAvailability`, again when WebKit shows a page it kept (Back or Forward), and
+   `isAvailable(in:)` returns the last report for the current URL.
 2. When the user opens reader mode, `article(in:)` injects the full `Readability.js` into that
    document's reader world and parses a clone of the page. The page returns one JSON string,
    decoded off the main thread. The article is kept per web view and URL for repeat opens.
 3. The page sheet offers Show Reader only when `isAvailable(in:)` is true for the page.
-   `ReaderPresenter` asks the pool for an auxiliary web view (`makeAuxiliaryWebView`, not a tab)
+   `ReaderPresenter` asks the pool for an auxiliary web view (`auxiliaryWebView(in:pageURL:)`, not a tab)
    with `ReaderSchemeHandler.install(in:)` on its configuration (the `plain-reader:` scheme, page
    JavaScript off). `show(_:in:)` renders the template off the main thread and loads
-   `plain-reader://article/<id>`; the view fades in over the page when it has loaded. The page and
-   `reader.css` come from the handler, with a no-script content security policy.
+   `plain-reader://<the page's host>/<id>`; the view fades in over the page when it has loaded. The
+   page and `reader.css` come from the handler, with a no-script content security policy. Pictures
+   and films load under the content rules of the article's page (`applyLoadRules`: no list that hides
+   elements, which would take text away), and the host in the address makes rules for a site or for
+   other sites' loads hold as they do there. One a rule stopped is taken out of the article; one
+   that only failed stays.
 4. In the reader only reader URLs load; a tapped link closes it and opens in the tab. Back, Hide
    Reader or the page navigating closes it, and the page under it is as it was.
 

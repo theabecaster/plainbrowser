@@ -27,6 +27,8 @@ import UIKit
 /// - `/trackers`: "Tracker blocked" or "Tracker loaded", whether Google Tag Manager's script (a
 ///   tracker the Privacy Report counts) was blocked.
 /// - `/article`: a readerable article (Reader), with a link to `/b`.
+/// - `/article-pictures`: one with a picture (`/picture.svg`), and a picture and a film at the
+///   address `/blocking` asks for.
 /// - `/location`: asks for the location (a permission prompt).
 /// - `/framed-location`: an iframe (`/location-frame`) whose Find Me button asks for the location.
 /// - `/camera`: asks for the camera and microphone as it loads (a video call's first page).
@@ -1106,6 +1108,19 @@ final class TestServer: @unchecked Sendable {
                 + paragraphs.joined() + "<p>Next, <a href=\"/b\">read page B</a>.</p></article>"
                 + "<footer><p>Footer links and other chrome.</p></footer>"
             return ("200 OK", html("The Quiet Page", body))
+        case "/picture.svg":
+            return ("200 OK", "<svg xmlns='http://www.w3.org/2000/svg' width='600' height='300'><rect width='600' height='300' fill='#3a7d6b'/>"
+                + "<circle cx='300' cy='150' r='90' fill='#f4e9cd'/></svg>")
+        case "/article-pictures":
+            let paragraphs = (1...9).map {
+                "<p>Paragraph \($0) of the article. Reading on a phone should feel calm: the text sets the pace, and the "
+                    + "pictures stand where the words need them, never where they don't.</p>"
+            }
+            let stopped = "<figure><img src=\"/jquery.overlayad.js\" width=\"600\" height=\"300\" alt=\"An ad\"></figure>"
+                + "<p><video controls width=\"600\" height=\"300\"><source src=\"/jquery.overlayad.js?film\"></video></p>"
+            return ("200 OK", html("The Picture Page", "<article><h1>The Picture Page</h1><p class=\"byline\">By Plain Tester</p>"
+                + paragraphs[0] + stopped + paragraphs[1] + "<figure><img src=\"/picture.svg\" width=\"600\" height=\"300\" alt=\"A disc\">"
+                + "<figcaption>A picture of the page's own.</figcaption></figure>" + paragraphs[2...].joined() + "</article>"))
         case "/french":
             let body = """
                 <h1>Le marché du samedi</h1>

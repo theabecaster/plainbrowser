@@ -17394,6 +17394,18 @@
    "order": 2701011918,
    "version": "1.1.0",
    "lines": []
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "reader",
+     "text": "Show Reader is there again when you go back to an article."
+    }
+   ]
   }
  ]
 }

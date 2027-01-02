@@ -719,23 +719,26 @@ public final class WebViewPool {
     /// For tests.
     var auxiliaryWebViewCount: Int { auxiliaryViews.count }
 
-    /// A new web view in `slot`. It shares the tabs' data store and identity, gets no content
-    /// rules, page scripts or tab handler, and `configure` runs on its configuration first (custom
-    /// schemes, JavaScript off). A view the slot still held is released first.
+    /// A new web view in `slot`. It shares the tabs' data store and identity, loads what
+    /// the page at `pageURL` may load, gets no page scripts or tab handler, and `configure` runs on
+    /// its configuration first (custom schemes, JavaScript off). A view the slot still held is
+    /// released first.
     public func auxiliaryWebView(
-        in slot: AuxiliarySlot, isPrivate: Bool = false, profile: ProfileID = Profile.defaultID,
+        in slot: AuxiliarySlot, pageURL: URL?, isPrivate: Bool = false, profile: ProfileID = Profile.defaultID,
         configure: (WKWebViewConfiguration) -> Void
     ) -> WKWebView {
         releaseAuxiliaryWebView(in: slot)
         let webView = makeAuxiliaryWebView(isPrivate: isPrivate, profile: profile, configure: configure)
+        contentRules?.applyLoadRules(to: webView.configuration.userContentController, forMainFrameURL: pageURL, isPrivate: isPrivate)
         auxiliaryViews[slot] = webView
         return webView
     }
 
-    /// Also stops its load. Taking the view off screen is the pane's (it may fade out first).
+    /// Also stops its load and takes its content rules. Taking the view off screen is the pane's.
     public func releaseAuxiliaryWebView(in slot: AuxiliarySlot) {
         guard let webView = auxiliaryViews.removeValue(forKey: slot) else { return }
         webView.stopLoading()
+        contentRules?.release(webView.configuration.userContentController)
     }
 
     private func makeAuxiliaryWebView(
@@ -2181,6 +2184,15 @@ public final class WebViewPool {
 
     func userAgent(for mode: ContentMode) -> String? { mode == .desktop ? EngineChoices.desktopUserAgent : nil }
 
+    /// A page WebKit kept still has the user agent of the page it was left for: WebKit tells a page
+    /// only of a change, and only the one on screen.
+    func userAgentReturns(_ slot: Slot, _ navigation: WKNavigation?) {
+        guard slot.hasUsedDesktopAgent, slot.contentMode.pendingIsBackForward, let tab = slot.tab,
+              !slot.hasNewerNavigation(than: navigation) else { return }
+        slot.webView.customUserAgent = userAgent(for: tab.contentMode == .desktop ? .mobile : .desktop)
+        slot.webView.customUserAgent = userAgent(for: tab.contentMode)
+    }
+
     /// `navigation` ended without a page. Another load may have set its own settings already.
     func settingsLoadEnded(_ slot: Slot, _ navigation: WKNavigation?) {
         if slot.hasSettings(of: navigation) { restorePageSettings(of: slot) }
@@ -2537,6 +2549,8 @@ extension WebViewPool {
         /// The address of the page on screen, its own moves (`pushState`) counted at once: what
         /// Stop goes back to. `committed` keeps address and history together, so it follows later.
         var shownURL: URL?
+        /// Until it has, every page in the web view has the same user agent.
+        var hasUsedDesktopAgent = false
         /// The load the rules and the user agent were last set for, until it ends or its page begins.
         struct SettingsLoad { let navigation: WKNavigation? }
         var settingsLoad: SettingsLoad?

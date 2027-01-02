@@ -102,7 +102,7 @@ body > article > header h1 {
   margin: 0;
   text-wrap: balance;
 }
-/* The site's section label over the title (Ars' "Biz & IT"), and the one-sentence summary under
+/* The site's section label over the title ("Boats & Tides"), and the one-sentence summary under
    it: taken out of the body during extraction, so neither reads as a heading. */
 .eyebrow {
   font-family: system-ui, -apple-system, sans-serif;

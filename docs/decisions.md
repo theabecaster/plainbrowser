@@ -729,7 +729,7 @@ All saved tabs come back at launch and none loads. A tab reads its state file wh
 ### How the shell and the engine meet
 
 - `BrowserSession` wires the engine once. Adapters between Storage and the engine live in `ShellUI`, the one layer that sees both.
-- The reader is not a tab. The pool makes it with `makeAuxiliaryWebView`, and it goes when it closes.
+- The reader is not a tab. The pool makes it with `auxiliaryWebView(in:pageURL:)`, with the lists that stop loads on the article's page and none that hides elements, and it goes when it closes.
 - Questions from pages are system alerts, one at a time (`PromptQueue`). If one cannot show, its safe answer returns.
 - Private tabs share one data store that is never written to disk and goes with the last private tab.
 - `UserContentRules.apply` carries `isPrivate`, because only the pool knows what kind of web view it has.
@@ -932,7 +932,7 @@ Names must match exactly, and a signed address is never changed. Links and redir
 
 ### Downloads and names
 
-A download never takes a name that another row holds. Delete File removes only the file the row was made for, checked by its file number, so a different file at that path is safe. A navigation that ends without a page (stopped, failed, a download, an answer with no page, taken by an app) leaves the page on screen its own content rules and user agent.
+A download never takes a name that another row holds. Delete File removes only the file the row was made for, checked by its file number, so a different file at that path is safe. A navigation that ends without a page (stopped, failed, a download, an answer with no page, taken by an app) leaves the page on screen its own content rules and user agent. A page WebKit kept gets its own user agent again when Back or Forward shows it.
 
 ## Appearance, paper and shared surfaces
 

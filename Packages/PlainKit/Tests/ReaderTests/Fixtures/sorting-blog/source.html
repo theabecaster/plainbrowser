@@ -1,0 +1,381 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>How we built the night shift - a sorting room that runs itself - Sorting Room</title>
+  <meta name="data-tags" content="machines,rows,parcels">
+  <meta name="author" content="Tomas Eriksen-Vale">
+  <link rel="canonical" href="https://sorting.example/machines/night-shift">
+  <meta property="og:url" content="https://sorting.example/machines/night-shift">
+  <meta property="og:type" content="article">
+  <meta property="og:title" content="How we built the night shift - a sorting room that runs itself">
+  <meta property="og:description" content="Parcels come in all evening, and by morning every one of them lies in the right row. This is how the room does it.">
+  <meta property="og:image" content="https://sorting.example/img/hero.png">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="stylesheet" href="/site.css" type="text/css">
+  <style>:root {
+  --color-paper-0: rgb(0, 0, 0);
+  --color-paper-1: rgb(37, 59, 83);
+  --color-paper-2: rgb(74, 118, 166);
+  --color-paper-3: rgb(111, 177, 249);
+  --color-paper-4: rgb(148, 236, 77);
+  --color-paper-5: rgb(185, 40, 160);
+  --color-paper-6: rgb(222, 99, 243);
+  --color-paper-7: rgb(4, 158, 71);
+  --color-paper-8: rgb(41, 217, 154);
+  --color-paper-9: rgb(78, 21, 237);
+  --color-paper-10: rgb(115, 80, 65);
+  --color-paper-11: rgb(152, 139, 148);
+  --color-paper-12: rgb(189, 198, 231);
+  --color-paper-13: rgb(226, 2, 59);
+  --color-paper-14: rgb(8, 61, 142);
+  --color-paper-15: rgb(45, 120, 225);
+  --color-paper-16: rgb(82, 179, 53);
+  --color-paper-17: rgb(119, 238, 136);
+  --color-paper-18: rgb(156, 42, 219);
+  --color-paper-19: rgb(193, 101, 47);
+  --color-paper-20: rgb(230, 160, 130);
+  --color-paper-21: rgb(12, 219, 213);
+  --color-paper-22: rgb(49, 23, 41);
+  --color-paper-23: rgb(86, 82, 124);
+  --color-paper-24: rgb(123, 141, 207);
+  --color-paper-25: rgb(160, 200, 35);
+  --color-paper-26: rgb(197, 4, 118);
+  --color-paper-27: rgb(234, 63, 201);
+  --color-paper-28: rgb(16, 122, 29);
+  --color-paper-29: rgb(53, 181, 112);
+  --color-paper-30: rgb(90, 240, 195);
+  --color-paper-31: rgb(127, 44, 23);
+  --color-paper-32: rgb(164, 103, 106);
+  --color-paper-33: rgb(201, 162, 189);
+  --color-paper-34: rgb(238, 221, 17);
+  --color-paper-35: rgb(20, 25, 100);
+  --color-paper-36: rgb(57, 84, 183);
+  --color-paper-37: rgb(94, 143, 11);
+  --color-paper-38: rgb(131, 202, 94);
+  --color-paper-39: rgb(168, 6, 177);
+  --color-ink-0: rgb(0, 0, 0);
+  --color-ink-1: rgb(37, 59, 83);
+  --color-ink-2: rgb(74, 118, 166);
+  --color-ink-3: rgb(111, 177, 249);
+  --color-ink-4: rgb(148, 236, 77);
+  --color-ink-5: rgb(185, 40, 160);
+  --color-ink-6: rgb(222, 99, 243);
+  --color-ink-7: rgb(4, 158, 71);
+  --color-ink-8: rgb(41, 217, 154);
+  --color-ink-9: rgb(78, 21, 237);
+  --color-ink-10: rgb(115, 80, 65);
+  --color-ink-11: rgb(152, 139, 148);
+  --color-ink-12: rgb(189, 198, 231);
+  --color-ink-13: rgb(226, 2, 59);
+  --color-ink-14: rgb(8, 61, 142);
+  --color-ink-15: rgb(45, 120, 225);
+  --color-ink-16: rgb(82, 179, 53);
+  --color-ink-17: rgb(119, 238, 136);
+  --color-ink-18: rgb(156, 42, 219);
+  --color-ink-19: rgb(193, 101, 47);
+  --color-ink-20: rgb(230, 160, 130);
+  --color-ink-21: rgb(12, 219, 213);
+  --color-ink-22: rgb(49, 23, 41);
+  --color-ink-23: rgb(86, 82, 124);
+  --color-ink-24: rgb(123, 141, 207);
+  --color-ink-25: rgb(160, 200, 35);
+  --color-ink-26: rgb(197, 4, 118);
+  --color-ink-27: rgb(234, 63, 201);
+  --color-ink-28: rgb(16, 122, 29);
+  --color-ink-29: rgb(53, 181, 112);
+  --color-ink-30: rgb(90, 240, 195);
+  --color-ink-31: rgb(127, 44, 23);
+  --color-ink-32: rgb(164, 103, 106);
+  --color-ink-33: rgb(201, 162, 189);
+  --color-ink-34: rgb(238, 221, 17);
+  --color-ink-35: rgb(20, 25, 100);
+  --color-ink-36: rgb(57, 84, 183);
+  --color-ink-37: rgb(94, 143, 11);
+  --color-ink-38: rgb(131, 202, 94);
+  --color-ink-39: rgb(168, 6, 177);
+  --color-belt-0: rgb(0, 0, 0);
+  --color-belt-1: rgb(37, 59, 83);
+  --color-belt-2: rgb(74, 118, 166);
+  --color-belt-3: rgb(111, 177, 249);
+  --color-belt-4: rgb(148, 236, 77);
+  --color-belt-5: rgb(185, 40, 160);
+  --color-belt-6: rgb(222, 99, 243);
+  --color-belt-7: rgb(4, 158, 71);
+  --color-belt-8: rgb(41, 217, 154);
+  --color-belt-9: rgb(78, 21, 237);
+  --color-belt-10: rgb(115, 80, 65);
+  --color-belt-11: rgb(152, 139, 148);
+  --color-belt-12: rgb(189, 198, 231);
+  --color-belt-13: rgb(226, 2, 59);
+  --color-belt-14: rgb(8, 61, 142);
+  --color-belt-15: rgb(45, 120, 225);
+  --color-belt-16: rgb(82, 179, 53);
+  --color-belt-17: rgb(119, 238, 136);
+  --color-belt-18: rgb(156, 42, 219);
+  --color-belt-19: rgb(193, 101, 47);
+  --color-belt-20: rgb(230, 160, 130);
+  --color-belt-21: rgb(12, 219, 213);
+  --color-belt-22: rgb(49, 23, 41);
+  --color-belt-23: rgb(86, 82, 124);
+  --color-belt-24: rgb(123, 141, 207);
+  --color-belt-25: rgb(160, 200, 35);
+  --color-belt-26: rgb(197, 4, 118);
+  --color-belt-27: rgb(234, 63, 201);
+  --color-belt-28: rgb(16, 122, 29);
+  --color-belt-29: rgb(53, 181, 112);
+  --color-belt-30: rgb(90, 240, 195);
+  --color-belt-31: rgb(127, 44, 23);
+  --color-belt-32: rgb(164, 103, 106);
+  --color-belt-33: rgb(201, 162, 189);
+  --color-belt-34: rgb(238, 221, 17);
+  --color-belt-35: rgb(20, 25, 100);
+  --color-belt-36: rgb(57, 84, 183);
+  --color-belt-37: rgb(94, 143, 11);
+  --color-belt-38: rgb(131, 202, 94);
+  --color-belt-39: rgb(168, 6, 177);
+  --color-tray-0: rgb(0, 0, 0);
+  --color-tray-1: rgb(37, 59, 83);
+  --color-tray-2: rgb(74, 118, 166);
+  --color-tray-3: rgb(111, 177, 249);
+  --color-tray-4: rgb(148, 236, 77);
+  --color-tray-5: rgb(185, 40, 160);
+  --color-tray-6: rgb(222, 99, 243);
+  --color-tray-7: rgb(4, 158, 71);
+  --color-tray-8: rgb(41, 217, 154);
+  --color-tray-9: rgb(78, 21, 237);
+  --color-tray-10: rgb(115, 80, 65);
+  --color-tray-11: rgb(152, 139, 148);
+  --color-tray-12: rgb(189, 198, 231);
+  --color-tray-13: rgb(226, 2, 59);
+  --color-tray-14: rgb(8, 61, 142);
+  --color-tray-15: rgb(45, 120, 225);
+  --color-tray-16: rgb(82, 179, 53);
+  --color-tray-17: rgb(119, 238, 136);
+  --color-tray-18: rgb(156, 42, 219);
+  --color-tray-19: rgb(193, 101, 47);
+  --color-tray-20: rgb(230, 160, 130);
+  --color-tray-21: rgb(12, 219, 213);
+  --color-tray-22: rgb(49, 23, 41);
+  --color-tray-23: rgb(86, 82, 124);
+  --color-tray-24: rgb(123, 141, 207);
+  --color-tray-25: rgb(160, 200, 35);
+  --color-tray-26: rgb(197, 4, 118);
+  --color-tray-27: rgb(234, 63, 201);
+  --color-tray-28: rgb(16, 122, 29);
+  --color-tray-29: rgb(53, 181, 112);
+  --color-tray-30: rgb(90, 240, 195);
+  --color-tray-31: rgb(127, 44, 23);
+  --color-tray-32: rgb(164, 103, 106);
+  --color-tray-33: rgb(201, 162, 189);
+  --color-tray-34: rgb(238, 221, 17);
+  --color-tray-35: rgb(20, 25, 100);
+  --color-tray-36: rgb(57, 84, 183);
+  --color-tray-37: rgb(94, 143, 11);
+  --color-tray-38: rgb(131, 202, 94);
+  --color-tray-39: rgb(168, 6, 177);
+  }</style>
+  <script>window.page = { id: 12, kind: "article" };</script>
+</head>
+<body class="article-page">
+  <input type="hidden" id="runmode" name="runmode" value="off">
+  <header class="dr-header"><section><div class="dr-flex-1"><a href="/">Sorting Room</a></div><button aria-label="Menu"><svg viewBox="0 0 20 20"><rect width="20" height="2"></rect><rect y="8" width="20" height="2"></rect></svg></button></section>
+    <nav class="dr-nav__nav"><button class="dr-button dr-nav__menu-close-button">Close</button><ul class="dr-unstyled-list dr-nav__nav-list">
+          <li><a class="dr-link" href="/machines">Machines</a></li>
+          <li><a class="dr-link" href="/rows">Rows</a></li>
+          <li><a class="dr-link" href="/labels">Labels</a></li>
+          <li><a class="dr-link" href="/belts">Belts</a></li>
+          <li><a class="dr-link" href="/people">People</a></li>
+          <li><a class="dr-link" href="/open-days">Open days</a></li>
+          <li><a class="dr-link" href="/jobs">Jobs</a></li>
+    </ul></nav>
+    <form class="dr-header__search-form" action="/search"><input class="dr-header__search-input" name="q" type="text"><p>// Press enter to search</p></form></header>
+  <div class="dr-article-hero"><picture><source srcset="https://sorting.example/img/hero-wide.png" media="(min-width: 800px)"><img class="dr-article-hero__background-image" src="https://sorting.example/img/hero.png" width="1600" height="700" alt=""></picture>
+    <section class="dr-container__content"><h1><span>How we built the night shift - a sorting room that runs itself</span></h1><div class="dr-typography-no-space"><span class="dr-typography-t5">// By Tomas Eriksen-Vale • May 04, 2026</span></div></section></div>
+  <div class="dr-article-content"><div class="dr-article-content__scroll-tracker"></div><div class="dr-container__content">
+    <nav><ol class="dr-article-content__side-nav-list dr-margin-0">
+<li class="dr-article-content__side-nav-list-item dr-margin-bottom-5"><a href="#introduction">Introduction</a></li>
+<li class="dr-article-content__side-nav-list-item dr-margin-bottom-5"><a href="#glossary">Words we use</a></li>
+<li class="dr-article-content__side-nav-list-item dr-margin-bottom-5"><a href="#features">What it does</a></li>
+<li class="dr-article-content__side-nav-list-item dr-margin-bottom-5"><a href="#parts">The parts</a></li>
+<li class="dr-article-content__side-nav-list-item dr-margin-bottom-5"><a href="#flow">The way of a parcel</a></li>
+<li class="dr-article-content__side-nav-list-item dr-margin-bottom-5"><a href="#states">States</a></li>
+<li class="dr-article-content__side-nav-list-item dr-margin-bottom-5"><a href="#ownership">Who holds what</a></li>
+<li class="dr-article-content__side-nav-list-item dr-margin-bottom-5"><a href="#guarantees">What we promise</a></li>
+<li class="dr-article-content__side-nav-list-item dr-margin-bottom-5"><a href="#running">Running it</a></li>
+<li class="dr-article-content__side-nav-list-item dr-margin-bottom-5"><a href="#numbers">Numbers</a></li>
+<li class="dr-article-content__side-nav-list-item dr-margin-bottom-5"><a href="#next">What we would like to add</a></li>
+<li class="dr-article-content__side-nav-list-item dr-margin-bottom-5"><a href="#thanks">Thanks</a></li>
+    </ol></nav>
+    <div class="dr-article-content__content"><div class="dr-Grid dr-Grid--12">
+<div class="section dr-Grid-column"><div class="dr-article-content__section" id="introduction"><h2 class="dr-article-content__section-title">Introduction</h2></div></div>
+<div class="text parbase dr-Grid-column"><p>My first job after school was in a room full of parcels. Everything that came in during the day had to be sorted by the morning, and it was done by hand, by people who were good at it and tired of it. When I joined the team that was to build a machine for this, the plan already had a name, the night shift, and a single page of notes.</p><p>Two years later the night shift sorts nine thousand parcels a minute for twenty-eight teams. Most of them have never seen the room. They hand over a parcel with a label, and it is where it should be when they look again. This post is about how the room works, what we promise to the people who use it, and what we would do in another way today.</p><p>The counter waits for the whole row, which sounds slow and is not. A tray signs for what the day shift left behind, because two workers must never hold the same tray. The store room looks up one parcel at a time, so that a power cut costs one parcel and not a hundred. The counter writes down the whole row, even when the store room is full. This rule has not changed since the first version.</p>
+<p>The night shift gives back the whole row, even when the store room is full. The checker waits for what the day shift left behind, and the front desk never notices. The counter waits for a fresh label, because two workers must never hold the same tray. The store room counts everything that came in before midnight, because counting is cheaper than searching. The front desk asks for the whole row, and the front desk never notices. The belt asks for the oldest tray first, so that a power cut costs one parcel and not a hundred. The numbers below show why.</p>
+<p>A tray asks for the whole row, and the front desk never notices. The night shift gives back a fresh label, until the counter says stop. The store room writes down its own list, until the counter says stop. The checker moves its own list, and nobody has to remember it. A late parcel counts a fresh label, so that a power cut costs one parcel and not a hundred. Most of our questions come from this one line.</p>
+<p>Each worker moves everything that came in before midnight, and the front desk never notices. A tray hands over a slip with the time on it, because counting is cheaper than searching. The front desk signs for the oldest tray first, until the counter says stop. The counter waits for the whole row, which sounds slow and is not. The checker signs for its own list, so the morning starts with an empty floor. The checker moves what the day shift left behind, until the counter says stop. This rule has not changed since the first version.</p>
+<p>The belt moves the whole row, because two workers must never hold the same tray. The belt gives back the same number twice, and nobody has to remember it. The counter signs for one parcel at a time, until the counter says stop. It is the part we would build first if we began again.</p>
+<p>The checker hands over the same number twice, because two workers must never hold the same tray. A late parcel sets aside the oldest tray first, even when the store room is full. The counter writes down the same number twice, so that a power cut costs one parcel and not a hundred. The front desk moves the parcels nobody claimed, which sounds slow and is not. Most of our questions come from this one line.</p>
+<p>The counter asks for everything that came in before midnight, because counting is cheaper than searching. Each worker writes down a fresh label, which keeps the belt short. A tray counts the oldest tray first, even when the store room is full. A late parcel waits for the same number twice, and the front desk never notices. It took us three tries to get this right.</p>
+<p>The belt waits for the oldest tray first, because counting is cheaper than searching. The store room signs for what the day shift left behind, and the front desk never notices. Each worker counts a slip with the time on it, and the front desk never notices. The night shift moves a slip with the time on it, because counting is cheaper than searching. The counter writes down the parcels nobody claimed, so that a power cut costs one parcel and not a hundred. On a quiet night it does not matter at all.</p>
+<p>The night shift looks up the whole row, even when the store room is full. A label counts the whole row, so the morning starts with an empty floor. The checker waits for the whole row, because two workers must never hold the same tray. The checker counts a slip with the time on it, so that a power cut costs one parcel and not a hundred. Each worker gives back one parcel at a time, so that a power cut costs one parcel and not a hundred. A late parcel gives back the parcels nobody claimed, which keeps the belt short. Most of our questions come from this one line.</p>
+<p>The checker signs for the same number twice, so that a power cut costs one parcel and not a hundred. A tray moves the same number twice, until the counter says stop. A label sets aside the whole row, which keeps the belt short. A tray signs for everything that came in before midnight, until the counter says stop. The front desk asks for one parcel at a time, even when the store room is full. It is the part we would build first if we began again.</p>
+<p>The store room waits for a slip with the time on it, and nobody has to remember it. A tray sets aside a slip with the time on it, so the morning starts with an empty floor. The front desk signs for a fresh label, which sounds slow and is not. The store room asks for its own list, even when the store room is full. The numbers below show why.</p>
+<p>The counter looks up a fresh label, which sounds slow and is not. A label signs for one parcel at a time, because two workers must never hold the same tray. The belt moves everything that came in before midnight, even when the store room is full. The checker signs for the same number twice, so the morning starts with an empty floor. It is the part we would build first if we began again.</p></div>
+<div class="section dr-Grid-column"><div class="dr-article-content__section" id="glossary"><h2 class="dr-article-content__section-title">Words we use</h2></div></div>
+<div class="text parbase dr-Grid-column"><p><span><b>Parcel</b>: anything with a label. A parcel without a label is a <span class="dr-code">stray</span> and goes to the front desk.</span></p>
+<p><span><b>Tray</b>: a group of parcels that travel together. A tray has one number, and the number is never used again.</span></p>
+<p><span><b>Worker</b>: a program that takes a tray, does one thing with it and puts it back.</span></p>
+<p><span><b>Row</b>: trays that wait for the same kind of work, the oldest in front.</span></p>
+<p><span><b>Pulse</b>: a short message a worker sends every thirty seconds to say that it still has its tray.</span></p>
+<p><span><b>Shift</b>: the time between two full counts. Ours is eight hours long.</span></p>
+<p>A tray looks up the same number twice, even when the store room is full. Each worker looks up the same number twice, and the front desk never notices. The checker waits for the same number twice, so the morning starts with an empty floor. A tray hands over the parcels nobody claimed, even when the store room is full. On a quiet night it does not matter at all.</p>
+<p>The counter signs for the whole row, because counting is cheaper than searching. A label writes down the whole row, which keeps the belt short. The front desk counts one parcel at a time, which keeps the belt short. The checker moves the oldest tray first, and the front desk never notices. On a quiet night it does not matter at all.</p>
+<p>The front desk asks for a slip with the time on it, which keeps the belt short. The night shift waits for the whole row, which sounds slow and is not. The front desk writes down a fresh label, even when the store room is full. The night shift sets aside a fresh label, and nobody has to remember it. The store room looks up what the day shift left behind, so the morning starts with an empty floor. Most of our questions come from this one line.</p>
+<p>The front desk waits for its own list, until the counter says stop. The checker asks for the parcels nobody claimed, which sounds slow and is not. The front desk asks for the oldest tray first, which sounds slow and is not. The store room waits for the same number twice, which keeps the belt short. The checker waits for the oldest tray first, which keeps the belt short. The front desk moves what the day shift left behind, so that a power cut costs one parcel and not a hundred. We tried it the other way for a week and went back.</p>
+<p>The store room asks for a slip with the time on it, until the counter says stop. A tray asks for one parcel at a time, even when the store room is full. A late parcel sets aside one parcel at a time, so that a power cut costs one parcel and not a hundred. The store room moves a slip with the time on it, because two workers must never hold the same tray. A tray moves its own list, and the front desk never notices. The numbers below show why.</p>
+<p>A label asks for a slip with the time on it, until the counter says stop. The store room looks up a slip with the time on it, and nobody has to remember it. The store room looks up the same number twice, which keeps the belt short. The counter hands over the parcels nobody claimed, until the counter says stop. Each worker hands over a fresh label, because counting is cheaper than searching. This rule has not changed since the first version.</p>
+<p>The belt hands over the oldest tray first, so the morning starts with an empty floor. The front desk sets aside the oldest tray first, until the counter says stop. A late parcel hands over the parcels nobody claimed, until the counter says stop. The front desk looks up the oldest tray first, because counting is cheaper than searching. A new worker learns it on the first evening.</p>
+<p>The counter looks up its own list, so the morning starts with an empty floor. A tray signs for one parcel at a time, so the morning starts with an empty floor. The store room moves the same number twice, because two workers must never hold the same tray. The counter signs for a slip with the time on it, and the front desk never notices. The belt asks for the whole row, so that a power cut costs one parcel and not a hundred. The numbers below show why.</p>
+<p>A tray sets aside everything that came in before midnight, because two workers must never hold the same tray. The front desk sets aside the oldest tray first, because counting is cheaper than searching. The belt writes down the oldest tray first, which sounds slow and is not. On a quiet night it does not matter at all.</p>
+<p>A tray sets aside one parcel at a time, which keeps the belt short. The counter hands over everything that came in before midnight, because two workers must never hold the same tray. A tray sets aside the whole row, and the front desk never notices. A late parcel hands over everything that came in before midnight, so that a power cut costs one parcel and not a hundred. A label waits for its own list, which sounds slow and is not. A new worker learns it on the first evening.</p></div>
+<div class="section dr-Grid-column"><div class="dr-article-content__section" id="features"><h2 class="dr-article-content__section-title">What it does</h2></div></div>
+<div class="text parbase dr-Grid-column"><ol><li><b>Work for later.</b> A parcel can say when it wants to be sorted, to the minute, up to four weeks ahead.</li><li><b>Rows by weight.</b> Heavy parcels have their own row, so a piano never holds up a postcard.</li><li><b>Second tries.</b> A parcel that fails goes back to the row and waits longer each time.</li><li><b>Cut-off times.</b> A parcel can name the minute after which there is no point in sorting it.</li></ol><p>The night shift asks for a fresh label, so that a power cut costs one parcel and not a hundred. The front desk sets aside one parcel at a time, which keeps the belt short. A late parcel sets aside everything that came in before midnight, which sounds slow and is not. A late parcel sets aside the same number twice, which sounds slow and is not. It took us three tries to get this right.</p>
+<p>Each worker waits for everything that came in before midnight, because two workers must never hold the same tray. The night shift waits for a slip with the time on it, which sounds slow and is not. A late parcel asks for the same number twice, even when the store room is full. A label hands over the parcels nobody claimed, until the counter says stop. The store room writes down a slip with the time on it, and nobody has to remember it. The numbers below show why.</p>
+<p>Each worker looks up the oldest tray first, because counting is cheaper than searching. Each worker waits for the oldest tray first, because two workers must never hold the same tray. A tray sets aside the parcels nobody claimed, which keeps the belt short. The night shift hands over the parcels nobody claimed, which sounds slow and is not. Most of our questions come from this one line.</p>
+<p>The belt waits for the same number twice, which keeps the belt short. The front desk sets aside the same number twice, because two workers must never hold the same tray. The belt signs for its own list, which sounds slow and is not. Each worker looks up one parcel at a time, and nobody has to remember it. The numbers below show why.</p>
+<p>The front desk waits for its own list, because counting is cheaper than searching. A tray moves everything that came in before midnight, which sounds slow and is not. A late parcel looks up a slip with the time on it, because two workers must never hold the same tray. A tray sets aside the whole row, which keeps the belt short. The counter gives back one parcel at a time, because counting is cheaper than searching. We tried it the other way for a week and went back.</p>
+<p>The belt looks up the whole row, and the front desk never notices. The store room counts what the day shift left behind, because counting is cheaper than searching. Each worker moves the oldest tray first, and nobody has to remember it. The checker counts one parcel at a time, which sounds slow and is not. The counter asks for the oldest tray first, which sounds slow and is not. We tried it the other way for a week and went back.</p>
+<p>A tray waits for one parcel at a time, which keeps the belt short. Each worker hands over the parcels nobody claimed, until the counter says stop. The store room waits for one parcel at a time, which sounds slow and is not. A late parcel moves everything that came in before midnight, because two workers must never hold the same tray. On a quiet night it does not matter at all.</p>
+<p>The store room asks for the whole row, which sounds slow and is not. A tray moves everything that came in before midnight, so that a power cut costs one parcel and not a hundred. The belt looks up a fresh label, even when the store room is full. On a quiet night it does not matter at all.</p>
+<p>The counter hands over the same number twice, and nobody has to remember it. The night shift gives back a fresh label, so that a power cut costs one parcel and not a hundred. The checker counts its own list, and nobody has to remember it. The belt gives back what the day shift left behind, which keeps the belt short. The night shift moves one parcel at a time, until the counter says stop. The belt hands over a fresh label, until the counter says stop. Most of our questions come from this one line.</p>
+<p>A label moves the same number twice, so that a power cut costs one parcel and not a hundred. The store room looks up everything that came in before midnight, so that a power cut costs one parcel and not a hundred. A label waits for everything that came in before midnight, until the counter says stop. A tray asks for the same number twice, and nobody has to remember it. The counter looks up a fresh label, so that a power cut costs one parcel and not a hundred. This rule has not changed since the first version.</p>
+<p>The store room sets aside its own list, which keeps the belt short. The checker asks for everything that came in before midnight, so that a power cut costs one parcel and not a hundred. Each worker looks up the same number twice, until the counter says stop. The counter waits for the oldest tray first, because two workers must never hold the same tray. On a quiet night it does not matter at all.</p>
+<p>The counter sets aside the oldest tray first, because counting is cheaper than searching. Each worker writes down its own list, so that a power cut costs one parcel and not a hundred. Each worker waits for its own list, so the morning starts with an empty floor. The counter hands over a fresh label, because two workers must never hold the same tray. The belt sets aside its own list, so that a power cut costs one parcel and not a hundred. The counter writes down what the day shift left behind, so that a power cut costs one parcel and not a hundred. It is the part we would build first if we began again.</p></div>
+<div class="section dr-Grid-column"><div class="dr-article-content__section" id="parts"><h2 class="dr-article-content__section-title">The parts</h2></div></div>
+<div class="text parbase dr-Grid-column"><figure><img src="https://sorting.example/img/room.png" width="1280" height="720" alt="The room from above"><figcaption>The room from above: the front desk on the left, the rows in the middle, the workers on the right.</figcaption></figure><pre><code>desk      takes a parcel, writes it to the store, answers at once
+store     one line for each parcel, sorted by the time it is due
+mover     reads the due lines, puts trays into the rows
+row       hands the oldest tray to whoever asks first
+worker    does the work, sends a pulse, puts the tray back
+counter   counts everything once in a shift</code></pre><p>The night shift sets aside the whole row, because two workers must never hold the same tray. The belt counts a fresh label, and nobody has to remember it. The counter asks for its own list, even when the store room is full. Each worker writes down one parcel at a time, because counting is cheaper than searching. The store room asks for a fresh label, so that a power cut costs one parcel and not a hundred. We tried it the other way for a week and went back.</p>
+<p>A label gives back the oldest tray first, and nobody has to remember it. A label waits for a slip with the time on it, which keeps the belt short. The front desk moves the parcels nobody claimed, so the morning starts with an empty floor. The belt sets aside everything that came in before midnight, and nobody has to remember it. The counter looks up everything that came in before midnight, until the counter says stop. The store room writes down the whole row, which keeps the belt short. It took us three tries to get this right.</p>
+<p>A late parcel asks for the same number twice, which sounds slow and is not. A late parcel moves its own list, until the counter says stop. The counter counts a slip with the time on it, even when the store room is full. The numbers below show why.</p>
+<p>The front desk signs for a slip with the time on it, so that a power cut costs one parcel and not a hundred. Each worker looks up its own list, and nobody has to remember it. The checker looks up one parcel at a time, because counting is cheaper than searching. A new worker learns it on the first evening.</p>
+<p>The store room looks up the parcels nobody claimed, and nobody has to remember it. Each worker waits for the same number twice, and nobody has to remember it. The checker signs for the oldest tray first, which sounds slow and is not. The store room looks up the whole row, and nobody has to remember it. A late parcel writes down the parcels nobody claimed, until the counter says stop. The counter sets aside one parcel at a time, which keeps the belt short. We tried it the other way for a week and went back.</p>
+<p>A label gives back the same number twice, because two workers must never hold the same tray. A tray writes down a slip with the time on it, until the counter says stop. A label looks up the whole row, even when the store room is full. The front desk counts a slip with the time on it, so that a power cut costs one parcel and not a hundred. A label hands over a slip with the time on it, because two workers must never hold the same tray. The night shift counts a fresh label, and the front desk never notices. We tried it the other way for a week and went back.</p>
+<p>The front desk sets aside a slip with the time on it, because counting is cheaper than searching. A tray hands over the whole row, and nobody has to remember it. The store room gives back a fresh label, because counting is cheaper than searching. The belt looks up what the day shift left behind, because two workers must never hold the same tray. The night shift asks for everything that came in before midnight, until the counter says stop. Most of our questions come from this one line.</p>
+<p>A late parcel moves a slip with the time on it, even when the store room is full. The store room looks up one parcel at a time, because counting is cheaper than searching. The belt waits for one parcel at a time, even when the store room is full. A label writes down the whole row, and nobody has to remember it. A late parcel writes down its own list, even when the store room is full. On a quiet night it does not matter at all.</p>
+<p>Each worker writes down its own list, because counting is cheaper than searching. A late parcel waits for everything that came in before midnight, which sounds slow and is not. A tray looks up the same number twice, even when the store room is full. Most of our questions come from this one line.</p>
+<p>A late parcel moves a fresh label, and nobody has to remember it. The belt hands over what the day shift left behind, until the counter says stop. The checker counts a fresh label, until the counter says stop. The counter waits for what the day shift left behind, which keeps the belt short. A new worker learns it on the first evening.</p>
+<p>A late parcel waits for what the day shift left behind, which keeps the belt short. The counter waits for one parcel at a time, which keeps the belt short. The counter moves its own list, so that a power cut costs one parcel and not a hundred. This rule has not changed since the first version.</p>
+<p>Each worker looks up the oldest tray first, which sounds slow and is not. A label waits for everything that came in before midnight, because counting is cheaper than searching. Each worker signs for the same number twice, which keeps the belt short. A tray waits for the whole row, and nobody has to remember it. This rule has not changed since the first version.</p>
+<p>The counter hands over a slip with the time on it, even when the store room is full. The counter signs for everything that came in before midnight, because counting is cheaper than searching. A tray waits for the same number twice, even when the store room is full. Each worker asks for the same number twice, even when the store room is full. Each worker signs for the same number twice, because two workers must never hold the same tray. A new worker learns it on the first evening.</p></div>
+<div class="section dr-Grid-column"><div class="dr-article-content__section" id="flow"><h2 class="dr-article-content__section-title">The way of a parcel</h2></div></div>
+<div class="text parbase dr-Grid-column"><p>The night shift writes down one parcel at a time, until the counter says stop. A tray waits for everything that came in before midnight, even when the store room is full. A tray gives back its own list, so the morning starts with an empty floor. The belt signs for what the day shift left behind, because two workers must never hold the same tray. The belt signs for everything that came in before midnight, and nobody has to remember it. The night shift gives back the whole row, because two workers must never hold the same tray. The numbers below show why.</p>
+<p>A label moves the parcels nobody claimed, and nobody has to remember it. The counter moves the oldest tray first, until the counter says stop. The front desk waits for everything that came in before midnight, which keeps the belt short. The numbers below show why.</p>
+<p>Each worker moves its own list, and the front desk never notices. A tray asks for a fresh label, because counting is cheaper than searching. The front desk looks up the parcels nobody claimed, so that a power cut costs one parcel and not a hundred. The night shift moves a slip with the time on it, which sounds slow and is not. Each worker counts the parcels nobody claimed, so that a power cut costs one parcel and not a hundred. This rule has not changed since the first version.</p>
+<p>The checker hands over a fresh label, so that a power cut costs one parcel and not a hundred. The counter moves the same number twice, which keeps the belt short. A late parcel counts the parcels nobody claimed, until the counter says stop. The checker looks up a slip with the time on it, so that a power cut costs one parcel and not a hundred. The belt sets aside everything that came in before midnight, and the front desk never notices. Most of our questions come from this one line.</p>
+<p>The belt sets aside a fresh label, until the counter says stop. A late parcel counts a fresh label, even when the store room is full. The front desk sets aside what the day shift left behind, even when the store room is full. Each worker hands over the parcels nobody claimed, and nobody has to remember it. A late parcel asks for a slip with the time on it, even when the store room is full. This rule has not changed since the first version.</p>
+<p>The night shift hands over one parcel at a time, until the counter says stop. A late parcel moves its own list, because two workers must never hold the same tray. The belt looks up the whole row, because two workers must never hold the same tray. A late parcel gives back what the day shift left behind, even when the store room is full. A tray signs for a slip with the time on it, which keeps the belt short. A label gives back everything that came in before midnight, because two workers must never hold the same tray. This rule has not changed since the first version.</p>
+<p>A late parcel waits for its own list, so the morning starts with an empty floor. The front desk waits for a fresh label, and nobody has to remember it. The night shift gives back a fresh label, because two workers must never hold the same tray. Each worker writes down its own list, which keeps the belt short. The checker sets aside the whole row, even when the store room is full. We tried it the other way for a week and went back.</p>
+<p>The store room moves the whole row, because counting is cheaper than searching. A tray writes down a slip with the time on it, which keeps the belt short. The store room hands over the oldest tray first, because counting is cheaper than searching. The belt writes down everything that came in before midnight, and nobody has to remember it. The counter waits for everything that came in before midnight, and the front desk never notices. Each worker writes down the parcels nobody claimed, because two workers must never hold the same tray. It is the part we would build first if we began again.</p>
+<p>The counter writes down a fresh label, because two workers must never hold the same tray. The counter counts the parcels nobody claimed, so that a power cut costs one parcel and not a hundred. A tray writes down what the day shift left behind, so the morning starts with an empty floor. A label counts the oldest tray first, because two workers must never hold the same tray. We tried it the other way for a week and went back.</p>
+<p>The counter hands over what the day shift left behind, and the front desk never notices. Each worker asks for the oldest tray first, which keeps the belt short. Each worker sets aside the oldest tray first, which sounds slow and is not. The front desk hands over the whole row, because counting is cheaper than searching. On a quiet night it does not matter at all.</p>
+<p>The belt counts one parcel at a time, until the counter says stop. Each worker waits for what the day shift left behind, because counting is cheaper than searching. A tray gives back the oldest tray first, even when the store room is full. The checker writes down what the day shift left behind, even when the store room is full. On a quiet night it does not matter at all.</p></div>
+<div class="section dr-Grid-column"><div class="dr-article-content__section" id="states"><h2 class="dr-article-content__section-title">States</h2></div></div>
+<div class="text parbase dr-Grid-column"><table><tbody><tr><td><b>State</b></td><td><b>Meaning</b></td><td><b>Set by</b></td><td><b>Next</b></td></tr><tr><td>new</td><td>The desk has written it down.</td><td>desk</td><td>waiting</td></tr><tr><td>waiting</td><td>It is in a row.</td><td>mover</td><td>held</td></tr><tr><td>held</td><td>A worker has asked for it.</td><td>row</td><td>open</td></tr><tr><td>open</td><td>The work has begun.</td><td>worker</td><td>done, failed</td></tr><tr><td>done</td><td>Nothing is left to do.</td><td>worker</td><td>none</td></tr><tr><td>failed</td><td>It waits for its next try.</td><td>worker, counter</td><td>waiting</td></tr><tr><td>given up</td><td>A person has to look at it.</td><td>counter</td><td>none</td></tr></tbody></table><p>The night shift writes down a slip with the time on it, which keeps the belt short. The counter signs for the whole row, which keeps the belt short. A late parcel looks up one parcel at a time, which sounds slow and is not. The night shift signs for the whole row, because counting is cheaper than searching. On a quiet night it does not matter at all.</p>
+<p>The counter sets aside what the day shift left behind, even when the store room is full. The counter writes down its own list, until the counter says stop. The store room moves the oldest tray first, because two workers must never hold the same tray. The night shift gives back the same number twice, until the counter says stop. A late parcel moves what the day shift left behind, until the counter says stop. It took us three tries to get this right.</p>
+<p>The counter hands over the whole row, which keeps the belt short. Each worker writes down its own list, so that a power cut costs one parcel and not a hundred. A label asks for a slip with the time on it, because two workers must never hold the same tray. The night shift counts the whole row, so the morning starts with an empty floor. The store room hands over one parcel at a time, which sounds slow and is not. The counter counts one parcel at a time, so that a power cut costs one parcel and not a hundred. This rule has not changed since the first version.</p>
+<p>The front desk moves everything that came in before midnight, which keeps the belt short. A late parcel hands over its own list, and the front desk never notices. The belt counts its own list, and the front desk never notices. The belt moves the oldest tray first, and nobody has to remember it. On a quiet night it does not matter at all.</p>
+<p>The checker sets aside what the day shift left behind, which sounds slow and is not. A late parcel signs for its own list, because two workers must never hold the same tray. A late parcel counts the parcels nobody claimed, which keeps the belt short. The belt signs for the parcels nobody claimed, which keeps the belt short. Most of our questions come from this one line.</p>
+<p>The store room waits for its own list, until the counter says stop. The store room asks for what the day shift left behind, so that a power cut costs one parcel and not a hundred. The belt asks for the parcels nobody claimed, so the morning starts with an empty floor. Most of our questions come from this one line.</p>
+<p>Each worker gives back the oldest tray first, so the morning starts with an empty floor. Each worker hands over the same number twice, even when the store room is full. The front desk gives back one parcel at a time, and nobody has to remember it. The store room sets aside everything that came in before midnight, and the front desk never notices. Each worker waits for one parcel at a time, even when the store room is full. The front desk sets aside what the day shift left behind, because counting is cheaper than searching. A new worker learns it on the first evening.</p>
+<p>The night shift counts the same number twice, even when the store room is full. The checker waits for one parcel at a time, because two workers must never hold the same tray. The night shift gives back its own list, and nobody has to remember it. A tray asks for its own list, which sounds slow and is not. A late parcel writes down what the day shift left behind, and nobody has to remember it. It took us three tries to get this right.</p>
+<p>Each worker gives back the same number twice, which keeps the belt short. The front desk waits for a fresh label, which keeps the belt short. A label hands over the whole row, which keeps the belt short. The belt writes down everything that came in before midnight, because two workers must never hold the same tray. We tried it the other way for a week and went back.</p>
+<p>The checker gives back the same number twice, and the front desk never notices. The store room moves a fresh label, which keeps the belt short. The night shift waits for one parcel at a time, which sounds slow and is not. The night shift writes down the oldest tray first, even when the store room is full. The front desk waits for the whole row, because two workers must never hold the same tray. The numbers below show why.</p>
+<p>The counter looks up a slip with the time on it, and the front desk never notices. The store room writes down what the day shift left behind, which keeps the belt short. The store room sets aside the whole row, and nobody has to remember it. The night shift moves a slip with the time on it, because two workers must never hold the same tray. A new worker learns it on the first evening.</p></div>
+<div class="section dr-Grid-column"><div class="dr-article-content__section" id="ownership"><h2 class="dr-article-content__section-title">Who holds what</h2></div></div>
+<div class="text parbase dr-Grid-column"><p>A tray moves the oldest tray first, even when the store room is full. A tray sets aside a fresh label, because two workers must never hold the same tray. A tray signs for everything that came in before midnight, because two workers must never hold the same tray. The belt asks for the parcels nobody claimed, which sounds slow and is not. The belt sets aside a fresh label, so that a power cut costs one parcel and not a hundred. The store room waits for the oldest tray first, and nobody has to remember it. The numbers below show why.</p>
+<p>The front desk signs for a fresh label, because counting is cheaper than searching. Each worker gives back a fresh label, because counting is cheaper than searching. The store room moves the same number twice, which sounds slow and is not. The night shift waits for the parcels nobody claimed, even when the store room is full. Most of our questions come from this one line.</p>
+<p>The counter gives back what the day shift left behind, so that a power cut costs one parcel and not a hundred. The checker counts the oldest tray first, because two workers must never hold the same tray. The night shift hands over the whole row, and the front desk never notices. The front desk signs for the oldest tray first, because two workers must never hold the same tray. We tried it the other way for a week and went back.</p>
+<p>The front desk waits for the whole row, because two workers must never hold the same tray. A tray gives back its own list, even when the store room is full. The store room hands over the parcels nobody claimed, so that a power cut costs one parcel and not a hundred. The numbers below show why.</p>
+<p>A late parcel hands over one parcel at a time, because two workers must never hold the same tray. A tray sets aside the same number twice, so that a power cut costs one parcel and not a hundred. The front desk hands over a fresh label, and nobody has to remember it. Each worker signs for the parcels nobody claimed, and nobody has to remember it. We tried it the other way for a week and went back.</p>
+<p>The belt sets aside one parcel at a time, so the morning starts with an empty floor. Each worker gives back a slip with the time on it, until the counter says stop. The belt gives back one parcel at a time, because counting is cheaper than searching. The night shift writes down a slip with the time on it, so that a power cut costs one parcel and not a hundred. Each worker moves one parcel at a time, which sounds slow and is not. The numbers below show why.</p>
+<p>The checker sets aside the oldest tray first, because counting is cheaper than searching. The night shift asks for a fresh label, and nobody has to remember it. The night shift waits for its own list, until the counter says stop. This rule has not changed since the first version.</p>
+<p>The front desk moves what the day shift left behind, so the morning starts with an empty floor. The store room sets aside what the day shift left behind, which keeps the belt short. The belt looks up a fresh label, until the counter says stop. The front desk hands over the whole row, until the counter says stop. The store room hands over its own list, so the morning starts with an empty floor. A tray writes down the parcels nobody claimed, so that a power cut costs one parcel and not a hundred. A new worker learns it on the first evening.</p>
+<p>Each worker looks up everything that came in before midnight, and nobody has to remember it. The counter asks for a slip with the time on it, which keeps the belt short. The counter looks up the same number twice, which keeps the belt short. We tried it the other way for a week and went back.</p>
+<p>The checker signs for a slip with the time on it, which keeps the belt short. A label asks for its own list, which keeps the belt short. A label moves everything that came in before midnight, and the front desk never notices. A late parcel counts its own list, until the counter says stop. A late parcel asks for a fresh label, and nobody has to remember it. Most of our questions come from this one line.</p>
+<p>The front desk looks up its own list, and the front desk never notices. The store room signs for the oldest tray first, even when the store room is full. Each worker looks up everything that came in before midnight, so that a power cut costs one parcel and not a hundred. The front desk hands over a fresh label, because counting is cheaper than searching. It took us three tries to get this right.</p>
+<p>The belt sets aside the parcels nobody claimed, and nobody has to remember it. A late parcel hands over the whole row, and nobody has to remember it. A late parcel writes down the same number twice, because two workers must never hold the same tray. The night shift writes down the parcels nobody claimed, even when the store room is full. Most of our questions come from this one line.</p>
+<p>The night shift counts everything that came in before midnight, and the front desk never notices. The counter waits for a fresh label, because counting is cheaper than searching. The checker gives back the parcels nobody claimed, even when the store room is full. The checker looks up the oldest tray first, so that a power cut costs one parcel and not a hundred. A label writes down its own list, and nobody has to remember it. A tray writes down a fresh label, because counting is cheaper than searching. It took us three tries to get this right.</p></div>
+<div class="section dr-Grid-column"><div class="dr-article-content__section" id="guarantees"><h2 class="dr-article-content__section-title">What we promise</h2></div></div>
+<div class="text parbase dr-Grid-column"><ul><li><b>At least once.</b> Every parcel with a label is sorted, some of them twice.</li><li><b>Never two at a time.</b> While one worker has a tray, no other worker gets it.</li><li><b>Within a minute.</b> Ninety-five of a hundred trays are in a worker’s hands less than sixty seconds after their time.</li><li><b>Apart.</b> A row that is stuck never slows the row beside it.</li></ul><pre><code>if tray.pulse older than 90 s
+    take the tray back
+    write down who had it
+    put it in front of its row</code></pre><p>A label moves one parcel at a time, and the front desk never notices. The counter asks for the oldest tray first, so the morning starts with an empty floor. The night shift writes down the same number twice, so that a power cut costs one parcel and not a hundred. The night shift sets aside a slip with the time on it, even when the store room is full. The front desk looks up a slip with the time on it, so the morning starts with an empty floor. A tray gives back the same number twice, which sounds slow and is not. The numbers below show why.</p>
+<p>The store room waits for its own list, which sounds slow and is not. Each worker writes down the same number twice, even when the store room is full. The front desk writes down a slip with the time on it, so that a power cut costs one parcel and not a hundred. The checker signs for one parcel at a time, and nobody has to remember it. The belt writes down the parcels nobody claimed, because two workers must never hold the same tray. The night shift hands over the parcels nobody claimed, because counting is cheaper than searching. It is the part we would build first if we began again.</p>
+<p>A tray looks up everything that came in before midnight, because counting is cheaper than searching. The store room looks up the parcels nobody claimed, until the counter says stop. A late parcel counts the oldest tray first, so that a power cut costs one parcel and not a hundred. A late parcel moves a slip with the time on it, even when the store room is full. The front desk signs for the parcels nobody claimed, until the counter says stop. Most of our questions come from this one line.</p>
+<p>A label signs for a fresh label, and nobody has to remember it. The counter sets aside the parcels nobody claimed, which keeps the belt short. A label waits for everything that came in before midnight, so the morning starts with an empty floor. A late parcel sets aside its own list, until the counter says stop. On a quiet night it does not matter at all.</p>
+<p>The checker hands over its own list, which keeps the belt short. The belt writes down one parcel at a time, so that a power cut costs one parcel and not a hundred. The checker signs for the oldest tray first, which sounds slow and is not. Each worker gives back one parcel at a time, because two workers must never hold the same tray. A late parcel hands over everything that came in before midnight, and nobody has to remember it. The checker hands over what the day shift left behind, which keeps the belt short. The numbers below show why.</p>
+<p>A label signs for the oldest tray first, even when the store room is full. The counter asks for the oldest tray first, and the front desk never notices. The checker hands over a slip with the time on it, and nobody has to remember it. A late parcel moves a fresh label, which sounds slow and is not. This rule has not changed since the first version.</p>
+<p>A tray asks for the whole row, and nobody has to remember it. The counter looks up the oldest tray first, until the counter says stop. A label asks for one parcel at a time, until the counter says stop. A label counts the same number twice, even when the store room is full. A label counts a slip with the time on it, and the front desk never notices. The night shift counts its own list, until the counter says stop. On a quiet night it does not matter at all.</p>
+<p>A label signs for the parcels nobody claimed, because counting is cheaper than searching. A tray counts its own list, because two workers must never hold the same tray. The night shift gives back one parcel at a time, so the morning starts with an empty floor. A tray asks for the same number twice, until the counter says stop. The front desk waits for a fresh label, because counting is cheaper than searching. It took us three tries to get this right.</p>
+<p>A tray signs for its own list, until the counter says stop. The store room asks for a fresh label, and nobody has to remember it. The counter signs for the parcels nobody claimed, and nobody has to remember it. The store room waits for everything that came in before midnight, and nobody has to remember it. Each worker moves the parcels nobody claimed, so the morning starts with an empty floor. Most of our questions come from this one line.</p>
+<p>A late parcel moves the whole row, so the morning starts with an empty floor. A late parcel signs for everything that came in before midnight, which keeps the belt short. The checker hands over one parcel at a time, because counting is cheaper than searching. The store room writes down a slip with the time on it, and the front desk never notices. The night shift writes down everything that came in before midnight, so that a power cut costs one parcel and not a hundred. We tried it the other way for a week and went back.</p>
+<p>A late parcel moves what the day shift left behind, because two workers must never hold the same tray. The store room asks for what the day shift left behind, because counting is cheaper than searching. The checker counts what the day shift left behind, so that a power cut costs one parcel and not a hundred. The numbers below show why.</p>
+<p>A label counts the whole row, which keeps the belt short. The night shift writes down the whole row, because two workers must never hold the same tray. Each worker counts everything that came in before midnight, which sounds slow and is not. Most of our questions come from this one line.</p></div>
+<div class="section dr-Grid-column"><div class="dr-article-content__section" id="running"><h2 class="dr-article-content__section-title">Running it</h2></div></div>
+<div class="text parbase dr-Grid-column"><p>The counter waits for its own list, because two workers must never hold the same tray. The counter gives back what the day shift left behind, because two workers must never hold the same tray. A label gives back a slip with the time on it, because two workers must never hold the same tray. A tray writes down what the day shift left behind, because counting is cheaper than searching. On a quiet night it does not matter at all.</p>
+<p>The night shift writes down what the day shift left behind, and the front desk never notices. The front desk moves the parcels nobody claimed, which sounds slow and is not. A tray hands over the same number twice, even when the store room is full. It took us three tries to get this right.</p>
+<p>The counter waits for one parcel at a time, so that a power cut costs one parcel and not a hundred. A tray looks up the whole row, which keeps the belt short. A label waits for everything that came in before midnight, and the front desk never notices. The numbers below show why.</p>
+<p>The front desk waits for its own list, which keeps the belt short. A tray sets aside a slip with the time on it, until the counter says stop. A label sets aside one parcel at a time, because two workers must never hold the same tray. The night shift waits for one parcel at a time, and the front desk never notices. A tray writes down everything that came in before midnight, and nobody has to remember it. The checker counts the same number twice, and the front desk never notices. We tried it the other way for a week and went back.</p>
+<p>Each worker gives back the same number twice, until the counter says stop. The front desk counts the whole row, so the morning starts with an empty floor. The front desk writes down the same number twice, because counting is cheaper than searching. A label sets aside what the day shift left behind, so the morning starts with an empty floor. The belt sets aside one parcel at a time, and the front desk never notices. It is the part we would build first if we began again.</p>
+<p>The front desk gives back everything that came in before midnight, and the front desk never notices. The counter looks up the parcels nobody claimed, because counting is cheaper than searching. The counter gives back a fresh label, until the counter says stop. Most of our questions come from this one line.</p>
+<p>Each worker sets aside everything that came in before midnight, because counting is cheaper than searching. The front desk gives back one parcel at a time, and nobody has to remember it. The front desk gives back the oldest tray first, and nobody has to remember it. On a quiet night it does not matter at all.</p>
+<p>The store room hands over a slip with the time on it, which sounds slow and is not. A label writes down a fresh label, even when the store room is full. The belt gives back one parcel at a time, because counting is cheaper than searching. A label looks up everything that came in before midnight, and the front desk never notices. The night shift writes down the same number twice, which sounds slow and is not. This rule has not changed since the first version.</p>
+<p>A tray looks up the parcels nobody claimed, and the front desk never notices. The store room sets aside a slip with the time on it, so the morning starts with an empty floor. A label asks for what the day shift left behind, even when the store room is full. A late parcel looks up a fresh label, so that a power cut costs one parcel and not a hundred. The front desk sets aside its own list, and the front desk never notices. It is the part we would build first if we began again.</p>
+<p>The store room counts a fresh label, because two workers must never hold the same tray. A label signs for the whole row, so the morning starts with an empty floor. A label hands over the oldest tray first, so the morning starts with an empty floor. The checker waits for its own list, and nobody has to remember it. The store room gives back one parcel at a time, so that a power cut costs one parcel and not a hundred. The night shift looks up what the day shift left behind, until the counter says stop. The numbers below show why.</p>
+<p>The belt writes down the whole row, until the counter says stop. The checker gives back the oldest tray first, and nobody has to remember it. The night shift signs for a fresh label, which keeps the belt short. The counter hands over one parcel at a time, because two workers must never hold the same tray. The night shift asks for its own list, until the counter says stop. On a quiet night it does not matter at all.</p>
+<p>The checker writes down the whole row, so that a power cut costs one parcel and not a hundred. The belt signs for what the day shift left behind, even when the store room is full. A tray asks for the parcels nobody claimed, which keeps the belt short. On a quiet night it does not matter at all.</p></div>
+<div class="section dr-Grid-column"><div class="dr-article-content__section" id="numbers"><h2 class="dr-article-content__section-title">Numbers</h2></div></div>
+<div class="text parbase dr-Grid-column"><figure><img src="https://sorting.example/img/week.png" width="1200" height="480" alt="Parcels in a week"><figcaption>One week in spring. The dip on Thursday is the evening we moved the store.</figcaption></figure><p>A late parcel looks up the oldest tray first, because two workers must never hold the same tray. The belt signs for one parcel at a time, which sounds slow and is not. The night shift waits for everything that came in before midnight, which sounds slow and is not. A label waits for the whole row, which keeps the belt short. Each worker waits for a fresh label, and nobody has to remember it. On a quiet night it does not matter at all.</p>
+<p>A label signs for its own list, and nobody has to remember it. The counter hands over its own list, until the counter says stop. The counter counts the same number twice, even when the store room is full. It took us three tries to get this right.</p>
+<p>A label looks up one parcel at a time, which keeps the belt short. A late parcel hands over what the day shift left behind, so the morning starts with an empty floor. The front desk moves the whole row, because counting is cheaper than searching. We tried it the other way for a week and went back.</p>
+<p>A label signs for its own list, even when the store room is full. A label hands over its own list, which keeps the belt short. Each worker looks up one parcel at a time, which keeps the belt short. On a quiet night it does not matter at all.</p>
+<p>A label counts everything that came in before midnight, because counting is cheaper than searching. The counter looks up the oldest tray first, because two workers must never hold the same tray. The belt gives back everything that came in before midnight, so the morning starts with an empty floor. The front desk sets aside the same number twice, so that a power cut costs one parcel and not a hundred. It is the part we would build first if we began again.</p>
+<p>A label hands over the oldest tray first, which sounds slow and is not. The night shift looks up a slip with the time on it, until the counter says stop. The belt hands over everything that came in before midnight, even when the store room is full. Each worker writes down everything that came in before midnight, even when the store room is full. A late parcel hands over the parcels nobody claimed, and nobody has to remember it. The counter counts one parcel at a time, and nobody has to remember it. It took us three tries to get this right.</p>
+<p>A label asks for its own list, which sounds slow and is not. The front desk moves one parcel at a time, which sounds slow and is not. The belt counts its own list, because counting is cheaper than searching. We tried it the other way for a week and went back.</p>
+<p>A late parcel sets aside what the day shift left behind, which keeps the belt short. The front desk counts a slip with the time on it, even when the store room is full. The front desk looks up what the day shift left behind, so that a power cut costs one parcel and not a hundred. A tray gives back the same number twice, and nobody has to remember it. The front desk looks up the oldest tray first, and the front desk never notices. A late parcel gives back everything that came in before midnight, even when the store room is full. We tried it the other way for a week and went back.</p>
+<p>The store room writes down one parcel at a time, which sounds slow and is not. Each worker signs for everything that came in before midnight, until the counter says stop. A tray waits for the parcels nobody claimed, until the counter says stop. It took us three tries to get this right.</p>
+<p>A late parcel counts what the day shift left behind, so the morning starts with an empty floor. The night shift counts its own list, and the front desk never notices. The checker waits for its own list, which sounds slow and is not. A label asks for the whole row, so that a power cut costs one parcel and not a hundred. Each worker looks up its own list, because counting is cheaper than searching. We tried it the other way for a week and went back.</p>
+<p>A tray moves the same number twice, which sounds slow and is not. The night shift asks for a slip with the time on it, which keeps the belt short. The night shift looks up the whole row, even when the store room is full. The checker counts the oldest tray first, so that a power cut costs one parcel and not a hundred. The belt sets aside a slip with the time on it, because two workers must never hold the same tray. We tried it the other way for a week and went back.</p></div>
+<div class="section dr-Grid-column"><div class="dr-article-content__section" id="next"><h2 class="dr-article-content__section-title">What we would like to add</h2></div></div>
+<div class="text parbase dr-Grid-column"><p>The belt waits for what the day shift left behind, and the front desk never notices. A label asks for a fresh label, until the counter says stop. A tray signs for the whole row, which keeps the belt short. The night shift sets aside the whole row, until the counter says stop. On a quiet night it does not matter at all.</p>
+<p>A tray hands over the whole row, because counting is cheaper than searching. The front desk asks for what the day shift left behind, even when the store room is full. A late parcel counts what the day shift left behind, until the counter says stop. The counter counts one parcel at a time, because counting is cheaper than searching. The counter gives back what the day shift left behind, which sounds slow and is not. We tried it the other way for a week and went back.</p>
+<p>The night shift signs for its own list, because counting is cheaper than searching. A late parcel signs for the parcels nobody claimed, and the front desk never notices. Each worker writes down a slip with the time on it, because two workers must never hold the same tray. Each worker asks for the oldest tray first, so the morning starts with an empty floor. A late parcel writes down one parcel at a time, so the morning starts with an empty floor. A tray asks for the oldest tray first, so that a power cut costs one parcel and not a hundred. It is the part we would build first if we began again.</p>
+<p>A late parcel asks for one parcel at a time, even when the store room is full. The front desk writes down the parcels nobody claimed, until the counter says stop. The night shift waits for one parcel at a time, and the front desk never notices. The belt gives back everything that came in before midnight, which sounds slow and is not. The night shift gives back the whole row, and nobody has to remember it. A tray asks for one parcel at a time, because counting is cheaper than searching. The numbers below show why.</p>
+<p>The belt hands over everything that came in before midnight, so the morning starts with an empty floor. The front desk hands over one parcel at a time, and the front desk never notices. The store room sets aside the whole row, until the counter says stop. It took us three tries to get this right.</p>
+<p>A tray asks for the oldest tray first, and nobody has to remember it. The counter gives back everything that came in before midnight, and nobody has to remember it. A late parcel hands over a slip with the time on it, and nobody has to remember it. A label gives back what the day shift left behind, even when the store room is full. The counter looks up a slip with the time on it, so the morning starts with an empty floor. A label asks for everything that came in before midnight, and the front desk never notices. On a quiet night it does not matter at all.</p>
+<p>The belt waits for a fresh label, so the morning starts with an empty floor. A late parcel looks up a slip with the time on it, which sounds slow and is not. The counter gives back the parcels nobody claimed, because two workers must never hold the same tray. Each worker counts a fresh label, so the morning starts with an empty floor. The store room signs for the same number twice, and nobody has to remember it. The belt looks up everything that came in before midnight, because two workers must never hold the same tray. We tried it the other way for a week and went back.</p>
+<p>The store room hands over what the day shift left behind, so the morning starts with an empty floor. A label waits for a slip with the time on it, because counting is cheaper than searching. A label signs for the whole row, which sounds slow and is not. A late parcel counts the parcels nobody claimed, so the morning starts with an empty floor. It is the part we would build first if we began again.</p>
+<p>A late parcel gives back what the day shift left behind, and nobody has to remember it. The store room hands over the same number twice, and nobody has to remember it. The front desk writes down the whole row, because two workers must never hold the same tray. The counter asks for what the day shift left behind, so that a power cut costs one parcel and not a hundred. On a quiet night it does not matter at all.</p>
+<p>The checker counts the parcels nobody claimed, and nobody has to remember it. The checker gives back the whole row, because counting is cheaper than searching. A label moves everything that came in before midnight, so the morning starts with an empty floor. The belt signs for the parcels nobody claimed, which sounds slow and is not. The store room gives back the parcels nobody claimed, so the morning starts with an empty floor. The night shift moves the parcels nobody claimed, until the counter says stop. Most of our questions come from this one line.</p></div>
+<div class="section dr-Grid-column"><div class="dr-article-content__section" id="thanks"><h2 class="dr-article-content__section-title">Thanks</h2></div></div>
+<div class="text parbase dr-Grid-column"><p>The night shift was built by five people in nine months: Ada Lindqvist-Roe, Pavel Marsh, Sunniva Hale, Oke Tamsin and the author. Many more read the drafts, found the holes and asked the question that matters most: what happens when the lights go out?</p></div>
+    </div></div>
+  </div></div>
+  <hr>
+  <div class="dr-tags">// Tags <ul><li><a href="/machines">Machines</a></li><li><a href="/rows">rows</a></li><li><a href="/parcels">parcels</a></li></ul></div>
+  <div class="dr-related"><div class="dr-related__card"><a href="/11"><img src="https://sorting.example/img/card-11.png" width="360" height="200" alt=""><p class="dr-related__title">Labels that survive the rain</p><p class="dr-related__date">11 May 2026</p></a></div>
+<div class="dr-related__card"><a href="/12"><img src="https://sorting.example/img/card-12.png" width="360" height="200" alt=""><p class="dr-related__title">A year of counting trays</p><p class="dr-related__date">12 May 2026</p></a></div>
+<div class="dr-related__card"><a href="/13"><img src="https://sorting.example/img/card-13.png" width="360" height="200" alt=""><p class="dr-related__title">Why our belts turn left</p><p class="dr-related__date">13 May 2026</p></a></div></div>
+  <footer class="dr-footer"><ul>
+          <li><a class="dr-link" href="/contact">Contact</a></li>
+          <li><a class="dr-link" href="/terms">Terms</a></li>
+          <li><a class="dr-link" href="/privacy">Privacy</a></li>
+          <li><a class="dr-link" href="/cookies">Cookies</a></li>
+          <li><a class="dr-link" href="/help">Help</a></li>
+  </ul><button type="button">Back to top</button></footer>
+  <script>window.ready = true;</script>
+</body>
+</html>

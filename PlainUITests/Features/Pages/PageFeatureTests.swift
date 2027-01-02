@@ -308,6 +308,23 @@ final class PageFeatureTests: XCTestCase {
         closeMenu(app)
     }
 
+    /// Reader where content blocking stops a picture and a film: no frame, no sign, no gap.
+    func testCaptureReaderWithStoppedPictures() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        let app = try launch()
+        // The first launch on a simulator compiles the rule lists in the background.
+        let blocked = app.webViews.staticTexts["Ad blocked"], deadline = Date().addingTimeInterval(90)
+        repeat { app.submit(server.address("/blocking")) } while !blocked.waitFor(timeout: 3) && Date() < deadline
+        app.go(to: server.address("/article-pictures"), heading: "The Picture Page")
+        pause(1.5)
+        attachEveryScreen("stopped-page")
+        openPageMenu(app)
+        app.buttons["menu.reader"].tap()
+        XCTAssertTrue(app.webViews["readerView"].waitFor(timeout: 10))
+        pause(1.5)
+        attachEveryScreen("stopped-reader")
+    }
+
     /// `TEST_RUNNER_PLAIN_CAPTURE=1`, which the matrix sets: an article in the reader, a French
     /// article's page sheet (the tile's language pair), the reader translated, and on a regular
     /// width (the Duo's inner screen) the side pane's reader at its narrow width and at Full Width.

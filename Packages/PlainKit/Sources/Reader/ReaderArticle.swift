@@ -18,7 +18,7 @@ public struct ReaderArticle: Sendable, Equatable, Codable {
     public var dir: String?
     /// A short summary: the page's description, or the first paragraph.
     public var excerpt: String?
-    /// The label some sites put over the title ("Biz & IT —"), taken out of the body so it doesn't
+    /// The label some sites put over the title ("Boats & Tides —"), taken out of the body so it doesn't
     /// read as a heading.
     public var eyebrow: String?
     /// The one-sentence summary under the title (a "deck" or "dek"), taken out of the body.

@@ -86,6 +86,9 @@ import Testing
             try await eventually("nothing is sent") { await ben.engine.isSendingForTest == false }
         }
 
+        /// No event says that a look made no try: one would show in this pause.
+        func nothingFollows() async throws { try await Task.sleep(for: .milliseconds(700)) }
+
         /// Ben's next connect, with everything it does.
         func connectAgain() async throws {
             await server.dropStreams()
@@ -397,7 +400,7 @@ import Testing
             _ = try await l.ben.engine.refreshDevices(l.account)
             l.clock.move(60_000)
         }
-        try await Task.sleep(for: .seconds(1))
+        try await l.nothingFollows()
         #expect(await l.copies() == before)
         #expect(await l.ben.engine.triesForTest == tries)
         #expect(await l.notDelivered(texts[0]) == ["ana"])
@@ -438,7 +441,7 @@ import Testing
         let before = await l.copies(), tries = await l.ben.engine.triesForTest
         _ = try await l.ben.engine.refreshDevices(l.account)
         _ = try await l.ben.engine.refreshDevices(cy)
-        try await Task.sleep(for: .seconds(1))
+        try await l.nothingFollows()
         #expect(await l.copies() == before)
         #expect(await l.ben.engine.triesForTest == tries)
         await l.stop()
@@ -470,7 +473,7 @@ import Testing
         l.clock.move(-3_600_000)
         let set = await l.copies()
         _ = try await l.ben.engine.refreshDevices(l.account)
-        try await Task.sleep(for: .milliseconds(200))
+        try await l.nothingFollows()
         #expect(await l.copies() == set)
         // Ten minutes: at once, then after 0.5, 1, 2, 5, 15, 30, 60 and 300 seconds at the earliest.
         #expect(ids.count - start >= 5 && ids.count - start <= 9, "\(ids.count - start) tries")
@@ -478,7 +481,7 @@ import Testing
         #expect(more <= 2 * (ids.count - start), "\(more) requests beside the looks")
         let last = await l.copies()
         _ = try await l.ben.engine.refreshDevices(l.account)
-        try await Task.sleep(for: .milliseconds(200))
+        try await l.nothingFollows()
         #expect(await l.copies() == last, "a look in the rest made a try")
         await l.ben.engine.resendOwedExclusions()
         try await eventually("a connect tries at once") { await l.copies() != last }
@@ -494,7 +497,7 @@ import Testing
         try await l.offer(from: Self.hourAgo, listVersion: head.list.version + 1)
         await l.server.setDormant(l.phone, false)
         _ = try await l.ben.engine.refreshDevices(l.account)
-        try await Task.sleep(for: .milliseconds(500))
+        try await l.nothingFollows()
         #expect(await l.copies() == before)
         #expect(await l.count("SELECT count(*) FROM outbox WHERE kind = 0") == 0, "a copy was refused for good")
         let next = try SignedDeviceList(
@@ -529,7 +532,7 @@ import Testing
         await l.server.setDormant(l.phone, false)
         let before = await l.copies()
         for _ in 0..<5 { _ = try await l.ben.engine.refreshDevices(l.account) }
-        try await Task.sleep(for: .seconds(1))
+        try await l.nothingFollows()
         #expect(await l.copies() == before)
         await l.server.setSendsDateHeader(true)
         _ = try await l.ben.engine.refreshDevices(l.account)

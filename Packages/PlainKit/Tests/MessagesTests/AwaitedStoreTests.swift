@@ -215,8 +215,13 @@ import Testing
         await ben.engine.tellOwnDevices()
         #expect(try await told() == first)
         s.clock.advance(1.1 * day)
-        await ben.engine.tellOwnDevices()
-        #expect(try await told() > first)
+        // At once, or after what the outbox does now; a try that met a change goes again an hour later.
+        try await eventually("told again") {
+            await ben.engine.tellOwnDevices()
+            if let now = try? await s.count("SELECT json_extract(value, '$.takenAt') FROM engine_value WHERE key = 'can.told'"), now > first { return true }
+            s.clock.advance(3_600)
+            return false
+        }
         await second.engine.setActive(false)
         await second.probe.stop()
         await s.stop()

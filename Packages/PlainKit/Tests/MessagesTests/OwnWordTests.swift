@@ -223,10 +223,11 @@ extension MessagesEngine {
             // The word itself rests, so each own bundle is one of these.
             try db.setEngineValue(MessagesEngine.WordRest.key, try JSONEncoder().encode(MessagesEngine.WordRest(until: UInt64(Date().timeIntervalSince1970 * 1000) + 3_600_000)))
         }
+        try await s.isStill()
+        let before = await s.words
         try await s.queue(BodyEncoder.syncPrefs(readReceipts: true))
         try await s.queue(BodyEncoder.syncDeleteConversation(.random(), throughSeq: 3, deleteID: .random()))
         try await s.queue(BodyEncoder.syncCan())
-        let before = await s.words
         await s.ana.engine.setActive(true)
         try await eventually("nothing on its way") { await s.count("SELECT count(*) FROM outbox") == 0 }
         #expect(await s.words == before + 2)

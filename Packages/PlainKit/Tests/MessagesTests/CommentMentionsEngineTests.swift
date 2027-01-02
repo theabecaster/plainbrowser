@@ -1993,8 +1993,11 @@ import Testing
         #expect(await unsendsDone(ana, id) == 0)
         #expect(await mentionCards(ben.device, in: ben.dm).count == 1)
         try await ana.healWrites(.insert, on: "outbox")
-        await ana.engine.commentMentionsUpkeep()
-        #expect(await unsendsDone(ana, id) == 1)
+        // Returns at once while the engine's own upkeep runs, so what that one does is waited for.
+        try await eventually("the unsend is made") {
+            await ana.engine.commentMentionsUpkeep()
+            return await unsendsDone(ana, id) == 1
+        }
         try await eventually("ben's card is taken back") { await unsentCount(ben.device, in: ben.dm) == 1 }
         await stop([ana, ben.device])
     }

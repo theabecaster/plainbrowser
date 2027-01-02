@@ -516,7 +516,8 @@ enum ReactionTarget: Equatable, Sendable {
 }
 
 /// The photo a notification shows: the first item of a `media` message, when it is a picture whose
-/// sealed object is at most `NotificationChoices.pictureMaxBytes`.
+/// sealed object is at most `NotificationChoices.pictureMaxBytes`. None for a `later` one: its object may
+/// not be up yet.
 public struct NotificationPicture: Equatable, Sendable {
     public let id: ID16
     public let key: Data
@@ -531,7 +532,7 @@ public struct NotificationPicture: Equatable, Sendable {
     }
 
     init?(_ body: Body) {
-        guard case .media(let items, _) = body, let first = items.first, first.type != .mp4,
+        guard case .media(let items, _) = body, let first = items.first, first.type != .mp4, !first.later,
               first.size > 0, first.size <= UInt64(NotificationChoices.pictureMaxBytes)
         else { return nil }
         id = first.id

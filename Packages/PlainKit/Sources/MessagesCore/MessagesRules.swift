@@ -60,6 +60,14 @@ public enum MessagesRules {
     public static let snapshotAvatarMaxBytes = 64 << 10
     /// Small enough that the same file serves the extensions' avatars (§14).
     public static let profilePhotoMaxBytes = snapshotAvatarMaxBytes
+    public static let maxMediaItems: UInt64 = 10
+    /// The highest `n` of an `edit` `object`: it counts one photo's objects, and a resend makes few.
+    public static let maxObjectEdits: UInt64 = 1000
+    /// What a device says it takes (§9 `receipt`, `can`): room for other words, never for a flood.
+    public static let maxAbilities = 16
+    public static let maxAbilityScalars = 32
+    /// The word: it shows a photo's message before the photo's object is up.
+    public static let canLater = "later"
     public static let attachmentChunkBytes = 65536
     public static let attachmentTagBytes = 16
     /// The server's cap, and the plaintext's padding, which hides the name's length.

@@ -238,6 +238,8 @@ nonisolated public struct ChatMedia: Identifiable, Hashable, Sendable {
         case remote
         /// Loading now (`MessagesUIModel.transfer(of:)` has the fraction).
         case loading
+        /// Its sender's phone still sends it: the soft preview alone, which no tap or wait makes sharp.
+        case awaited
         /// Expired on the server or failed for good: "No longer available".
         case unavailable
     }

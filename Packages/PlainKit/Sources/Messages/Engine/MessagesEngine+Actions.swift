@@ -1628,6 +1628,7 @@ extension MessagesEngine {
                 if active { await markRead(conversationID: conversationID) }
                 await friendMayBeBack(in: conversation)
                 startVisibleSignal()
+                askForAwaitedPhotos()
                 await syncOpenChatLoads()
             } else if wasVisible {
                 s.readOwed.remove(conversation)

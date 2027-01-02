@@ -69,7 +69,9 @@ extension MessagesEngine {
         // Only a change to a group's name or photo is kept: saying one again (`of`) or asking for
         // the photo changes nothing.
         case .groupMeta(_, .wantPhoto), .groupMeta(_, .photo(_, _, of: .some)), .groupMeta(_, .noPhoto(of: .some)), .groupMeta(_, .name(_, of: .some)): false
-        case .reaction, .editText, .editCard, .unsend, .receipt, .profile, .groupMeta, .sync: true
+        // What a device can take is true only now.
+        case .sync(.can): false
+        case .reaction, .editText, .editCard, .editObject, .unsend, .receipt, .profile, .groupMeta, .sync: true
         case .resendRequest, .resend, .typing: false
         }
     }
@@ -638,7 +640,10 @@ extension MessagesEngine {
         guard let row = try Row.fetchOne(
             db, sql: "SELECT id, seq, author_device FROM message WHERE conversation_id = ? AND author_id = ? AND client_id = ?",
             arguments: [conversationRow, authorRow, entry.client.bytes]
-        ) else { return nil }
+        ) else {
+            try forgetEdits(of: entry.target, in: db)
+            return nil
+        }
         try db.execute(sql: "DELETE FROM message WHERE id = ?", arguments: [row["id"] as Int64])
         try dropUnanswered(entry.client, answered: false, in: db)
         try recountUnread(conversationRow, in: db)
@@ -774,7 +779,7 @@ extension MessagesEngine {
     /// Applied whether or not the conversation is here yet. It needs no sender check: only the
     /// account's devices can seal under its history key. Throws when it could not be stored: the
     /// record waits where it is in the log.
-    private func applyDeleted(_ d: HistoryRecord.Deleted, id: Data) async throws -> Bool {
+    func applyDeleted(_ d: HistoryRecord.Deleted, id: Data) async throws -> Bool {
         guard let store else { return false }
         let entry = DeletedEntry(conversation: d.conversation, author: d.author, client: d.client, seq: d.seq, at: d.at)
         let keys = accountDataKeys()
@@ -1668,7 +1673,7 @@ extension MessagesEngine {
 
     /// "Message unsent" where it stood. A copy of the message this device holds loses its words, as
     /// the unsend did on the device that wrote this.
-    private func applyUnsentPlace(_ u: HistoryRecord.Unsent, id: Data, keys: AccountData.Keys) async throws -> Bool {
+    func applyUnsentPlace(_ u: HistoryRecord.Unsent, id: Data, keys: AccountData.Keys) async throws -> Bool {
         guard let store else { return false }
         let now = nowMs
         let outcome = try await store.write("messages.historyUnsent") { db -> (changed: Bool, erased: Bool, forget: [ForgetTarget], parked: [ParkedEffect]) in
@@ -1712,6 +1717,7 @@ extension MessagesEngine {
                 ]
             )
             try Self.bumpConversation(conversationID, seq: u.seq, unread: false, in: db)
+            try Self.forgetEdits(of: Self.historyTarget(u.conversation, u.author, u.client), in: db)
             // What waited for the message finds it unsent and changes nothing, except a receipt
             // from a build without group positions, which still moves its reader to this place.
             let parked = try Row.fetchAll(

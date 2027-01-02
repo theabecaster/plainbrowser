@@ -41,6 +41,14 @@ final class PhotoComingCaptureTests: XCTestCase {
             return left.isEmpty
         }
     }
+    /// For every screen: a photo whose sender is not done, just before it starts to come, and then here.
+    func testAwaited() throws {
+        try play("awaited") { _, elapsed in
+            guard elapsed >= 4 else { return false }
+            self.shot("awaited-photo")
+            return true
+        }
+    }
     func testCostOfNoneAndOne() throws { try play("cost0-120,cost1-300", limit: 460) }
     func testCostOfSix() throws { try play("cost6-300", limit: 340) }
 

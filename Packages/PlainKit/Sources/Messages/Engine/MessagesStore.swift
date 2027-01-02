@@ -824,6 +824,24 @@ final class MessagesStore: Sendable {
                     """)
             }
         }
+        // A photo whose message is here before its object (S12.1), and the devices that take one.
+        m.registerMigration("m34.awaited-photo") { db in
+            try db.execute(sql: """
+                ALTER TABLE attachment ADD COLUMN later INTEGER NOT NULL DEFAULT 0;
+                ALTER TABLE attachment ADD COLUMN object_n INTEGER NOT NULL DEFAULT 0;
+                ALTER TABLE attachment ADD COLUMN asked_at INTEGER NOT NULL DEFAULT 0;
+                ALTER TABLE attachment ADD COLUMN asks INTEGER NOT NULL DEFAULT 0;
+                CREATE INDEX attachment_on_awaited ON attachment(message_id) WHERE later = 1 AND object_n = 0;
+                CREATE TABLE device_can (
+                  device_id TEXT PRIMARY KEY NOT NULL,
+                  account_id TEXT NOT NULL,
+                  later INTEGER NOT NULL,
+                  told_at INTEGER NOT NULL,
+                  denied_at INTEGER NOT NULL
+                ) WITHOUT ROWID;
+                CREATE INDEX device_can_on_account ON device_can(account_id);
+                """)
+        }
         return m
     }
 

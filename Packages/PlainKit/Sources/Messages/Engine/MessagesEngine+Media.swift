@@ -1650,17 +1650,18 @@ extension MessagesEngine {
         case .media(let items, _):
             for (position, ref) in items.enumerated() {
                 let video = ref.type == .mp4
-                let loads = !video || AttachmentCipher.plaintextLength(objectLength: Int(ref.size)).map { $0 <= FixedChoices.messagesAutoLoadVideoBytes } == true
+                let loads = video
+                    ? AttachmentCipher.plaintextLength(objectLength: Int(ref.size)).map { $0 <= FixedChoices.messagesAutoLoadVideoBytes } == true : !ref.later
                 try db.execute(
                     sql: """
                         INSERT INTO attachment (message_id, server_id, position, kind, direction, byte_size, sha256, key, mime, width, height, duration_ms,
-                          state, expires_at, thumb, auto, updated_at)
-                        VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)
+                          state, expires_at, thumb, auto, later, updated_at)
+                        VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)
                         """,
                     arguments: [
                         messageID, ref.id.uuidString, position, (video ? StoredAttachmentKind.video : .photo).rawValue, Int64(clamping: ref.size),
                         ref.sha256.raw, ref.key, ref.type.rawValue, Int64(clamping: ref.w), Int64(clamping: ref.h), ref.durationMs.map { Int64(clamping: $0) },
-                        Int64(clamping: ref.expiresAt), ref.thumb, loads, Int64(nowMs),
+                        Int64(clamping: ref.expiresAt), ref.thumb, loads, ref.later, Int64(nowMs),
                     ]
                 )
                 if loads { auto.append(db.lastInsertedRowID) }
@@ -1797,7 +1798,7 @@ extension MessagesEngine {
                           sql: """
                           SELECT a.id, a.state FROM attachment a JOIN message m ON m.id = a.message_id
                           WHERE m.conversation_id = ? AND m.client_id = ? AND m.state != 4 AND a.position = ? AND a.kind IN (0, 1, 4) AND a.state IN (0, 1, 3)
-                            AND a.key IS NOT NULL
+                            AND a.key IS NOT NULL AND NOT \(Self.awaitedSQL)
                           ORDER BY m.id LIMIT 1
                           """,
                           arguments: [conversationRow, client.bytes, index]
@@ -1867,14 +1868,17 @@ extension MessagesEngine {
         struct Load: Sendable {
             let serverID: String, key: Data, sha256: Data, size: Int64, mime: String, kind: Int64, expiresAt: Int64, attempts: Int64
             let client: Data, conversation: String, auto: Bool, position: Int
+            /// Asked for by the id of its first message: only its sender knows more of it.
+            let isFirstID: Bool
         }
         let load = await startStore.attempt("messages.claimLoad") { db -> Load? in
             guard let r = try Row.fetchOne(
                 db,
                 sql: """
-                    SELECT a.server_id, a.key, a.sha256, a.byte_size, a.mime, a.kind, a.expires_at, a.attempts, a.auto, a.position, m.client_id, c.server_id AS conversation
+                    SELECT a.server_id, a.key, a.sha256, a.byte_size, a.mime, a.kind, a.expires_at, a.attempts, a.auto, a.position, m.client_id, c.server_id AS conversation,
+                      a.later = 1 AND a.object_n = 0 AS first_id
                     FROM attachment a JOIN message m ON m.id = a.message_id JOIN conversation c ON c.id = m.conversation_id
-                    WHERE a.id = ? AND a.state = 0 AND m.state != 4
+                    WHERE a.id = ? AND a.state = 0 AND m.state != 4 AND NOT \(Self.awaitedSQL)
                     """,
                 arguments: [row]
             ), let serverID: String = r["server_id"], let key: Data = r["key"], let sha: Data = r["sha256"] else { return nil }
@@ -1882,7 +1886,7 @@ extension MessagesEngine {
             return Load(
                 serverID: serverID, key: key, sha256: sha, size: r["byte_size"], mime: r["mime"] ?? "", kind: r["kind"], expiresAt: r["expires_at"] ?? 0,
                 attempts: r["attempts"], client: r["client_id"], conversation: r["conversation"], auto: (r["auto"] as Int64) == 1,
-                position: Int(r["position"] as Int64)
+                position: Int(r["position"] as Int64), isFirstID: (r["first_id"] as Int64) == 1
             )
         }
         guard s.live, let load = load ?? nil, let client = ID16(blob: load.client), let sha256 = Bytes32(load.sha256) else { return }
@@ -1901,7 +1905,7 @@ extension MessagesEngine {
                         try db.execute(sql: "UPDATE attachment SET state = 0 WHERE id = ? AND state = 1 AND server_id = ?", arguments: [row, load.serverID])
                         return db.changesCount > 0
                     }) {
-                        if !isThere, s.live { dropIncoming(row: row, serverID: load.serverID) }
+                        if !isThere, s.live, await !isNamedAgain(row, load.serverID) { dropIncoming(row: row, serverID: load.serverID) }
                         return true
                     }
                     if attempt < 3 { await config.sleep(FixedChoices.messagesWriteRetryDelay) }
@@ -1944,7 +1948,7 @@ extension MessagesEngine {
                         try db.execute(
                             sql: """
                                 UPDATE attachment SET state = ?, file_name = ?, attempts = CASE WHEN ? THEN 1 ELSE attempts + ? END, next_attempt_at = ?, updated_at = ?,
-                                  key = CASE WHEN ? = 4 THEN NULL ELSE key END, auto = CASE WHEN ? THEN 0 ELSE auto END WHERE id = ?
+                                  key = CASE WHEN ? = 4 AND later = 0 THEN NULL ELSE key END, auto = CASE WHEN ? THEN 0 ELSE auto END WHERE id = ?
                                 """,
                             arguments: [state.rawValue, file, moved, retryAt == nil && !givesUp ? 0 : 1, Int64(retryAt ?? 0), Int64(stamp), state.rawValue, givesUp, row]
                         )
@@ -1978,10 +1982,15 @@ extension MessagesEngine {
             emit(.messagesChanged(conversationID: conversation))
             if installed == true { s.nextTries[row] = retryAt }
         }
-        // Gone on the server (S12.1, its hour of margin): "No longer available".
-        guard UInt64(max(0, load.expiresAt)) > now + 3_600_000 || load.expiresAt == 0 else { return await finish(state: .expired) }
+        /// Not on the server, which of a first id says only that its sender is not done: it waits again.
+        func gone(_ state: StoredAttachmentState) async {
+            if load.isFirstID { await finish(state: .remote, givesUp: true) } else { await finish(state: state) }
+        }
+        // Gone on the server (S12.1, its hour of margin): "No longer available". A first id's time is
+        // that of an upload still on its way.
+        guard load.isFirstID || UInt64(max(0, load.expiresAt)) > now + 3_600_000 || load.expiresAt == 0 else { return await finish(state: .expired) }
         let limit = load.kind == StoredAttachmentKind.photo.rawValue ? FixedChoices.messagesPhotoMaxBytes : FixedChoices.messagesVideoMaxBytes
-        guard load.size > 0, load.size <= Int64(limit) else { return await finish(state: .failed) }
+        guard load.size > 0, load.size <= Int64(limit) else { return await finish(state: .failed, givesUp: load.isFirstID) }
         let object = SealedObject(row: row, serverID: load.serverID, size: Int(load.size), sha256: sha256)
         let afterDecrypt = decryptAfterFinishForTest
         var decryptStarted = false
@@ -2056,8 +2065,8 @@ extension MessagesEngine {
         } catch let refusal as BucketRefusal {
             switch refusal.status {
             case 429, 500...: await failLoad(row, load.attempts, auto: load.auto, byItself: byItself, moved: gotFurther(object), finish: finish)
-            case 410: await finish(state: .expired)
-            default: await finish(state: .failed)
+            case 410: await gone(.expired)
+            default: await gone(.failed)
             }
         } catch let error as APIError where error.isUnknownOutcome || {
             if case .http(let status, _, _, _) = error { return status >= 500 || status == 429 }
@@ -2065,11 +2074,11 @@ extension MessagesEngine {
         }() {
             await failLoad(row, load.attempts, auto: load.auto, byItself: byItself, moved: gotFurther(object), finish: finish)
         } catch let error as APIError {
-            if case .http(410, _, _, _) = error { return await finish(state: .expired) }
-            await finish(state: .failed)
+            if case .http(410, _, _, _) = error { return await gone(.expired) }
+            await gone(.failed)
         } catch is AttachmentError {
             // A wrong length, hash or chunk: refused whole, and never asked for again.
-            await finish(state: .failed)
+            await finish(state: .failed, givesUp: load.isFirstID)
         } catch {
             guard s.live else { return }
             await failLoad(row, load.attempts, auto: load.auto, byItself: byItself, moved: gotFurther(object), finish: finish)
@@ -2142,7 +2151,8 @@ extension MessagesEngine {
             db,
             sql: """
                 SELECT id, message_id, position, kind, direction, state, file_name, width, height, duration_ms, thumb, title, mime, byte_size,
-                  auto = 1 AND (kind IN (0, 1) OR attempts = 0 AND next_attempt_at = 0) AS comes
+                  auto = 1 AND (kind IN (0, 1) OR attempts = 0 AND next_attempt_at = 0) AS comes,
+                  \(awaitedSQL(nil)) AS awaited
                 FROM attachment WHERE kind IN (0, 1, 4) AND message_id IN (\(ids.map { _ in "?" }.joined(separator: ","))) ORDER BY message_id, position
                 """,
             arguments: StatementArguments(ids)
@@ -2154,9 +2164,11 @@ extension MessagesEngine {
             case .stored, .finalized: file == nil ? .unavailable : .ready
             // One that loads by itself never says "Tap to load": not before its first try, and a photo
             // or video not between two.
+            case .remote where (r["awaited"] as Int64) == 1: .awaited
             case .remote: (r["comes"] as Int64) == 1 || waiting.contains(r["id"]) ? .loading : .remote
             case .downloading: .loading
             case .local, .uploading: .uploading
+            case .failed where (r["awaited"] as Int64) == 1: .awaited
             case .failed, .expired, .deleted, .cancelled: .unavailable
             }
             let encrypted = Int(r["byte_size"] as Int64)

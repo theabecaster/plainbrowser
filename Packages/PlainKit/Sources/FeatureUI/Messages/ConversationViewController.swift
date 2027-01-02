@@ -5221,7 +5221,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 load(message.id, item: 0)
             case .loading:
                 openWhenHere = (message.id, 0, true)
-            case .unavailable:
+            case .awaited, .unavailable:
                 Haptic.nothingThere.play(in: view)
             }
         case .item(let index):
@@ -5235,6 +5235,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             case .remote:
                 Signposts.signposter.emitEvent(Signposts.messagesLoadMedia, "media")
                 load(message.id, item: index)
+            case .awaited:
+                Haptic.nothingThere.play(in: view)
             case .unavailable:
                 Haptic.nothingThere.play(in: view)
                 host?.conversation(self, say: MessagesWording.noLongerAvailable)
@@ -5272,7 +5274,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             if wish.began { openWhenHere = nil }
         case .loading:
             openWhenHere?.began = true
-        case .unavailable:
+        case .awaited, .unavailable:
             openWhenHere = nil
         case .ready:
             openWhenHere = nil

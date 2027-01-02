@@ -640,10 +640,14 @@ extension MessagesEngine {
         var clear: [String] = []
         var testDescription: String { migration }
 
-        static let parts = Missing(migration: "m30.upload-parts", undo: [
+        /// Columns that came to the same table later are taken back with it: one added late would stand
+        /// behind them, and the store would not read as a new one.
+        var migrations: Set<String> { undo.contains("DROP TABLE device_can") ? [migration, "m34.awaited-photo"] : [migration] }
+
+        static let parts = Missing(migration: "m30.upload-parts", undo: AwaitedStoreTests.undo + [
             "DROP TRIGGER attachment_upload_ad", "DROP TRIGGER attachment_upload_au", "DROP TABLE upload_end",
             "ALTER TABLE attachment DROP COLUMN whole_cut", "ALTER TABLE attachment DROP COLUMN replaced",
-        ])
+        ], clear: awaitedPhoto.clear)
         static let heldRoom = Missing(migration: "m32.held-room", undo: [
             "DROP INDEX held_envelope_on_conversation", "DROP INDEX held_envelope_on_version", "DROP INDEX held_envelope_on_sender",
             "DROP INDEX held_commit_on_actor", "ALTER TABLE held_envelope DROP COLUMN membership_version",
@@ -655,11 +659,12 @@ extension MessagesEngine {
             "DROP INDEX receive_failure_to_ask", "ALTER TABLE sent_audience DROP COLUMN notify",
             "ALTER TABLE sent_audience DROP COLUMN asked_at", "ALTER TABLE sent_audience DROP COLUMN answered_at",
         ], clear: ["DELETE FROM sent_record"])
+        static let awaitedPhoto = Missing(migration: "m34.awaited-photo", undo: AwaitedStoreTests.undo, clear: ["DELETE FROM device_can"])
     }
 
     /// A phone may lack any one of these migrations and have the later ones: the one it lacks is applied late, the
     /// store is then as a new one, and the whole upload that waited goes on.
-    @Test(.timeLimit(.minutes(2)), arguments: [Missing.parts, .heldRoom, .askAgain])
+    @Test(.timeLimit(.minutes(2)), arguments: [Missing.parts, .heldRoom, .askAgain, .awaitedPhoto])
     func aStoreTakesAMigrationItLacksLate(missing: Missing) async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: "upload-late-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -704,9 +709,9 @@ extension MessagesEngine {
         #expect(rows["attachment"]?.count == 1 && rows["outbox"]?.isEmpty == false)
         try await pool.write { db in
             for sql in missing.undo { try db.execute(sql: sql) }
-            try db.execute(sql: "DELETE FROM grdb_migrations WHERE identifier = ?", arguments: [missing.migration])
+            for one in missing.migrations { try db.execute(sql: "DELETE FROM grdb_migrations WHERE identifier = ?", arguments: [one]) }
         }
-        #expect(try await pool.read { try MessagesStore.migrator.appliedMigrations($0) } == MessagesStore.migrator.identifiers.filter { $0 != missing.migration })
+        #expect(try await pool.read { try MessagesStore.migrator.appliedMigrations($0) } == MessagesStore.migrator.identifiers.filter { !missing.migrations.contains($0) })
         #expect(try await pool.read { try schema($0) } != new)
         try MessagesStore.migrator.migrate(pool)
         #expect(try await pool.read { try schema($0) } == new)

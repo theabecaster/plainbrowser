@@ -3,9 +3,11 @@ import BrowserCore
 import Foundation
 @testable import Messages
 import MessagesCore
+import Synchronization
 import Testing
 
-struct VideoPreparingTests {
+/// One after another: a simulator decodes only so many videos at once.
+@Suite(.serialized) struct VideoPreparingTests {
     private struct Clip: ~Copyable {
         let folder = FileManager.default.temporaryDirectory.appending(path: "video-preparing-\(UUID().uuidString)", directoryHint: .isDirectory)
         var file: URL { folder.appending(path: "clip.mov") }
@@ -17,6 +19,8 @@ struct VideoPreparingTests {
         init(seconds: Int, side: Int = 640, block: Int = 1) async throws {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             let writer = try AVAssetWriter(outputURL: folder.appending(path: "clip.mov"), fileType: .mov)
+            // Its index comes first, so a file with a broken end still opens.
+            writer.shouldOptimizeForNetworkUse = true
             let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
                 AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: side, AVVideoHeightKey: side / 2,
             ])
@@ -134,6 +138,97 @@ struct VideoPreparingTests {
                 if done > 0.3 { withUnsafeCurrentTask { $0?.cancel() } }
             }
         }
+        #expect(!FileManager.default.fileExists(atPath: out.path))
+    }
+
+    /// Before macOS 27.2 the system's `append` can miss that its input is ready, and wait for good.
+    private static let writerIsDependable = if #available(macOS 27.2, *) { true } else { false }
+
+    /// Each side of a video runs on a queue of its own, so a wait for a sample takes no thread of
+    /// the shared pool. Detached and counted: a task that waits for good can't be ended.
+    @Test(.enabled(if: writerIsDependable)) func asManyVideosAtOnceAsThereAreCoresAllEnd() async throws {
+        guard #available(macOS 26.0, *) else { return }
+        let clip = try await Clip(seconds: 1, block: 32)
+        let count = ProcessInfo.processInfo.activeProcessorCount
+        let (ends, end) = AsyncStream.makeStream(of: (any Error)?.self)
+        for number in 0 ..< count {
+            let file = clip.file, out = clip.folder.appending(path: "out-\(number).mp4")
+            Task.detached(priority: .utility) {
+                do {
+                    try await VideoShrinker.shrink(AVURLAsset(url: file), to: out, fit: VideoFit(longSide: 320, bitrate: 600_000)) { _ in }
+                    end.yield(nil)
+                } catch { end.yield(error) }
+            }
+        }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 60) { end.finish() }
+        var ended = 0, errors: [any Error] = []
+        for await error in ends {
+            ended += 1
+            if let error { errors.append(error) }
+            if ended == count { break }
+        }
+        #expect(ended == count)
+        #expect(errors.isEmpty)
+    }
+
+    @Test(.enabled(if: writerIsDependable), .timeLimit(.minutes(1)), arguments: [0, 0.95])
+    func whatStopsAtTheStartOrTheEndStopsWhole(after share: Double) async throws {
+        guard #available(macOS 26.0, *) else { return }
+        let clip = try await Clip(seconds: 2, block: 32)
+        let out = clip.folder.appending(path: "stopped.mp4")
+        let asset = AVURLAsset(url: clip.file)
+        let caller = Mutex<Task<Void, any Error>?>(nil)
+        let work = caller.withLock { held in
+            let work = Task {
+                try await VideoShrinker.shrink(asset, to: out, fit: VideoFit(longSide: 320, bitrate: 600_000)) { done in
+                    if done > share { caller.withLock { $0?.cancel() } }
+                }
+            }
+            held = work
+            return work
+        }
+        await #expect(throws: CancellationError.self) { try await work.value }
+        #expect(!FileManager.default.fileExists(atPath: out.path))
+    }
+
+    @Test(.enabled(if: writerIsDependable), .timeLimit(.minutes(1))) func aReadThatFailsHalfWayIsAnErrorAndLeavesNoFile() async throws {
+        guard #available(macOS 26.0, *) else { return }
+        let clip = try await Clip(seconds: 2, block: 32)
+        let out = clip.folder.appending(path: "out.mp4")
+        let file = try FileHandle(forWritingTo: clip.file), size = MediaPreparer.size(of: clip.file)
+        try file.seek(toOffset: UInt64(size / 2))
+        try file.write(contentsOf: Data(repeating: 0xFF, count: size - size / 2))
+        try file.close()
+        let reached = Mutex(0.0)
+        await #expect(throws: (any Error).self) {
+            try await VideoShrinker.shrink(AVURLAsset(url: clip.file), to: out, fit: VideoFit(longSide: 320, bitrate: 600_000)) { done in
+                reached.withLock { $0 = done }
+            }
+        }
+        #expect(reached.withLock { $0 } > 0)
+        #expect(!FileManager.default.fileExists(atPath: out.path))
+    }
+
+    /// Half way, the writer's file takes no more bytes. Only files open for writing in this test's own
+    /// folder are touched, and the writer keeps those open while it is asked for more.
+    @Test(.enabled(if: writerIsDependable), .timeLimit(.minutes(1))) func aWriteThatFailsHalfWayIsAnErrorAndLeavesNoFile() async throws {
+        guard #available(macOS 26.0, *) else { return }
+        let clip = try await Clip(seconds: 2, block: 32)
+        let out = clip.folder.appending(path: "out.mp4"), name = clip.folder.lastPathComponent
+        let closed = Mutex(0)
+        await #expect(throws: (any Error).self) {
+            try await VideoShrinker.shrink(AVURLAsset(url: clip.file), to: out, fit: VideoFit(longSide: 320, bitrate: 600_000)) { done in
+                guard done > 0.3, closed.withLock({ $0 }) == 0 else { return }
+                let readOnly = open("/dev/null", O_RDONLY)
+                defer { close(readOnly) }
+                for file in 3 ..< Int32(getdtablesize()) where file != readOnly && fcntl(file, F_GETFL) & O_ACCMODE != O_RDONLY {
+                    var path = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+                    guard fcntl(file, F_GETPATH, &path) == 0, String(cString: path).contains(name) else { continue }
+                    if dup2(readOnly, file) == file { closed.withLock { $0 += 1 } }
+                }
+            }
+        }
+        #expect(closed.withLock { $0 } > 0)
         #expect(!FileManager.default.fileExists(atPath: out.path))
     }
 

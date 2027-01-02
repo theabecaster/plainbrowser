@@ -585,7 +585,7 @@ Ship when the tests pass: the perf A/B runs alongside and never holds a build. A
 | record | Linux | a token that can write to the repository, no Apple key | Tag `tf/<build>`, then the note and the bot's help on `dev` (`scripts/lib/tf_record.py`) |
 | testers | Linux | the key | What to Test, Beta App Review, both groups (`scripts/tf-apple.mjs`) |
 
-- **Time,** measured on GitHub's Mac (Xcode 27.2): lint 6 minutes, archive 17. Signing, upload and Apple's side come on top.
+- **Time,** measured on GitHub's Mac (Xcode 27.2): lint 6 minutes, 2 to 3 of them the tools' own tests, which run only when `scripts/` or `.github/` changed since the last build; archive 17. Signing, upload and Apple's side come on top.
 - **Before you push:** `scripts/tf.sh before` gives the pipeline's own answer: ship or not, and whether the server must be promoted first. The approval of the help's text (`help-build.sh --approve`) lives on one Mac, so here **the merge is the approval**: read `scripts/help-build.sh --diff` first.
 - **After:** `scripts/tf.sh status`, `scripts/tf.sh phone` (`docs/testing.md`, "The phone check"), and pull `dev`, which has the record's commit.
 - **Pushes close together.** One run at a time; a run is never stopped half way. GitHub keeps one run waiting, the newest, and its build holds everything since the last one.

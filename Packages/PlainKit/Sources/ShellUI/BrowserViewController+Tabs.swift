@@ -282,12 +282,13 @@ extension BrowserViewController {
         }
     }
 
-    /// An empty regular tab shows, with the field open. An empty private tab left behind goes with no
-    /// trace; a private page stays in the private list as it was.
+    /// The regular tab seen last shows when it is empty, whoever opened it, else a new empty one, with
+    /// the field open. An empty private tab left behind goes with no trace; a private page stays in the
+    /// private list as it was.
     func leavePrivate() {
         Signposts.signposter.emitEvent(Signposts.privateMode, "leave")
         let left = currentTab.flatMap { $0.isPrivate && session.tabs.isEmpty($0.id) ? $0 : nil }
-        if let id = session.tabs.mostRecent(private: false), session.tabs.isFallback(id) {
+        if let id = regularTabSeenLast, session.tabs.isEmpty(id), !isShownInOtherPane(id) {
             if isShowingGallery { dismissGalleryFading() }
             showPicked(session.tabs.tab(id))
             openField(on: .newTab)
@@ -295,6 +296,12 @@ extension BrowserViewController {
             openNewTab(private: false)
         }
         if let left { dropEmptyTab(left) }
+    }
+
+    /// Of a split, whose halves leave the screen together, the half focused last.
+    private var regularTabSeenLast: TabID? {
+        guard let id = session.tabs.mostRecent(private: false) else { return nil }
+        return session.tabs.split(of: id).map { $0.tabs[$0.focused] } ?? id
     }
 
     /// A tab of the kind on screen, so a private page's "+" stays private.

@@ -89,7 +89,8 @@ the main checkout's `scripts/local.env` gives test Mac 2 (16 GB, it swaps with t
 this Mac (`local`) one simulator slot and one slot for build jobs only. On such a host a build job
 runs only in the build-only slot, never in the simulator slot, and goes past an older simulator job
 that waits for the simulator slot. So a simulator job never waits behind a build while a slot is
-free. The cost: two build jobs on that host run one after the other, even when the simulator slot
+free. `PLAIN_LOCAL_SIM=0` there keeps simulator jobs with a choice of Macs (`auto:*`) off this Mac;
+build jobs still come. The cost: two build jobs on that host run one after the other, even when the simulator slot
 is idle; send the second to the other test Mac. When unsure, leave the default: a simulator job marked build would put a second simulator on a capped
 host.
 

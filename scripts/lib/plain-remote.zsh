@@ -123,6 +123,7 @@
 #                          slot, so no simulator job waits behind a build with a slot free), and a
 #                          simulator job starts only while no other job runs there that is not a
 #                          build job (one of an older queue copy too).
+#   PLAIN_LOCAL_SIM=0      a simulator job with a choice of Macs (auto:*) never runs on this Mac.
 set -uo pipefail
 zmodload zsh/datetime
 src=$(git rev-parse --show-toplevel 2>/dev/null) || src=""
@@ -163,6 +164,9 @@ load_build_hosts
 local_slots=${PLAIN_LOCAL_SLOTS:-}
 [[ -z $local_slots && -n $main && -f $main/scripts/local.env ]] && local_slots=$(source $main/scripts/local.env >/dev/null 2>&1; print -r -- ${PLAIN_LOCAL_SLOTS:-})
 local_slots=${local_slots:-1}
+local_sim=${PLAIN_LOCAL_SIM:-}
+[[ -z $local_sim && -n $main && -f $main/scripts/local.env ]] && local_sim=$(source $main/scripts/local.env >/dev/null 2>&1; print -r -- ${PLAIN_LOCAL_SIM:-})
+[[ ${local_sim:=1} == (0|1) ]] || { echo "plain-remote: PLAIN_LOCAL_SIM is 0 or 1" >&2; exit 2; }
 [[ $local_slots == (0|1|2) ]] || { echo "plain-remote: PLAIN_LOCAL_SLOTS is 0, 1 or 2" >&2; exit 2; }
 # 0, in the environment or the main checkout's local.env, closes this Mac: the owner is using it. Asked
 # every round, so a job that waits here when it closes never starts here; a running one goes on.
@@ -855,7 +859,7 @@ owner_here() {
   local idle=$(/usr/sbin/ioreg -c IOHIDSystem -d 4 2>/dev/null | awk '/"HIDIdleTime"/ { printf "%d", $NF / 1000000000; exit }')
   [[ $idle == <0-> ]] && (( idle < owner_idle ))
 }
-[[ $host == (local|actions) || $host == auto:* ]] && ! owner_here && waiton=(local)
+[[ $host == (local|actions) || $host == auto:* ]] && ! owner_here && [[ $local_sim == 1 || $need == b || $host != auto:* ]] && waiton=(local)
 waiton+=($hosts)
 # Takes this Mac out of the hosts this job waits for once it is closed, with its ticket and mark.
 leave_closed() {

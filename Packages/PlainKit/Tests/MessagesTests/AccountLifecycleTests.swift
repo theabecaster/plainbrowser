@@ -12488,6 +12488,8 @@ import UserNotifications
                 #expect(row == .defaults)
             case .loss(let hasLoss):
                 #expect(!hasLoss)
+            case .history(let history):
+                #expect(history == .here)
             case .connection(let conn):
                 #expect(conn == .offline)
             case .setupStep(let step):

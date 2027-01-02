@@ -322,6 +322,11 @@ costs one read of the log, once.
 message was unsent, say) goes 213 days after it was parked (storage S13.3). Uploads wait 3 seconds
 (`FixedChoices.messagesHistoryUploadDelay`), so a burst of stream rows goes up as one request.
 
+**What the person sees meanwhile.** From the enrollment until one pass has reached the head after
+the queue was read to its end, this read is owed (`FirstHistoryRead`: `engine_value`
+`history.resend-deletions`, then `history.first`), and an empty list or chat says that it loads, or
+why it does not (docs/state-rules.md). A phone enrolled by a build without the mark owes nothing.
+
 Backfill is this loop on a device whose cursor is 0. A phone already set up runs the same loop and
 finds only the records its own queue missed: the seam between "before I enrolled" and "after"
 does not exist, because both come through the same idempotent apply.

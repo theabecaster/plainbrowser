@@ -35,6 +35,11 @@ actor Probe {
     private(set) var joinCodes: [JoinCodeState] = []
     private(set) var pendingJoins: [PendingJoin] = []
     private(set) var hasLoss = false
+    private(set) var history = MessagesHistoryState.here
+    /// Every change of `history`.
+    private(set) var histories: [MessagesHistoryState] = []
+    /// At some moment the list had no chat, and nothing said that more may come.
+    private(set) var saidEmpty = false
     private weak var engine: MessagesEngine?
     private var task: Task<Void, Never>?
 
@@ -49,6 +54,7 @@ actor Probe {
     func stop() { task?.cancel() }
 
     private func apply(_ event: MessagesBackendEvent) {
+        defer { if account.isReady, history == .here, conversations.isEmpty { saidEmpty = true } }
         switch event {
         case .account(let v):
             account = v
@@ -78,6 +84,9 @@ actor Probe {
             joinCodes.append(v)
         case .pendingJoins(let v): pendingJoins = v
         case .loss(let v): hasLoss = v
+        case .history(let v):
+            if history != v { histories.append(v) }
+            history = v
         default: break
         }
     }

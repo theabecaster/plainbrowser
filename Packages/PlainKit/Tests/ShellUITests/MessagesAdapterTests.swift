@@ -70,6 +70,35 @@ struct MessagesAdapterTests {
         }
     }
 
+    /// Nothing waits on a phone that has its history, a chat not read from the store yet says
+    /// nothing, and a connection that is gone is no wait.
+    @Test func theHistoryWaitFollowsTheEngineAndTheConnection() async throws {
+        let service = MessagesService.preview()
+        let model = MessagesServiceModel(service: service, defaults: UserDefaults(suiteName: "plain.test.adapter.\(UUID())")!)
+        model.isActive = true
+        await until { !model.conversations.isEmpty && service.connection != .offline }
+        let chat = try #require(model.conversations.first?.id)
+        #expect(model.historyWait == nil)
+
+        service.apply(.history(.coming))
+        #expect(model.historyWait == .coming)
+        #expect(model.historyWait(in: chat) == nil, "not read from the store yet")
+        _ = model.messages(in: chat)
+        await until { model.historyWait(in: chat) == .coming }
+
+        service.apply(.history(.stopped))
+        #expect(model.historyWait == .held(.unreachable))
+        service.apply(.history(.coming))
+        let connection = service.connection
+        service.apply(.connection(.offline))
+        #expect(model.historyWait == .held(model.connection) && model.connection != .online)
+        service.apply(.connection(connection))
+        #expect(model.historyWait == .coming)
+        service.apply(.history(.here))
+        #expect(model.historyWait(in: chat) == .coming, "the open chat has not read what came yet")
+        await until { model.historyWait == nil && model.historyWait(in: chat) == nil }
+    }
+
     #if DEBUG
     /// The engine's id can come before the list's publish, and the screen opens only what the list
     /// knows. The preview holds that publish until the start says it waits for the list, so the

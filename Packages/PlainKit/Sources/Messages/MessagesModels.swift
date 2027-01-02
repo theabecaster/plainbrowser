@@ -75,6 +75,15 @@ public enum MessagesConnection: Hashable, Sendable {
     case offline, connecting, connected
 }
 
+/// The account's history on a phone that just signed in.
+public enum MessagesHistoryState: Hashable, Sendable {
+    /// Read to its end.
+    case here
+    case coming
+    /// A read failed, and the next waits for a new connection.
+    case stopped
+}
+
 public struct Friend: Identifiable, Hashable, Sendable {
     /// The account id.
     public let id: String

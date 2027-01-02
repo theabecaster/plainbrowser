@@ -22,6 +22,11 @@ struct HistoryRetry: Sendable {
     private(set) var pending: Set<Pass> = []
     private(set) var stopped = false
     private(set) var terminal = false
+    var first = FirstHistoryRead()
+    /// A stop holds for every pass, whatever timer still waits.
+    var firstState: MessagesHistoryState {
+        !first.isOwed ? .here : stopped || first.hasStopped ? .stopped : .coming
+    }
 
     init() {}
 
@@ -83,6 +88,29 @@ struct HistoryRetry: Sendable {
     mutating func succeeded(_ pass: Pass) {
         failures.removeValue(forKey: pass)
     }
+}
+
+/// The first read of the account's log after this phone signed in: until it has reached the end, an
+/// empty list or chat may only be one whose history is still to come.
+struct FirstHistoryRead: Sendable {
+    /// In `engine_value` from the enrollment's `history.resend-deletions` to the read's end. A phone
+    /// enrolled by an older build has neither, and so owes nothing.
+    static let key = "history.first"
+    private(set) var isOwed = false
+    /// The queue brings the chats: without its end, the log's end does not say that there are none.
+    var hasQueue = false
+    /// The last pass failed, and nothing tries again by itself before the next connect.
+    private(set) var hasStopped = false
+
+    init(isOwed: Bool = false) { self.isOwed = isOwed }
+
+    static func isOwed(in db: Database) throws -> Bool {
+        try db.engineValue("history.resend-deletions") != nil || db.engineValue(key) != nil
+    }
+
+    mutating func began() { hasStopped = false }
+    mutating func stopped() { hasStopped = isOwed && hasQueue }
+    mutating func ended() { (isOwed, hasStopped) = (false, false) }
 }
 
 /// Backoff for history reads refused with a 429 (`FixedChoices.messagesHistoryReadLimitBackoff`):

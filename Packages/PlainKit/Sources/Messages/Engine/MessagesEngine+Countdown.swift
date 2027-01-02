@@ -2123,6 +2123,9 @@ extension MessagesEngine {
     /// - System artifacts without rows (pushed cards, reminders, App Group records) are checked by
     ///   `CountdownEffectsRunner`, which sets the flag. So does every arrival, send, change and
     ///   tap, before it schedules a pass.
+    ///
+    /// The same read says whether the first history read is still owed: every way a store opens comes
+    /// through here before the account shows as ready, and the list asks from then on.
     func refreshCountdownWorkLive(in targetStore: MessagesStore, account: ID16, accountTag: String? = nil) async {
         let resolvedTag: String?
         if let accountTag, !accountTag.isEmpty {
@@ -2132,10 +2135,12 @@ extension MessagesEngine {
         }
         let tag = (resolvedTag?.isEmpty == false) ? resolvedTag : nil
 
-        let dbHasWorkOpt = try? await targetStore.read { db -> Bool in
-            try Self.hasStoredCountdownWork(accountTag: tag, in: db)
+        let stored = try? await targetStore.read { db in
+            (hasWork: try? Self.hasStoredCountdownWork(accountTag: tag, in: db), owesHistory: (try? FirstHistoryRead.isOwed(in: db)) ?? false)
         }
-        let dbHasWork = dbHasWorkOpt ?? true
+        // Unknown counts as read: a phone that is not new never says that it loads.
+        scope?.historyRetry.first = FirstHistoryRead(isOwed: stored?.owesHistory ?? false)
+        let dbHasWork = stored?.hasWork ?? true
         if dbHasWork {
             countdownWorkLive = true
             return

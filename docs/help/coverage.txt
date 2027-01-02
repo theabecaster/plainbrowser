@@ -271,6 +271,7 @@ control Messages: the interface | New Message = new-message
 control Messages: the interface | New Group = groups
 control Messages: the interface | Add Friends = add-friends
 control Messages: the interface | Setup line and the empty list's setup = new-phone
+control Messages: the interface | History still to come - a passing state the screen explains in place
 control Messages: the interface | Search row - a chat works as in any messaging app; no question of its own
 control Messages: the interface | Connection line = message-not-sent
 control Messages: the interface | Gone-messages line = message-not-sent

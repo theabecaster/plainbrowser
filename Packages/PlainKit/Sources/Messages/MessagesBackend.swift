@@ -66,6 +66,7 @@ enum MessagesBackendEvent: Sendable {
     case joinedKey(Bool)
     /// Messages for this device are gone for good, and the person was not told yet.
     case loss(Bool)
+    case history(MessagesHistoryState)
     /// The quick reactions' row for the account now (`ReactionUses.quickRow`).
     case quickReactions(QuickReactions)
 }

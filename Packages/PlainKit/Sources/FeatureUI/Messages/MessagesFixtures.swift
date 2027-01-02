@@ -20,6 +20,14 @@ public final class MessagesFixtureModel: MessagesUIModel {
         case standard
         /// Signed in, nobody yet.
         case empty
+        /// A phone that just signed in: no chat yet, its history on the way, which comes after
+        /// `-PlainFixtureHistoryAfter` seconds (never without it).
+        case historyList = "history-list"
+        /// The same with a chat in the list whose messages are still to come.
+        case historyChat = "history-chat"
+        /// `history-list` and `history-chat` with the history held up: offline.
+        case historyListOffline = "history-list-offline"
+        case historyChatOffline = "history-chat-offline"
         /// The standard world, offline.
         case offline
         /// A group the user was removed from, the server out of reach, and drafts at and past the text
@@ -136,6 +144,32 @@ public final class MessagesFixtureModel: MessagesUIModel {
     public private(set) var pendingJoinIsPad: Bool?
     public private(set) var hasLoss = false
     public func lossSeen() { hasLoss = false }
+    public internal(set) var historyWait: ChatHistoryWait?
+    @ObservationIgnored private var historyPlay: Task<Void, Never>?
+
+    private func buildHistoryWait(_ scenario: Scenario) {
+        let hasChat = scenario == .historyChat || scenario == .historyChatOffline
+        let isOffline = scenario == .historyListOffline || scenario == .historyChatOffline
+        connection = isOffline ? .offline : .online
+        historyWait = isOffline ? .held(.offline) : .coming
+        build()
+        let (chats, messages, requests) = (conversations, history, requestCount)
+        requestCount = 0
+        conversations = hasChat ? chats.map { chat in
+            var chat = chat
+            (chat.preview, chat.unreadCount, chat.draft) = ("", 0, nil)
+            return chat
+        } : []
+        history = [:]
+        let arguments = ProcessInfo.processInfo.arguments
+        guard let index = arguments.firstIndex(of: "-PlainFixtureHistoryAfter"), index + 1 < arguments.count,
+              let seconds = Double(arguments[index + 1]) else { return }
+        historyPlay = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(seconds))
+            guard let self else { return }
+            (conversations, history, requestCount, historyWait) = (chats, messages, requests, nil)
+        }
+    }
     public let capabilities: ChatCapabilities = .all
     public private(set) var failure: ChatFailure?
 
@@ -292,6 +326,10 @@ public final class MessagesFixtureModel: MessagesUIModel {
         if isScroll {
             keepsWholeHistory = scenario == .scrollDeep
             buildScroll(deep: scenario == .scrollDeep)
+            return
+        }
+        if [.historyList, .historyChat, .historyListOffline, .historyChatOffline].contains(scenario) {
+            buildHistoryWait(scenario)
             return
         }
         build()

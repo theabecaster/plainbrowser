@@ -655,6 +655,13 @@ nonisolated public enum ChatConnection: Hashable, Sendable {
     case unreachable
 }
 
+/// Why an empty list or chat may still fill, on a phone that just signed in.
+nonisolated public enum ChatHistoryWait: Hashable, Sendable {
+    case coming
+    /// Nothing comes now: what the connection says, `.unreachable` after a failed read.
+    case held(ChatConnection)
+}
+
 nonisolated public enum ChatMute: CaseIterable, Hashable, Sendable {
     case hour, eightHours, week, always
 
@@ -714,6 +721,11 @@ public protocol MessagesUIModel: ChatGalleryModel {
     /// Messages sent while this phone was away are gone for good, and nobody has read so yet.
     var hasLoss: Bool { get }
     func lossSeen()
+    /// Nil once the account's history was read to its end.
+    var historyWait: ChatHistoryWait? { get }
+    /// The same for one chat: nil too until its messages were read from the store, so a chat that
+    /// has some never shows a wait.
+    func historyWait(in conversation: UUID) -> ChatHistoryWait?
     /// The list came on screen: the codes other devices show, and whether a scan can work.
     func refreshJoins()
     /// The list came on screen: what its rows show that is read only for it.
@@ -907,6 +919,8 @@ extension MessagesUIModel {
     public var setupProblemIsOffline: Bool? { nil }
     public var hasLoss: Bool { false }
     public func lossSeen() {}
+    public var historyWait: ChatHistoryWait? { nil }
+    public func historyWait(in conversation: UUID) -> ChatHistoryWait? { historyWait }
     public func refreshJoins() {}
     public func listAppears() {}
     public var requested: [ChatPerson] { [] }

@@ -2114,6 +2114,7 @@ actor MessagesEngine: MessagesBackend {
             if let deleting { continuation.yield(.commentsDeleting(deleting)) }
             // Before the account's first event, so the help log opens.
             if accountState.isReady { teamLogGate?.admit() }
+            continuation.yield(.history(s.historyRetry.firstState))
             continuation.yield(.account(accountState))
             continuation.yield(.sessionAccountID(session?.accountID))
             continuation.yield(.connection(connection))
@@ -2227,6 +2228,8 @@ actor MessagesEngine: MessagesBackend {
         }
         if accountState.isReady { teamLogGate?.admit() }
         emit(.sessionEnd(endNotice))
+        // First, so an account is never ready with its history taken for read.
+        emitHistoryState()
         emit(.account(accountState))
         emit(.signInMethod(session.flatMap { SignInMethod(rawValue: $0.method) }))
         emit(.bannedRule(session?.bannedRule))

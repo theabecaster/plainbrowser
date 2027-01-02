@@ -134,6 +134,29 @@ final class NewPhoneCaptureTests: XCTestCase {
         app.terminate()
     }
 
+    /// The list and a chat while the history is on its way, twice so the spinner is seen to turn,
+    /// then filled; and both with no connection.
+    func testCapture7History() throws {
+        for (scenario, open, screen) in [("history-list", "list", "messages.list"), ("history-chat", "conversation:0", "chat.conversation")] {
+            let app = launch(scenario: scenario, open: open, more: ["-PlainFixtureHistoryAfter", "14"])
+            XCTAssertTrue(app.descendants(matching: .any)[screen].firstMatch.waitFor(timeout: 30))
+            let busy = app.descendants(matching: .any)["messages.busy"].firstMatch
+            XCTAssertTrue(busy.waitFor(timeout: 5), "\(scenario): nothing says that it loads")
+            shot("np-\(scenario)-1")
+            pause(0.4)
+            shot("np-\(scenario)-2")
+            XCTAssertTrue(busy.waitForNonExistence(timeout: 20), "\(scenario): it still loads")
+            pause(1.5)
+            shot("np-\(scenario)-filled")
+            app.terminate()
+            let offline = launch(scenario: "\(scenario)-offline", open: open)
+            XCTAssertTrue(offline.staticTexts["messages.historyHeld"].firstMatch.waitFor(timeout: 30))
+            pause(1)
+            shot("np-\(scenario)-offline")
+            offline.terminate()
+        }
+    }
+
     // MARK: Pieces
 
     /// A hidden copy of Messages may hold the same names.
@@ -149,9 +172,9 @@ final class NewPhoneCaptureTests: XCTestCase {
         (element ?? query.firstMatch).tap()
     }
 
-    private func launch(scenario: String, open: String?) -> XCUIApplication {
+    private func launch(scenario: String, open: String?, more: [String] = []) -> XCUIApplication {
         let app = XCUIApplication.introSeen()
-        app.launchArguments += ["-PlainMessagesDesign", scenario]
+        app.launchArguments += ["-PlainMessagesDesign", scenario] + more
         if let open { app.launchArguments += ["-PlainMessagesOpen", open, "-PlainNoLaunchSearch"] }
         app.launch()
         return app

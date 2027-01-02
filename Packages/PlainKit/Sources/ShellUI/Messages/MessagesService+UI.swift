@@ -317,6 +317,19 @@ final class MessagesServiceModel: MessagesUIModel {
     var setupProblemIsOffline: Bool? { service.setupProblem.map { $0 == .offline } }
     var hasLoss: Bool { service.hasLoss && service.account.isReady }
     func lossSeen() { service.lossSeen() }
+
+    var historyWait: ChatHistoryWait? {
+        guard service.history != .here, service.account.isReady else { return nil }
+        let connection = self.connection
+        if connection != .online { return .held(connection) }
+        return service.history == .stopped ? .held(.unreachable) : .coming
+    }
+
+    func historyWait(in conversation: UUID) -> ChatHistoryWait? {
+        guard let historyWait, thread(conversation).isLoaded else { return nil }
+        return historyWait
+    }
+
     func refreshJoins() {
         if service.account.isReady { service.refreshLiveJoins() } else { service.refreshJoinAvailability() }
     }

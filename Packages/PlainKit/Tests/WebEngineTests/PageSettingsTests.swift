@@ -185,6 +185,26 @@ struct PageSettingsTests {
         try await waitUntilAsync("the page's own settings") { try await settings(webView) == .elsewhere }
     }
 
+    /// A page WebKit kept has its own settings again when it comes back, without a reload.
+    @Test func aKeptPageHasItsOwnSettingsAfterBackAndForward() async throws {
+        let (harness, tab, webView) = try await makeHarness()
+        defer { harness.cleanUp() }
+        _ = try await harness.evaluate("window.kept = 1; 0", in: tab)
+        let other = elsewhere("/ua", harness)
+        try await follow(other, harness, tab)
+        try await harness.waitForLoad(of: other, in: tab)
+        #expect(try await settings(webView) == .elsewhere)
+        _ = try await harness.evaluate("window.kept = 2; 0", in: tab)
+        tab.goBack()
+        try await harness.waitForLoad(of: harness.server.url("/a"), in: tab)
+        #expect(try await harness.evaluate("window.kept", in: tab) as? Int == 1, "the page was loaded again")
+        #expect(try await settings(webView) == .own)
+        tab.goForward()
+        try await harness.waitForLoad(of: other, in: tab)
+        #expect(try await harness.evaluate("window.kept", in: tab) as? Int == 2, "the page was loaded again")
+        #expect(try await settings(webView) == .elsewhere)
+    }
+
     /// A page that comes back from the back/forward list is the page whose settings return.
     @Test func aStoppedLoadAfterBackLeavesThatPagesSettings() async throws {
         let (harness, tab, webView) = try await makeHarness()

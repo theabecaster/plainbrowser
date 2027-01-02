@@ -2184,6 +2184,15 @@ public final class WebViewPool {
 
     func userAgent(for mode: ContentMode) -> String? { mode == .desktop ? EngineChoices.desktopUserAgent : nil }
 
+    /// A page WebKit kept still has the user agent of the page it was left for: WebKit tells a page
+    /// only of a change, and only the one on screen.
+    func userAgentReturns(_ slot: Slot, _ navigation: WKNavigation?) {
+        guard slot.hasUsedDesktopAgent, slot.contentMode.pendingIsBackForward, let tab = slot.tab,
+              !slot.hasNewerNavigation(than: navigation) else { return }
+        slot.webView.customUserAgent = userAgent(for: tab.contentMode == .desktop ? .mobile : .desktop)
+        slot.webView.customUserAgent = userAgent(for: tab.contentMode)
+    }
+
     /// `navigation` ended without a page. Another load may have set its own settings already.
     func settingsLoadEnded(_ slot: Slot, _ navigation: WKNavigation?) {
         if slot.hasSettings(of: navigation) { restorePageSettings(of: slot) }
@@ -2540,6 +2549,8 @@ extension WebViewPool {
         /// The address of the page on screen, its own moves (`pushState`) counted at once: what
         /// Stop goes back to. `committed` keeps address and history together, so it follows later.
         var shownURL: URL?
+        /// Until it has, every page in the web view has the same user agent.
+        var hasUsedDesktopAgent = false
         /// The load the rules and the user agent were last set for, until it ends or its page begins.
         struct SettingsLoad { let navigation: WKNavigation? }
         var settingsLoad: SettingsLoad?

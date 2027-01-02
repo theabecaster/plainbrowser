@@ -55,12 +55,6 @@ private final class FaultBox<Key: Hashable>: @unchecked Sendable { // test seam
         faults.removeValue(forKey: key)
     }
 
-    func clearAll() {
-        lock.lock()
-        defer { lock.unlock() }
-        faults.removeAll()
-    }
-
     func take(_ key: Key) -> Bool {
         lock.lock()
         defer { lock.unlock() }
@@ -113,10 +107,6 @@ public enum FileRead {
 
         public static func clear(_ url: URL) {
             box.clear(key(for: url))
-        }
-
-        public static func clearAll() {
-            box.clearAll()
         }
 
         static func takeFault(for url: URL) -> (any Error)? {
@@ -241,10 +231,6 @@ public enum SecretRead {
 
         public static func clear(_ item: SecretItem) {
             box.clear(item)
-        }
-
-        public static func clearAll() {
-            box.clearAll()
         }
 
         static func takeFault(for item: SecretItem) -> (any Error)? {

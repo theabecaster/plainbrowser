@@ -33,12 +33,12 @@ import Testing
         let dir = FileManager.default.temporaryDirectory
             .appending(path: "plain-r12-fileread-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let fileURL = dir.appending(path: "payload.json")
         defer {
-            FileRead.FaultSeam.clearAll()
+            FileRead.FaultSeam.clear(fileURL)
             try? FileManager.default.removeItem(at: dir)
         }
 
-        let fileURL = dir.appending(path: "payload.json")
         let missingURL = dir.appending(path: "missing.json")
         let missingParentURL = dir.appending(path: "no-such-dir/child.json")
         let subDir = dir.appending(path: "Subfolder")
@@ -157,15 +157,14 @@ import Testing
 
     @Test(.timeLimit(.minutes(2)))
     func secretReadPresentAbsentUnreadableAndDecodeFailure() throws {
-        defer { SecretRead.FaultSeam.clearAll() }
-
         #if canImport(Security)
         #expect(SecretRead.errSecItemNotFoundCode == errSecItemNotFound)
         #endif
 
         let store = InMemorySecretStore()
-        let account = ID16(Data(repeating: 0x11, count: 16))!
+        let account = ID16.random()
         let item = SecretItem.localAccountKey(account)
+        defer { SecretRead.FaultSeam.clear(item) }
         let seed = AccountKey().signing.seed
 
         // 1. Confirmed absent (store returns nil, or throws errSecItemNotFound).

@@ -6380,9 +6380,9 @@ import UserNotifications
 
     @Test(.timeLimit(.minutes(2)))
     func aTransientForgetLocalKeyOrLeftoversReadFailurePreservesFilesAndRecovers() async throws {
+        let faults = ReadFaults()
         defer {
-            FileRead.FaultSeam.clearAll()
-            SecretRead.FaultSeam.clearAll()
+            faults.end()
         }
 
         // 1. `forget-local-key`.
@@ -6405,14 +6405,14 @@ import UserNotifications
             #expect(FileManager.default.fileExists(atPath: forgetURL.path))
             let forgetBytes = try Data(contentsOf: forgetURL)
 
-            FileRead.FaultSeam.fail(forgetURL, count: 1)
+            faults.fail(forgetURL, count: 1)
             await phone.engine.forgetLocalKeyAfterSignOut()
             #expect(FileManager.default.fileExists(atPath: forgetURL.path))
             #expect(try Data(contentsOf: forgetURL) == forgetBytes)
             let waiting = try await phone.engine.readAccountsWaitingForSignOut()
             #expect(waiting == [otherAccount])
 
-            FileRead.FaultSeam.fail(forgetURL, count: 1)
+            faults.fail(forgetURL, count: 1)
             let settledWhileUnreadable = await phone.engine.settleUnresolvedKeys(token: "unused")
             #expect(settledWhileUnreadable == false)
             let settledAfterRecovery = await phone.engine.settleUnresolvedKeys(token: "unused")
@@ -6467,7 +6467,7 @@ import UserNotifications
             #expect(signOutsBefore == 0)
             #expect(settingsBefore == 0)
 
-            FileRead.FaultSeam.fail(leftoverURL)
+            faults.fail(leftoverURL)
             await phone.engine.retryPendingSignOut()
             let signOutsAfterIO = await phaseServer.exact("POST /v1/auth/sign-out")
             let settingsAfterIO = await phaseServer.exact("PUT /v1/account/settings")
@@ -6477,7 +6477,7 @@ import UserNotifications
             let pendingAfterIO = try await phone.engine.readPendingSignOutIDs()
             #expect(pendingAfterIO == [pendingID])
             #expect(try Data(contentsOf: leftoverURL) == originalLeftoverBytes)
-            FileRead.FaultSeam.clear(leftoverURL)
+            faults.clear(leftoverURL)
 
             let corruptBytes = Data("{not valid leftovers json".utf8)
             try corruptBytes.write(to: leftoverURL, options: [.atomic])
@@ -6542,7 +6542,7 @@ import UserNotifications
             try base.write(.session, oldSessionRaw)
             let fresh = FreshInstallSecrets(base, defaults: defaults, directory: freshDir)
 
-            FileRead.FaultSeam.fail(signOutsURL)
+            faults.fail(signOutsURL)
             #expect(throws: FileRead.InjectedFaultError.self) {
                 _ = try fresh.read(.session)
             }
@@ -6552,7 +6552,7 @@ import UserNotifications
             #expect(try base.read(.session) == oldSessionRaw)
             #expect(defaults.bool(forKey: FreshInstallSecrets.installedKey) == false)
 
-            FileRead.FaultSeam.clear(signOutsURL)
+            faults.clear(signOutsURL)
             #expect(try fresh.read(.session) == nil)
             #expect(defaults.bool(forKey: FreshInstallSecrets.installedKey) == true)
             #expect(try base.deviceKey() == nil)
@@ -6660,10 +6660,11 @@ import UserNotifications
     /// once the fault clears, the flow completes.
     @Test(.timeLimit(.minutes(2)))
     func leakGroupUnreadableFaultPreservesStateAndRecovers() async throws {
+        let faults = ReadFaults()
         let photoA = Data([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46, 0x0A, 0x0B, 0x0C, 0x0D])
 
         for site in LeakGroupSite.allCases {
-            defer { FileRead.FaultSeam.clearAll() }
+            defer { faults.end() }
 
             switch site {
             case .sessionFileRemoval, .localFilesStorePresence, .localFilesPhotoPresence,
@@ -6712,7 +6713,7 @@ import UserNotifications
                     try Data([1]).write(to: markerURL, options: [.atomic])
                 }
 
-                FileRead.FaultSeam.fail(faultURL)
+                faults.fail(faultURL)
 
                 let currentKey = await phone.engine.currentSessionKey
                 switch site {
@@ -6764,7 +6765,7 @@ import UserNotifications
                 #expect(FileManager.default.fileExists(atPath: storeURL.path))
                 #expect(FileManager.default.fileExists(atPath: photoURL.path))
 
-                FileRead.FaultSeam.clear(faultURL)
+                faults.clear(faultURL)
                 try await within("signOut completes after clearing \(site)") {
                     try await phone.engine.signOut()
                 }
@@ -6800,7 +6801,7 @@ import UserNotifications
                 try base.write(.session, liveToken)
                 let fresh = FreshInstallSecrets(base, defaults: defaults, directory: freshDir)
 
-                FileRead.FaultSeam.fail(sessionURL)
+                faults.fail(sessionURL)
                 #expect(throws: FileRead.InjectedFaultError.self) {
                     _ = try fresh.read(.session)
                 }
@@ -6809,7 +6810,7 @@ import UserNotifications
                 #expect(try base.signOutTokenIDs().isEmpty)
                 #expect(defaults.bool(forKey: FreshInstallSecrets.installedKey) == false)
 
-                FileRead.FaultSeam.clear(sessionURL)
+                faults.clear(sessionURL)
                 #expect(try fresh.read(.session) == liveToken)
                 #expect(try base.deviceKey() == deviceKey)
                 #expect(defaults.bool(forKey: FreshInstallSecrets.installedKey) == true)
@@ -6823,13 +6824,13 @@ import UserNotifications
                 let listURL = dir.appending(path: PendingSignOuts.fileName)
                 #expect(FileManager.default.fileExists(atPath: listURL.path))
 
-                FileRead.FaultSeam.fail(listURL)
+                faults.fail(listURL)
                 #expect(throws: FileRead.InjectedFaultError.self) {
                     try PendingSignOuts.write([], in: dir)
                 }
                 #expect(FileManager.default.fileExists(atPath: listURL.path))
 
-                FileRead.FaultSeam.clear(listURL)
+                faults.clear(listURL)
                 #expect(try PendingSignOuts.readChecked(in: dir) == [tokenID])
                 try PendingSignOuts.write([], in: dir)
                 #expect(!FileManager.default.fileExists(atPath: listURL.path))
@@ -6850,7 +6851,7 @@ import UserNotifications
                 try await phone.engine.writeJoinedKeysToForget(["\(noteAccount.hex):\(noteKey.hex)"])
                 #expect(FileManager.default.fileExists(atPath: noteURL.path))
 
-                FileRead.FaultSeam.fail(noteURL)
+                faults.fail(noteURL)
                 await #expect(throws: FileRead.InjectedFaultError.self) {
                     try await phone.engine.writeJoinedKeysToForget([])
                 }
@@ -6863,7 +6864,7 @@ import UserNotifications
                 }
                 #expect(FileManager.default.fileExists(atPath: noteURL.path))
 
-                FileRead.FaultSeam.clear(noteURL)
+                faults.clear(noteURL)
                 #expect(await phone.engine.forgetNotedJoinedKeys() == [])
                 #expect(!FileManager.default.fileExists(atPath: noteURL.path))
                 try await within("adopt succeeds after forget-joined-key clears") {
@@ -6905,12 +6906,12 @@ import UserNotifications
 
                 // `failClosed` keeps `snapshotInputs == nil`, so it tries again and never claims
                 // the removal.
-                FileRead.FaultSeam.fail(shared.trustSnapshot)
+                faults.fail(shared.trustSnapshot)
                 await phone.engine.writeTrustSnapshotIfNeeded(force: true)
                 #expect(FileManager.default.fileExists(atPath: shared.trustSnapshot.path))
                 #expect(await phone.engine.snapshotInputs == nil)
 
-                FileRead.FaultSeam.clear(shared.trustSnapshot)
+                faults.clear(shared.trustSnapshot)
                 await phone.engine.writeTrustSnapshotIfNeeded(force: true)
                 #expect(!FileManager.default.fileExists(atPath: shared.trustSnapshot.path))
 
@@ -6923,7 +6924,8 @@ import UserNotifications
     /// B must never see A's photo: its adoption is blocked until the photo is verified removed.
     @Test(.timeLimit(.minutes(2)))
     func profilePhotoPresenceFailureNeverLeaksAccountAPhotoToAccountB() async throws {
-        defer { FileRead.FaultSeam.clearAll() }
+        let faults = ReadFaults()
+        defer { faults.end() }
 
         let phaseServer = FakeServer()
         let directory = FileManager.default.temporaryDirectory
@@ -6952,7 +6954,7 @@ import UserNotifications
         let markerURL = directory.appending(path: "pending-folder-erase")
         #expect(try Data(contentsOf: photoURL) == photoA)
 
-        FileRead.FaultSeam.fail(photoURL)
+        faults.fail(photoURL)
         await #expect(throws: MessagesError.server(code: "keychain")) {
             try await within("A signOut blocked while photo unreadable") {
                 try await phone.engine.signOut()
@@ -6972,7 +6974,7 @@ import UserNotifications
 
         // 2. A partial sign-out: A's session and store went, but the photo survived beside
         // `pending-folder-erase`. Its checks fail on the live engine and after a cold restart.
-        FileRead.FaultSeam.clear(photoURL)
+        faults.clear(photoURL)
         await phone.engine.setProfilePhotoRemoveFails(true)
         try await within("A signs out leaving profile-photo.jpg behind with erase debt") {
             try await phone.engine.signOut()
@@ -6984,7 +6986,7 @@ import UserNotifications
         #expect(FileManager.default.fileExists(atPath: markerURL.path))
         #expect(await phone.engine.ownPhoto() == nil)
 
-        FileRead.FaultSeam.fail(photoURL)
+        faults.fail(photoURL)
         await phone.engine.checkEndedAccount()
         #expect(FileManager.default.fileExists(atPath: markerURL.path))
         #expect(FileManager.default.fileExists(atPath: photoURL.path))
@@ -7016,7 +7018,7 @@ import UserNotifications
         #expect(await restarted.engine.ownPhoto() == nil)
         #expect(FileManager.default.fileExists(atPath: photoURL.path))
 
-        FileRead.FaultSeam.clear(photoURL)
+        faults.clear(photoURL)
         try await within("B signs in once photo path recovers") {
             try await restarted.engine.signInForDevelopment(name: "ben")
         }
@@ -7081,7 +7083,8 @@ import UserNotifications
 
     @Test(.timeLimit(.minutes(2)))
     func leakGroupTransientThreeFailuresDoNotWedgeAndAccountRemainsUsable() async throws {
-        defer { FileRead.FaultSeam.clearAll() }
+        let faults = ReadFaults()
+        defer { faults.end() }
 
         let phaseServer = FakeServer()
         let directory = FileManager.default.temporaryDirectory
@@ -7119,7 +7122,7 @@ import UserNotifications
         await phone.probe.stop()
 
         let storeURL = directory.appending(path: "messages.sqlite")
-        FileRead.FaultSeam.fail(storeURL, count: 3)
+        faults.fail(storeURL, count: 3)
 
         let restarted = await TestDevice.make(
             transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
@@ -7166,7 +7169,7 @@ import UserNotifications
         defer { try? FileManager.default.removeItem(at: signedOutDir) }
         try FileManager.default.createDirectory(at: signedOutDir, withIntermediateDirectories: true)
         let signedOutPhotoURL = signedOutDir.appending(path: "profile-photo.jpg")
-        FileRead.FaultSeam.fail(signedOutPhotoURL, count: 3)
+        faults.fail(signedOutPhotoURL, count: 3)
 
         let freshPhone = await TestDevice.make(
             transport: phaseServer, baseURL: Self.base, secret: "x",
@@ -7200,9 +7203,9 @@ import UserNotifications
     /// it goes into the leftovers with the photo.
     @Test(.timeLimit(.minutes(2)))
     func signOutAbortsWhenSavedPendingProfilePhotoIsUnreadableAndRecovers() async throws {
+        let faults = ReadFaults()
         defer {
-            FileRead.FaultSeam.clearAll()
-            SecretRead.FaultSeam.clearAll()
+            faults.end()
         }
 
         let phaseServer = FakeServer()
@@ -7271,7 +7274,7 @@ import UserNotifications
         for path in ["/v1/account/profile", "/v1/auth", "/v1/devices"] {
             await phaseServer.fail(path, times: 1000)
         }
-        FileRead.FaultSeam.fail(photoURL, count: 1)
+        faults.fail(photoURL, count: 1)
         await #expect(throws: MessagesError.server(code: "keychain")) {
             try await within("signOut aborts when pending profile photo read fails") {
                 try await restarted.signOut()
@@ -7346,9 +7349,9 @@ import UserNotifications
     /// the flow completes.
     @Test(.timeLimit(.minutes(2)))
     func signOutLeftoversAndListGroupUnreadableFaultPreservesStateAndRecovers() async throws {
+        let faults = ReadFaults()
         defer {
-            FileRead.FaultSeam.clearAll()
-            SecretRead.FaultSeam.clearAll()
+            faults.end()
         }
 
         enum Site: String, CaseIterable {
@@ -7367,8 +7370,7 @@ import UserNotifications
         }
 
         for site in Site.allCases {
-            FileRead.FaultSeam.clearAll()
-            SecretRead.FaultSeam.clearAll()
+            faults.end()
 
             switch site {
             case .leftoversProfilePhoto:
@@ -7411,7 +7413,7 @@ import UserNotifications
 
                 let photoURL = directory.appending(path: "profile-photo.jpg")
                 let sessionURL = directory.appending(path: "session.json")
-                FileRead.FaultSeam.fail(photoURL, count: 1)
+                faults.fail(photoURL, count: 1)
                 await #expect(throws: MessagesError.server(code: "keychain")) {
                     try await cold.signOut()
                 }
@@ -7453,7 +7455,7 @@ import UserNotifications
                 try await phone.engine.setReadReceipts(false)
                 let sessionURL = directory.appending(path: "session.json")
 
-                SecretRead.FaultSeam.fail(.syncedAccountKey(accountA, head))
+                faults.fail(.syncedAccountKey(accountA, head))
                 await #expect(throws: MessagesError.server(code: "keychain")) {
                     try await phone.engine.signOut()
                 }
@@ -7462,7 +7464,7 @@ import UserNotifications
                 let readyWhileBlocked = await phone.engine.accountState.isReady
                 #expect(readyWhileBlocked)
 
-                SecretRead.FaultSeam.clear(.syncedAccountKey(accountA, head))
+                faults.clear(.syncedAccountKey(accountA, head))
                 try await phone.engine.signOut()
                 await phone.engine.leavingTask?.value
                 let ids = try await phone.engine.readPendingSignOutIDs()
@@ -7568,7 +7570,7 @@ import UserNotifications
                 let (owner, joined, accountA) = try await joinedPhoneByScan(directory: directory, on: phaseServer)
                 let sessionURL = directory.appending(path: "session.json")
 
-                SecretRead.FaultSeam.fail(.localAccountKey(accountA))
+                faults.fail(.localAccountKey(accountA))
                 await #expect(throws: MessagesError.server(code: "keychain")) {
                     try await joined.engine.signOut()
                 }
@@ -7576,7 +7578,7 @@ import UserNotifications
                 #expect(try joined.secrets.read(.session) != nil)
                 #expect(try joined.secrets.signOutTokenIDs().isEmpty)
 
-                SecretRead.FaultSeam.clear(.localAccountKey(accountA))
+                faults.clear(.localAccountKey(accountA))
                 try await joined.engine.signOut()
                 await joined.engine.leavingTask?.value
                 let stateAfter = await joined.engine.accountState
@@ -7615,13 +7617,13 @@ import UserNotifications
                 let leftoverURL = directory.appending(path: "signout-\(id.hex).json")
                 let validBytes = try Data(contentsOf: leftoverURL)
 
-                FileRead.FaultSeam.fail(leftoverURL)
+                faults.fail(leftoverURL)
                 await phone.engine.retryPendingSignOut()
                 let signOutsIO = await phaseServer.exact("POST /v1/auth/sign-out")
                 #expect(signOutsIO == 0)
                 #expect(try Data(contentsOf: leftoverURL) == validBytes)
                 #expect(try secrets.read(.signOutToken(id)) != nil)
-                FileRead.FaultSeam.clear(leftoverURL)
+                faults.clear(leftoverURL)
 
                 let badBytes = Data("not-json".utf8)
                 try badBytes.write(to: leftoverURL, options: [.atomic])
@@ -7671,27 +7673,27 @@ import UserNotifications
                 let id = try #require(ids.first)
                 let leftoverURL = directory.appending(path: "signout-\(id.hex).json")
 
-                SecretRead.FaultSeam.fail(.syncedAccountKey(accountA, head))
+                faults.fail(.syncedAccountKey(accountA, head))
                 await phone.engine.retryPendingSignOut()
                 let signOutsRow9 = await phaseServer.exact("POST /v1/auth/sign-out")
                 #expect(signOutsRow9 == 0)
                 #expect(try secrets.read(.signOutToken(id)) != nil)
                 #expect(FileManager.default.fileExists(atPath: leftoverURL.path))
-                SecretRead.FaultSeam.clear(.syncedAccountKey(accountA, head))
+                faults.clear(.syncedAccountKey(accountA, head))
 
                 // A legacy leftover (`accountKey == nil`) must wait too, not be deleted.
                 let loadedLegacyLeft = try await phone.engine.readLeftovers(id)
                 var legacyLeft = try #require(loadedLegacyLeft)
                 legacyLeft.accountKey = nil
                 try await phone.engine.saveLeftovers(legacyLeft, id: id)
-                SecretRead.FaultSeam.fail(.localAccountKey(accountA))
+                faults.fail(.localAccountKey(accountA))
                 await phone.engine.retryPendingSignOut()
                 let signOutsRow10 = await phaseServer.exact("POST /v1/auth/sign-out")
                 #expect(signOutsRow10 == 0)
                 #expect(try secrets.read(.signOutToken(id)) != nil)
                 #expect(FileManager.default.fileExists(atPath: leftoverURL.path))
 
-                SecretRead.FaultSeam.clear(.localAccountKey(accountA))
+                faults.clear(.localAccountKey(accountA))
                 await phone.engine.retryPendingSignOut()
                 let signOutsDone = await phaseServer.exact("POST /v1/auth/sign-out")
                 let settingsDone = await phaseServer.exact("PUT /v1/account/settings")
@@ -7781,7 +7783,7 @@ import UserNotifications
                 }
 
                 // 1. The file cannot be read.
-                FileRead.FaultSeam.fail(signOutsURL)
+                faults.fail(signOutsURL)
                 #expect(throws: FileRead.InjectedFaultError.self) {
                     _ = try PendingSignOuts.readChecked(in: directory, secrets: secrets)
                 }
@@ -7804,7 +7806,7 @@ import UserNotifications
                 #expect(try freshBaseIO.deviceKey() == devKeyIO)
                 #expect(defaultsIO.bool(forKey: FreshInstallSecrets.installedKey) == false)
                 #expect(try Data(contentsOf: signOutsURL) == corruptBytes)
-                FileRead.FaultSeam.clear(signOutsURL)
+                faults.clear(signOutsURL)
 
                 // 2. The file is malformed and the Keychain listing fails.
                 secrets.refusesSignOutListing = { true }
@@ -7900,7 +7902,7 @@ import UserNotifications
                 let sessionURL = directory.appending(path: "session.json")
                 let storeURL = directory.appending(path: "messages.sqlite")
 
-                FileRead.FaultSeam.fail(signOutsURL)
+                faults.fail(signOutsURL)
                 let restarted = await TestDevice.make(
                     transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
                     directory: directory, cloud: cloud, keyWait: 0.1
@@ -7926,7 +7928,7 @@ import UserNotifications
                 }
                 #expect(FileManager.default.fileExists(atPath: sessionURL.path))
 
-                FileRead.FaultSeam.clear(signOutsURL)
+                faults.clear(signOutsURL)
                 await restarted.engine.setActive(true)
                 try await eventually("restarted engine recovers after signouts.json becomes readable") {
                     let ready = await restarted.probe.account.isReady
@@ -7971,7 +7973,7 @@ import UserNotifications
                 )
                 let enrollsBefore = await phaseServer.exact("POST /v1/devices")
 
-                FileRead.FaultSeam.fail(signOutsURL)
+                faults.fail(signOutsURL)
                 try await within("sign-in adopts but enrollment defers on unreadable signouts.json") {
                     try await newPhone.engine.signInForDevelopment(name: "ana")
                 }
@@ -7983,7 +7985,7 @@ import UserNotifications
                 #expect(sessionBlocked?.enrolled == false)
                 #expect(try newSecrets.read(.signOutToken(oldID)) == oldRaw)
 
-                FileRead.FaultSeam.clear(signOutsURL)
+                faults.clear(signOutsURL)
                 await newPhone.engine.retrySetup()
                 try await eventually("new device finishes pending sign-out and enrolls") {
                     await newPhone.probe.account.isReady
@@ -8035,24 +8037,24 @@ import UserNotifications
                 let signOutsURL = directory.appending(path: PendingSignOuts.fileName)
                 let forgetBytes = try Data(contentsOf: forgetURL)
 
-                FileRead.FaultSeam.fail(forgetURL)
+                faults.fail(forgetURL)
                 await phone.engine.retryPendingSignOut()
                 let signOuts1 = await phaseServer.exact("POST /v1/auth/sign-out")
                 #expect(signOuts1 == 0)
                 #expect(try secrets.read(.signOutToken(pendingID)) == pendingRaw)
                 #expect(try Data(contentsOf: forgetURL) == forgetBytes)
                 #expect(try secrets.pendingAccountKey(accountA) != nil)
-                FileRead.FaultSeam.clear(forgetURL)
+                faults.clear(forgetURL)
 
-                SecretRead.FaultSeam.fail(.pendingAccountKey(accountA))
+                faults.fail(.pendingAccountKey(accountA))
                 await phone.engine.retryPendingSignOut()
                 let signOuts2 = await phaseServer.exact("POST /v1/auth/sign-out")
                 #expect(signOuts2 == 0)
                 #expect(try secrets.read(.signOutToken(pendingID)) == pendingRaw)
                 #expect(try Data(contentsOf: forgetURL) == forgetBytes)
-                SecretRead.FaultSeam.clear(.pendingAccountKey(accountA))
+                faults.clear(.pendingAccountKey(accountA))
 
-                FileRead.FaultSeam.fail(signOutsURL)
+                faults.fail(signOutsURL)
                 let settledWithUnreadableList = await phone.engine.settleUnresolvedKeys(token: Base64URL.encode(pendingRaw))
                 #expect(settledWithUnreadableList == false)
                 await phone.engine.retryPendingSignOut()
@@ -8061,7 +8063,7 @@ import UserNotifications
                 #expect(try secrets.read(.signOutToken(pendingID)) == pendingRaw)
                 #expect(try secrets.pendingAccountKey(accountA) != nil)
                 #expect(FileManager.default.fileExists(atPath: forgetURL.path))
-                FileRead.FaultSeam.clear(signOutsURL)
+                faults.clear(signOutsURL)
 
                 await phone.engine.retryPendingSignOut()
                 let signOutsDone = await phaseServer.exact("POST /v1/auth/sign-out")
@@ -9081,9 +9083,9 @@ import UserNotifications
     /// unsynced data in the leftovers, once the read recovers.
     @Test(.timeLimit(.minutes(2)))
     func explicitSignOutWhilePendingSignOutsUnreadableDefersInProgressAndCompletesWithLeftovers() async throws {
+        let faults = ReadFaults()
         defer {
-            FileRead.FaultSeam.clearAll()
-            SecretRead.FaultSeam.clearAll()
+            faults.end()
         }
 
         let phaseServer = FakeServer()
@@ -9121,7 +9123,7 @@ import UserNotifications
         let storeURL = directory.appending(path: "messages.sqlite")
         let intentURL = directory.appending(path: "pending-signout-intent")
 
-        FileRead.FaultSeam.fail(signOutsURL)
+        faults.fail(signOutsURL)
         let restarted = await TestDevice.make(
             transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
             directory: directory, cloud: cloud, keyWait: 0.1
@@ -9147,7 +9149,7 @@ import UserNotifications
         #expect(try secrets.read(.session) == tokenRaw)
         #expect(try secrets.signOutTokenIDs().isEmpty)
 
-        FileRead.FaultSeam.clear(signOutsURL)
+        faults.clear(signOutsURL)
         await restarted.engine.setActive(true)
         try await eventually("deferred Sign Out completes after foreground retry") {
             let state = await restarted.probe.account
@@ -10067,9 +10069,9 @@ import UserNotifications
     /// on relaunch it goes with no effect on B.
     @Test(.timeLimit(.minutes(2)))
     func aSignOutMarkerFromAnEarlierAccountNeverSignsOutTheNextOne() async throws {
+        let faults = ReadFaults()
         defer {
-            FileRead.FaultSeam.clearAll()
-            SecretRead.FaultSeam.clearAll()
+            faults.end()
         }
 
         let phaseServer = FakeServer()
@@ -10100,7 +10102,7 @@ import UserNotifications
         let intentURL = directory.appending(path: "pending-signout-intent")
 
         // An unreadable `signouts.json` defers A's Sign Out, which writes the marker.
-        FileRead.FaultSeam.fail(signOutsURL)
+        faults.fail(signOutsURL)
         let engineA = await TestDevice.make(
             transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
             directory: directory, cloud: cloud, keyWait: 0.1
@@ -10117,8 +10119,8 @@ import UserNotifications
         #expect(intentWhilePending == ownerA)
         #expect(FileManager.default.fileExists(atPath: intentURL.path))
 
-        FileRead.FaultSeam.fail(intentURL)
-        FileRead.FaultSeam.clear(signOutsURL)
+        faults.fail(intentURL)
+        faults.clear(signOutsURL)
         await engineA.engine.setActive(true)
         try await eventually("A finishes signing out locally despite marker removal failure") {
             let state = await engineA.probe.account
@@ -10157,7 +10159,7 @@ import UserNotifications
         await engineA.engine.closeStore()
         await engineA.probe.stop()
 
-        FileRead.FaultSeam.clear(intentURL)
+        faults.clear(intentURL)
         let relaunched = await TestDevice.make(
             transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
             directory: directory, cloud: cloud, keyWait: 0.1
@@ -10202,9 +10204,9 @@ import UserNotifications
     /// A's retry is suspended in its flush while A is erased and B signs in.
     @Test(.timeLimit(.minutes(2)))
     func aDeferredSignOutNeverReArmsAgainstTheAccountThatReplacedIt() async throws {
+        let faults = ReadFaults()
         defer {
-            FileRead.FaultSeam.clearAll()
-            SecretRead.FaultSeam.clearAll()
+            faults.end()
         }
 
         let phaseServer = FakeServer()
@@ -10254,7 +10256,7 @@ import UserNotifications
         let intentURL = directory.appending(path: "pending-signout-intent")
 
         // An unreadable `signouts.json` defers A's Sign Out, which writes the marker.
-        FileRead.FaultSeam.fail(signOutsURL)
+        faults.fail(signOutsURL)
         let engine = await TestDevice.make(
             transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
             directory: directory, cloud: cloud, keyWait: 0.1
@@ -10267,7 +10269,7 @@ import UserNotifications
         #expect(intentWhileDeferred == ownerA)
         #expect(FileManager.default.fileExists(atPath: intentURL.path))
 
-        FileRead.FaultSeam.clear(signOutsURL)
+        faults.clear(signOutsURL)
         await phaseServer.hold("POST /v1/history/records")
         let retryTask = Task { await engine.engine.setActive(true) }
 
@@ -10352,6 +10354,7 @@ import UserNotifications
     /// before it commits or erases.
     @Test(.timeLimit(.minutes(2)))
     func signOutAfterABootThatReadTheListRereadsItAndWaitsWhenItTurnsUnreadable() async throws {
+        let faults = ReadFaults()
         enum FaultKind: String, CaseIterable {
             case signOutsFile
             case keychainInventory
@@ -10360,8 +10363,7 @@ import UserNotifications
         for faultKind in FaultKind.allCases {
             let secrets = InMemorySecretStore()
             defer {
-                FileRead.FaultSeam.clearAll()
-                SecretRead.FaultSeam.clearAll()
+                faults.end()
                 secrets.refusesSignOutListing = nil
             }
 
@@ -10408,7 +10410,7 @@ import UserNotifications
 
             switch faultKind {
             case .signOutsFile:
-                FileRead.FaultSeam.fail(signOutsURL)
+                faults.fail(signOutsURL)
             case .keychainInventory:
                 secrets.refusesSignOutListing = { true }
             }
@@ -10435,7 +10437,7 @@ import UserNotifications
 
             switch faultKind {
             case .signOutsFile:
-                FileRead.FaultSeam.clear(signOutsURL)
+                faults.clear(signOutsURL)
             case .keychainInventory:
                 secrets.refusesSignOutListing = nil
             }
@@ -10484,8 +10486,6 @@ import UserNotifications
     @Test(.timeLimit(.minutes(2)))
     func backgroundRefreshDoesNotFinishRememberedSignOutOrAdvanceSealAttempts() async throws {
         defer {
-            FileRead.FaultSeam.clearAll()
-            SecretRead.FaultSeam.clearAll()
             MessagesEngine.droppedHistoryRowLog = nil
             MessagesEngine.historyRecordSealerOverride = nil
         }
@@ -10650,8 +10650,6 @@ import UserNotifications
     @Test(.timeLimit(.minutes(2)))
     func aHistoryFlushScheduledDuringQuarantineNeverSticks() async throws {
         defer {
-            FileRead.FaultSeam.clearAll()
-            SecretRead.FaultSeam.clearAll()
             MessagesEngine.historyRecordSealerOverride = nil
         }
 
@@ -10738,9 +10736,9 @@ import UserNotifications
     /// notifications, Share, and conversation previews.
     @Test(.timeLimit(.minutes(2)))
     func pendingSignOutColdBootHidesAccountFromExtensionsAndSubscribers() async throws {
+        let faults = ReadFaults()
         defer {
-            FileRead.FaultSeam.clearAll()
-            SecretRead.FaultSeam.clearAll()
+            faults.end()
         }
 
         final class FetchCounter: Sendable {
@@ -10880,7 +10878,7 @@ import UserNotifications
         #expect(preFetchCounter.value == 1)
 
         let signOutsURL = anaDir.appending(path: PendingSignOuts.fileName)
-        FileRead.FaultSeam.fail(signOutsURL)
+        faults.fail(signOutsURL)
         try await within("Ana defers Sign Out") {
             try await ana.engine.signOut()
         }
@@ -10893,7 +10891,7 @@ import UserNotifications
         await ana.probe.stop()
 
         // Stale signed-in shared files, which the cold boot must invalidate before anything else.
-        FileRead.FaultSeam.clear(signOutsURL)
+        faults.clear(signOutsURL)
         try preSessionBytes.write(to: shared.session, options: [.atomic])
         try preSnapshotBytes.write(to: shared.trustSnapshot, options: [.atomic])
         #expect(MessagesSessionFile.read(shared.session)?.signedIn == true)
@@ -11006,9 +11004,9 @@ import UserNotifications
     /// refused; due outbox items stay.
     @Test(.timeLimit(.minutes(2)))
     func pendingSignOutBackgroundNotificationCannotReplyOrDrainQueue() async throws {
+        let faults = ReadFaults()
         defer {
-            FileRead.FaultSeam.clearAll()
-            SecretRead.FaultSeam.clearAll()
+            faults.end()
         }
 
         let phaseServer = FakeServer()
@@ -11071,7 +11069,7 @@ import UserNotifications
 
         // An unreadable `signouts.json` defers Sign Out, which writes the marker.
         let signOutsURL = anaDir.appending(path: PendingSignOuts.fileName)
-        FileRead.FaultSeam.fail(signOutsURL)
+        faults.fail(signOutsURL)
         try await within("Ana defers Sign Out with matching marker") {
             try await ana.engine.signOut()
         }
@@ -11080,7 +11078,7 @@ import UserNotifications
         await ana.probe.stop()
 
         // No faults, so an unguarded reply, send or fetch would reach the server.
-        FileRead.FaultSeam.clear(signOutsURL)
+        faults.clear(signOutsURL)
         await phaseServer.fail("/v1/bundles", times: 0)
 
         let benSentWhileClosed = await ben.send("Queued while signing out", in: knownConversation)
@@ -11170,9 +11168,9 @@ import UserNotifications
     /// action. A marker that cannot be read stays unreadable.
     @Test(.timeLimit(.minutes(2)))
     func legacyOneByteSignOutMarkerCannotPermanentlyBlockAccount() async throws {
+        let faults = ReadFaults()
         defer {
-            FileRead.FaultSeam.clearAll()
-            SecretRead.FaultSeam.clearAll()
+            faults.end()
         }
 
         let phaseServer = FakeServer()
@@ -11198,7 +11196,7 @@ import UserNotifications
         let storeURL = directory.appending(path: "messages.sqlite")
 
         try Data([1]).write(to: intentURL, options: [.atomic])
-        FileRead.FaultSeam.fail(intentURL)
+        faults.fail(intentURL)
         let ioFaulted = await TestDevice.make(
             transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
             directory: directory, cloud: cloud, keyWait: 0.1
@@ -11210,7 +11208,7 @@ import UserNotifications
         #expect(stateWhileFaulted == .loading)
         #expect(FileManager.default.fileExists(atPath: intentURL.path))
 
-        FileRead.FaultSeam.clear(intentURL)
+        faults.clear(intentURL)
         await ioFaulted.engine.setActive(true)
         try await eventually("Ana recovers after I/O fault clears on legacy marker") {
             let state = await ioFaulted.probe.account
@@ -11266,6 +11264,7 @@ import UserNotifications
     /// account as it is.
     @Test(.timeLimit(.minutes(2)))
     func signOutWithUnreadableOwnerFailsVisiblyAndTouchesNothing() async throws {
+        let faults = ReadFaults()
         enum OwnerFaultCase: String, CaseIterable {
             case sessionFileOnly
             case legacySessionItemOnly
@@ -11275,8 +11274,7 @@ import UserNotifications
         for faultCase in OwnerFaultCase.allCases {
             let secrets = InMemorySecretStore()
             defer {
-                FileRead.FaultSeam.clearAll()
-                SecretRead.FaultSeam.clearAll()
+                faults.end()
                 secrets.refusesRead = nil
             }
 
@@ -11310,11 +11308,11 @@ import UserNotifications
 
             switch faultCase {
             case .sessionFileOnly:
-                FileRead.FaultSeam.fail(sessionURL)
+                faults.fail(sessionURL)
             case .legacySessionItemOnly:
                 secrets.refusesRead = { $0 == .session }
             case .both:
-                FileRead.FaultSeam.fail(sessionURL)
+                faults.fail(sessionURL)
                 secrets.refusesRead = { $0 == .session }
             }
 
@@ -11387,7 +11385,7 @@ import UserNotifications
                 try secrets.write(.session, benTokenRaw)
                 try secrets.write(.deviceKey, benDeviceKeyRaw)
                 try cloud.store(benAccountKey, account: accountB)
-                FileRead.FaultSeam.clear(sessionURL)
+                faults.clear(sessionURL)
 
                 await restarted.engine.setActive(true)
                 try await eventually("account B is ready and connected after recovery") {
@@ -11422,6 +11420,7 @@ import UserNotifications
     /// Both preflight reads pass, and the gated `lifecycleState()` read fails.
     @Test(.timeLimit(.minutes(2)))
     func explicitSignOutDefersWhenGatedInventoryReadFailsAfterSuccessfulPreflights() async throws {
+        let faults = ReadFaults()
         enum FaultKind: String, CaseIterable {
             case pendingList
             case pendingItems
@@ -11441,8 +11440,7 @@ import UserNotifications
         for faultKind in FaultKind.allCases {
             let secrets = InMemorySecretStore()
             defer {
-                FileRead.FaultSeam.clearAll()
-                SecretRead.FaultSeam.clearAll()
+                faults.end()
                 secrets.refusesSignOutListing = nil
             }
 
@@ -11490,7 +11488,7 @@ import UserNotifications
             // Reads 1 and 2 are the preflights; read 3 is inside `lifecycleState()`.
             switch faultKind {
             case .pendingList:
-                FileRead.FaultSeam.failAfter(signOutsURL, skip: 2, count: 1)
+                faults.failAfter(signOutsURL, skip: 2, count: 1)
             case .pendingItems:
                 secrets.refusesSignOutListing = {
                     let call = listingCounter.next()
@@ -11534,7 +11532,7 @@ import UserNotifications
             #expect(try secrets.signOutTokenIDs().isEmpty)
             #expect(signOutsWhileDeferred == signOutsBefore)
 
-            FileRead.FaultSeam.clear(signOutsURL)
+            faults.clear(signOutsURL)
             secrets.refusesSignOutListing = nil
             await restarted.engine.setActive(true)
             try await eventually("deferred Sign Out completes (\(faultKind.rawValue))") {
@@ -11562,8 +11560,6 @@ import UserNotifications
     @Test(.timeLimit(.minutes(2)))
     func invalidPersistedSealCountsCannotCrashOrPrematurelyDropHistory() async throws {
         defer {
-            FileRead.FaultSeam.clearAll()
-            SecretRead.FaultSeam.clearAll()
             MessagesEngine.droppedHistoryRowLog = nil
             MessagesEngine.historyRecordSealerOverride = nil
         }
@@ -11730,6 +11726,7 @@ import UserNotifications
     /// between.
     @Test(.timeLimit(.minutes(2)))
     func pendingSignOutRetriesTransientStoreAndDeviceKeyFailuresOnNextActivation() async throws {
+        let faults = ReadFaults()
         enum RetryFaultKind: String, CaseIterable {
             case storeOpen
             case deviceKey
@@ -11738,8 +11735,7 @@ import UserNotifications
         for faultKind in RetryFaultKind.allCases {
             let secrets = InMemorySecretStore()
             defer {
-                FileRead.FaultSeam.clearAll()
-                SecretRead.FaultSeam.clearAll()
+                faults.end()
                 secrets.refusesRead = nil
             }
 
@@ -11785,7 +11781,7 @@ import UserNotifications
             let storeURL = directory.appending(path: "messages.sqlite")
             let intentURL = directory.appending(path: "pending-signout-intent")
 
-            FileRead.FaultSeam.fail(signOutsURL)
+            faults.fail(signOutsURL)
             try await within("defer Sign Out before cold relaunch (\(faultKind.rawValue))") {
                 try await initial.engine.signOut()
             }
@@ -11798,7 +11794,7 @@ import UserNotifications
             try await initial.engine.closeForTest()
             await initial.engine.closeStore()
             await initial.probe.stop()
-            FileRead.FaultSeam.clear(signOutsURL)
+            faults.clear(signOutsURL)
 
             let relaunched = await TestDevice.make(
                 transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
@@ -11887,6 +11883,7 @@ import UserNotifications
     /// succeeds.
     @Test(.timeLimit(.minutes(2)))
     func pendingSignOutFailsClosedWhenSharedSessionInvalidationFails() async throws {
+        let faults = ReadFaults()
         enum SharedFaultKind: String, CaseIterable {
             case readFailure
             case writeFailure
@@ -11944,8 +11941,7 @@ import UserNotifications
                 .appending(path: "plain-r16-c-\(faultKind.rawValue)-\(UUID().uuidString)")
             let shared = ShareSnapshotTests.folder()
             defer {
-                FileRead.FaultSeam.clearAll()
-                SecretRead.FaultSeam.clearAll()
+                faults.end()
                 try? FileManager.default.removeItem(at: anaDir)
                 try? FileManager.default.removeItem(at: shared.root.deletingLastPathComponent())
             }
@@ -12073,11 +12069,11 @@ import UserNotifications
 
             // The snapshot's removal fails too, so a valid one stays on disk.
             let signOutsURL = anaDir.appending(path: PendingSignOuts.fileName)
-            FileRead.FaultSeam.fail(signOutsURL)
-            FileRead.FaultSeam.fail(shared.trustSnapshot)
+            faults.fail(signOutsURL)
+            faults.fail(shared.trustSnapshot)
             switch faultKind {
             case .readFailure:
-                FileRead.FaultSeam.fail(shared.session)
+                faults.fail(shared.session)
             case .writeFailure:
                 await ana.engine.setSessionFileWriteFails(true)
             }
@@ -12147,7 +12143,7 @@ import UserNotifications
             // Once `Messages/session` reads again, still signed in, only `Messages/sign-out` blocks
             // the extensions until Plain rewrites it.
             if faultKind == .readFailure {
-                FileRead.FaultSeam.clear(shared.session)
+                faults.clear(shared.session)
                 let readableSessionBeforeRetry = try #require(MessagesSessionFile.read(shared.session))
                 #expect(readableSessionBeforeRetry.signedIn == true)
                 let markFetchCounter = FetchCounter()
@@ -12182,11 +12178,11 @@ import UserNotifications
                 let bundlesAfterMarkCheck = await phaseServer.acceptedBundles
                 #expect(requestsAfterMarkCheck == requestsBefore)
                 #expect(bundlesAfterMarkCheck == bundlesBefore)
-                FileRead.FaultSeam.fail(shared.session)
+                faults.fail(shared.session)
             }
 
-            FileRead.FaultSeam.clear(shared.session)
-            FileRead.FaultSeam.clear(shared.trustSnapshot)
+            faults.clear(shared.session)
+            faults.clear(shared.trustSnapshot)
             await ana.engine.setSessionFileWriteFails(false)
             await ana.engine.setActive(true)
 
@@ -12220,10 +12216,10 @@ import UserNotifications
             relaunchConfig.shared = shared
             let relaunchedEngine = MessagesEngine(relaunchConfig)
 
-            FileRead.FaultSeam.fail(shared.trustSnapshot)
+            faults.fail(shared.trustSnapshot)
             switch faultKind {
             case .readFailure:
-                FileRead.FaultSeam.fail(shared.session)
+                faults.fail(shared.session)
             case .writeFailure:
                 await relaunchedEngine.setSessionFileWriteFails(true)
             }
@@ -12245,9 +12241,9 @@ import UserNotifications
             let relaunchedProbe = Probe()
             await relaunchedProbe.attach(relaunchedEngine)
 
-            FileRead.FaultSeam.clear(shared.session)
-            FileRead.FaultSeam.clear(shared.trustSnapshot)
-            FileRead.FaultSeam.clear(signOutsURL)
+            faults.clear(shared.session)
+            faults.clear(shared.trustSnapshot)
+            faults.clear(signOutsURL)
             await relaunchedEngine.setSessionFileWriteFails(false)
             await relaunchedEngine.setActive(true)
             try await eventually("relaunch recovery completes shared invalidation and Sign Out (\(faultKind.rawValue))") {
@@ -12279,6 +12275,7 @@ import UserNotifications
     /// remembered: it checks the session again when it resumes.
     @Test(.timeLimit(.minutes(2)))
     func initialSubscriberSuspendedDuringSignOutNeverReceivesAccountMetadata() async throws {
+        let faults = ReadFaults()
         final class OneShotGate: Sendable {
             private struct State {
                 var signaled = false
@@ -12316,8 +12313,7 @@ import UserNotifications
         }
 
         defer {
-            FileRead.FaultSeam.clearAll()
-            SecretRead.FaultSeam.clearAll()
+            faults.end()
         }
 
         let phaseServer = FakeServer()
@@ -12417,7 +12413,7 @@ import UserNotifications
         }
 
         let signOutsURL = anaDir.appending(path: PendingSignOuts.fileName)
-        FileRead.FaultSeam.fail(signOutsURL)
+        faults.fail(signOutsURL)
         try await within("remember Sign Out while subscriber suspended") {
             try await engine.signOut()
         }
@@ -12522,8 +12518,6 @@ import UserNotifications
     @Test(.timeLimit(.minutes(2)))
     func expiredSignOutFlushCannotStartRequestsAfterQuarantine() async throws {
         defer {
-            FileRead.FaultSeam.clearAll()
-            SecretRead.FaultSeam.clearAll()
             MessagesEngine.historyRecordSealerOverride = nil
         }
 
@@ -12680,6 +12674,7 @@ import UserNotifications
     /// not let them in.
     @Test(.timeLimit(.minutes(2)))
     func pendingSignOutWithUnreadableTokenAndFailedSharedWriteBlocksExtensions() async throws {
+        let faults = ReadFaults()
         final class FetchCounter: Sendable {
             private let count = Mutex(0)
             func increment() { count.withLock { $0 += 1 } }
@@ -12695,8 +12690,7 @@ import UserNotifications
         let benSecrets = InMemorySecretStore()
         let benCloud = InMemorySecretStore()
         defer {
-            FileRead.FaultSeam.clearAll()
-            SecretRead.FaultSeam.clearAll()
+            faults.end()
             anaSecrets.refusesRead = nil
             try? FileManager.default.removeItem(at: anaDir)
             try? FileManager.default.removeItem(at: shared.root.deletingLastPathComponent())
@@ -12837,7 +12831,7 @@ import UserNotifications
 
         anaSecrets.refusesRead = { $0 == .session }
         await relaunched.setSessionFileWriteFails(true)
-        FileRead.FaultSeam.fail(shared.trustSnapshot)
+        faults.fail(shared.trustSnapshot)
         await relaunched.boot()
 
         let itemUnreadable = await relaunched.sessionItemUnreadable
@@ -12868,7 +12862,7 @@ import UserNotifications
 
         // `Messages/session` is still the old signed-in file.
         anaSecrets.refusesRead = nil
-        FileRead.FaultSeam.clear(shared.trustSnapshot)
+        faults.clear(shared.trustSnapshot)
 
         let requestsBefore = await phaseServer.requests.count
         let bundlesBefore = await phaseServer.acceptedBundles
@@ -12945,6 +12939,7 @@ import UserNotifications
     /// the real badge.
     @Test(.timeLimit(.minutes(2)))
     func unreadableSharedSessionAndSignOutMarkNeverRestoreBadge() async throws {
+        let faults = ReadFaults()
         final class FetchCounter: Sendable {
             private let count = Mutex(0)
             func increment() { count.withLock { $0 += 1 } }
@@ -13014,8 +13009,7 @@ import UserNotifications
         let benSecrets = InMemorySecretStore()
         let benCloud = InMemorySecretStore()
         defer {
-            FileRead.FaultSeam.clearAll()
-            SecretRead.FaultSeam.clearAll()
+            faults.end()
             anaSecrets.refusesRead = nil
             try? FileManager.default.removeItem(at: anaDir)
             try? FileManager.default.removeItem(at: shared.root.deletingLastPathComponent())
@@ -13159,9 +13153,9 @@ import UserNotifications
 
         // (d) No Sign Out: a transient read failure fails closed, and the next foreground restores
         // the badge (2).
-        FileRead.FaultSeam.fail(shared.session)
+        faults.fail(shared.session)
         await assertAllThreeSignedOut(label: "(d) transient unreadable shared session")
-        FileRead.FaultSeam.clear(shared.session)
+        faults.clear(shared.session)
 
         let recoveredFetches = FetchCounter()
         let recoveredProcessor = NotificationProcessor(
@@ -13236,15 +13230,15 @@ import UserNotifications
             return conn == .offline
         }
 
-        FileRead.FaultSeam.fail(shared.session)
-        FileRead.FaultSeam.fail(shared.signOutMark)
+        faults.fail(shared.session)
+        faults.fail(shared.signOutMark)
         await assertAllThreeSignedOut(label: "(a) shared file unreadable")
-        FileRead.FaultSeam.clear(shared.session)
-        FileRead.FaultSeam.clear(shared.signOutMark)
+        faults.clear(shared.session)
+        faults.clear(shared.signOutMark)
 
-        FileRead.FaultSeam.fail(shared.signOutMark)
+        faults.fail(shared.signOutMark)
         await assertAllThreeSignedOut(label: "(b) sign-out mark unreadable")
-        FileRead.FaultSeam.clear(shared.signOutMark)
+        faults.clear(shared.signOutMark)
 
         // (c) The mark must be read before the shortcut for an ended session.
         let endedSession = MessagesSessionFile(
@@ -13411,6 +13405,7 @@ import UserNotifications
     /// treat that value as unreadable.
     @Test(.timeLimit(.minutes(2)))
     func pendingSignOutHandlesMaximumSharedGeneration() async throws {
+        let faults = ReadFaults()
         final class FetchCounter: Sendable {
             private let count = Mutex(0)
             func increment() { count.withLock { $0 += 1 } }
@@ -13426,8 +13421,7 @@ import UserNotifications
         let benSecrets = InMemorySecretStore()
         let benCloud = InMemorySecretStore()
         defer {
-            FileRead.FaultSeam.clearAll()
-            SecretRead.FaultSeam.clearAll()
+            faults.end()
             try? FileManager.default.removeItem(at: anaDir)
             try? FileManager.default.removeItem(at: shared.root.deletingLastPathComponent())
         }
@@ -13551,7 +13545,7 @@ import UserNotifications
         let sessionURL = anaDir.appending(path: "session.json")
         let storeURL = anaDir.appending(path: "messages.sqlite")
         let intentURL = anaDir.appending(path: "pending-signout-intent")
-        FileRead.FaultSeam.fail(signOutsURL)
+        faults.fail(signOutsURL)
 
         try await within("remember Sign Out at UInt64.max shared generation") {
             try await ana.engine.signOut()
@@ -13624,7 +13618,7 @@ import UserNotifications
 
         let relaunchedProbe = Probe()
         await relaunchedProbe.attach(relaunched)
-        FileRead.FaultSeam.clear(signOutsURL)
+        faults.clear(signOutsURL)
         await relaunched.setActive(true)
         try await eventually("cold-launch retry completes Sign Out at UInt64.max generation") {
             let engineState = await relaunched.accountState
@@ -13770,14 +13764,14 @@ import UserNotifications
     /// account's uploads.
     @Test(.timeLimit(.minutes(2)))
     func aRefusedHistoryFlushDuringRememberedSignOutDoesNotBlockTheNextAccount() async throws {
+        let faults = ReadFaults()
         let phaseServer = FakeServer()
         let directory = FileManager.default.temporaryDirectory
             .appending(path: "plain-r17f-history-flush-quarantine-\(UUID().uuidString)")
         let secrets = InMemorySecretStore()
         let cloud = InMemorySecretStore()
         defer {
-            FileRead.FaultSeam.clearAll()
-            SecretRead.FaultSeam.clearAll()
+            faults.end()
             try? FileManager.default.removeItem(at: directory)
         }
 
@@ -13819,7 +13813,7 @@ import UserNotifications
 
         let signOutsURL = directory.appending(path: PendingSignOuts.fileName)
         let intentURL = directory.appending(path: "pending-signout-intent")
-        FileRead.FaultSeam.fail(signOutsURL)
+        faults.fail(signOutsURL)
         try await within("Ana remembers Sign Out while signouts.json is unreadable") {
             try await phone.engine.signOut()
         }
@@ -13857,7 +13851,7 @@ import UserNotifications
         }
         #expect(keptRowsA == [recordAID])
 
-        FileRead.FaultSeam.clear(signOutsURL)
+        faults.clear(signOutsURL)
         await phone.engine.setActive(true)
         try await eventually("Ana Sign Out completes after signouts.json fault clears") {
             let engineState = await phone.engine.accountState

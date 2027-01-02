@@ -153,6 +153,36 @@ struct ToastViewTests {
         #expect(ToastView.speaksUntil > card)
     }
 
+    @Test func takenDownAtOnceItLeavesNoWords() async {
+        let host = Host()
+        let label = host.words.subviews.compactMap { $0 as? UILabel }.first
+        host.toast.show(String(repeating: "word ", count: 30))
+        host.toast.show(Toast("secret.pdf downloaded", id: "private"))
+        await until { label?.text == "secret.pdf downloaded" }
+        // Another takes its place while the paper still follows its words.
+        host.toast.show("Tab closed")
+        #expect(label?.text == "secret.pdf downloaded", "the old words are still leaving")
+        host.toast.remove("private", animated: false)
+        #expect(label?.text == "Tab closed" && host.words.alpha == 1)
+        #expect(host.paper.width < 250 && host.paper.height == Metrics.tapTarget)
+        #expect(host.toast.isShowing)
+    }
+
+    /// Even when its time has come before its task could run.
+    @Test func takenDownAtOnceItIsNotAnnouncedLater() async throws {
+        let host = Host()
+        let card = ContinuousClock.now + .milliseconds(50)
+        ToastView.speaksUntil = card
+        host.toast.show(Toast("secret.pdf downloaded", id: "private"))
+        let announcement = try #require(host.toast.speechTask, "it waits for a message's card")
+        host.toast.hide(animated: false)
+        #expect(!announcement.isCancelled, "a toast that has gone is still read out")
+        host.toast.remove("private", animated: false)
+        while ContinuousClock.now <= card {}
+        await announcement.value
+        #expect(host.toast.spokeUntil == nil)
+    }
+
     @Test func theResultTakesTheWorksPlace() {
         let host = Host()
         host.toast.show(Toast("Saving as PDF…", stay: .whileWorking, id: "pdf"))

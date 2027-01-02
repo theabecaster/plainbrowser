@@ -47,6 +47,12 @@ final class PrivateLockUIState: Observable {
     /// How often the window went to the background or away: what was asked for before is dropped.
     fileprivate var departures = 0
     fileprivate(set) var returning: CheckedContinuation<Void, Never>?
+    /// Any keyboard, a system sheet's too.
+    var isKeyboardUp = false
+    /// It was up as the window went inactive: the system may put it away before the lock closes, and bring it back.
+    fileprivate var leftWithKeyboard = false
+    /// What this window's Downloads sheet and notices last followed.
+    var hidesDownloads = false
     /// Marked covered by this window's shield.
     var coveredScene: ObjectIdentifier?
     /// So an earlier fade-out's completion never clears a newer shield's cover.
@@ -100,17 +106,41 @@ extension BrowserViewController {
     var isUnderPrivateShield: Bool { privateLockUI.shield != nil || privateLockUI.leaving.isOn }
 
     func startPrivateLock() {
+        privateLockUI.hidesDownloads = session.pool.downloads.hidesPrivate
         privateLockUI.observer = NotificationCenter.default.addObserver(
             forName: PrivateLock.didChange, object: privateLock, queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
+                self.updatePrivateDownloads()
                 if self.privateLock.isLocked {
                     if self.modeFillUI.picturesPrivate { self.dropModeCrossfades() }
                     self.endTabListCrossfades()
                 }
                 self.updatePrivateShield(animated: true)
             }
+        }
+    }
+
+    /// What shows a private download follows the lock in this turn: the system pictures the window right after the app
+    /// has left. A file's system sheet may hold typed words: where the locked screen covers it, it stays. Its keyboard is
+    /// another process's, which the locked screen does not cover and nothing here can put away.
+    private func updatePrivateDownloads() {
+        let downloads = session.pool.downloads
+        // `didChange` also comes when an ask ends with the lock still closed.
+        guard privateLockUI.hidesDownloads != downloads.hidesPrivate else { return }
+        privateLockUI.hidesDownloads = downloads.hidesPrivate
+        if downloads.hidesPrivate { tabsUI.toast.remove(Self.privateDownloadToast, animated: false) }
+        let isCovered = showsPrivateContent && !privateLockUI.isKeyboardUp && !privateLockUI.leftWithKeyboard
+        var under: UIViewController = navigationController ?? self
+        while let sheet = under.presentedViewController {
+            if downloads.hidesPrivate, !isCovered, FileSheetWatcher.of(sheet)?.isPrivate == true {
+                // With all that is over it.
+                return closeAtOnce(sheet, over: under) { [weak self] in self?.showPendingToast() }
+            }
+            if sheet === pageSheet { pageSheet?.reload() }
+            (sheet as? any DownloadsSheet)?.privateRowsChanged(areHidden: downloads.hidesPrivate, hidesFiles: downloads.hidesFiles)
+            under = sheet
         }
     }
 
@@ -129,6 +159,7 @@ extension BrowserViewController {
         removeLeavingTabLists()
         view.layer.endTransitions()
         privateLockUI.isInactive = true
+        privateLockUI.leftWithKeyboard = privateLockUI.isKeyboardUp
         updatePrivateShield(animated: false)
     }
 
@@ -140,6 +171,7 @@ extension BrowserViewController {
     /// The cover fades out unless the private tabs are locked.
     public func privateSceneDidBecomeActive() {
         privateLockUI.isInactive = false
+        privateLockUI.leftWithKeyboard = false
         updatePrivateShield(animated: true)
         endWaitForReturn()
     }
@@ -280,13 +312,19 @@ extension BrowserViewController {
         return shield
     }
 
+    func closeSheetAtOnce(quickTries: Int = 100) {
+        let root = navigationController ?? self
+        guard let sheet = root.presentedViewController else { return }
+        closeAtOnce(sheet, over: root, quickTries: quickTries) { [weak self] in self?.sheetIsGone() }
+    }
+
     /// Off the screen in this turn. A dismissal with no animation may still take a while, so what holds each sheet is
     /// hidden first.
     /// `quickTries`: how often it is asked again 0.1 s apart, before every 0.5 s. 10 s is longer than any sheet takes to
     /// open, and than the Share sheet's service to end.
-    func closeSheetAtOnce(quickTries: Int = 100) {
-        let root = navigationController ?? self
-        guard let sheet = root.presentedViewController else { return }
+    private func closeAtOnce(
+        _ sheet: UIViewController, over under: UIViewController, quickTries: Int = 100, then gone: @escaping () -> Void
+    ) {
         // What is up now, and nothing that opens later.
         let closing = NSHashTable<UIViewController>.weakObjects()
         var next: UIViewController? = sheet
@@ -294,28 +332,34 @@ extension BrowserViewController {
             closing.add(shown)
             next = shown.presentedViewController
         }
+        // Held: a sheet may go with its watcher before the dismissal ends.
+        let watchers = closing.allObjects.compactMap(FileSheetWatcher.of)
+        let gone = {
+            for watcher in watchers { watcher.end() }
+            gone()
+        }
         Self.hideSheets(closing)
-        root.dismiss(animated: false)
-        DispatchQueue.main.async { [weak self, weak sheet] in
-            guard let self else { return }
-            guard let sheet else { return sheetIsGone() }
-            finishClosing(sheet, closing: closing, quickTries: quickTries)
+        under.dismiss(animated: false)
+        DispatchQueue.main.async { [weak sheet, weak under] in
+            guard let sheet, let under else { return gone() }
+            Self.finishClosing(sheet, over: under, closing: closing, quickTries: quickTries, then: gone)
         }
     }
 
     /// UIKit does not close a sheet that is still opening, and a sheet left up would keep the next one from opening: it
     /// is asked again until it is gone. A sheet that opened over it since is left alone.
-    private func finishClosing(_ sheet: UIViewController, closing: NSHashTable<UIViewController>, quickTries: Int) {
-        let root = navigationController ?? self
-        guard root.presentedViewController === sheet else { return sheetIsGone() }
-        Self.hideSheets(closing)
+    private static func finishClosing(
+        _ sheet: UIViewController, over under: UIViewController, closing: NSHashTable<UIViewController>, quickTries: Int,
+        then gone: @escaping () -> Void
+    ) {
+        guard under.presentedViewController === sheet else { return gone() }
+        hideSheets(closing)
         var top = sheet
         while let over = top.presentedViewController { top = over }
-        if closing.contains(top), !sheet.isBeingPresented, !sheet.isBeingDismissed { root.dismiss(animated: false) }
-        DispatchQueue.main.asyncAfter(deadline: .now() + (quickTries > 0 ? 0.1 : 0.5)) { [weak self, weak sheet] in
-            guard let self else { return }
-            guard let sheet else { return sheetIsGone() }
-            finishClosing(sheet, closing: closing, quickTries: max(0, quickTries - 1))
+        if closing.contains(top), !sheet.isBeingPresented, !sheet.isBeingDismissed { under.dismiss(animated: false) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + (quickTries > 0 ? 0.1 : 0.5)) { [weak sheet, weak under] in
+            guard let sheet, let under else { return gone() }
+            finishClosing(sheet, over: under, closing: closing, quickTries: max(0, quickTries - 1), then: gone)
         }
     }
 

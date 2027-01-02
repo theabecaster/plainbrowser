@@ -217,10 +217,44 @@ struct SystemFileTests {
         #expect(harness.host.endedDownloads[0].fileURL?.lastPathComponent == "event.ics")
     }
 
+    /// The lock may close while the file is read: it counts as the sheet would open.
+    @Test(arguments: ["/event", "/ada.vcf", "/chair.usdz"])
+    func aPrivateTabsFileIsSavedUnlistedWhileLocked(path: String) async throws {
+        let harness = try await Self.harness()
+        defer { harness.cleanUp() }
+        let list = harness.pool.downloads
+        list.systemFiles = SystemFileReader { kind, file in
+            let content = await SystemFileReader.system.read(kind, file)
+            await MainActor.run { list.hidesPrivate = true }
+            return content
+        }
+        // The reader holds the list.
+        defer { list.systemFiles = .system }
+        let tab = try await Self.page(in: harness, isPrivate: true)
+        _ = try await harness.evaluate("location.href = '\(path)'; 0", in: tab)
+        try await waitUntil("download end") { !harness.host.endedDownloads.isEmpty }
+        let download = harness.host.endedDownloads[0]
+        #expect(harness.host.systemSheets.isEmpty)
+        #expect(list.downloads.isEmpty && list.hidesFiles)
+        list.hidesPrivate = false
+        #expect(list.downloads.map(\.id) == [download.id])
+        #expect(download.fileURL.map { FileManager.default.fileExists(atPath: $0.path) } == true)
+        #expect(harness.host.systemSheets.isEmpty, "nothing opens by itself after the unlock")
+    }
+
+    @Test func aRegularTabsFileGoesToItsSheetWhilePrivateTabsAreLocked() async throws {
+        let harness = try await Self.harness()
+        defer { harness.cleanUp() }
+        harness.pool.downloads.hidesPrivate = true
+        let tab = try await Self.page(in: harness)
+        _ = try await harness.evaluate("location.href = '/event'; 0", in: tab)
+        try await waitUntil("calendar sheet") { harness.host.systemSheets.count == 1 }
+    }
+
     // MARK: Helpers
 
-    static func page(in harness: Harness) async throws -> Tab {
-        let tab = harness.pool.makeTab()
+    static func page(in harness: Harness, isPrivate: Bool = false) async throws -> Tab {
+        let tab = harness.pool.makeTab(isPrivate: isPrivate)
         harness.pool.attach(tab, to: harness.container)
         try await harness.load("/page", in: tab)
         return tab

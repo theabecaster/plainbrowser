@@ -120,9 +120,12 @@ public final class ToastView: UIView, UIGestureRecognizerDelegate {
     /// Toasts that stay (a closed account, work going on) put aside by another or by `hide`.
     private var aside: [Toast] = []
     private var hideTask: Task<Void, Never>?
-    private var speechTask: Task<Void, Never>?
+    private(set) var speechTask: Task<Void, Never>?
+    /// What `speechTask` speaks of, and what the words drawn now are about: each may outlast its toast.
+    private var speechID: String?
+    private var wordsID: String?
     /// What this toast itself last set `speaksUntil` to.
-    private var spokeUntil: ContinuousClock.Instant?
+    private(set) var spokeUntil: ContinuousClock.Instant?
     private var isMenuOpen = false
     private var pressed: ContinuousClock.Instant?
     /// A touch can still bring a leaving toast back: its time ran out, nobody sent it away.
@@ -293,6 +296,7 @@ public final class ToastView: UIView, UIGestureRecognizerDelegate {
 
     private func speak(_ toast: Toast) {
         speechTask?.cancel()
+        speechID = toast.id
         let words = toast.announcement ?? toast.text
         let say = { [weak self] in
             Self.speaksUntil = .now + Self.speech(of: words)
@@ -310,6 +314,8 @@ public final class ToastView: UIView, UIGestureRecognizerDelegate {
                 try? await Task.sleep(until: Self.speaksUntil, clock: .continuous)
                 if Task.isCancelled { return }
             }
+            // Cancelled before it began, with nothing left to wait for.
+            guard !Task.isCancelled else { return }
             say()
             self?.spokeUntil = Self.speaksUntil
         }
@@ -377,6 +383,7 @@ public final class ToastView: UIView, UIGestureRecognizerDelegate {
 
     private func fill() {
         guard let toast else { return }
+        wordsID = toast.id
         // VoiceOver reads the sentence, not the lines it is drawn on.
         label.accessibilityLabel = toast.text
         label.isHidden = toast.text.isEmpty
@@ -448,9 +455,31 @@ public final class ToastView: UIView, UIGestureRecognizerDelegate {
     }
 
     /// Takes down the toast about `id`, wherever it waits.
-    public func remove(_ id: String) {
+    /// - Parameter animated: false: in this turn, one that already fades too, and what VoiceOver has yet to say of it.
+    public func remove(_ id: String, animated: Bool = true) {
         aside.removeAll { $0.id == id }
-        if toast?.id == id, phase == .up { leave() }
+        if !animated, speechID == id { speechTask?.cancel() }
+        guard toast?.id == id else {
+            if !animated, isChangingWords, wordsID == id { finishChangingWords() }
+            return
+        }
+        if animated {
+            if phase == .up { leave() }
+        } else {
+            go(animated: false, comesBack: false)
+            didLeave?()
+        }
+    }
+
+    /// The new toast's words at once, where the old ones still fade.
+    private func finishChangingWords() {
+        changes += 1
+        isChangingWords = false
+        isReshaping = false
+        words.layer.removeAllAnimations()
+        words.alpha = 1
+        fill()
+        layoutIfNeeded()
     }
 
     private func leave() { go(animated: true, comesBack: false, next: true) }

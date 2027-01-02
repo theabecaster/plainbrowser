@@ -36,6 +36,8 @@ public final class Download: Identifiable {
     /// Known once WebKit has the response. The file goes to the system's sheet when it ends, and is
     /// no row in Downloads. Nil again when the sheet can't take it: it is then saved like any file.
     public internal(set) var systemFile: SystemFileKind?
+    /// Its sheet does not open: the private tabs were locked when it ended. It is saved, and not named.
+    @ObservationIgnored public internal(set) var isSavedByLock = false
     @ObservationIgnored var finishedAt: Date?
     /// The finished file's number on disk, kept with its row: Delete File deletes only that file,
     /// never a newer one that took its name. Nil when unknown (a row an earlier build kept).
@@ -135,7 +137,13 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
     @ObservationIgnored public let directory: URL
     @ObservationIgnored let stagingDirectory: URL
     /// Kept downloads first (oldest first), then this launch's.
-    public private(set) var downloads: [Download] = []
+    private var rows: [Download] = []
+    /// The private tabs are locked (the shell sets it): their rows stay, unlisted.
+    public var hidesPrivate = false
+    /// What is listed now: all that anything outside the engine lists, counts or names.
+    public var downloads: [Download] { hidesPrivate ? rows.filter { !$0.isPrivate } : rows }
+    /// A file is there whose row is not listed now.
+    public var hidesFiles: Bool { hidesPrivate && rows.contains { $0.isPrivate && $0.fileURL != nil } }
 
     @ObservationIgnored private let store: (any DownloadListStore)?
     /// Off the main thread; tests stand in for PassKit.
@@ -195,7 +203,7 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
         // moment: only older folders go.
         let began = Date()
         let task = Task { [store, stagingDirectory] in
-            let running = Set(downloads.map(\.id.uuidString))
+            let running = Set(rows.map(\.id.uuidString))
             await Self.removeStaging(in: stagingDirectory, keeping: running, madeBefore: began)
             await afterStagingForTests?()
             guard let store else { return }
@@ -239,8 +247,8 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
         // A download that finished before this read may have taken the name of a kept row whose
         // file was gone: that file is the new row's, and the kept row goes. (A row of this launch
         // that is also in the store is the same row.)
-        let ids = Set(downloads.map(\.id))
-        let held = Set(downloads.compactMap(\.fileURL))
+        let ids = Set(rows.map(\.id))
+        let held = Set(rows.compactMap(\.fileURL))
         kept.removeAll { item in
             guard !ids.contains(item.id), let file = item.fileURL, held.contains(file) else { return false }
             gone.append(item.id)
@@ -249,10 +257,10 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
         persist { [gone] in await store.remove(gone) }
         // Cleared while reading: what was read is gone.
         guard clears == clearsAtStart else { return }
-        let known = Set(downloads.map(\.id))
+        let known = Set(rows.map(\.id))
         kept.removeAll { known.contains($0.id) }
         for item in kept { item.coordinator = self }
-        downloads.insert(contentsOf: kept, at: 0)
+        rows.insert(contentsOf: kept, at: 0)
     }
 
     /// The list opened: rows whose file was deleted or replaced in Files go.
@@ -261,7 +269,7 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
     }
 
     private func refreshFiles(where include: (Download) -> Bool) async {
-        let finished = downloads.compactMap { item in include(item) ? item.fileURL.map { (item, $0) } : nil }
+        let finished = rows.compactMap { item in include(item) ? item.fileURL.map { (item, $0) } : nil }
         guard !finished.isEmpty else { return }
         let found = await Self.fileNumbers(finished.map(\.1))
         let gone = finished.filter { item, file in
@@ -274,16 +282,20 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
         remove(gone)
     }
 
-    /// Every row that ended goes; the files stay, and running downloads keep going.
+    /// Every listed row that ended goes; the files stay, and running downloads keep going.
     public func clearList() {
         Signposts.signposter.emitEvent(Signposts.downloadsClear)
-        forgetEnded()
+        forget { [hidesPrivate] in !$0.isInProgress && !(hidesPrivate && $0.isPrivate) }
     }
 
-    /// Clear History and Data.
+    /// Clear History and Data: the rows not listed now go too.
     public func forgetEnded() {
+        forget { !$0.isInProgress }
+    }
+
+    private func forget(where goes: (Download) -> Bool) {
         clears += 1
-        downloads.removeAll { !$0.isInProgress }
+        rows.removeAll(where: goes)
         // Only finished rows are kept, so every kept row is one that ended.
         guard let store else { return }
         persist { await store.removeAll() }
@@ -293,7 +305,7 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
     /// One still running goes when it ends.
     public func endPrivateSession() {
         privateSession += 1
-        downloads.removeAll { $0.isPrivate && !$0.isInProgress }
+        rows.removeAll { $0.isPrivate && !$0.isInProgress }
     }
 
     func deleteFile(of item: Download) {
@@ -309,7 +321,7 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
 
     private func remove(_ items: [Download]) {
         let ids = Set(items.map(\.id))
-        downloads.removeAll { ids.contains($0.id) }
+        rows.removeAll { ids.contains($0.id) }
         let kept = items.filter { !$0.isPrivate }.map(\.id)
         guard let store, !kept.isEmpty else { return }
         persist { await store.remove(kept) }
@@ -346,7 +358,7 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
         item.privateSession = privateSession
         active[ObjectIdentifier(download)] = item
         frames[ObjectIdentifier(download)] = download.originatingFrame
-        downloads.append(item)
+        rows.append(item)
         if backgroundTask == nil { backgroundTask = BackgroundWork.begin("Plain.downloads") }
         Signposts.signposter.emitEvent(Signposts.download, "started")
         pool?.host?.downloadDidStart(item)
@@ -355,7 +367,7 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
     func retry(_ item: Download) {
         guard item.canRetry, let url = item.sourceURL, let tab = item.tab, let pool = item.pool else { return }
         Signposts.signposter.emitEvent(Signposts.downloadRetry)
-        downloads.removeAll { $0.id == item.id }
+        rows.removeAll { $0.id == item.id }
         pool.startDownload(url, from: tab)
     }
 
@@ -375,14 +387,14 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
         // then stays as it is.
         if isPass, item.pool?.host != nil, await walletPasses.canAddPasses(), active[ObjectIdentifier(download)] === item {
             item.isWalletPass = true
-            downloads.removeAll { $0 === item }
+            rows.removeAll { $0 === item }
         }
         if !isPass, let kind = SystemFileRules.kind(mimeType: response.mimeType, filename: suggestedFilename, url: response.url ?? item.sourceURL) {
             name = SystemFileRules.filename(name, kind: kind, mimeType: response.mimeType)
             item.filename = name
             if item.pool?.host != nil, active[ObjectIdentifier(download)] === item {
                 item.systemFile = kind
-                downloads.removeAll { $0 === item }
+                rows.removeAll { $0 === item }
             }
         }
         let staging = stagingDirectory.appending(path: item.id.uuidString, directoryHint: .isDirectory).appending(path: name)
@@ -440,22 +452,25 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
 
     /// Shows the Add to Wallet sheet. True when the sheet is up (the caller ends the download as
     /// `.inWallet`); false when the passes can't be read (or there are no bytes: too big to be a
-    /// pass) or shown: the row is back in Downloads and the caller saves the file.
+    /// pass) or shown, or the private tabs are locked: the row is back in Downloads and the caller
+    /// saves the file.
     private func offerToWallet(_ data: Data?, from item: Download) async -> Bool {
-        if let data, let passes = await walletPasses.read(data), let host = item.pool?.host {
+        let passes: WalletPasses? = if let data { await walletPasses.read(data) } else { nil }
+        item.isSavedByLock = passes != nil && hidesPrivate && item.isPrivate
+        if let passes, !item.isSavedByLock, let host = item.pool?.host {
             // The tab a link opened only for the pass closes once the sheet does.
             let shown = host.download(item, addToWallet: passes) { [weak self, weak tab = item.tab, weak pool = item.pool] in
                 guard let tab, let pool else { return }
                 self?.closeBlankPopup(tab, in: pool)
             }
             if shown {
-                downloads.removeAll { $0 === item }
+                rows.removeAll { $0 === item }
                 return true
             }
         }
         item.isWalletPass = false
-        item.isUnreadablePass = true
-        if !downloads.contains(where: { $0 === item }) { downloads.append(item) }
+        item.isUnreadablePass = !item.isSavedByLock
+        if !rows.contains(where: { $0 === item }) { rows.append(item) }
         return false
     }
 
@@ -463,9 +478,12 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
 
     /// Shows `file`'s system sheet. True when the sheet is up: the file goes now (an event or a
     /// card was read into memory), or when the sheet closes (a model, which Quick Look reads from
-    /// disk). False: the row is back in Downloads and the caller saves the file.
+    /// disk). False, as for every private tab's file while they are locked: the row is back in
+    /// Downloads and the caller saves the file.
     private func offerToSystem(_ kind: SystemFileKind, file: URL, from item: Download) async -> Bool {
-        if let content = await systemFiles.read(kind, file), let host = item.pool?.host {
+        let content = await systemFiles.read(kind, file)
+        item.isSavedByLock = content != nil && hidesPrivate && item.isPrivate
+        if let content, !item.isSavedByLock, let host = item.pool?.host {
             let folder = file.deletingLastPathComponent()
             let keepsFile: Bool = if case .arModel = content { true } else { false }
             let shown = host.download(item, show: content) { [weak self, weak tab = item.tab, weak pool = item.pool] in
@@ -474,7 +492,7 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
                 self?.closeBlankPopup(tab, in: pool)
             }
             if shown {
-                downloads.removeAll { $0 === item }
+                rows.removeAll { $0 === item }
                 // Deleted before the end, which ends the background task: an event or a card never
                 // stays on disk.
                 if !keepsFile { await Self.delete(folder) }
@@ -482,13 +500,13 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
             }
         }
         item.systemFile = nil
-        if !downloads.contains(where: { $0 === item }) { downloads.append(item) }
+        if !rows.contains(where: { $0 === item }) { rows.append(item) }
         return false
     }
 
-    /// After an unreadable pass was saved. Not after a failure: the tab is what Retry needs.
+    /// After a file whose sheet did not open was saved. Not after a failure: the tab is what Retry needs.
     private func closeBlankPopup(of item: Download) {
-        guard item.isUnreadablePass, item.fileURL != nil, let tab = item.tab, let pool = item.pool else { return }
+        guard item.isUnreadablePass || item.isSavedByLock, item.fileURL != nil, let tab = item.tab, let pool = item.pool else { return }
         closeBlankPopup(tab, in: pool)
     }
 
@@ -562,7 +580,7 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
                 }
                 // A page's own blob of a calendar file or card is saved as a download, with the row
                 // its detection took away.
-                if item.systemFile != nil, !downloads.contains(where: { $0 === item }) { downloads.append(item) }
+                if item.systemFile != nil, !rows.contains(where: { $0 === item }) { rows.append(item) }
                 item.systemFile = nil
                 guard let destination = await reserveDestination(for: item.filename) else {
                     throw URLError(.cannotCreateFile)
@@ -614,7 +632,7 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
         }
         // A pass that failed on its way gets its row back, so the toast's Show finds it (and Retry).
         if item.isWalletPass || item.systemFile != nil, state != .inWallet, state != .handedOff,
-           !downloads.contains(where: { $0 === item }) { downloads.append(item) }
+           !rows.contains(where: { $0 === item }) { rows.append(item) }
         item.state = state
         if case .finished(let file) = state {
             item.finishedAt = Date()
@@ -624,12 +642,12 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
         item.pool?.host?.downloadDidEnd(item)
         // A private download of a session that has ended leaves the list as it ends.
         if item.isPrivate, item.privateSession != privateSession {
-            downloads.removeAll { $0.id == item.id }
+            rows.removeAll { $0.id == item.id }
         }
     }
 
     private func keep(_ item: Download, file: URL) {
-        guard !item.isPrivate, let store, downloads.contains(where: { $0 === item }) else { return }
+        guard !item.isPrivate, let store, rows.contains(where: { $0 === item }) else { return }
         let entry = DownloadEntry(
             id: item.id, fileName: file.lastPathComponent, sourceURL: item.sourceURL,
             bytes: item.progress.completedUnitCount, finishedAt: item.finishedAt ?? Date(),
@@ -655,11 +673,11 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
         let base = (name as NSString).deletingPathExtension
         await refreshFiles(where: { $0.filename.hasPrefix(base) })
         while true {
-            let taken = reserved.union(downloads.compactMap(\.fileURL))
+            let taken = reserved.union(rows.compactMap(\.fileURL))
             guard let candidate = try? await Self.uniqueDestination(in: directory, filename: name, excluding: taken) else {
                 return nil
             }
-            if !reserved.contains(candidate), !downloads.contains(where: { $0.fileURL == candidate }) {
+            if !reserved.contains(candidate), !rows.contains(where: { $0.fileURL == candidate }) {
                 reserved.insert(candidate)
                 return candidate
             }

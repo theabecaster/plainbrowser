@@ -17428,6 +17428,28 @@
      "text": "On a new phone, Messages shows that your chats are loading instead of an empty list."
     }
    ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Changed",
+     "article": "private-tabs",
+     "text": "While your private tabs are locked, their downloads are not in the list. They are back when you unlock."
+    },
+    {
+     "kind": "Changed",
+     "article": "private-tabs",
+     "text": "Leave Private takes you to the regular tab you used last, even when it is empty."
+    },
+    {
+     "kind": "Fixed",
+     "article": "tab-switcher",
+     "text": "The question of Close Other Tabs always shows whole."
+    }
+   ]
   }
  ]
 }

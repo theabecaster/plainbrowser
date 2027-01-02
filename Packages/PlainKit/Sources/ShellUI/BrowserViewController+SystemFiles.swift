@@ -11,7 +11,7 @@ extension BrowserViewController {
     /// file as a download only when this can't be shown.
     public func download(_ download: Download, show content: SystemFileContent, done: @escaping () -> Void) -> Bool {
         guard view.window != nil else { return false }
-        let watcher = SystemSheetWatcher { [weak self] in
+        let watcher = SystemSheetWatcher(isPrivate: download.isPrivate) { [weak self] in
             done()
             // These sheets tell the browser nothing.
             self?.showPendingToast()
@@ -38,20 +38,46 @@ extension BrowserViewController {
     }
 }
 
-/// Dismisses a system sheet when it says it is finished and runs `done` once, whichever way it went. By selector where
-/// the framework is not linked.
-private final class SystemSheetWatcher: NSObject, UIAdaptivePresentationControllerDelegate, QLPreviewControllerDelegate {
+/// Dismisses a file's system sheet when it says it is finished and runs `done` once, whichever way it went.
+class FileSheetWatcher: NSObject, UIAdaptivePresentationControllerDelegate {
+    /// From a private tab: as the private tabs lock, the sheet goes where the locked screen does not cover it all.
+    let isPrivate: Bool
     private var done: (() -> Void)?
     nonisolated(unsafe) private static var key: UInt8 = 0
 
-    init(done: @escaping () -> Void) {
+    init(isPrivate: Bool, done: @escaping () -> Void) {
+        self.isPrivate = isPrivate
         self.done = done
     }
 
-    func retain(by sheet: UIViewController) {
-        objc_setAssociatedObject(sheet, &Self.key, self, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    final func retain(by sheet: UIViewController) {
+        objc_setAssociatedObject(sheet, &FileSheetWatcher.key, self, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
     }
 
+    static func of(_ sheet: UIViewController) -> FileSheetWatcher? {
+        objc_getAssociatedObject(sheet, &FileSheetWatcher.key) as? FileSheetWatcher
+    }
+
+    func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
+        end()
+    }
+
+    final func finish(_ controller: UIViewController) {
+        guard let presenter = controller.presentingViewController else { return end() }
+        // Held until the dismissal ends, even when the sheet (which holds the watcher) goes first.
+        presenter.dismiss(animated: true) { self.end() }
+    }
+
+    /// A dismissal the app asks for tells no delegate: whoever asks calls this.
+    final func end() {
+        let done = self.done
+        self.done = nil
+        done?()
+    }
+}
+
+/// By selector where the framework is not linked.
+private final class SystemSheetWatcher: FileSheetWatcher, QLPreviewControllerDelegate {
     @objc(eventEditViewController:didCompleteWithAction:)
     func eventEditViewController(_ controller: UIViewController, didCompleteWith action: Int) {
         finish(controller)
@@ -64,22 +90,6 @@ private final class SystemSheetWatcher: NSObject, UIAdaptivePresentationControll
 
     nonisolated func previewControllerDidDismiss(_ controller: QLPreviewController) {
         MainActor.assumeIsolated { end() }
-    }
-
-    func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
-        end()
-    }
-
-    func finish(_ controller: UIViewController) {
-        guard let presenter = controller.presentingViewController else { return end() }
-        // Held until the dismissal ends, even when the sheet (which holds the watcher) goes first.
-        presenter.dismiss(animated: true) { self.end() }
-    }
-
-    private func end() {
-        let done = self.done
-        self.done = nil
-        done?()
     }
 }
 

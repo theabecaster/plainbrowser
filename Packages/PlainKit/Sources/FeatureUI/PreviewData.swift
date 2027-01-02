@@ -81,6 +81,7 @@ public enum PreviewData {
     public final class SampleDownload: DownloadListItem {
         public let id = UUID()
         public let filename: String
+        public let isPrivate = false
         public let progress: Progress
         public private(set) var fileURL: URL?
         public private(set) var isInProgress = false

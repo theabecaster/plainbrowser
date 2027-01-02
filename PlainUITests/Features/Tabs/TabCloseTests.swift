@@ -453,7 +453,7 @@ final class TabCloseTests: XCTestCase {
     /// `pages` open (the last on screen), then `privatePages`, in Tab Layout `layout` when given;
     /// `split` puts the last two side by side (wide windows, landscape on an iPad).
     private func launchOpen(
-        _ pages: [String], privatePages: [String] = [], layout: String? = nil, split: Bool = false
+        _ pages: [String], privatePages: [String] = [], layout: String? = nil, split: Bool = false, extra: [String] = []
     ) throws -> XCUIApplication {
         continueAfterFailure = false
         server = try startTestServer()
@@ -463,7 +463,7 @@ final class TabCloseTests: XCTestCase {
         }
         let app = XCUIApplication.isolated()
         // A list's menu opens without the drag lift under it (`TestIsolation.disablesMenuDrag`).
-        var arguments = ["-PlainInMemoryStore", "-PlainUITestNoMenuDrag"]
+        var arguments = ["-PlainInMemoryStore", "-PlainUITestNoMenuDrag"] + extra
         if let layout { arguments += ["-PlainTabLayout", layout] }
         let url = { (path: String) in "http://" + self.server.address(path) }
         if !pages.isEmpty { arguments += ["-PlainOpen", pages.map(url).joined(separator: ",")] }
@@ -591,6 +591,64 @@ final class TabCloseTests: XCTestCase {
         XCTAssertTrue(gallery.waitForNonExistence(timeout: 3))
         // Page A, on screen, closed: the card kept takes the screen.
         app.waitForPage("Page B")
+    }
+
+    /// Beside its card, or over it where neither above nor below the card has room.
+    func testCloseOthersQuestionIsShownWhole() throws {
+        try checkTheQuestionIsWhole("default")
+    }
+
+    func testCloseOthersQuestionIsShownWholeInTheLargestText() throws {
+        try checkTheQuestionIsWhole("largest", ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
+    }
+
+    private func checkTheQuestionIsWhole(_ size: String, _ arguments: [String] = []) throws {
+        addTeardownBlock { XCUIDevice.shared.orientation = .portrait }
+        let app = try launchOpen(["/a", "/b", "/c"], extra: arguments)
+        app.waitForPage("Page C")
+        let button = app.buttons["confirm.closeOtherTabs"].firstMatch
+        var cut: [String] = []
+        func look(_ name: String) {
+            attachMainScreen("closeothers-whole-\(size)-\(name)")
+            let question = app.sheets.firstMatch.frame, whole = button.frame
+            // As much of the question under its button as over it.
+            if !question.contains(whole) || abs((question.maxY - whole.maxY) - (whole.minY - question.minY)) > 1 {
+                cut.append("\(name): question \(question), button \(whole)")
+            }
+        }
+        for (name, orientation) in [("side", UIDeviceOrientation.landscapeLeft), ("upright", .portrait)] {
+            XCUIDevice.shared.orientation = orientation
+            app.buttons["addressPill"].waitForStableFrame()
+            let gallery = openSwitcher(app)
+            XCTAssertTrue(waitForTabCount(gallery, 3))
+            let middle = app.windows.firstMatch.frame.midX
+            let cards = gallery.descendants(matching: .any).matching(identifier: "tabCard").allElementsBoundByIndex
+            let card = try XCTUnwrap(cards.min { abs($0.frame.midX - middle) < abs($1.frame.midX - middle) })
+            card.waitForStableFrame()
+            card.press(forDuration: 1.0)
+            let item = app.buttons["menu.closeOtherTabs"]
+            // In the largest text the menu is longer than a phone on its side.
+            if !item.waitFor(timeout: 3) || !item.isHittable { app.collectionViews.firstMatch.swipeUp() }
+            XCTAssertTrue(item.waitFor(timeout: 3), "Close Other Tabs is not in the menu")
+            item.tap()
+            XCTAssertTrue(button.waitFor(timeout: 3), "it asks")
+            button.waitForStableFrame()
+            look(name)
+            // The phone turns while it asks.
+            let before = app.windows.firstMatch.frame
+            XCUIDevice.shared.orientation = name == "side" ? .portrait : .landscapeLeft
+            // Not required: the open Duo keeps its shape.
+            let turned = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in app.windows.firstMatch.frame != before }, object: nil)
+            _ = fastWait(for: [turned], timeout: 2)
+            button.waitForStableFrame()
+            look("\(name)-turned")
+            if name == "upright" { break }
+            app.tapInWindow(CGVector(dx: 0.5, dy: 0.96))
+            XCTAssertTrue(button.waitForNonExistence(timeout: 3))
+            app.buttons["galleryDone"].tap()
+            XCTAssertTrue(gallery.waitForNonExistence(timeout: 3))
+        }
+        XCTAssertEqual(cut, [])
     }
 
     /// Only the private list; it asks the same way, and nothing comes back (tab undo is off in

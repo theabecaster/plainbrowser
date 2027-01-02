@@ -218,6 +218,94 @@ final class PrivateLockTests: XCTestCase {
         XCTAssertTrue(openShareSheet(last).exists)
     }
 
+    /// The system's sheet for a page's file stays under the locked screen, and is back with what was typed.
+    func testAFilesSystemSheetStaysThroughTheLock() throws {
+        for name in ["Add to Calendar", "View in AR"] {
+            let app = try openFileSheet(name, answer: "cancel,unlock")
+            leaveAndReturn(app)
+            XCTAssertTrue(unlockButton(app).waitFor(timeout: 3), "locked over \(name)")
+            // The ask the locked screen makes by itself is over (canceled)
+            pause(1)
+            XCTAssertFalse(fileSheet(name, in: app).exists, "nothing of \(name) is there while locked")
+            attachMainScreen("file-sheet-locked-\(name)")
+            tapUnlock(app)
+            XCTAssertTrue(waitForGone(unlockButton(app)), "Unlock is clear to tap")
+            XCTAssertTrue(fileSheet(name, in: app).waitFor(timeout: 5), "\(name) is back as it was")
+            attachMainScreen("file-sheet-unlocked-\(name)")
+            app.terminate()
+        }
+    }
+
+    /// With its keyboard up it closes as the lock closes: the keyboard would lie over Unlock.
+    func testAFilesSystemSheetWithItsKeyboardUpClosesWithTheLock() throws {
+        for name in ["Add to Calendar", "Add Contact"] {
+            let app = try openFileSheet(name, answer: "cancel,unlock", keepsKeyboard: true)
+            leaveAndReturn(app)
+            XCTAssertTrue(unlockButton(app).waitFor(timeout: 3), "locked over \(name)")
+            pause(1)
+            attachMainScreen("file-sheet-keyboard-locked-\(name)")
+            tapUnlock(app)
+            XCTAssertTrue(waitForGone(unlockButton(app)), "Unlock is clear to tap")
+            let link = app.webViews.links[name]
+            XCTAssertTrue(waitUntil(timeout: 10) { link.exists && link.isHittable }, "the page is clear")
+            XCTAssertFalse(fileSheet(name, in: app).exists, "\(name) closed with the lock")
+            app.terminate()
+        }
+    }
+
+    func testLeavePrivateClosesAFilesSystemSheet() throws {
+        let app = try openFileSheet("Add to Calendar", answer: "cancel")
+        leaveAndReturn(app)
+        let leave = app.buttons["privateLock.leave"]
+        XCTAssertTrue(leave.waitFor(timeout: 3))
+        // The ask the locked screen makes by itself is over (canceled)
+        pause(1)
+        leave.tap()
+        XCTAssertTrue(waitForGone(leave))
+        XCTAssertFalse(fileSheet("Add to Calendar", in: app).exists, "the sheet went with the page")
+        app.submit(server.address("/b"))
+        app.waitForPage("Page B")
+        XCTAssertTrue(app.buttons["addressPill"].isHittable, "the page is clear")
+    }
+
+    /// From a private page, with words typed where it takes some.
+    private func openFileSheet(_ name: String, answer: String, keepsKeyboard: Bool = false) throws -> XCUIApplication {
+        try startServer()
+        let app = try launch([
+            "-PlainOpenPrivate", "http://" + server.address("/special"), "-PlainPrivateLock", "faceID",
+            "-PlainPrivateLockAnswer", answer,
+        ])
+        app.waitForPage("Special Files")
+        let link = app.webViews.links[name]
+        XCTAssertTrue(waitUntil(timeout: 10) { link.exists && link.isHittable }, "\(name) is clear to tap")
+        link.tap()
+        if name != "View in AR" {
+            let filled = element(app, name == "Add Contact" ? "Lovelace" : "Plain launch party")
+            XCTAssertTrue(filled.waitFor(timeout: 15), "the sheet of \(name)")
+            // It draws in another process.
+            pause(1.5)
+            // New Contact's fields are in another process, which has the keyboard from the start.
+            let field = app.textFields.matching(NSPredicate(format: "value CONTAINS %@", "Lovelace")).firstMatch
+            (field.exists ? field : filled).tap()
+            pause(0.5)
+            // Return ends the editing of an event's title.
+            app.typeText(keepsKeyboard ? "zebra" : "zebra\n")
+        }
+        XCTAssertTrue(fileSheet(name, in: app).waitFor(timeout: 15), "\(name) is up as the test left it")
+        pause(1)
+        return app
+    }
+
+    /// By what was typed in it; the model's by its close button.
+    private func fileSheet(_ name: String, in app: XCUIApplication) -> XCUIElement {
+        name == "View in AR" ? app.buttons["QLOverlayDoneButtonAccessibilityIdentifier"] : element(app, "zebra")
+    }
+
+    private func element(_ app: XCUIApplication, _ words: String) -> XCUIElement {
+        app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS[c] %@ OR value CONTAINS[c] %@", words, words)).firstMatch
+    }
+
     /// It is the one private page left, and closes itself 25 s after it loaded. A page may do that
     /// only when another page opened it, so its opener opens it and is closed.
     private func launchPageThatClosesItself() throws -> XCUIApplication {

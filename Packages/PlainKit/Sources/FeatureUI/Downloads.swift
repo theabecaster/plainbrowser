@@ -5,6 +5,8 @@ import Foundation
 public protocol DownloadListItem: AnyObject {
     var id: UUID { get }
     var filename: String { get }
+    /// A private tab's.
+    var isPrivate: Bool { get }
     /// Bytes so far and in all (`totalUnitCount` is -1 or 0 while unknown).
     var progress: Progress { get }
     var fileURL: URL? { get }
@@ -64,16 +66,96 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
+/// What a row has put over the Downloads sheet.
+@Observable
+final class DownloadsOverlay {
+    var preview: URL?
+    /// The row whose Delete File asks.
+    var deleting: UUID?
+    /// A private row opened the latest preview, question or share sheet.
+    @ObservationIgnored var isPrivate = false
+}
+
+/// The Downloads sheet as the shell finds it among what is presented.
+public protocol DownloadsSheet: UIViewController {
+    /// The private rows went or came back: the sheet shows it in this turn.
+    /// - Parameter hidesFiles: one of those hidden has a file.
+    func privateRowsChanged(areHidden: Bool, hidesFiles: Bool)
+}
+
+public final class DownloadsController<Source: DownloadListSource>: UIHostingController<DownloadsView<Source>>, DownloadsSheet {
+    private let overlay: DownloadsOverlay
+
+    public init(source: Source, onDone: (() -> Void)? = nil) {
+        let overlay = DownloadsOverlay()
+        self.overlay = overlay
+        super.init(rootView: DownloadsView(source: source, overlay: overlay, onDone: onDone))
+    }
+
+    @available(*, unavailable)
+    required dynamic init?(coder: NSCoder) { fatalError() }
+
+    public func privateRowsChanged(areHidden: Bool, hidesFiles: Bool) {
+        // Quick Look swipes through every file of the list, so a preview that can reach a hidden one closes too.
+        if areHidden, overlay.isPrivate || (hidesFiles && overlay.preview != nil) { closeOverlay() }
+        UIView.performWithoutAnimation {
+            if areHidden { Self.dismissMenus(in: view) }
+            view.setNeedsLayout()
+            view.layoutIfNeeded()
+        }
+    }
+
+    /// A row's menu holds the row up, and its file. SwiftUI says neither which one is open nor closes it.
+    private static func dismissMenus(in view: UIView) {
+        for case let menu as UIContextMenuInteraction in view.interactions { menu.dismissMenu() }
+        for view in view.subviews { dismissMenus(in: view) }
+    }
+
+    /// Hidden first: a dismissal may take a while.
+    private func closeOverlay() {
+        let isOwn = overlay.preview != nil || overlay.deleting != nil
+        overlay.isPrivate = false
+        var next = presentedViewController
+        while let shown = next {
+            shown.presentationController?.containerView?.isHidden = true
+            next = shown.presentedViewController
+        }
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            overlay.preview = nil
+            overlay.deleting = nil
+        }
+        guard let shown = presentedViewController else { return }
+        // SwiftUI takes down what it put up; the share sheet is UIKit's.
+        if isOwn { finishLater(shown) } else { finishClosing(shown) }
+    }
+
+    /// UIKit does not close what is still opening: asked again until it is gone.
+    private func finishClosing(_ shown: UIViewController) {
+        guard presentedViewController === shown else { return }
+        if !shown.isBeingPresented, !shown.isBeingDismissed { dismiss(animated: false) }
+        finishLater(shown)
+    }
+
+    private func finishLater(_ shown: UIViewController) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self, weak shown] in
+            guard let self, let shown else { return }
+            finishClosing(shown)
+        }
+    }
+}
+
 /// The Downloads sheet, newest first.
 public struct DownloadsView<Source: DownloadListSource>: View {
     private let source: Source
     private let onDone: (() -> Void)?
-    @State private var preview: URL?
-    @State private var pendingDelete: Source.Item?
+    @Bindable private var overlay: DownloadsOverlay
     @Environment(\.openURL) private var openURL
 
-    public init(source: Source, onDone: (() -> Void)? = nil) {
+    init(source: Source, overlay: DownloadsOverlay = DownloadsOverlay(), onDone: (() -> Void)? = nil) {
         self.source = source
+        _overlay = Bindable(overlay)
         self.onDone = onDone
     }
 
@@ -83,17 +165,20 @@ public struct DownloadsView<Source: DownloadListSource>: View {
             List {
                 Section {
                     ForEach(items, id: \.id) { item in
-                        DownloadRow(item: item, open: open, showInFiles: showInFiles) { pendingDelete = item }
+                        DownloadRow(
+                            item: item, open: { open($0, from: item) }, showInFiles: showInFiles,
+                            willShare: { overlay.isPrivate = item.isPrivate }, delete: { askToDelete(item) }
+                        )
                             .swipeActions {
                                 if item.fileURL != nil, item.canDeleteFile {
-                                    Button("Delete File", role: .destructive) { pendingDelete = item }
+                                    Button("Delete File", role: .destructive) { askToDelete(item) }
                                         .tint(Style.destructive)
                                 }
                             }
                             // On the row it asks about, so a wide screen's popover points at it.
                             .confirmationDialog(
                                 "Delete \u{201C}\(item.filename)\u{201D}?",
-                                isPresented: Binding(get: { pendingDelete?.id == item.id }, set: { if !$0, pendingDelete?.id == item.id { pendingDelete = nil } }),
+                                isPresented: Binding(get: { overlay.deleting == item.id }, set: { if !$0, overlay.deleting == item.id { overlay.deleting = nil } }),
                                 titleVisibility: .visible
                             ) {
                                 Button("Delete File", role: .destructive) { item.deleteFile() }
@@ -138,16 +223,22 @@ public struct DownloadsView<Source: DownloadListSource>: View {
                         .accessibilityIdentifier("downloads.clear")
                 }
             }
-            .quickLookPreview($preview, in: items.compactMap(\.fileURL))
+            .quickLookPreview($overlay.preview, in: items.compactMap(\.fileURL))
         }
         .tint(Style.accent)
         .onAppear { Signposts.signposter.emitEvent(Signposts.downloadsShow) }
         .task { await source.refreshFiles() }
     }
 
-    private func open(_ url: URL) {
+    private func open(_ url: URL, from item: Source.Item) {
         Signposts.signposter.emitEvent(Signposts.downloadPreview)
-        preview = url
+        overlay.isPrivate = item.isPrivate
+        overlay.preview = url
+    }
+
+    private func askToDelete(_ item: Source.Item) {
+        overlay.isPrivate = item.isPrivate
+        overlay.deleting = item.id
     }
 
     private func showInFiles(_ url: URL) {
@@ -171,6 +262,7 @@ struct DownloadRow<Item: DownloadListItem>: View {
     let item: Item
     let open: (URL) -> Void
     let showInFiles: (URL) -> Void
+    let willShare: () -> Void
     let delete: () -> Void
     @State private var anchor = ShareAnchor()
 
@@ -212,7 +304,10 @@ struct DownloadRow<Item: DownloadListItem>: View {
                 Button("Open", systemImage: "eye") { open(file) }
                 Button("Show in Files", systemImage: "folder") { showInFiles(file) }
                 // A button, not `ShareLink`: ShareLink gives no hook for the share signpost.
-                Button("Share", systemImage: "square.and.arrow.up") { anchor.share(file) }
+                Button("Share", systemImage: "square.and.arrow.up") {
+                    willShare()
+                    anchor.share(file)
+                }
                 if item.canDeleteFile {
                     Section {
                         Button("Delete File", systemImage: "trash", role: .destructive) { delete() }

@@ -482,7 +482,12 @@ import Testing
         for name in ["b.bin", "c.bin"] {
             _ = await media.send([OutgoingAttachment(kind: .file, file: picks.file(name, bytes: 20_000), name: name)], from: a.ana, in: other)
         }
-        try await eventually("both have a place") { await a.server.resumableReserves == 3 }
+        // The place can come while the one without it still stores that: it then looks again after the first rest.
+        let looksAgain = a.now + Int64(FixedChoices.messagesTransferRetries[0] * 1000)
+        try await eventually("both have a place") {
+            if a.time.waits(until: looksAgain) { a.time.pass(to: looksAgain) }
+            return await a.server.resumableReserves == 3
+        }
         await a.server.release(Self.part)
         try await eventually("Cora has both", seconds: 30) { await cora.texts(in: other).count == 2 }
         #expect(await a.rows().first?.waits == true)

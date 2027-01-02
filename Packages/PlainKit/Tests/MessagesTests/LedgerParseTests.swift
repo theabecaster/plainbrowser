@@ -598,9 +598,10 @@ struct LedgerParseTests {
 
     /// Once reads succeed on a damaged file, 3 more boots are still needed to recover.
     @Test func ioFailuresNeverAdvanceTheDamageCount() async throws {
+        let faults = ReadFaults()
         let directory = try makeDirectory("pending-deletes-io-failures")
         defer {
-            FileRead.FaultSeam.clearAll()
+            faults.end()
             try? FileManager.default.removeItem(at: directory)
         }
 
@@ -628,7 +629,7 @@ struct LedgerParseTests {
         try await ioBoot1.closeForTest()
 
         for _ in 1...3 {
-            FileRead.FaultSeam.fail(pendingDeletesURL, count: 1)
+            faults.fail(pendingDeletesURL, count: 1)
             let ioBoot = makeEngine(transport: server, secrets: secrets, cloud: cloud, directory: directory)
             await ioBoot.boot()
             let unreadable = await ioBoot.pendingDeletesUnreadable
@@ -640,7 +641,7 @@ struct LedgerParseTests {
             #expect((try? Data(contentsOf: pendingDeletesURL)) == damagedBytes)
             try await ioBoot.closeForTest()
         }
-        FileRead.FaultSeam.clearAll()
+        faults.end()
 
         for expectedCount in 1...2 {
             let boot = makeEngine(transport: server, secrets: secrets, cloud: cloud, directory: directory)
@@ -1550,9 +1551,10 @@ struct LedgerParseTests {
     /// An unreadable count file is neither advanced, reset nor rewritten, so another file's count
     /// survives.
     @Test func unreadableDamageCountFilePreservesOtherFilesCount() async throws {
+        let faults = ReadFaults()
         let directory = try makeDirectory("unreadable-damage-count")
         defer {
-            FileRead.FaultSeam.clearAll()
+            faults.end()
             try? FileManager.default.removeItem(at: directory)
         }
 
@@ -1581,10 +1583,10 @@ struct LedgerParseTests {
         ])
         try damagedDeletesBytes.write(to: pendingDeletesURL, options: [.atomic])
 
-        FileRead.FaultSeam.fail(damageCountURL, count: nil)
+        faults.fail(damageCountURL, count: nil)
         let faultBoot1 = makeEngine(transport: server, secrets: secrets, cloud: cloud, directory: directory)
         await faultBoot1.boot()
-        FileRead.FaultSeam.clear(damageCountURL)
+        faults.clear(damageCountURL)
 
         let unreadable1 = await faultBoot1.pendingDeletesUnreadable
         let countsAfterFault1 = await faultBoot1.readLedgerDamageCounts()
@@ -1598,10 +1600,10 @@ struct LedgerParseTests {
         // Case 2: an absent `pending-deletes.json`, which calls `resetLedgerDamageCount`.
         try FileManager.default.removeItem(at: pendingDeletesURL)
 
-        FileRead.FaultSeam.fail(damageCountURL, count: nil)
+        faults.fail(damageCountURL, count: nil)
         let faultBoot2 = makeEngine(transport: server, secrets: secrets, cloud: cloud, directory: directory)
         await faultBoot2.boot()
-        FileRead.FaultSeam.clear(damageCountURL)
+        faults.clear(damageCountURL)
 
         let countsAfterFault2 = await faultBoot2.readLedgerDamageCounts()
         #expect(countsAfterFault2 == ["forget-joined-key": 2])

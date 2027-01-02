@@ -1899,7 +1899,8 @@ import Testing
     /// readable, the retry sends the identical bundle or uses the kept picture reference.
     @Test(.timeLimit(.minutes(2)))
     func keptHandoffRetryWithUnreadableBundleOrPictureRefReturnsNeedsPlainAndPreservesBytes() async throws {
-        defer { FileRead.FaultSeam.clearAll() }
+        let faults = ReadFaults()
+        defer { faults.end() }
 
         // 1. `bundle.bin`, after a POST whose outcome is unknown.
         let w = try await Self.world(activate: false)
@@ -1928,7 +1929,7 @@ import Testing
         let bodiesAfterFirst = await recorder.bundleBodies
         #expect(bodiesAfterFirst == [originalBundle])
 
-        FileRead.FaultSeam.fail(bundleURL)
+        faults.fail(bundleURL)
         let retryWhileBundleUnreadable = await share.send(Self.link, to: [ben])
         #expect(retryWhileBundleUnreadable.sent.isEmpty)
         #expect(retryWhileBundleUnreadable.failed.map(\.reason) == [.needsPlain])
@@ -1936,7 +1937,7 @@ import Testing
         let bodiesWhileBundleUnreadable = await recorder.bundleBodies
         #expect(bodiesWhileBundleUnreadable.count == 1)
 
-        FileRead.FaultSeam.clear(bundleURL)
+        faults.clear(bundleURL)
         let retryAfterBundleRecovery = await share.send(Self.link, to: [ben])
         #expect(retryAfterBundleRecovery == ShareResult(sent: [ben], failed: []))
         let bodiesAfterBundleRecovery = await recorder.bundleBodies
@@ -1977,7 +1978,7 @@ import Testing
         let reservedAfterFirst = await w2.pair.server.reservedKinds
         #expect(reservedAfterFirst == ["card_image"])
 
-        FileRead.FaultSeam.fail(pictureRefURL)
+        faults.fail(pictureRefURL)
         let retryWhilePicUnreadable = await share2.send(postContent, to: [ben2])
         #expect(retryWhilePicUnreadable.sent.isEmpty)
         #expect(retryWhilePicUnreadable.failed.map(\.reason) == [.needsPlain])
@@ -1987,7 +1988,7 @@ import Testing
         #expect(reservedWhileFaulted == ["card_image"])
         #expect(bodiesWhilePicFaulted.count == 1)
 
-        FileRead.FaultSeam.clear(pictureRefURL)
+        faults.clear(pictureRefURL)
         let retryAfterPicRecovery = await share2.send(postContent, to: [ben2])
         #expect(retryAfterPicRecovery == ShareResult(sent: [ben2], failed: []))
         let reservedAfterRecovery = await w2.pair.server.reservedKinds

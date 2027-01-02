@@ -1290,10 +1290,13 @@ import Testing
         let chat = try await dm(ana, with: "ben")
         _ = await ana.send("hello", in: chat)
         try await eventually("ben1 knows her name") { await ben1.probe.friends.first?.name == "Ana Gómez" }
-        let before = await server.count("POST /v1/bundles")
+        // Ben's phones tell each other about themselves too.
+        let server = server
+        @Sendable func anas() async -> Int { await server.requests(forAccount: "ana").count { $0 == "POST /v1/bundles" } }
+        let before = await anas()
         let ben2 = try await phone(of: ben1, name: "ben")
         try await eventually("ben2 knows her name") { await ben2.probe.conversations.first { $0.id == chat }?.title == "Ana Gómez" }
-        try await eventually("a resend") { await server.count("POST /v1/bundles") > before }
+        try await eventually("a resend") { await anas() > before }
         await stop(ana, ben1, ben2)
     }
 
@@ -1336,6 +1339,8 @@ import Testing
         try await eventually("ben1 has it") { await ben1.texts(in: chat).count == 1 }
         let ana2 = try await phone(of: ana1, name: "ana")
         try await eventually("ana2 has it") { await ana2.texts(in: chat).count == 1 }
+        // Said later, it would come by the queue and move `ingest_seq` past the record.
+        try await haveToldEachOther(ana1, ana2)
         let away = try #require(await ana2.engine.own?.device)
         await ana2.engine.setActive(false)
 

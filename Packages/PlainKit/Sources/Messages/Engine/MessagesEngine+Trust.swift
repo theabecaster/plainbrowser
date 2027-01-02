@@ -128,19 +128,23 @@ extension MessagesEngine {
 
     /// Fetches an account's current list and prekeys, and runs the list through the pin's rules
     /// (protocol §5). Throws `.notStored` when the store did not take what the list says: as a
-    /// fetch that failed.
+    /// fetch that failed. `yields`: what another fetch learned meanwhile of the prekeys stays.
     @discardableResult
-    func refreshDevices(_ account: ID16) async throws(APIError) -> Wire.DevicesResponse {
+    func refreshDevices(_ account: ID16, yields: Bool = false) async throws(APIError) -> Wire.DevicesResponse {
+        let known = offered[account]?.at
         let answer: Wire.DevicesResponse = try await authed { token throws(APIError) in
             try await self.api.call("GET", "/v1/accounts/\(account.uuidString)/devices", token: token)
         }
-        guard await applyDevicesResponses([(account, answer)]).isEmpty else { throw .notStored }
+        guard await applyDevicesResponses([(account, answer)], isOvertaken: { yields && self.offered[account]?.at != known }).isEmpty
+        else { throw .notStored }
         return answer
     }
 
     /// In one write. Returns the accounts whose pin could not be brought up to the answers: nothing
     /// may be taken as final from these.
-    func applyDevicesResponses(_ answers: [(account: ID16, answer: Wire.DevicesResponse)]) async -> Set<ID16> {
+    func applyDevicesResponses(
+        _ answers: [(account: ID16, answer: Wire.DevicesResponse)], isOvertaken: () -> Bool = { false }
+    ) async -> Set<ID16> {
         let s = scope
         var items = [TrustItem]()
         for (account, answer) in answers {
@@ -163,7 +167,7 @@ extension MessagesEngine {
         }
         // The session ended meanwhile: nothing here says a pin is there.
         guard let s, scope === s else { return Set(answers.map(\.account)) }
-        for (account, answer) in answers where !answer.deleted && !failed.contains(account) {
+        for (account, answer) in answers where !answer.deleted && !failed.contains(account) && !isOvertaken() {
             if (try? answer.list?.parsed())?.list.accountID == account { noteOffered(account, answer.devices ?? []) }
         }
         return failed
@@ -459,6 +463,11 @@ extension MessagesEngine {
     /// from the keys known here.
     func chain(of conversation: ID16) async -> MembershipChain? { try? await buildChain(of: conversation, isForRow: false) }
 
+    /// Nil too when a key it needs is not here: nobody is asked, and nobody waits for an answer.
+    func localChain(of conversation: ID16) async -> MembershipChain? {
+        try? await buildChain(of: conversation, isForRow: false, isLocal: true)
+    }
+
     /// Throws when the store, or an actor's lists, could not be read: a queue row then waits, and is
     /// never judged as one of a conversation this device does not hold.
     func storedChain(of conversation: ID16) async throws -> MembershipChain? { try await buildChain(of: conversation, isForRow: true) }
@@ -467,7 +476,7 @@ extension MessagesEngine {
     /// kept: it takes nothing more.
     func closedChain(of conversation: ID16) async throws -> MembershipChain? { try await buildChain(of: conversation, isForRow: true, isClosed: true) }
 
-    private func buildChain(of conversation: ID16, isForRow: Bool, isClosed: Bool = false) async throws -> MembershipChain? {
+    private func buildChain(of conversation: ID16, isForRow: Bool, isClosed: Bool = false, isLocal: Bool = false) async throws -> MembershipChain? {
         if !isClosed, let c = chains[conversation] { return c }
         guard let store else { return nil }
         let loaded = try await store.read { db -> (rows: [(seq: UInt64, change: Data, received: Bool)], ingest: UInt64, state: Int64)? in
@@ -486,7 +495,10 @@ extension MessagesEngine {
         }
         guard let first = commits.first else { return nil }
         let actors = commits.map { (account: $0.commit.commit.actorAccount, device: $0.commit.commit.actorDevice) }
-        if isForRow { try await requirePins(actors.map(\.account)) } else { await loadPins(actors.map(\.account)) }
+        if isLocal {
+            for account in Set(actors.map(\.account)) { _ = await pin(of: account) }
+            guard actors.allSatisfy({ historicalKey($0.account, $0.device) != nil }) else { return nil }
+        } else if isForRow { try await requirePins(actors.map(\.account)) } else { await loadPins(actors.map(\.account)) }
         // Only where a chain can be built without them: with none, a send fails for good.
         let canRest = !isForRow && first.commit.commit.kind == .dm && historicalKey(actors[0].account, actors[0].device) != nil
         let isAnswered = await learnEarlierDevices(actors, restsAfterFailure: canRest)

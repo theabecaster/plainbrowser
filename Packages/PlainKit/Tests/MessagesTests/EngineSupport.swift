@@ -99,6 +99,28 @@ func eventually(_ what: String, seconds: Double = 30, _ condition: @Sendable () 
     throw TimedOut(what: what)
 }
 
+/// Each of these phones of one account has told the others what it takes (docs/messages-storage.md S12.9),
+/// and nothing of that is on its way. The word is a bundle as well: a hold, a refusal or a count of "the
+/// next bundle" could otherwise meet it. One that a send cut off rests for an hour; not here.
+func haveToldEachOther(_ phones: TestDevice...) async throws {
+    var ids = Set<String>()
+    for d in phones { ids.insert(try #require(await d.engine.own?.device).uuidString) }
+    for d in phones { try await eventually("it has told the others") { [ids] in await d.engine.hasToldForTest(ids) } }
+}
+
+private extension MessagesEngine {
+    func hasToldForTest(_ phones: Set<String>) async -> Bool {
+        guard let store = scope?.store, let own = own?.device.uuidString else { return false }
+        let told = try? await store.read { db in
+            try String.fetchAll(db, sql: "SELECT j.value FROM engine_value e, json_each(e.value, '$.devices') j WHERE e.key = 'can.told'")
+        }
+        if let told, scope?.ownWord == nil, phones.subtracting([own]).isSubset(of: told) { return true }
+        try? await store.write { db in try db.setEngineValue(WordRest.key, nil) }
+        await tellOwnDevices()
+        return false
+    }
+}
+
 /// `text` is delivered and its receipt is off the receiver's hands. A text shows before its receipt
 /// leaves, so a refusal of "the next bundle" could otherwise meet the receipt.
 func receiptIsIn(for text: String, from sender: TestDevice, to receiver: TestDevice, in chat: String) async throws {

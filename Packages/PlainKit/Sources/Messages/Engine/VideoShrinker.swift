@@ -83,28 +83,44 @@ enum VideoShrinker {
     private static func copy(
         _ source: sending Source, to target: sending AVAssetWriterInput.SampleBufferReceiver, length: Double, progress: @Sendable (Double) -> Void
     ) async throws {
-        defer { target.finish() }
-        var next: Double?
-        var told = 0.0
-        while let sample = try await source.next() {
-            try Task.checkCancellation()
-            let time = CMTimeGetSeconds(sample.presentationTimeStamp)
-            // At a long video's bitrate, 60 frames a second only halve what each one gets.
-            if let next, time < next - 0.004 { continue }
-            next = max(next ?? time, time - 1 / 30) + 1 / 30
-            try await target.append(sample)
-            if length > 0, time / length - told >= 0.01 {
-                told = time / length
-                progress(min(1, told))
+        try await withTaskExecutorPreference(OwnQueue()) {
+            defer { target.finish() }
+            var next: Double?
+            var told = 0.0
+            while let sample = try await source.next() {
+                try Task.checkCancellation()
+                let time = CMTimeGetSeconds(sample.presentationTimeStamp)
+                // At a long video's bitrate, 60 frames a second only halve what each one gets.
+                if let next, time < next - 0.004 { continue }
+                next = max(next ?? time, time - 1 / 30) + 1 / 30
+                try await target.append(sample)
+                if length > 0, time / length - told >= 0.01 {
+                    told = time / length
+                    progress(min(1, told))
+                }
             }
         }
     }
 
     private static func copy(_ source: sending Source, to target: sending AVAssetWriterInput.SampleBufferReceiver) async throws {
-        defer { target.finish() }
-        while let sample = try await source.next() {
-            try Task.checkCancellation()
-            try await target.append(sample)
+        try await withTaskExecutorPreference(OwnQueue()) {
+            defer { target.finish() }
+            while let sample = try await source.next() {
+                try Task.checkCancellation()
+                try await target.append(sample)
+            }
+        }
+    }
+
+    /// Runs one side of a video on a queue of its own: the reader's `next()` holds its thread until
+    /// a sample is there, and Swift's shared pool has only about a thread per core.
+    private final class OwnQueue: TaskExecutor {
+        private let queue = DispatchQueue(label: "Plain.Messages.video")
+
+        func enqueue(_ job: consuming ExecutorJob) {
+            let qos = DispatchQoS.QoSClass(rawValue: qos_class_t(rawValue: UInt32(job.priority.rawValue))) ?? .utility
+            let job = UnownedJob(job)
+            queue.async(qos: DispatchQoS(qosClass: qos, relativePriority: 0)) { job.runSynchronously(on: self.asUnownedTaskExecutor()) }
         }
     }
 

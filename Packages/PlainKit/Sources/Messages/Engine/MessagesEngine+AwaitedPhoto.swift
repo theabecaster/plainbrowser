@@ -238,38 +238,176 @@ extension MessagesEngine {
         }
     }
 
-    /// What this device last told the account's other devices.
+    /// What this device last told the account's other devices, when the server took it. `devices`: those
+    /// the word was sealed for; one the server calls dormant, or without a prekey, is told once it is back.
     private struct ToldAbilities: Codable {
         static let key = "can.told"
-        var at: UInt64
+        var takenAt: UInt64
         var can: [String]
         var devices: [String]
     }
 
+    /// From a try until the server takes the word. In the store, so reconnects and relaunches add no tries.
+    struct WordRest: Codable {
+        static let key = "can.rest"
+        var until: UInt64
+        /// Chats that could not carry it: another one is next.
+        var refused: [ID16] = []
+    }
+
     /// They get no receipts from this one, so they are told: by a new build, to a new device, and again
-    /// before they forget it.
+    /// before they forget it. Owed until the server took it. Nobody waits for this word, so it is no item of
+    /// the outbox: it goes while that has nothing to do, and gives way to the next send.
     func tellOwnDevices() async {
-        guard let s = scope, s.live, let store = s.store, let own, let list = s.trust[own.account]?.head.list else { return }
+        guard let s = scope, s.live else { return }
+        s.isWordOwed = true
+        tellWhenQuiet()
+        await s.ownWord?.value
+    }
+
+    /// Asked again at the end of each drain (`drainOutbox`).
+    func tellWhenQuiet() {
+        guard let s = scope, s.live, active, s.isWordOwed, s.ownWord == nil, s.serverWaits[.bundles] == nil,
+              !s.draining, !s.outboxWoken, !s.outboxResting, s.uploadTasks.isEmpty
+        else { return }
+        s.isWordOwed = false
+        s.ownWord = Self.$bound.withValue(s.key) {
+            LifecycleGateContext.$heldEngines.withValue([]) {
+                Task {
+                    let isTold = await self.tellNow(s)
+                    s.ownWord = nil
+                    // Asked for meanwhile, or the drain it gave way to may have ended first.
+                    let looksAgain = s.isWordOwed || Task.isCancelled
+                    if !isTold { s.isWordOwed = true }
+                    if looksAgain { self.tellWhenQuiet() }
+                }
+            }
+        }
+    }
+
+    /// False while it stays owed.
+    private func tellNow(_ s: AccountSession) async -> Bool {
+        guard let store = s.store, let token = s.token, let own = s.own, let deviceKey = s.deviceKey, let list = s.trust[own.account]?.head.list
+        else { return false }
         let others = list.devices.map(\.deviceID).filter { $0 != own.device }.map(\.uuidString).sorted(), now = nowMs
-        guard !others.isEmpty else { return }
-        @Sendable func isDue(_ db: Database) throws -> Bool {
-            guard let data = try db.engineValue(ToldAbilities.key), let told = try? JSONDecoder().decode(ToldAbilities.self, from: data) else { return true }
-            return told.can != BodyEncoder.abilities || !Set(others).isSubset(of: told.devices) || told.at > now
-                || now - told.at >= UInt64(FixedChoices.messagesAbilityRepeat * 1000)
+        guard !others.isEmpty else { return true }
+        enum Look { case isTold, notNow, goes(ID16, WordRest, Set<String>) }
+        let look = try? await store.read { db -> Look in
+            var untold = Set(others)
+            if let data = try db.engineValue(ToldAbilities.key), let told = try? JSONDecoder().decode(ToldAbilities.self, from: data),
+               told.can == BodyEncoder.abilities, told.takenAt <= now,
+               now - told.takenAt < UInt64(FixedChoices.messagesAbilityRepeat * 1000) { untold.subtract(told.devices) }
+            if untold.isEmpty { return .isTold }
+            var rest = try db.engineValue(WordRest.key).flatMap { try? JSONDecoder().decode(WordRest.self, from: $0) } ?? WordRest(until: 0)
+            // One that ends later than any could was written before this device's clock went back.
+            let isResting = rest.until > now && rest.until - now <= UInt64(FixedChoices.messagesRetryAfterRange.upperBound * 1000)
+            guard !isResting, try db.serverWait(.bundles, now: now) == nil,
+                  try db.int("SELECT 1 FROM outbox o WHERE o.state IN (1, 2) AND \(Self.firstInLine) AND NOT \(Self.waitsForFriend("o")) LIMIT 1") == nil
+            else { return .notNow }
+            let chats = try String.fetchAll(
+                db, sql: "SELECT server_id FROM conversation WHERE state = 0 AND outgoing_request = 0 ORDER BY last_activity_at DESC, id DESC"
+            ).compactMap(ID16.init(uuidString:))
+            // With no chat to carry it, it stays owed.
+            let free = chats.filter { !rest.refused.contains($0) }
+            if free.isEmpty { rest.refused = [] }
+            guard let chat = free.first ?? chats.first else { return .notNow }
+            rest.until = now + UInt64(FixedChoices.messagesAbilityRetry * 1000)
+            return .goes(chat, rest, untold)
         }
-        guard (try? await store.read(isDue)) == true, s.live else { return }
-        let isQueued = await store.attempt("messages.tellOwnDevices") { db -> Bool in
-            // With no chat to carry it, it stays due.
-            guard try isDue(db), let conversation = try db.int(
-                "SELECT id FROM conversation WHERE state = 0 AND outgoing_request = 0 ORDER BY last_activity_at DESC, id DESC LIMIT 1"
-            ) else { return false }
-            let content = OutboxContent(body: BodyEncoder.syncCan(), envelopeClass: EnvelopeClass.selfCopy.rawValue, audience: .own)
-            try Self.enqueue(
-                content, kind: .control, clientID: Identifiers.makeClientID(nowMs: now), conversationRow: conversation, messageID: nil, nowMs: now, in: db
-            )
-            try db.setEngineValue(ToldAbilities.key, try JSONEncoder().encode(ToldAbilities(at: now, can: BodyEncoder.abilities, devices: others)))
-            return true
+        if case .isTold? = look { return true }
+        // Noted before it goes, so one that is cut off rests too.
+        guard case .goes(let chat, var rest, let untold)? = look, await keepRest(rest, in: store) else { return false }
+        for isSecond in [false, true] {
+            let bundle: Wire.BundleRequest, reached: Set<String>
+            switch await sealWord(in: chat, for: untold, s, own: own, deviceKey: deviceKey) {
+            case .sealed(let b, let devices): (bundle, reached) = (b, devices)
+            case .notNow(let wait):
+                await restEnds(wait)
+                return false
+            case .nobody: return true
+            case .chatCannot:
+                await restEnds(nil, chatCannot: true)
+                return false
+            }
+            guard s.live, !Task.isCancelled else { return false }
+            do {
+                let _: Wire.BundleResponse = try await api.call("POST", "/v1/bundles", token: token, body: bundle)
+            } catch {
+                guard s.live, !handleBestEffortSessionError(error, session: s.key, token: token), case .http(let status, let code, _, let wait) = error
+                else { return false }
+                // Its devices or their keys changed: they are read again.
+                if status == 409, code != "membership_stale", !isSecond {
+                    s.offered[own.account] = nil
+                    continue
+                }
+                await restEnds(wait, chatCannot: status == 409 || ["not_member", "not_found", "request_pending", "forbidden"].contains(code))
+                return false
+            }
+            guard s.live else { return false }
+            let told = ToldAbilities(takenAt: now, can: BodyEncoder.abilities, devices: others.filter(reached.contains))
+            let isAll = told.devices.count == others.count
+            // Stored also when a send cuts it off now.
+            return await Task {
+                // With one left the rest stays: the next connect after it looks again.
+                await store.attempt("messages.tellOwnDevices") { db -> Void in
+                    try db.setEngineValue(ToldAbilities.key, try JSONEncoder().encode(told))
+                    if isAll { try db.setEngineValue(WordRest.key, nil) }
+                } != nil
+            }.value
         }
-        if isQueued == true { wakeOutbox() }
+        return false
+
+        /// What an answer said holds also when a send cut the try off.
+        func restEnds(_ wait: TimeInterval?, chatCannot: Bool = false) async {
+            guard s.live, wait != nil || chatCannot else { return }
+            if let wait { rest.until = max(rest.until, nowMs + UInt64(wait * 1000)) }
+            if chatCannot { rest.refused.append(chat) }
+            _ = await Task { [rest] in await self.keepRest(rest, in: store) }.value
+        }
+    }
+
+    private func keepRest(_ rest: WordRest, in store: SessionStore) async -> Bool {
+        await store.attempt("messages.wordRests") { db -> Void in try db.setEngineValue(WordRest.key, try JSONEncoder().encode(rest)) } != nil
+    }
+
+    private enum SealedWord {
+        case sealed(Wire.BundleRequest, devices: Set<String>)
+        /// The time is one the server named.
+        case notNow(TimeInterval?)
+        case chatCannot
+        /// None of them can be reached now.
+        case nobody
+    }
+
+    /// For all own devices that can be reached, when one of `untold` is among them.
+    private func sealWord(
+        in conversation: ID16, for untold: Set<String>, _ s: AccountSession, own: OwnIdentity, deviceKey: DeviceKey
+    ) async -> SealedWord {
+        let now = nowMs, known = s.offered[own.account]
+        let names = Set((known?.devices ?? [:]).keys.map(\.uuidString))
+        if known.map({ now - min(now, $0.at) >= MessagesRules.hourMs }) ?? true || !untold.isSubset(of: names) {
+            // Whole even when a send comes, so the list it brings is stored. The send waits for none of it: it
+            // needs the same devices, and reads them itself.
+            let failed = await Task { () async -> APIError? in
+                do throws(APIError) { try await self.refreshDevices(own.account, yields: true) } catch { return error }
+                return nil
+            }.value
+            if case .http(_, _, _, let wait)? = failed { return .notNow(wait) }
+            guard failed == nil else { return .notNow(nil) }
+        }
+        guard s.live, !Task.isCancelled else { return .notNow(nil) }
+        let chain = await localChain(of: conversation)
+        guard s.live, !Task.isCancelled else { return .notNow(nil) }
+        guard let chain, chain.sendRefusal(for: own.account) == nil else { return .chatCannot }
+        guard case .success(let audience) = planAudience(members: [own.account], own: own.account, nowMs: now) else { return .notNow(nil) }
+        let devices = Set(audience.targets.map(\.device.uuidString))
+        guard !devices.isDisjoint(with: untold) else { return .nobody }
+        let content = OutboxContent(body: BodyEncoder.syncCan(), envelopeClass: EnvelopeClass.selfCopy.rawValue, audience: .own)
+        let bundle = try? BundleSealer.seal(
+            content, kind: .control, clientID: Identifiers.makeClientID(nowMs: now), conversation: conversation,
+            version: chain.sendState.version, hash: chain.sendState.hash,
+            sender: .init(account: own.account, device: own.device, key: deviceKey), targets: audience.targets, excluded: []
+        )
+        return bundle.map { .sealed($0, devices: devices) } ?? .notNow(nil)
     }
 }

@@ -523,6 +523,30 @@ import Testing
         await l.stop()
     }
 
+    /// Two looks at her devices at once. The older one saw her away, and its answer comes last, while the
+    /// first copy is on its way: the second still goes.
+    @Test func anOlderAnswerThatComesLastStopsNoCopy() async throws {
+        let l = try await left(), look = "/v1/accounts/\(l.account.uuidString)/devices"
+        try await l.rest()
+        // Her receipt for the first would be a new sign.
+        await l.ana.engine.setActive(false)
+        await l.server.holdAnswers(look, of: "ben", true)
+        let older = Task { try await l.ben.engine.refreshDevices(l.account) }
+        try await eventually("the older one is answered") { await l.server.answersWaiting(look) == 1 }
+        await l.server.stopHoldingAnswers(look)
+        await l.server.setDormant(l.phone, false)
+        await l.server.hold("POST /v1/bundles", of: "ben")
+        _ = try await l.ben.engine.refreshDevices(l.account)
+        try await eventually("the first copy is on its way") { await l.server.waitingCount("POST /v1/bundles") == 1 }
+        await l.server.releaseAnswers(look)
+        _ = try await older.value
+        await l.server.release("POST /v1/bundles")
+        try await l.sent()
+        #expect(await l.taken() == ["one", "two"])
+        #expect(await l.reached() == l.copies())
+        await l.stop()
+    }
+
     /// With no time from the server the phone cannot tell, and tries nothing. Its first time makes the
     /// next look count.
     @Test(arguments: [-8, 8]) func aClockDaysOffAndNoServerTimeTriesNothing(_ days: Int64) async throws {

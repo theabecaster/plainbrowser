@@ -930,6 +930,7 @@ extension MessagesEngine {
             guard await mayPost(item) else { return .waitForAccept }
             guard s.live, s.token == token else { return .stop }
             s.startTry()
+            let asked = askForDevices()
             do {
                 let answer: Wire.BundleResponse = try await api.waitingForTheBody.call("POST", "/v1/bundles", token: token, body: request)
                 return .sent(seq: answer.seq, at: answer.acceptedAt, excluded: request.excluded)
@@ -984,7 +985,7 @@ extension MessagesEngine {
                             }
                         }
                         guard s.live, s.token == token else { return .stop }
-                        noteOffered(account.accountID, account.devices)
+                        noteOffered(account.accountID, account.devices, asked: asked)
                         // A list this device refuses, or a key change: the account is left out and
                         // shown "Not delivered to Ana", or the loop would end in "Not Delivered"
                         // for everyone.

@@ -17448,6 +17448,11 @@
      "kind": "Fixed",
      "article": "tab-switcher",
      "text": "The question of Close Other Tabs always shows whole."
+    },
+    {
+     "kind": "Changed",
+     "article": "messages",
+     "text": "Messages to a friend whose phone was away go out more reliably once it is back."
     }
    ]
   }

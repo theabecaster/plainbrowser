@@ -411,6 +411,9 @@ final class AccountSession {
     var nextAnswerAt: UInt64 = 0
     /// The prekeys last fetched for an account's devices, and when.
     var offered: [ID16: (at: UInt64, devices: [ID16: AudiencePlanner.Offered])] = [:]
+    /// The newest ask for an account's devices whose answer was taken (`askForDevices`). It stays when
+    /// `offered` is forgotten: an older answer is no fresher then.
+    var devicesTaken: [ID16: Int] = [:]
 
     var streamTask: Task<Void, Never>?
     /// Which `runStream` owns `streamTask`: a cancelled run that ends after a new one started never

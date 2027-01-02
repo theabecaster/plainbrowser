@@ -128,26 +128,37 @@ extension MessagesEngine {
 
     /// Fetches an account's current list and prekeys, and runs the list through the pin's rules
     /// (protocol §5). Throws `.notStored` when the store did not take what the list says: as a
-    /// fetch that failed. `yields`: what another fetch learned meanwhile of the prekeys stays.
+    /// fetch that failed.
     @discardableResult
-    func refreshDevices(_ account: ID16, yields: Bool = false) async throws(APIError) -> Wire.DevicesResponse {
-        let known = offered[account]?.at
-        let answer: Wire.DevicesResponse = try await authed { token throws(APIError) in
-            try await self.api.call("GET", "/v1/accounts/\(account.uuidString)/devices", token: token)
+    func refreshDevices(_ account: ID16) async throws(APIError) -> Wire.DevicesResponse {
+        let look = try await authed { token throws(APIError) in try await self.lookAtDevices(account, token: token) }
+        guard await applyDevicesResponses([(account, look)]).isEmpty else { throw .notStored }
+        return look.answer
+    }
+
+    struct DevicesLook: Sendable {
+        /// `askForDevices`.
+        let asked: Int
+        let answer: Wire.DevicesResponse
+    }
+
+    nonisolated func lookAtDevices(_ account: ID16, token: String) async throws(APIError) -> DevicesLook {
+        let request = try await api.request("GET", "/v1/accounts/\(account.uuidString)/devices", token: token)
+        // After the last wait before it goes: another ask could overtake this one there.
+        let asked = askForDevices()
+        let (data, _) = try await api.send(request)
+        do { return DevicesLook(asked: asked, answer: try Wire.decode(Wire.DevicesResponse.self, from: data)) } catch {
+            throw .http(status: 0, code: "decode", body: data, retryAfter: nil)
         }
-        guard await applyDevicesResponses([(account, answer)], isOvertaken: { yields && self.offered[account]?.at != known }).isEmpty
-        else { throw .notStored }
-        return answer
     }
 
     /// In one write. Returns the accounts whose pin could not be brought up to the answers: nothing
     /// may be taken as final from these.
-    func applyDevicesResponses(
-        _ answers: [(account: ID16, answer: Wire.DevicesResponse)], isOvertaken: () -> Bool = { false }
-    ) async -> Set<ID16> {
+    func applyDevicesResponses(_ looks: [(account: ID16, look: DevicesLook)]) async -> Set<ID16> {
         let s = scope
         var items = [TrustItem]()
-        for (account, answer) in answers {
+        for (account, look) in looks {
+            let answer = look.answer
             await noteHandle(answer.handle, of: account)
             let list = (try? answer.list?.parsed()).flatMap { $0.list.accountID == account ? $0 : nil }
             if answer.deleted {
@@ -166,9 +177,9 @@ extension MessagesEngine {
             for (item, answer) in zip(items, settled) { if case .decided = answer {} else { failed.insert(item.account) } }
         }
         // The session ended meanwhile: nothing here says a pin is there.
-        guard let s, scope === s else { return Set(answers.map(\.account)) }
-        for (account, answer) in answers where !answer.deleted && !failed.contains(account) && !isOvertaken() {
-            if (try? answer.list?.parsed())?.list.accountID == account { noteOffered(account, answer.devices ?? []) }
+        guard let s, scope === s else { return Set(looks.map(\.account)) }
+        for (account, look) in looks where !look.answer.deleted && !failed.contains(account) {
+            if (try? look.answer.list?.parsed())?.list.accountID == account { noteOffered(account, look.answer.devices ?? [], asked: look.asked) }
         }
         return failed
     }
@@ -178,7 +189,7 @@ extension MessagesEngine {
     /// `willAsk` runs right before each request.
     func fetchDevicesBatch(
         _ accounts: [ID16], willAsk: () -> Void = {}
-    ) async -> [(account: ID16, result: Result<Wire.DevicesResponse, APIError>)] {
+    ) async -> [(account: ID16, result: Result<DevicesLook, APIError>)] {
         var seen = Set<ID16>()
         let ordered = accounts.filter { seen.insert($0).inserted }
         guard !ordered.isEmpty else { return [] }
@@ -189,19 +200,16 @@ extension MessagesEngine {
             let account = ordered[0]
             willAsk()
             do {
-                let answer: Wire.DevicesResponse = try await authed { tok throws(APIError) in
-                    try await self.api.call("GET", "/v1/accounts/\(account.uuidString)/devices", token: tok)
-                }
-                return [(account, .success(answer))]
+                let look = try await authed { tok throws(APIError) in try await self.lookAtDevices(account, token: tok) }
+                return [(account, .success(look))]
             } catch {
                 return [(account, .failure(error))]
             }
         }
-        let api = self.api
         let limit = FixedChoices.messagesDeviceFetchConcurrency
-        let fetched = await withTaskGroup(of: (Int, Result<Wire.DevicesResponse, APIError>).self) { group in
+        let fetched = await withTaskGroup(of: (Int, Result<DevicesLook, APIError>).self) { group in
             var next = 0
-            var results = Array<Result<Wire.DevicesResponse, APIError>?>(repeating: nil, count: ordered.count)
+            var results = Array<Result<DevicesLook, APIError>?>(repeating: nil, count: ordered.count)
             let initial = min(limit, ordered.count)
             while next < initial {
                 let idx = next
@@ -210,8 +218,7 @@ extension MessagesEngine {
                 willAsk()
                 group.addTask {
                     do {
-                        let answer: Wire.DevicesResponse = try await api.call("GET", "/v1/accounts/\(account.uuidString)/devices", token: token)
-                        return (idx, .success(answer))
+                        return (idx, .success(try await self.lookAtDevices(account, token: token)))
                     } catch let error as APIError {
                         return (idx, .failure(error))
                     } catch {
@@ -228,8 +235,7 @@ extension MessagesEngine {
                     willAsk()
                     group.addTask {
                         do {
-                            let answer: Wire.DevicesResponse = try await api.call("GET", "/v1/accounts/\(account.uuidString)/devices", token: token)
-                            return (launchIdx, .success(answer))
+                            return (launchIdx, .success(try await self.lookAtDevices(account, token: token)))
                         } catch let error as APIError {
                             return (launchIdx, .failure(error))
                         } catch {
@@ -241,7 +247,7 @@ extension MessagesEngine {
             return results
         }
         let stillSameSession = s.live && s.token == token
-        var out: [(account: ID16, result: Result<Wire.DevicesResponse, APIError>)] = []
+        var out: [(account: ID16, result: Result<DevicesLook, APIError>)] = []
         out.reserveCapacity(ordered.count)
         for (idx, account) in ordered.enumerated() {
             let raw = fetched[idx] ?? .failure(.transport)
@@ -259,12 +265,19 @@ extension MessagesEngine {
         return out
     }
 
-    func noteOffered(_ account: ID16, _ devices: [Wire.DeviceEntry]) {
+    /// The one place where devices and prekeys are taken, each answer by its place among the asks: an
+    /// older one that comes last would stand as fresh for an hour. Once what the newer one said is
+    /// forgotten, the older one is all its caller has to go on: it counts, and the next use asks again.
+    func noteOffered(_ account: ID16, _ devices: [Wire.DeviceEntry], asked: Int) {
+        guard let s = scope else { return }
+        let isNewest = asked > s.devicesTaken[account] ?? 0
+        guard isNewest || s.offered[account] == nil else { return }
+        if isNewest { s.devicesTaken[account] = asked }
         var map = offered[account]?.devices ?? [:]
         for d in devices {
             map[d.deviceID] = AudiencePlanner.Offered(dormant: d.dormant, prekeys: d.prekeys.compactMap { try? $0.parsed() })
         }
-        offered[account] = (nowMs, map)
+        offered[account] = (isNewest ? nowMs : 0, map)
         if devices.contains(where: { !$0.dormant && !$0.prekeys.isEmpty }) { resendUnreached(to: account, isAsked: true) }
     }
 
@@ -443,8 +456,8 @@ extension MessagesEngine {
     }
 
     nonisolated static func answered(
-        _ fetched: [(account: ID16, result: Result<Wire.DevicesResponse, APIError>)]
-    ) -> [(account: ID16, answer: Wire.DevicesResponse)] {
+        _ fetched: [(account: ID16, result: Result<DevicesLook, APIError>)]
+    ) -> [(account: ID16, look: DevicesLook)] {
         fetched.compactMap { account, result in (try? result.get()).map { (account, $0) } }
     }
 

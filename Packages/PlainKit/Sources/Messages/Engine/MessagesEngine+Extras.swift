@@ -99,17 +99,14 @@ extension MessagesEngine {
 
         guard let pinned = await pin(of: account) else {
             // Not a contact: the list is staged in memory, nothing is pinned by a check.
-            let answer: Wire.DevicesResponse
-            do {
-                answer = try await authed { token throws(APIError) in
-                    try await self.api.call("GET", "/v1/accounts/\(account.uuidString)/devices", token: token)
-                }
-            } catch { throw surfaced(error) }
+            let look: DevicesLook
+            do { look = try await authed { token throws(APIError) in try await self.lookAtDevices(account, token: token) } } catch { throw surfaced(error) }
+            let answer = look.answer
             if answer.deleted { throw MessagesError.notFound }
             guard let list = try? answer.list?.parsed(), list.list.accountID == account, list.isSignedByOwnKey else {
                 return result(.notReady, verified: false)
             }
-            noteOffered(account, answer.devices ?? [])
+            noteOffered(account, answer.devices ?? [], asked: look.asked)
             let fingerprint = SafetyNumber.codeFingerprint(accountKey: list.list.accountKey)
             if let k, k != fingerprint { return result(.mismatch, verified: false) }
             return result(.new, verified: scanned && k != nil, list: list)

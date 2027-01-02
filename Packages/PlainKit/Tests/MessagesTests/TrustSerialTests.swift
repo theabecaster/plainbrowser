@@ -1171,7 +1171,7 @@ extension MessagesEngine {
     }
 
     fileprivate func applyInAnEndedSession(_ account: ID16, _ answer: Wire.DevicesResponse) async -> Set<ID16> {
-        await Self.$bound.withValue(SessionKey(engine: UUID(), generation: 0)) { await applyDevicesResponses([(account, answer)]) }
+        await Self.$bound.withValue(SessionKey(engine: UUID(), generation: 0)) { await applyDevicesResponses([(account, DevicesLook(asked: askForDevices(), answer: answer))]) }
     }
 
     fileprivate func loadPinsOfAnEndedSession(_ account: ID16) async -> Bool {

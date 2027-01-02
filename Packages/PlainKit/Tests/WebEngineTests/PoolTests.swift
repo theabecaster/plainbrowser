@@ -307,13 +307,13 @@ struct PoolTests {
         let page = WebViewPool.AuxiliarySlot()
         let sidePane = WebViewPool.AuxiliarySlot()
         var configured = 0
-        let first = pool.auxiliaryWebView(in: page) { _ in configured += 1 }
+        let first = pool.auxiliaryWebView(in: page, pageURL: nil) { _ in configured += 1 }
         #expect(pool.auxiliaryWebViewCount == 1)
         do {
-            let replacement = pool.auxiliaryWebView(in: page) { _ in configured += 1 }
+            let replacement = pool.auxiliaryWebView(in: page, pageURL: nil) { _ in configured += 1 }
             #expect(replacement !== first)
             #expect(pool.auxiliaryWebViewCount == 1, "a slot holds one view")
-            let side = pool.auxiliaryWebView(in: sidePane, isPrivate: true) { _ in configured += 1 }
+            let side = pool.auxiliaryWebView(in: sidePane, pageURL: nil, isPrivate: true) { _ in configured += 1 }
             #expect(side !== replacement)
             #expect(pool.auxiliaryWebViewCount == 2)
             pool.releaseAuxiliaryWebView(in: page)

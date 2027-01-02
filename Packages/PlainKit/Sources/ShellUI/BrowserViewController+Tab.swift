@@ -1410,7 +1410,7 @@ extension BrowserViewController {
             shown?()
         }
         reader.prepare(
-            pool: session.pool, isPrivate: tab.isPrivate, profile: tab.profileID, in: webContainer, scrollDelegate: self
+            pool: session.pool, pageURL: article.url, isPrivate: tab.isPrivate, profile: tab.profileID, in: webContainer, scrollDelegate: self
         )
         // A tap on the status bar scrolls the reader, not the page under it.
         session.pool.scrollView(for: tab)?.scrollsToTop = false

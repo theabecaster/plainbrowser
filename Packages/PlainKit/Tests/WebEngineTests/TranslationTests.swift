@@ -557,7 +557,7 @@ struct TranslationTests {
         let slot = WebViewPool.AuxiliarySlot()
         defer { harness.pool.releaseAuxiliaryWebView(in: slot) }
         func openReader() async throws -> WKWebView {
-            let reader = harness.pool.auxiliaryWebView(in: slot) { $0.setURLSchemeHandler(pages, forURLScheme: "plain-reader") }
+            let reader = harness.pool.auxiliaryWebView(in: slot, pageURL: nil) { $0.setURLSchemeHandler(pages, forURLScheme: "plain-reader") }
             reader.frame = harness.container.bounds
             harness.container.addSubview(reader)
             harness.pool.setReader(reader, for: tab)

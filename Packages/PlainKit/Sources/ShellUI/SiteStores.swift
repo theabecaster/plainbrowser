@@ -122,6 +122,10 @@ final class SessionContentRules: UserContentRules {
         )
     }
 
+    func applyLoadRules(to controller: WKUserContentController, forMainFrameURL mainFrameURL: URL?, isPrivate: Bool) {
+        blocker.applyLoadRules(to: controller, forMainFrameURL: mainFrameURL, isPrivate: isPrivate)
+    }
+
     func release(_ controller: WKUserContentController) {
         blocker.release(controller)
     }

@@ -719,23 +719,26 @@ public final class WebViewPool {
     /// For tests.
     var auxiliaryWebViewCount: Int { auxiliaryViews.count }
 
-    /// A new web view in `slot`. It shares the tabs' data store and identity, gets no content
-    /// rules, page scripts or tab handler, and `configure` runs on its configuration first (custom
-    /// schemes, JavaScript off). A view the slot still held is released first.
+    /// A new web view in `slot`. It shares the tabs' data store and identity, loads what
+    /// the page at `pageURL` may load, gets no page scripts or tab handler, and `configure` runs on
+    /// its configuration first (custom schemes, JavaScript off). A view the slot still held is
+    /// released first.
     public func auxiliaryWebView(
-        in slot: AuxiliarySlot, isPrivate: Bool = false, profile: ProfileID = Profile.defaultID,
+        in slot: AuxiliarySlot, pageURL: URL?, isPrivate: Bool = false, profile: ProfileID = Profile.defaultID,
         configure: (WKWebViewConfiguration) -> Void
     ) -> WKWebView {
         releaseAuxiliaryWebView(in: slot)
         let webView = makeAuxiliaryWebView(isPrivate: isPrivate, profile: profile, configure: configure)
+        contentRules?.applyLoadRules(to: webView.configuration.userContentController, forMainFrameURL: pageURL, isPrivate: isPrivate)
         auxiliaryViews[slot] = webView
         return webView
     }
 
-    /// Also stops its load. Taking the view off screen is the pane's (it may fade out first).
+    /// Also stops its load and takes its content rules. Taking the view off screen is the pane's.
     public func releaseAuxiliaryWebView(in slot: AuxiliarySlot) {
         guard let webView = auxiliaryViews.removeValue(forKey: slot) else { return }
         webView.stopLoading()
+        contentRules?.release(webView.configuration.userContentController)
     }
 
     private func makeAuxiliaryWebView(

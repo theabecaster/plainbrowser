@@ -12,7 +12,7 @@ import WebKit
 final class ReaderPresenter: NSObject, WKNavigationDelegate {
     private(set) var webView: WKWebView?
     private var handler: ReaderSchemeHandler?
-    private let slot = WebViewPool.AuxiliarySlot()
+    private var slot = WebViewPool.AuxiliarySlot()
     private weak var pool: WebViewPool?
     var onOpenLink: (URL) -> Void = { _ in }
     var onShown: () -> Void = {}
@@ -26,14 +26,14 @@ final class ReaderPresenter: NSObject, WKNavigationDelegate {
         pool?.releaseAuxiliaryWebView(in: slot)
     }
 
-    /// Once per opening; the web view goes, still clear, over the page.
+    /// Once per opening; the web view goes, still clear, over the page. `pageURL`: the article's page.
     func prepare(
-        pool: WebViewPool, isPrivate: Bool, profile: ProfileID, in container: UIView, scrollDelegate: any UIScrollViewDelegate
+        pool: WebViewPool, pageURL: URL?, isPrivate: Bool, profile: ProfileID, in container: UIView, scrollDelegate: any UIScrollViewDelegate
     ) {
         guard webView == nil else { return }
         var schemeHandler: ReaderSchemeHandler?
         // The tab's own store: private, or its profile's.
-        let webView = pool.auxiliaryWebView(in: slot, isPrivate: isPrivate, profile: profile) { configuration in
+        let webView = pool.auxiliaryWebView(in: slot, pageURL: pageURL, isPrivate: isPrivate, profile: profile) { configuration in
             schemeHandler = ReaderSchemeHandler.install(in: configuration)
         }
         self.pool = pool
@@ -69,10 +69,14 @@ final class ReaderPresenter: NSObject, WKNavigationDelegate {
         handler = nil
         webView.navigationDelegate = nil
         webView.scrollView.delegate = nil
-        // It leaves the screen after the fade.
-        pool?.releaseAuxiliaryWebView(in: slot)
+        webView.stopLoading()
+        // It keeps its content rules until it has left the screen; the next one has its own slot.
+        let remove = { [pool, slot] in
+            webView.removeFromSuperview()
+            pool?.releaseAuxiliaryWebView(in: slot)
+        }
         pool = nil
-        let remove = { webView.removeFromSuperview() }
+        slot = WebViewPool.AuxiliarySlot()
         guard animated, webView.alpha > 0 else { return remove() }
         Motion.animate(Motion.urlFocus, changes: { webView.alpha = 0 }, completion: Motion.ensured(Motion.urlFocusSpring, remove))
     }

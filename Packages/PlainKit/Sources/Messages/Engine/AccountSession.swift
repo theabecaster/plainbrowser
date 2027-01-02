@@ -525,6 +525,10 @@ final class AccountSession {
     var loadQueue: [Int64] = []
     /// Asking for photos whose message came first (`askForAwaitedPhotos`).
     var awaitedQuestions: Task<Void, Never>?
+    /// What this device takes, told to the account's others (`tellOwnDevices`): still to be said, and on
+    /// its way.
+    var isWordOwed = false
+    var ownWord: Task<Void, Never>?
     /// Large videos that load only because their chat is open: they stop when it is left
     /// (`syncOpenChatLoads`).
     var openChatLoads: [Int64: ID16] = [:]
@@ -916,6 +920,7 @@ final class AccountSession {
         transferWake = nil
         awaitedQuestions?.cancel()
         awaitedQuestions = nil
+        ownWord?.cancel()
         typingExpiry?.cancel()
         typingExpiry = nil
         for running in uploadTasks.values { running.task.cancel() }

@@ -614,6 +614,31 @@ actor FakeServer: MessagesTransport {
     /// The size and silence limit of each request with a body, by method and path.
     private(set) var bodyLimits: [String: [(bytes: Int, seconds: TimeInterval)]] = [:]
 
+    /// What becomes of a bundle for its sender's own devices alone.
+    enum OwnAnswer: Sendable {
+        case hangs, refused(status: Int, code: String, retryAfter: Double? = nil)
+        /// At once, whatever else is held or refused.
+        case taken
+        /// The sender never hears that it was.
+        case takenInSilence
+        /// Once let go, also to a sender that cut it off.
+        case refusedLate(status: Int, code: String, retryAfter: Double? = nil)
+    }
+    private var ownAnswers: [String: (answer: OwnAnswer, device: ID16?)] = [:]
+    private var heldOwn: [CheckedContinuation<Void, Never>] = []
+    /// Of each bundle an account posted: whether it was for its own devices alone.
+    private(set) var bundlesPosted: [String: [Bool]] = [:]
+    private(set) var ownBundleChats: [ID16] = []
+    /// Nil: as any other, those that hang too. `device`: only those it sends.
+    func answerOwnBundles(of name: String, _ answer: OwnAnswer?, from device: ID16? = nil) {
+        ownAnswers[name] = answer.map { ($0, device) }
+        if answer == nil { endOwnHold() }
+    }
+    func endOwnHold() {
+        for held in heldOwn { held.resume() }
+        heldOwn = []
+    }
+
     func fail(_ path: String, times: Int) { failures[path] = times }
     /// "GET /v1/queue" is a page alone: "/v1/queue" is an acknowledgement too.
     func timeOut(_ path: String, times: Int) { timeouts[path] = times }
@@ -631,6 +656,8 @@ actor FakeServer: MessagesTransport {
     private var heldPaths: [String: String?] = [:]
     private var waiting: [String: [CheckedContinuation<Void, Never>]] = [:]
     func hold(_ path: String, of name: String? = nil) { heldPaths[path] = name }
+    /// Those that wait go on waiting; the next pass.
+    func holdNoMore(_ path: String) { heldPaths[path] = nil }
     func releaseOne(_ path: String) {
         guard var list = waiting[path], !list.isEmpty else { return }
         let first = list.removeFirst()
@@ -1092,7 +1119,17 @@ actor FakeServer: MessagesTransport {
         return try await data(for: request)
     }
 
+    /// A bundle for its sender's own devices alone that is taken at once, whatever is armed.
+    private func isTaken(_ request: URLRequest) -> Bool {
+        guard !ownAnswers.isEmpty, request.httpMethod == "POST", request.url?.path == "/v1/bundles", let from = session(request),
+              let own = ownAnswers[from.name], case .taken = own.answer, own.device == nil || own.device == from.device,
+              let bundle = request.httpBody.flatMap({ try? Wire.decode(Wire.BundleRequest.self, from: $0) }), let mine = accounts[from.name]?.devices
+        else { return false }
+        return !bundle.envelopes.isEmpty && bundle.envelopes.allSatisfy { mine[$0.deviceID] != nil }
+    }
+
     func data(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        if isTaken(request) { return try await answer(request) }
         if let path = request.url?.path, deferredPaths.contains(where: { path.contains($0) }) {
             deferred.append(request)
             throw URLError(.timedOut)
@@ -1131,6 +1168,31 @@ actor FakeServer: MessagesTransport {
             requestsByAccount[name, default: []].append("\(method) \(path)")
             if path == "/v1/queue/ack", let body = request.httpBody, let ack = try? Wire.decode(Wire.AckRequest.self, from: body) {
                 ackPlaces[name, default: []].append(ack.through)
+            }
+        }
+        if method == "POST", path == "/v1/bundles", let name = session(request)?.name, let data = request.httpBody,
+           let bundle = try? Wire.decode(Wire.BundleRequest.self, from: data), let mine = accounts[name]?.devices {
+            let isOwn = !bundle.envelopes.isEmpty && bundle.envelopes.allSatisfy { mine[$0.deviceID] != nil }
+            bundlesPosted[name, default: []].append(isOwn)
+            if isOwn { ownBundleChats.append(bundle.conversationID) }
+            if isOwn, let own = ownAnswers[name], own.device == nil || own.device == session(request)?.device {
+                switch own.answer {
+                case .taken:
+                    let (status, body) = handle(method, path, request)
+                    return respond(request, status, body)
+                case .takenInSilence:
+                    _ = handle(method, path, request)
+                    await withCheckedContinuation { heldOwn.append($0) }
+                    throw URLError(Task.isCancelled ? .cancelled : .timedOut)
+                case .hangs:
+                    await withCheckedContinuation { heldOwn.append($0) }
+                    if Task.isCancelled { throw URLError(.cancelled) }
+                case .refused(let status, let code, let wait), .refusedLate(let status, let code, let wait):
+                    if case .refusedLate = own.answer { await withCheckedContinuation { heldOwn.append($0) } }
+                    var body: [String: Any] = ["error": code, "message": code]
+                    if let wait { body["retry_after_s"] = wait }
+                    return respond(request, status, body)
+                }
             }
         }
         if method == "POST", path == "/v1/auth/sign-out",

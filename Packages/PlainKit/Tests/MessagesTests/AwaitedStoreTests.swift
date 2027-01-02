@@ -209,7 +209,7 @@ import Testing
         #expect(await ben.texts(in: chat).filter { $0.hasPrefix("<") }.isEmpty)
         #expect(!MessagesEngine.isRecorded(.sync(.can), met: false))
 
-        func told() async throws -> Int64 { try await s.count("SELECT json_extract(value, '$.at') FROM engine_value WHERE key = 'can.told'") }
+        func told() async throws -> Int64 { try await s.count("SELECT json_extract(value, '$.takenAt') FROM engine_value WHERE key = 'can.told'") }
         let first = try await told()
         s.clock.advance(6 * day)
         await ben.engine.tellOwnDevices()

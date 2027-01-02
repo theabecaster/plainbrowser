@@ -392,6 +392,56 @@ import Testing
         await stop(p)
     }
 
+    enum InFront: CaseIterable { case accepted, refused, failed, lost }
+
+    /// Under a new device id something else goes first, so the message is unsent before its new try.
+    /// Its first try got through: its copy brings the unsend, before or after that other answer.
+    @Test(arguments: InFront.allCases, [true, false]) func anUnsentMessageBehindAnotherSendIsSettled(_ answer: InFront, _ copyFirst: Bool) async throws {
+        let p = try await twoPhones()
+        let earlier = try #require(await p.ana.engine.own?.device)
+        let (id, seq) = try await signedInAgain(p, behind: true)
+        let client = id.replacing("-", with: "").uppercased()
+        #expect(await rows("SELECT count(*) FROM outbox WHERE kind = 5 AND state = 2", p.ana) == 1)
+        #expect(await rows("SELECT count(*) FROM outbox WHERE kind = 0 AND state = 1 AND hex(client_id) = '\(client)'", p.ana) == 1)
+        let devices = [earlier, try #require(await p.ana.engine.own?.device)]
+        try await p.ana.engine.unsend(messageID: id, conversationID: p.chat)
+        #expect(await records(p.ana).map(\.unsent) == [true])
+        #expect(await p.ana.texts(in: p.chat) == ["hello"])
+        func readCopy() async throws {
+            await p.server.release(Self.history)
+            try await eventually("the copy is here") {
+                _ = await p.ana.engine.readHistory()
+                return await records(p.ana).isEmpty
+            }
+        }
+        if copyFirst { try await readCopy() }
+        switch answer {
+        case .accepted: break
+        case .refused: await p.server.refuse(Self.bundles, times: 1, status: 409, code: "prekey_stale", forAccount: "ana")
+        case .failed: await p.server.fail(Self.bundles, times: 1, of: "ana")
+        case .lost: await p.server.loseAnswer(Self.bundles, times: 1)
+        }
+        await p.server.release(Self.bundles)
+        if !copyFirst {
+            try await eventually("the other one went") { await rows("SELECT count(*) FROM outbox", p.ana) == 0 }
+            try await readCopy()
+        }
+        for (name, d) in [("Ben's", p.ben), ("the other phone", p.other)] {
+            try await eventually("unsent on \(name)") { await d.texts(in: p.chat) == ["hello", "<unsent>"] }
+        }
+        try await expectSettled(id, p.ana, under: devices)
+        // Here it went whole, as any message unsent while it waits for a try.
+        #expect(await p.ana.texts(in: p.chat) == ["hello"])
+        #expect(await rows("SELECT count(*) FROM message WHERE seq = \(seq)", p.ana) == 0)
+        _ = await p.ana.send("after", in: p.chat)
+        for (name, d) in [("Ben's", p.ben), ("the other phone", p.other)] {
+            try await eventually("the next one on \(name)") { await d.texts(in: p.chat) == ["hello", "<unsent>", "after"] }
+        }
+        #expect(await p.ana.texts(in: p.chat) == ["hello", "after"])
+        try await expectSettled(id, p.ana, under: devices)
+        await stop(p)
+    }
+
     /// The chat is deleted here under the new device id: the copy names the earlier one.
     @Test func aDeletedChatStaysAwayUnderANewDeviceID() async throws {
         let p = try await twoPhones()
@@ -750,9 +800,9 @@ import Testing
         }
     }
 
-    /// The bundles Ana's phones posted.
+    /// The bundles Ana's phones posted, but for what they told each other alone.
     private func posts(_ server: FakeServer) async -> Int {
-        await server.requests(forAccount: "ana").filter { $0 == "POST \(Self.bundles)" }.count
+        await server.bundlesPosted["ana"]?.filter { !$0 }.count ?? 0
     }
 
     /// Ana's first try has no answer and is still on its way to the server. She unsends the message
@@ -774,8 +824,9 @@ import Testing
     }
 
     /// Ana's message got through without an answer, and her phone signs in again under a new device
-    /// id before its copy comes. It is on its way again, and the log waits. The copy's `seq`.
-    private func signedInAgain(_ p: TwoPhones) async throws -> (id: String, seq: Int) {
+    /// id before its copy comes. It is on its way again, and the log waits. The copy's `seq`. `behind`:
+    /// another send is on its way instead, and the message waits behind it.
+    private func signedInAgain(_ p: TwoPhones, behind: Bool = false) async throws -> (id: String, seq: Int) {
         await p.server.deferRequests(Self.bundles)
         let id = await p.ana.send("late", in: p.chat)
         try await eventually("no answer") { await rows("SELECT count(*) FROM outbox WHERE state = 2 AND attempts > 0", p.ana) == 1 }
@@ -788,11 +839,29 @@ import Testing
         await p.server.endSessions(of: [device], except: nil, reason: "device_removed")
         await p.ana.engine.setActive(true)
         try await eventually("asks to sign in again") { await p.ana.probe.account == .signInAgain }
+        if behind {
+            let content = try JSONEncoder().encode(
+                OutboxContent(body: BodyEncoder.syncPrefs(readReceipts: true), envelopeClass: EnvelopeClass.selfCopy.rawValue, audience: .own)
+            )
+            let client = Identifiers.makeClientID(nowMs: await p.ana.engine.nowMs).bytes
+            try await p.ana.engine.store?.write { db in
+                try db.execute(
+                    sql: """
+                        INSERT INTO outbox (id, client_id, conversation_id, kind, content, state, next_attempt_at, created_at)
+                        SELECT min(id) - 1, ?, conversation_id, 5, ?, 1, 0, created_at FROM outbox
+                        """,
+                    arguments: [client, content]
+                )
+            }
+            // What the other phone tells the new device id goes by itself.
+            await p.server.answerOwnBundles(of: "ana", .taken, from: try #require(await p.other.engine.own?.device))
+        }
         await p.server.hold(Self.bundles, of: "ana")
         try await p.ana.engine.signInForDevelopment(name: "ana")
         try await eventually("back") { await p.ana.probe.account.isReady }
         await p.ana.engine.setActive(true)
         try await eventually("on its way again") { await p.server.waitingCount(Self.bundles) == 1 }
+        #expect(await p.server.postedBundleClientIDs.filter { $0.uuidString == id }.count == (behind ? 1 : 2))
         return (id, seq)
     }
 
@@ -809,12 +878,19 @@ import Testing
         return id
     }
 
-    private func expectSettled(_ id: String, _ d: TestDevice) async throws {
+    /// `devices`: the device ids a copy of it may still name, if not today's alone.
+    private func expectSettled(_ id: String, _ d: TestDevice, under devices: [ID16]? = nil) async throws {
         try await eventually("nothing waits any more") {
             let left = await records(d).count, going = await rows("SELECT count(*) FROM outbox", d)
             return left == 0 && going == 0
         }
-        #expect(await rows("SELECT count(*) FROM replay WHERE hex(client_id) = '\(id.replacing("-", with: "").uppercased())'", d) == 1)
+        let store = await d.engine.store, client = id.replacing("-", with: "").uppercased()
+        let keys = try await store?.read { db in try String.fetchAll(db, sql: "SELECT sender_device FROM replay WHERE hex(client_id) = ?", arguments: [client]) }
+        if let devices {
+            #expect(keys?.sorted() == devices.map(\.uuidString).sorted())
+        } else {
+            #expect(keys?.count == 1)
+        }
         #expect(await rows("SELECT count(*) FROM message WHERE seq IS NULL", d) == 0)
     }
 
@@ -903,6 +979,9 @@ import Testing
         try await eventually("the second phone has it") { await other.texts(in: chat) == ["hello"] }
         try await eventually("nothing on its way") { await rows("SELECT count(*) FROM outbox", ana) == 0 }
         try await receiptIsIn(for: "hello", from: ana, to: ben, in: chat)
+        try await haveToldEachOther(ana, other)
+        // A phone that signs in again here says it anew.
+        await server.answerOwnBundles(of: "ana", .taken)
         return TwoPhones(server: server, ana: ana, other: other, ben: ben, chat: chat)
     }
 

@@ -658,4 +658,7 @@ extension FixedChoices {
     public static let messagesAbilityLife: TimeInterval = 14 * 86_400
     /// The account's own devices hear it again after half of that, so one lost word changes nothing.
     public static let messagesAbilityRepeat: TimeInterval = 7 * 86_400
+    /// One try in this long until the server takes it, whatever became of the last: the word holds for
+    /// weeks, so nobody waits for it.
+    public static let messagesAbilityRetry: TimeInterval = 3_600
 }

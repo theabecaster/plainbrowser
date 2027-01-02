@@ -518,6 +518,19 @@ _sim_set_reconcile() {
   return 0
 }
 
+# Prints the newest installed iOS runtime that runs <device type id>, so an Xcode update needs no edit here.
+# Some versions come as two runtimes, one of them for a single model.
+sim_runtime_for() {
+  local type=$1 json rt
+  json=$(with_timeout 30 xcrun simctl list runtimes -j) || { print -u2 "sim_runtime_for: failed to list runtimes"; return 2; }
+  rt=$(jq -r --arg t "$type" '[.runtimes[]
+    | select(.isAvailable == true and (.identifier | contains(".SimRuntime.iOS-")))
+    | select(any(.supportedDeviceTypes[]?; .identifier == $t))]
+    | sort_by(.version | split(".") | map(tonumber)) | last | .identifier // empty' <<<"$json") || return 2
+  [[ -n $rt ]] || { print -u2 "sim_runtime_for: no installed iOS runtime runs ${type##*.}"; return 1; }
+  print -r -- "$rt"
+}
+
 # Prints "<runtime> <buildversion>" (returns 0), returns 1 if not installed, 2 on operational error.
 _sim_runtime_stamp() {
   local rt=$1 json=${2:-} bv

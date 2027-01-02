@@ -12,8 +12,8 @@ Pro, 12 Pro Max; 13 mini, 13, 13 Pro, 13 Pro Max; 14, 14 Plus, 14 Pro, 14 Pro Ma
 Pro, 15 Pro Max; 16, 16 Plus, 16 Pro, 16 Pro Max, 16e; 17, 17 Pro, 17 Pro Max, 17e; iPhone Air;
 18 Pro, 18 Pro Max; iPhone Duo; iPhone SE (2nd and 3rd generation).
 
-This Mac's iOS 27.2 runtimes have a simulator for every one of them (`xcrun simctl list runtimes
--j`, `supportedDeviceTypes`). The Duo has its own runtime, `iOS-27-2-iPhone19-4`.
+The newest iOS runtime has a simulator for every one of them (`xcrun simctl list runtimes
+-j`, `supportedDeviceTypes`).
 
 These phones fall into a few screen classes, in points: 375x667 with a Home button (SE); 375x812
 with a notch (12 mini, 13 mini, 11 Pro); 390 to 402 wide (12 to 17e, 15 to 18 Pro, with a notch or

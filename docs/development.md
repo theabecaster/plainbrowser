@@ -176,7 +176,7 @@ ssh <mac1> 'rm -rf ~/plain-lanes/<lane>'                     # once, when the la
 - Clean up when you finish: remove the lane (`remote_clean <host> <lane>`, or `ssh <host> 'rm -rf
   ~/plain-lanes/<lane>'`). Scripts shut down the set simulators they use; never delete set devices.
 
-The test Macs need Xcode with the iOS 27.2 runtimes (and the Duo's), XcodeGen and jq.
+The test Macs need the newest Xcode with its iOS simulator runtime (`xcodebuild -downloadPlatform iOS`), XcodeGen and jq. Scripts take the newest installed runtime that runs a device (`sim_runtime_for`). After an update the older runtimes and their simulators are deleted (`xcrun simctl runtime delete <id>`, `xcrun simctl delete unavailable`).
 
 ## GitHub Actions
 
@@ -490,7 +490,7 @@ create, delete or boot simulators by hand, and never delete set devices.
 - **Quiet daemons.** Kept from the earlier template work: before saving `plain-clean/`,
   `sim_set_prime` disables background daemons no job needs (`SIM_QUIET_LABELS`: Apple Intelligence,
   Siri, speech, Fitness, photo analysis) with `launchctl disable` and turns off the wallpaper
-  (poster) extensions the iOS 27.2 runtime keeps relaunching with `pluginkit -e ignore`. Every
+  (poster) extensions the runtime keeps relaunching with `pluginkit -e ignore`. Every
   restore inherits these settings, while Settings, the Home Screen, Spotlight, App Intents and
   screenshots keep working. An idle booted simulator went from 178 to about 8 CPU-seconds per
   minute.
@@ -504,7 +504,7 @@ create, delete or boot simulators by hand, and never delete set devices.
   lock for the whole check and deletion (refusing if any lock is held or unless every `plain-*` simulator is
   shut down), and deletes legacy `plain-*` simulators only.
 
-Duo simulator: device type `iPhone Duo`, runtime `com.apple.CoreSimulator.SimRuntime.iOS-27-2-iPhone19-4`.
+Duo simulator: device type `iPhone Duo`, runtime as `sim_runtime_for` finds it.
 Set the fold state from the Device Hub (Closed / Partially Open / Open); `simctl` has no command
 for it. `scripts/duo-fold.sh <simulator name> Open` presses Device Hub's buttons for you
 (`Closed`, `"Partially Open"`, `Open`, `"Rotate Right"`; it needs Accessibility access for the

@@ -136,7 +136,7 @@ simulator SDK $(xcrun --sdk iphonesimulator --show-sdk-build-version)"
   trap sim_set_release_devices EXIT
   trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP
   duo_type=com.apple.CoreSimulator.SimDeviceType.iPhone-Duo
-  duo_runtime=com.apple.CoreSimulator.SimRuntime.iOS-27-2-iPhone19-4
+  duo_runtime=$(sim_runtime_for $duo_type) || { print -u2 "perf-ab: no runtime for the iPhone Duo"; exit 2; }
   udid=$(sim_set_device $duo_type $duo_runtime) || { print -u2 "perf-ab: failed to resolve iPhone Duo simulator"; exit 2; }
   [[ -n $udid ]] || { print -u2 "perf-ab: empty simulator udid"; exit 2; }
   { print -r -- "$udid" >$D/out/udid; } || { print -u2 "perf-ab: failed to write $D/out/udid"; exit 2; }

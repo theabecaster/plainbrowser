@@ -54,7 +54,8 @@ if ! xcodebuild -project Plain.xcodeproj -scheme Plain -configuration $config \
   exit 1
 fi
 
-type=com.apple.CoreSimulator.SimDeviceType.iPhone-17 runtime=com.apple.CoreSimulator.SimRuntime.iOS-27-2
+type=com.apple.CoreSimulator.SimDeviceType.iPhone-17
+runtime=$(sim_runtime_for $type) || exit 1
 PLAIN_SIM_SET=1 sim_set_claim
 sim_set_claim_extra 2 || exit 1
 typeset -A udids

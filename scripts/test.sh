@@ -71,9 +71,9 @@ test_width=${PLAIN_TEST_WIDTH:-$(( cores < 8 ? cores : 8 ))}
 export TEST_RUNNER_SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=$test_width
 
 typeset -A TYPES=(
-  duo  "com.apple.CoreSimulator.SimDeviceType.iPhone-Duo com.apple.CoreSimulator.SimRuntime.iOS-27-2-iPhone19-4"
-  17   "com.apple.CoreSimulator.SimDeviceType.iPhone-17 com.apple.CoreSimulator.SimRuntime.iOS-27-2"
-  ipad "com.apple.CoreSimulator.SimDeviceType.iPad-Pro-13-inch-M5-12GB com.apple.CoreSimulator.SimRuntime.iOS-27-2"
+  duo  com.apple.CoreSimulator.SimDeviceType.iPhone-Duo
+  17   com.apple.CoreSimulator.SimDeviceType.iPhone-17
+  ipad com.apple.CoreSimulator.SimDeviceType.iPad-Pro-13-inch-M5-12GB
 )
 for d in $devices; do [[ -n ${TYPES[$d]:-} ]] || { print -u2 "test.sh: unknown device $d (duo, 17, ipad)"; exit 2; }; done
 
@@ -120,7 +120,8 @@ typeset -A sim_udids sim_names
 # Sets udid and simname for <key> from the claimed set, resetting the device on first use.
 sim_for() {
   local key=$1 type runtime
-  read -r type runtime <<<"${TYPES[$key]}"
+  type=${TYPES[$key]}
+  runtime=$(sim_runtime_for $type) || exit 1
   if [[ -z ${sim_udids[$key]:-} ]]; then
     sim_udids[$key]=$(sim_set_device "$type" "$runtime") || exit 1
     sim_names[$key]=$(sim_set_name "$SIM_SET" "$type") || exit 1

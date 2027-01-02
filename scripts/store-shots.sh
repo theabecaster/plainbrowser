@@ -33,8 +33,8 @@ while (( $# )); do
   esac
 done
 
-RUNTIME=com.apple.CoreSimulator.SimRuntime.iOS-27-2
-DUO_RUNTIME=com.apple.CoreSimulator.SimRuntime.iOS-27-2-iPhone19-4
+RUNTIME=$(sim_runtime_for com.apple.CoreSimulator.SimDeviceType.iPhone-17) || exit 1
+DUO_RUNTIME=$(sim_runtime_for com.apple.CoreSimulator.SimDeviceType.iPhone-Duo) || exit 1
 # key: device type, runtime, frame width x height, corner fraction of the shot's short side, wide
 typeset -A devices=(
   iphone "iPhone-18-Pro-Max $RUNTIME 1320 2868 0.125 0"
@@ -45,7 +45,7 @@ typeset -A devices=(
 mkdir -p $out/raw $out/framed
 (( build )) && scripts/build.sh
 
-sim_set_claim
+PLAIN_SIM_SET=${PLAIN_SIM_SET:-1} sim_set_claim
 server=""
 duo_open=""
 duo_open_udid=""

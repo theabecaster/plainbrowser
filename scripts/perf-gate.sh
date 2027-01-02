@@ -43,11 +43,9 @@ BUDGETS=perf/budgets.json
 LOG=docs/perf-log.md
 METRICS=(${(f)"$(jq -r '.metrics | keys_unsorted[]' $BUDGETS)"})
 SIM_TYPE=com.apple.CoreSimulator.SimDeviceType.iPhone-Duo
-SIM_RUNTIME=com.apple.CoreSimulator.SimRuntime.iOS-27-2-iPhone19-4
 SIM_TARGET=sim
 if [[ -n ${PLAIN_PERF_SIM_DEVICE:-} ]]; then
   SIM_TYPE=com.apple.CoreSimulator.SimDeviceType.$PLAIN_PERF_SIM_DEVICE
-  SIM_RUNTIME=com.apple.CoreSimulator.SimRuntime.iOS-27-2
   SIM_TARGET=sim-ipad
 fi
 
@@ -77,6 +75,7 @@ else
   sim_set_claim
   trap sim_set_release_devices EXIT
   trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP
+  SIM_RUNTIME=$(sim_runtime_for $SIM_TYPE) || exit 1
   udid=$(sim_set_device $SIM_TYPE $SIM_RUNTIME) || exit 1
   # Numbers after this change start a new baseline in docs/perf-log.md (the device is now a primed set device, not a fresh one).
   sim_set_reset $udid $SIM_RUNTIME || exit 1

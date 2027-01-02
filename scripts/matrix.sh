@@ -59,8 +59,6 @@ setopt extended_glob
 source "${0:A:h}/lib/common.zsh"
 source "${0:A:h}/lib/sim.zsh"
 
-RUNTIME=com.apple.CoreSimulator.SimRuntime.iOS-27-2
-DUO_RUNTIME=com.apple.CoreSimulator.SimRuntime.iOS-27-2-iPhone19-4
 
 # id | device type | screen (fold state, or orientation) | text size | appearance | motion
 # (normal, reduce: Reduce Motion, contrast: Increase Contrast, transparency: Reduce
@@ -425,7 +423,10 @@ cleanup() {
 }
 trap cleanup EXIT
 trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP
-sim_set_claim
+# Every screen is in set 1 only; a second copy is made only for the devices two jobs need at once.
+PLAIN_SIM_SET=${PLAIN_SIM_SET:-1} sim_set_claim
+RUNTIME=$(sim_runtime_for com.apple.CoreSimulator.SimDeviceType.iPhone-17) || exit 1
+DUO_RUNTIME=$(sim_runtime_for com.apple.CoreSimulator.SimDeviceType.iPhone-Duo) || exit 1
 
 close_duo() {
   local row_id=$1 sim_name=$2 log=$3 was_opened=${4:-1}

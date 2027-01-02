@@ -61,6 +61,9 @@ From `git diff dev...HEAD` plus uncommitted and untracked files:
   (`scripts/lib/plain-remote-test.zsh`: fake hosts in a temp folder, no test Mac, no real slot; its
   tests run 12 at a time, about 40 s on a quiet Mac). So does one to the simulator sets
   (`scripts/lib/sim.zsh`): `scripts/lib/sim-test.zsh`, with a stand-in for `simctl`.
+  Both read only `scripts/`, so the same `scripts/` is tested once on each Mac and system, and a
+  TestFlight build leaves them out when `scripts/` and `.github/` are as in the last build;
+  `scripts/check.sh --lint --all` always runs them.
 
 ## Waiting in the queue
 

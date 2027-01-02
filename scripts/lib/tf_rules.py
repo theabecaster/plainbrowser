@@ -309,6 +309,10 @@ def plan(ref, sha, asked, repo, cwd=None, get=api, dev="origin/dev", head=None):
     if last and not asked and not any(ships(p) for p in changed(f"tf/{last}", sha, cwd)):
         return {**out, "action": "skip", "reason": f"Nothing to ship: the app is the same as in build {last}. Only docs, "
                 "server, tools or tests changed. To send it anyway, re-run this run."}
+    # The queue's and the simulator sets' own tests are long and read only these: the lint leaves them
+    # out of a dev build whose tools are those of the last build, which passed them.
+    same = bool(last) and not store and not any(p.startswith(("scripts/", ".github/")) for p in changed(f"tf/{last}", sha, cwd))
+    out["tools"] = "same" if same else "changed"
     prod = production_commit(repo, get)
     if git("cat-file", "-t", prod, cwd=cwd, check=False) is None:
         raise Stop(f"production's server runs {prod[:9]}, a commit this repository does not have")

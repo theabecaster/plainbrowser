@@ -175,9 +175,22 @@ if (( lint )); then
   node --test scripts/lib/tf-apple-test.mjs > /dev/null || { node --test scripts/lib/tf-apple-test.mjs; exit 2; }
   zsh scripts/lib/tf-secrets-test.zsh > /dev/null || { zsh scripts/lib/tf-secrets-test.zsh; exit 2; }
   zsh scripts/lib/tf-phone-test.zsh > /dev/null || { zsh scripts/lib/tf-phone-test.zsh; exit 2; }
-  # The job queue's tests: fake hosts in a temp folder, no test Mac and no real slot.
-  zsh scripts/lib/plain-remote-test.zsh || { print -u2 "check.sh: the job queue's tests failed (scripts/lib/plain-remote-test.zsh)"; exit 2; }
-  zsh scripts/lib/sim-test.zsh > /dev/null || { zsh scripts/lib/sim-test.zsh; exit 2; }
+  # The job queue's tests (fake hosts in a temp folder, no test Mac and no real slot) and the simulator
+  # sets': minutes on a busy Mac, and they read nothing but scripts/. So the same scripts are tested once
+  # a machine and system, and a pipeline run whose plan says PLAIN_TOOLS=same leaves them out.
+  # `--lint --all` always runs them.
+  tools_mark=${PLAIN_TOOLS_MARK:-$HOME/Library/Caches/plain-tools-passed}
+  tools_now=$( { sw_vers; print -r -- $ZSH_VERSION; find scripts \( -type f -o -type l \) ! -name local.env ! -path '*/__pycache__/*' -print0 | LC_ALL=C sort -z | xargs -0 sh -c 'shasum "$@" && stat -L -f "%Lp %N" "$@"' sh; } 2>/dev/null | shasum | cut -c1-40)
+  if (( tier == 1 )) && [[ ${GITHUB_ACTIONS:-} == true && ${PLAIN_TOOLS:-} == same ]]; then
+    print "the tools' own tests: skipped (scripts/ is as in the last build)"
+  elif (( tier == 1 )) && [[ -z ${GITHUB_ACTIONS:-} && -n $tools_now && -f $tools_mark && $(<$tools_mark) == $tools_now ]]; then
+    print "the tools' own tests: skipped (this scripts/ passed them on this Mac)"
+  else
+    unset PLAIN_REMOTE_UNDER_TEST PLAIN_REMOTE_OLD PLAIN_SIM_UNDER_TEST
+    zsh scripts/lib/plain-remote-test.zsh || { print -u2 "check.sh: the job queue's tests failed (scripts/lib/plain-remote-test.zsh)"; exit 2; }
+    zsh scripts/lib/sim-test.zsh > /dev/null || { zsh scripts/lib/sim-test.zsh; exit 2; }
+    [[ -n ${GITHUB_ACTIONS:-} ]] || { mkdir -p ${tools_mark:h} && print -r -- $tools_now > $tools_mark; }
+  fi
   print "check lint: ok"; exit 0
 fi
 

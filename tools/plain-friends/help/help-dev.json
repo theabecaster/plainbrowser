@@ -17409,6 +17409,11 @@
      "kind": "Fixed",
      "article": "messages",
      "text": "Texts go out at once, also right after Plain connects."
+    },
+    {
+     "kind": "Fixed",
+     "article": "photos-files",
+     "text": "Many videos sent at once all get ready."
     }
    ]
   }

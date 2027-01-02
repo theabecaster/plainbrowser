@@ -199,6 +199,28 @@ struct WalletPassTests {
         #expect(Self.files(in: harness).isEmpty)
     }
 
+    /// A tab opened only for the pass closes, as after the sheet.
+    @Test func aPrivateTabsPassIsSavedUnlistedWhileLocked() async throws {
+        let harness = try await Self.harness()
+        defer { harness.cleanUp() }
+        harness.host.childContainer = harness.makePane(size: CGSize(width: 390, height: 780))
+        let list = harness.pool.downloads
+        list.hidesPrivate = true
+        let opener = harness.pool.makeTab(isPrivate: true)
+        harness.pool.attach(opener, to: harness.container)
+        try await harness.load("/page", in: opener)
+        _ = try await harness.evaluate("window.open('/ticket'); 0", in: opener)
+        try await waitUntil("download end") { !harness.host.endedDownloads.isEmpty }
+        let download = harness.host.endedDownloads[0]
+        #expect(harness.host.walletOffers.isEmpty)
+        #expect(!download.isUnreadablePass && !download.isWalletPass)
+        #expect(list.downloads.isEmpty && list.hidesFiles)
+        list.hidesPrivate = false
+        #expect(list.downloads.map(\.id) == [download.id])
+        #expect(download.fileURL?.lastPathComponent == "ticket.pkpass")
+        try await waitUntil("blank tab closes") { harness.host.closeRequests.first === harness.host.opened[0].child }
+    }
+
     /// The real reader refuses an unsigned pass. The download is marked, so its toast says Wallet
     /// couldn't read it.
     @Test func aPassWalletCannotReadIsSavedAsADownload() async throws {

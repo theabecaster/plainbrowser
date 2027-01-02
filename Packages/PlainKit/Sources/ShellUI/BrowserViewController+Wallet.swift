@@ -12,7 +12,7 @@ extension BrowserViewController {
     public func download(_ download: Download, addToWallet passes: WalletPasses, done: @escaping () -> Void) -> Bool {
         guard view.window != nil else { return false }
         let sheet: UIViewController
-        let watcher = WalletSheetWatcher(done: done)
+        let watcher = WalletSheetWatcher(isPrivate: download.isPrivate, done: done)
         // PassKit's own sheet, made by name: PassKit is loaded by then and never linked (`WalletPassKit`).
         if !passes.passes.isEmpty, let controller = WalletPassKit.addSheet(for: passes.passes, delegate: watcher) {
             sheet = controller
@@ -34,38 +34,11 @@ extension BrowserViewController {
     }
 }
 
-/// Dismisses the Add sheet when PassKit says it is finished and runs `done` once, whichever way the
-/// sheet went. Its delegate by selector: PassKit is not linked.
-private final class WalletSheetWatcher: NSObject, UIAdaptivePresentationControllerDelegate {
-    private var done: (() -> Void)?
-    nonisolated(unsafe) private static var key: UInt8 = 0
-
-    init(done: @escaping () -> Void) {
-        self.done = done
-    }
-
-    func retain(by sheet: UIViewController) {
-        objc_setAssociatedObject(sheet, &Self.key, self, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-    }
-
+/// Its delegate by selector: PassKit is not linked.
+private final class WalletSheetWatcher: FileSheetWatcher {
     @objc(addPassesViewControllerDidFinish:)
     func addPassesViewControllerDidFinish(_ controller: UIViewController) {
         finish(controller)
-    }
-
-    func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
-        end()
-    }
-
-    func finish(_ controller: UIViewController) {
-        guard let presenter = controller.presentingViewController else { return end() }
-        presenter.dismiss(animated: true) { [weak self] in self?.end() }
-    }
-
-    private func end() {
-        let done = self.done
-        self.done = nil
-        done?()
     }
 }
 

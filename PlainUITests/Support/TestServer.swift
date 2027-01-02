@@ -369,6 +369,12 @@ final class TestServer: @unchecked Sendable {
         case "invite.ics":
             type = "text/calendar"
             body = SystemTestFiles.event
+        case "slow.ics":
+            // Over 7 s: time to leave private before it ends.
+            type = "text/calendar"
+            body = SystemTestFiles.event
+            chunks = 8
+            pause = 1
         case "two.ics":
             type = "text/calendar"
             body = SystemTestFiles.twoEvents
@@ -750,7 +756,8 @@ final class TestServer: @unchecked Sendable {
                 + "<p><a href=\"/dl/invite.ics\">Add to Calendar</a></p>"
                 + "<p><a href=\"/dl/ada.vcf\">Add Contact</a></p>"
                 + "<p><a href=\"/dl/chair.usdz\">View in AR</a></p>"
-                + "<p><a href=\"/dl/two.ics\">Two events</a></p>"))
+                + "<p><a href=\"/dl/two.ics\">Two events</a></p>"
+                + "<p><a href=\"/dl/slow.ics\">Slow event</a></p>"))
         case "/wallet":
             return ("200 OK", html("Plain Wallet", "<h1>Wallet</h1>"
                 + "<p><a href=\"/dl/ticket.pkpass\">Add to Apple Wallet</a></p>"

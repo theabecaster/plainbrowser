@@ -274,6 +274,8 @@ extension BrowserViewController {
 
     /// While the gallery or a sheet is up the toast waits: Show could not open Downloads there.
     public func downloadDidEnd(_ download: Download) {
+        // Not after the unlock either, which may come while the file is moved: its row says it then.
+        guard !download.isSavedByLock, !(download.isPrivate && session.pool.downloads.hidesPrivate) else { return }
         let name = download.filename
         let (sentence, isFailure): (String, Bool)
         switch download.state {

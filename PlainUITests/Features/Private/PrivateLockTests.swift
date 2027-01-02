@@ -218,6 +218,46 @@ final class PrivateLockTests: XCTestCase {
         XCTAssertTrue(openShareSheet(last).exists)
     }
 
+    /// The system's sheet for a page's file goes as the lock closes, a changed one too, and opens again when asked.
+    func testLeavingClosesAFilesSystemSheet() throws {
+        try startServer()
+        let app = try launch([
+            "-PlainOpenPrivate", "http://" + server.address("/special"), "-PlainPrivateLock", "faceID",
+            "-PlainPrivateLockAnswer", "unlock",
+        ])
+        app.waitForPage("Special Files")
+        let words = { (words: String) in
+            app.descendants(matching: .any)
+                .matching(NSPredicate(format: "label CONTAINS[c] %@ OR value CONTAINS[c] %@", words, words)).firstMatch
+        }
+        let sheets: [(link: String, shown: XCUIElement, hasFields: Bool)] = [
+            ("Add to Calendar", words("Plain launch party"), true),
+            ("Add Contact", words("Lovelace"), true),
+            ("View in AR", app.buttons["QLOverlayDoneButtonAccessibilityIdentifier"], false),
+        ]
+        for (name, shown, hasFields) in sheets {
+            let link = app.webViews.links[name]
+            for isChanged in [false, true] where !isChanged || hasFields {
+                XCTAssertTrue(waitUntil(timeout: 10) { link.exists && link.isHittable }, "\(name) is clear to tap")
+                link.tap()
+                XCTAssertTrue(shown.waitFor(timeout: 15), "the sheet of \(name)")
+                // It draws in another process.
+                pause(1.5)
+                if isChanged {
+                    // New Contact's fields are in another process, which has the keyboard from the start.
+                    let field = app.textFields.matching(NSPredicate(format: "value CONTAINS %@", "Lovelace")).firstMatch
+                    (field.exists ? field : shown).tap()
+                    pause(0.5)
+                    app.typeText("zebra")
+                    XCTAssertTrue(words("zebra").waitFor(timeout: 5), "\(name) is changed")
+                }
+                leaveAndReturn(app)
+                XCTAssertTrue(waitUntil(timeout: 10) { link.exists && link.isHittable }, "the page is clear after \(name)")
+                XCTAssertFalse(shown.exists, "the sheet of \(name) closed with the lock")
+            }
+        }
+    }
+
     /// It is the one private page left, and closes itself 25 s after it loaded. A page may do that
     /// only when another page opened it, so its opener opens it and is closed.
     private func launchPageThatClosesItself() throws -> XCUIApplication {

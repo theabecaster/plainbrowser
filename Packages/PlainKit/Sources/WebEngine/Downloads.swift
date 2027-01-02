@@ -36,6 +36,8 @@ public final class Download: Identifiable {
     /// Known once WebKit has the response. The file goes to the system's sheet when it ends, and is
     /// no row in Downloads. Nil again when the sheet can't take it: it is then saved like any file.
     public internal(set) var systemFile: SystemFileKind?
+    /// Its sheet does not open: the private tabs were locked when it ended. It is saved, and not named.
+    @ObservationIgnored public internal(set) var isSavedByLock = false
     @ObservationIgnored var finishedAt: Date?
     /// The finished file's number on disk, kept with its row: Delete File deletes only that file,
     /// never a newer one that took its name. Nil when unknown (a row an earlier build kept).
@@ -450,9 +452,12 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
 
     /// Shows the Add to Wallet sheet. True when the sheet is up (the caller ends the download as
     /// `.inWallet`); false when the passes can't be read (or there are no bytes: too big to be a
-    /// pass) or shown: the row is back in Downloads and the caller saves the file.
+    /// pass) or shown, or the private tabs are locked: the row is back in Downloads and the caller
+    /// saves the file.
     private func offerToWallet(_ data: Data?, from item: Download) async -> Bool {
-        if let data, let passes = await walletPasses.read(data), let host = item.pool?.host {
+        let passes: WalletPasses? = if let data { await walletPasses.read(data) } else { nil }
+        item.isSavedByLock = passes != nil && hidesPrivate && item.isPrivate
+        if let passes, !item.isSavedByLock, let host = item.pool?.host {
             // The tab a link opened only for the pass closes once the sheet does.
             let shown = host.download(item, addToWallet: passes) { [weak self, weak tab = item.tab, weak pool = item.pool] in
                 guard let tab, let pool else { return }
@@ -464,7 +469,7 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
             }
         }
         item.isWalletPass = false
-        item.isUnreadablePass = true
+        item.isUnreadablePass = !item.isSavedByLock
         if !rows.contains(where: { $0 === item }) { rows.append(item) }
         return false
     }
@@ -473,9 +478,12 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
 
     /// Shows `file`'s system sheet. True when the sheet is up: the file goes now (an event or a
     /// card was read into memory), or when the sheet closes (a model, which Quick Look reads from
-    /// disk). False: the row is back in Downloads and the caller saves the file.
+    /// disk). False, as for every private tab's file while they are locked: the row is back in
+    /// Downloads and the caller saves the file.
     private func offerToSystem(_ kind: SystemFileKind, file: URL, from item: Download) async -> Bool {
-        if let content = await systemFiles.read(kind, file), let host = item.pool?.host {
+        let content = await systemFiles.read(kind, file)
+        item.isSavedByLock = content != nil && hidesPrivate && item.isPrivate
+        if let content, !item.isSavedByLock, let host = item.pool?.host {
             let folder = file.deletingLastPathComponent()
             let keepsFile: Bool = if case .arModel = content { true } else { false }
             let shown = host.download(item, show: content) { [weak self, weak tab = item.tab, weak pool = item.pool] in
@@ -496,9 +504,9 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
         return false
     }
 
-    /// After an unreadable pass was saved. Not after a failure: the tab is what Retry needs.
+    /// After a file whose sheet did not open was saved. Not after a failure: the tab is what Retry needs.
     private func closeBlankPopup(of item: Download) {
-        guard item.isUnreadablePass, item.fileURL != nil, let tab = item.tab, let pool = item.pool else { return }
+        guard item.isUnreadablePass || item.isSavedByLock, item.fileURL != nil, let tab = item.tab, let pool = item.pool else { return }
         closeBlankPopup(tab, in: pool)
     }
 

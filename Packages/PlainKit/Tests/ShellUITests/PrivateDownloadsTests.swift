@@ -118,6 +118,71 @@ struct PrivateDownloadsTests {
         }
     }
 
+    /// A file's system sheet from a private tab, in the same turn; one from a regular tab stays.
+    @Test(arguments: [true, false])
+    func aFilesSheetGoesAsTheLockCloses(isPass: Bool) async throws {
+        try await Self.withServer { server, browser, regular, hidden in
+            server.release()
+            let open = try await Self.download(server.url("/open-notes"), from: regular, in: browser)
+            let secret = try await Self.download(server.url("/secret-notes"), from: hidden, in: browser)
+            let root = Root(), window = try #require(browser.view.window)
+            window.rootViewController = root
+            root.setViewControllers([browser], animated: false)
+            defer { root.sheet = nil }
+            try await Self.lock(browser)
+            #expect(await browser.privateLock.unlock() == .unlocked)
+            for item in [open, secret] {
+                root.sheet = nil
+                var ends = 0
+                // `Root` holds the sheet, so UIKit says it shows none.
+                _ = if isPass {
+                    browser.download(item, addToWallet: WalletPasses(standInCount: 1)) { ends += 1 }
+                } else {
+                    browser.download(item, show: .arModel(try #require(item.fileURL))) { ends += 1 }
+                }
+                let sheet = try #require(root.sheet)
+                Self.leaveApp()
+                try #require(browser.privateLock.isLocked)
+                #expect(root.sheet === (item.isPrivate ? nil : sheet))
+                try await ModeFillTests.wait { ends == (item.isPrivate ? 1 : 0) }
+                await ModeFillTests.settle(browser)
+                #expect(ends == (item.isPrivate ? 1 : 0), "its tab and its file are seen to once")
+                #expect(await browser.privateLock.unlock() == .unlocked)
+            }
+        }
+    }
+
+    /// Not when the sheet that was up has closed either, unlocked by then.
+    @Test func aFileThatEndsWhileLockedIsNotNamedLater() async throws {
+        try await Self.withServer { server, browser, _, hidden in
+            let list = browser.session.pool.downloads
+            browser.session.pool.startDownload(server.url("/secret-film"), from: hidden)
+            try await ModeFillTests.wait { list.downloads.count == 1 }
+            let running = try #require(list.downloads.first)
+            Self.made.append(running)
+            try await Self.lock(browser)
+            let root = Root(), window = try #require(browser.view.window)
+            window.rootViewController = root
+            root.setViewControllers([browser], animated: false)
+            root.sheet = UIViewController()
+            defer { root.sheet = nil }
+            try #require(browser.presentedViewController != nil)
+            server.release()
+            try await ModeFillTests.wait { !running.isInProgress }
+            await ModeFillTests.settle(browser)
+            #expect(await browser.privateLock.unlock() == .unlocked)
+            root.sheet = nil
+            browser.showPendingToast()
+            #expect(browser.tabsUI.toast.message == nil)
+            #expect(list.downloads.map(\.id) == [running.id])
+
+            // The unlock came while the file was moved.
+            running.isSavedByLock = true
+            browser.downloadDidEnd(running)
+            #expect(browser.tabsUI.toast.message == nil)
+        }
+    }
+
     // MARK: Helpers
 
     /// Their files go at the end, listed or not.
@@ -175,6 +240,11 @@ struct PrivateDownloadsTests {
     private final class Root: UINavigationController {
         var sheet: UIViewController?
         override var presentedViewController: UIViewController? { sheet }
+        override func present(_ sheet: UIViewController, animated: Bool, completion: (() -> Void)? = nil) { self.sheet = sheet }
+        override func dismiss(animated: Bool, completion: (() -> Void)? = nil) {
+            sheet = nil
+            completion?()
+        }
     }
 }
 #endif

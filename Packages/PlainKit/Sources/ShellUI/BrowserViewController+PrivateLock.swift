@@ -119,18 +119,22 @@ extension BrowserViewController {
     }
 
     /// What shows a private download follows the lock in this turn: the system pictures the window right after the app
-    /// has left.
+    /// has left. A system sheet closes as by its Cancel: nothing is added.
     private func updatePrivateDownloads() {
         let downloads = session.pool.downloads
         // `didChange` also comes when an ask ends with the lock still closed.
         guard privateLockUI.hidesDownloads != downloads.hidesPrivate else { return }
         privateLockUI.hidesDownloads = downloads.hidesPrivate
         if downloads.hidesPrivate { tabsUI.toast.remove(Self.privateDownloadToast, animated: false) }
-        var shown = (navigationController ?? self).presentedViewController
-        while let sheet = shown {
+        var under: UIViewController = navigationController ?? self
+        while let sheet = under.presentedViewController {
+            if downloads.hidesPrivate, FileSheetWatcher.of(sheet)?.isPrivate == true {
+                // With all that is over it.
+                return closeAtOnce(sheet, over: under) { [weak self] in self?.showPendingToast() }
+            }
             if sheet === pageSheet { pageSheet?.reload() }
             (sheet as? any DownloadsSheet)?.privateRowsChanged(areHidden: downloads.hidesPrivate, hidesFiles: downloads.hidesFiles)
-            shown = sheet.presentedViewController
+            under = sheet
         }
     }
 
@@ -300,13 +304,19 @@ extension BrowserViewController {
         return shield
     }
 
+    func closeSheetAtOnce(quickTries: Int = 100) {
+        let root = navigationController ?? self
+        guard let sheet = root.presentedViewController else { return }
+        closeAtOnce(sheet, over: root, quickTries: quickTries) { [weak self] in self?.sheetIsGone() }
+    }
+
     /// Off the screen in this turn. A dismissal with no animation may still take a while, so what holds each sheet is
     /// hidden first.
     /// `quickTries`: how often it is asked again 0.1 s apart, before every 0.5 s. 10 s is longer than any sheet takes to
     /// open, and than the Share sheet's service to end.
-    func closeSheetAtOnce(quickTries: Int = 100) {
-        let root = navigationController ?? self
-        guard let sheet = root.presentedViewController else { return }
+    private func closeAtOnce(
+        _ sheet: UIViewController, over under: UIViewController, quickTries: Int = 100, then gone: @escaping () -> Void
+    ) {
         // What is up now, and nothing that opens later.
         let closing = NSHashTable<UIViewController>.weakObjects()
         var next: UIViewController? = sheet
@@ -314,28 +324,34 @@ extension BrowserViewController {
             closing.add(shown)
             next = shown.presentedViewController
         }
+        // Held: a sheet may go with its watcher before the dismissal ends.
+        let watchers = closing.allObjects.compactMap(FileSheetWatcher.of)
+        let gone = {
+            for watcher in watchers { watcher.end() }
+            gone()
+        }
         Self.hideSheets(closing)
-        root.dismiss(animated: false)
-        DispatchQueue.main.async { [weak self, weak sheet] in
-            guard let self else { return }
-            guard let sheet else { return sheetIsGone() }
-            finishClosing(sheet, closing: closing, quickTries: quickTries)
+        under.dismiss(animated: false)
+        DispatchQueue.main.async { [weak sheet, weak under] in
+            guard let sheet, let under else { return gone() }
+            Self.finishClosing(sheet, over: under, closing: closing, quickTries: quickTries, then: gone)
         }
     }
 
     /// UIKit does not close a sheet that is still opening, and a sheet left up would keep the next one from opening: it
     /// is asked again until it is gone. A sheet that opened over it since is left alone.
-    private func finishClosing(_ sheet: UIViewController, closing: NSHashTable<UIViewController>, quickTries: Int) {
-        let root = navigationController ?? self
-        guard root.presentedViewController === sheet else { return sheetIsGone() }
-        Self.hideSheets(closing)
+    private static func finishClosing(
+        _ sheet: UIViewController, over under: UIViewController, closing: NSHashTable<UIViewController>, quickTries: Int,
+        then gone: @escaping () -> Void
+    ) {
+        guard under.presentedViewController === sheet else { return gone() }
+        hideSheets(closing)
         var top = sheet
         while let over = top.presentedViewController { top = over }
-        if closing.contains(top), !sheet.isBeingPresented, !sheet.isBeingDismissed { root.dismiss(animated: false) }
-        DispatchQueue.main.asyncAfter(deadline: .now() + (quickTries > 0 ? 0.1 : 0.5)) { [weak self, weak sheet] in
-            guard let self else { return }
-            guard let sheet else { return sheetIsGone() }
-            finishClosing(sheet, closing: closing, quickTries: max(0, quickTries - 1))
+        if closing.contains(top), !sheet.isBeingPresented, !sheet.isBeingDismissed { under.dismiss(animated: false) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + (quickTries > 0 ? 0.1 : 0.5)) { [weak sheet, weak under] in
+            guard let sheet, let under else { return gone() }
+            finishClosing(sheet, over: under, closing: closing, quickTries: max(0, quickTries - 1), then: gone)
         }
     }
 

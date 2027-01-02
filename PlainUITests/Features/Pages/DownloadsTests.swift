@@ -363,10 +363,7 @@ final class DownloadsTests: XCTestCase {
         downloadsPage(app)
         tapLink(app, "Zip archive")
         expectToast(app, LF("%@ downloaded", "archive.zip"))
-        app.openTabsMenu()
-        let newPrivate = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", L("New Private Tab"))).firstMatch
-        XCTAssertTrue(newPrivate.waitFor(timeout: 3))
-        newPrivate.tap()
+        openPrivateTab(app)
         downloadsPage(app)
         tapLink(app, "Attachment")
         expectToast(app, LF("%@ downloaded", "plain-attachment.txt"))
@@ -397,6 +394,46 @@ final class DownloadsTests: XCTestCase {
         XCTAssertTrue(listed.waitFor(timeout: 3))
         XCTAssertFalse(hidden.exists, "unlisted while the private tabs are locked")
         attachMainScreen("downloads-locked")
+    }
+
+    /// A file with a system sheet that ends then: no sheet, and its row is there after the unlock.
+    func testAPrivateCalendarFileIsSavedWhileLocked() throws {
+        let app = try launch(["-PlainInMemoryStore", "-PlainPrivateLock", "faceID", "-PlainPrivateLockAnswer", "unlock"])
+        downloadsPage(app)
+        tapLink(app, "Zip archive")
+        expectToast(app, LF("%@ downloaded", "archive.zip"))
+        openPrivateTab(app)
+        app.go(to: server.address("/special"), heading: "Special Files")
+        tapLink(app, "Slow event")
+        // The file takes 7 s.
+        openPageSheet(app)
+        let leave = app.buttons["more.leavePrivate"]
+        XCTAssertTrue(leave.waitFor(timeout: 3))
+        leave.tap()
+        let field = app.textFields["searchField"]
+        if field.waitFor(timeout: 3), field.hasKeyboardFocus { app.closeSearchSheet() }
+        let event = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS[c] %@ OR value CONTAINS[c] %@", "Plain launch party", "Plain launch party")).firstMatch
+        XCTAssertFalse(event.waitFor(timeout: 12), "no sheet while the private tabs are locked")
+        var sheet = openDownloads(app)
+        XCTAssertTrue(finishedRow(sheet, "archive.zip").waitFor(timeout: 3))
+        XCTAssertFalse(finishedRow(sheet, "slow.ics").exists, "unlisted while the private tabs are locked")
+        attachMainScreen("calendar-file-locked")
+        closeDownloads(app)
+
+        openPrivateTab(app)
+        XCTAssertFalse(event.waitFor(timeout: 3), "nothing opens by itself after the unlock")
+        if field.exists, field.hasKeyboardFocus { app.closeSearchSheet() }
+        sheet = openDownloads(app)
+        XCTAssertTrue(finishedRow(sheet, "slow.ics").waitFor(timeout: 3), "listed after the unlock")
+        attachMainScreen("calendar-file-unlocked")
+    }
+
+    private func openPrivateTab(_ app: XCUIApplication) {
+        app.openTabsMenu()
+        let newPrivate = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", L("New Private Tab"))).firstMatch
+        XCTAssertTrue(newPrivate.waitFor(timeout: 3))
+        newPrivate.tap()
     }
 
     func testClearHistoryAndDataEmptiesTheList() throws {

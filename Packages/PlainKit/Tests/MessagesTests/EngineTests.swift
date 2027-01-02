@@ -890,6 +890,7 @@ import Testing
         try await eventually("\(name) second phone ready") { await device.probe.account.isReady }
         await device.engine.setActive(true)
         try await eventually("\(name) second phone connected") { await device.probe.connection == .connected }
+        try await haveToldEachOther(first, device)
         return device
     }
 

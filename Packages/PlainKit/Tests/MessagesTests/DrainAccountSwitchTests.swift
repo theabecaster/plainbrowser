@@ -165,6 +165,7 @@ import UniformTypeIdentifiers
         #expect(await device.engine.pendingRead.isEmpty == false)
 
         // Only the switched device can act as Ben from here on.
+        let anas = try #require(await device.engine.own?.device)
         try await benPhone.engine.closeForTest()
         await benPhone.probe.stop()
 
@@ -200,7 +201,8 @@ import UniformTypeIdentifiers
 
         let benAuth = "Bearer \(benToken)"
         let benReceiptRequests = await transport.entries.filter {
-            $0.authorization == benAuth && ($0.path == "/v1/bundles" || $0.path.hasSuffix("/read"))
+            // What Ben's phones tell each other about themselves is no receipt: those go to Ana's.
+            $0.authorization == benAuth && ($0.isBundle(for: anas) || $0.path.hasSuffix("/read"))
         }
         #expect(benReceiptRequests.isEmpty)
 
@@ -405,6 +407,7 @@ import UniformTypeIdentifiers
         await device.engine.setApplyAfterWrite(nil)
 
         // Only the switched device can act as Ben from here on.
+        let anas = try #require(await device.engine.own?.device)
         try await benPhone.engine.closeForTest()
         await benPhone.probe.stop()
 
@@ -434,7 +437,8 @@ import UniformTypeIdentifiers
 
         let benAuth = "Bearer \(benToken)"
         let benReceiptRequests = await transport.entries.filter {
-            $0.authorization == benAuth && ($0.path == "/v1/bundles" || $0.path.hasSuffix("/read"))
+            // What Ben's phones tell each other about themselves is no receipt: those go to Ana's.
+            $0.authorization == benAuth && ($0.isBundle(for: anas) || $0.path.hasSuffix("/read"))
         }
         #expect(benReceiptRequests.isEmpty)
 
@@ -1501,6 +1505,12 @@ private actor DrainRecordingTransport: MessagesTransport {
         let method: String
         let path: String
         let authorization: String?
+        let body: Data?
+
+        func isBundle(for device: ID16) -> Bool {
+            let bundle = body.flatMap { try? Wire.decode(Wire.BundleRequest.self, from: $0) }
+            return bundle?.envelopes.contains { $0.deviceID == device } == true
+        }
     }
 
     let inner: FakeServer
@@ -1512,7 +1522,8 @@ private actor DrainRecordingTransport: MessagesTransport {
         entries.append(Entry(
             method: request.httpMethod ?? "GET",
             path: request.url?.path ?? "",
-            authorization: request.value(forHTTPHeaderField: "Authorization")
+            authorization: request.value(forHTTPHeaderField: "Authorization"),
+            body: request.httpBody
         ))
         return try await inner.data(for: request)
     }

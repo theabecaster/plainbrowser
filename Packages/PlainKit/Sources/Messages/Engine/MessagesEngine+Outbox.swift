@@ -133,7 +133,7 @@ extension MessagesEngine {
     /// can wait for months: a reaction, edit or unsend of another message goes past it and past what
     /// stands behind it. One of a photo that still goes up waits for it in a chat of two: after a long
     /// wait the photo's id is not final before (`renewID`).
-    private static let firstInLine = """
+    static let firstInLine = """
         NOT EXISTS (
           SELECT 1 FROM outbox e
           WHERE e.conversation_id = o.conversation_id AND e.id < o.id
@@ -275,6 +275,7 @@ extension MessagesEngine {
         defer {
             draining = false
             releaseHistory()
+            tellWhenQuiet()
         }
         repeat {
             drainAgain = false
@@ -425,6 +426,8 @@ extension MessagesEngine {
             let sender = scope
             sender?.isSending = !isBehind
             endLongPictureUploads()
+            // Never waited for (`tellOwnDevices`).
+            scope?.ownWord?.cancel()
             let outcome = await deliver(item)
             let settled = await settle(item, outcome)
             sender?.isSending = false
@@ -852,6 +855,9 @@ extension MessagesEngine {
             // Removed as a refused control body is, and marked not sent.
             return .failed("team_q_expired")
         }
+        // Queued by a build that told its account's devices from here: it would stand before a text, and is
+        // said anew beside the queue (`tellOwnDevices`).
+        if item.kind == .control, item.content.audience == .own, case .sync(.can)? = try? Body.parse(item.content.body) { return .failed("can") }
         if let actionLc = item.countdownActionLc {
             // Never dispatch a countdown action without a server time sample.
             guard sampledServerNowMs != nil else { return .hold() }

@@ -17404,6 +17404,11 @@
      "kind": "Fixed",
      "article": "reader",
      "text": "Show Reader is there again when you go back to an article."
+    },
+    {
+     "kind": "Fixed",
+     "article": "messages",
+     "text": "Texts go out at once, also right after Plain connects."
     }
    ]
   }

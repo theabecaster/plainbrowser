@@ -1780,10 +1780,16 @@ and the session token are this-device-only Keychain items.
   photos, the longest unasked first and of those the newest, until `messagesAwaitedAskFor` after the message. A question that did not
   reach the server does not count. An object that is there loads (`auto` 1); if the load finds it
   gone, the photo is awaited again. Wrong bytes set `failed`, and only an edit asks again.
-- **S12.9 What a device takes** (protocol §9, `can`): `device_can` has a row per device that
-  said so or stopped saying so, with the time of each. A row goes when its device leaves the account's
-  list. `engine_value` `can.told` holds what this device last told the account's others, when, and
-  to which.
+- **S12.9 What a device takes** (protocol §9, `can`): `device_can` has a row per device that said so
+  or stopped saying so, with the time of each. A row goes when its device leaves the account's list.
+  `engine_value` `can.told` holds what this device last told the account's others, when the server
+  took it, and to which: one that could not be reached is told once it is back. The word is no row
+  of the outbox: it goes beside it, only while nothing there is due or waits for its next try, and
+  the next send cuts it off and waits for none of it. Each try first notes `can.rest`: none follows
+  for `messagesAbilityRetry` or the longer time the server named, across relaunches, and a chat that
+  could not carry it gives way to another. One cut off after the server took it is said again, which
+  changes nothing. A `sync` `can` an earlier build left in the outbox goes without a request when
+  its turn comes, before what stands behind it.
 
 ## 13. Maintenance
 

@@ -2179,11 +2179,20 @@ public final class WebViewPool {
         return NavigationRules.contentMode(forPaneSize: paneSize(of: tab), widePanesGetDesktop: widePanesGetDesktop)
     }
 
-    /// The page under a failed load shows again: the rules for it, not for the destination that
-    /// failed. Not a navigation, so `mainFrameDecidedAt` stays.
-    func reapplyContentRules(for tab: Tab, mainFrameURL: URL) {
-        guard let slot = slot(for: tab) else { return }
-        contentRules?.apply(to: slot.controller, forMainFrameURL: mainFrameURL, isPrivate: tab.isPrivate)
+    func userAgent(for mode: ContentMode) -> String? { mode == .desktop ? EngineChoices.desktopUserAgent : nil }
+
+    /// `navigation` ended without a page. Another load may have set its own settings already.
+    func settingsLoadEnded(_ slot: Slot, _ navigation: WKNavigation?) {
+        if slot.hasSettings(of: navigation) { restorePageSettings(of: slot) }
+    }
+
+    /// A load that ends without a page leaves the web view's settings as they were for the page on
+    /// screen. They are set before the load's request, which needs them.
+    func restorePageSettings(of slot: Slot) {
+        slot.settingsLoad = nil
+        guard let tab = slot.tab, let page = slot.shownURL else { return }
+        slot.webView.customUserAgent = userAgent(for: tab.contentMode)
+        contentRules?.apply(to: slot.controller, forMainFrameURL: page, isPrivate: tab.isPrivate)
     }
 
     func applyContentRules(_ slot: Slot, mainFrameURL: URL, isPrivate: Bool) {
@@ -2528,6 +2537,14 @@ extension WebViewPool {
         /// The address of the page on screen, its own moves (`pushState`) counted at once: what
         /// Stop goes back to. `committed` keeps address and history together, so it follows later.
         var shownURL: URL?
+        /// The load the rules and the user agent were last set for, until it ends or its page begins.
+        struct SettingsLoad { let navigation: WKNavigation? }
+        var settingsLoad: SettingsLoad?
+        /// An end WebKit gives no name is the one of the load in flight.
+        func hasSettings(of navigation: WKNavigation?) -> Bool {
+            guard let settingsLoad else { return false }
+            return settingsLoad.navigation === (navigation ?? provisionalNavigation)
+        }
         /// `Tab.navigationCount` when the last navigation started.
         var startedNavigationCount = 0
         /// Whether another main-frame navigation was decided or started after `navigation`.

@@ -9,18 +9,23 @@ struct ReserveWaits: Codable, Equatable, Sendable {
         /// The smallest object it holds. A full quota refuses by size, so a smaller one may still fit;
         /// 0 holds every request of an upload.
         let bytes: Int
+        /// The server failed (a 5xx). Nil for a limit, and in what an older Plain stored.
+        var isFailure: Bool?
     }
 
     private(set) var waits: [Wait] = []
 
-    mutating func add(until: UInt64, bytes: Int, now: UInt64) {
+    mutating func add(until: UInt64, bytes: Int, now: UInt64, isFailure: Bool = false) {
         waits = running(at: now).filter { $0.until > until || $0.bytes < bytes }
-        waits.append(Wait(until: until, bytes: bytes))
+        waits.append(Wait(until: until, bytes: bytes, isFailure: isFailure ? true : nil))
     }
 
     func until(bytes: Int, now: UInt64) -> UInt64? {
         running(at: now).filter { $0.bytes <= bytes }.map(\.until).max()
     }
+
+    /// When the waits for a server that failed end.
+    func failureEnds(now: UInt64) -> [UInt64] { running(at: now).filter { $0.isFailure == true }.map(\.until) }
 
     private func running(at now: UInt64) -> [Wait] {
         waits.filter { $0.until > now && $0.until <= Self.furthest(from: now) }

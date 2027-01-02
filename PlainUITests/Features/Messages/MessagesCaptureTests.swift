@@ -484,6 +484,18 @@ final class MessagesCaptureTests: XCTestCase {
         app.terminate()
     }
 
+    /// A photo the server has held for long: the words in place of its bar, and its ×.
+    func testCapture14UploadWaits() throws {
+        let app = launch(scenario: "media", open: "conversation:0", extra: ["-PlainMessagesUploadWaits"])
+        XCTAssertTrue(app.descendants(matching: .any)["chat.conversation"].firstMatch.waitFor(timeout: 30))
+        let waiting = app.descendants(matching: .any).matching(identifier: "chat.bubble.own")
+            .matching(NSPredicate(format: "label CONTAINS %@", L("Waiting to send")))
+        XCTAssertTrue(waiting.firstMatch.waitFor(timeout: 10), "the photo says it")
+        pause(1.5)
+        shot("upload-waits")
+        app.terminate()
+    }
+
     /// "Sent" with its mark in a group, after "Edited" and in a DM.
     func testCaptureSentMark() throws {
         let arrived = NSPredicate(format: "label CONTAINS %@", L("Delivered"))
@@ -644,9 +656,9 @@ final class MessagesCaptureTests: XCTestCase {
         return query.firstMatch
     }
 
-    private func launch(scenario: String, open: String?) -> XCUIApplication {
+    private func launch(scenario: String, open: String?, extra: [String] = []) -> XCUIApplication {
         let app = XCUIApplication.introSeen()
-        app.launchArguments += ["-PlainMessagesDesign", scenario]
+        app.launchArguments += ["-PlainMessagesDesign", scenario] + extra
         if let open { app.launchArguments += ["-PlainMessagesOpen", open, "-PlainNoLaunchSearch"] }
         app.launch()
         return app

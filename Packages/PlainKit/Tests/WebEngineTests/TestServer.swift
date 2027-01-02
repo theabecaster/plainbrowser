@@ -83,6 +83,15 @@ final class TestServer: @unchecked Sendable {
         for connection in lock.withLock({ unanswered }) { connection.cancel() }
     }
 
+    /// The requests left open (`X-Never-Answers`) end as a lost connection does.
+    func dropUnanswered() {
+        let waiting = lock.withLock { () -> [NWConnection] in
+            defer { unanswered = [] }
+            return unanswered
+        }
+        for connection in waiting { connection.cancel() }
+    }
+
     private func serve(_ connection: NWConnection) {
         connection.start(queue: queue)
         receive(on: connection, buffer: Data())

@@ -427,9 +427,9 @@ extension FixedChoices {
     /// erase never hangs on a slow network, and what did not go is kept with the pending sign-out
     /// and sent later.
     public static let messagesSignOutFlushWait: TimeInterval = 3
-    /// A wait named by a 5xx holds every send of every chat, and what stands before the server (a proxy,
-    /// a maintenance page) may name an hour: it is believed for twice the ladder's longest wait, then
-    /// one send asks again.
+    /// A wait named by a 5xx holds every send of every chat, or every photo and file, and what stands
+    /// before the server (a proxy, a maintenance page) may name an hour: it is believed for twice the
+    /// outbox ladder's longest wait, then Plain asks again.
     public static let messagesServerWaitLimit: TimeInterval = 60
     /// A wait cut to that limit ends up to this much later, at random: the server wanted more time, so
     /// the phones refused together come back over more than `messagesOutboxReturnSpread`. Beside a

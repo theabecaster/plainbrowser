@@ -451,7 +451,10 @@ extension MessagesEngine {
                 retryOutboxAfterWriteFailure()
                 return
             }
-            if case .gone = outcome {} else { noteStoreSuccess(.outbox, in: store) }
+            if case .gone = outcome {} else {
+                noteStoreSuccess(.outbox, in: store)
+                await serverHoldEnded()
+            }
         }
     }
 
@@ -459,6 +462,7 @@ extension MessagesEngine {
     private func serverWantsNoSend() async -> Bool {
         guard await serverWantsNone(of: .bundles) else { return false }
         await publishUnsent()
+        await showLongHeld()
         return true
     }
 

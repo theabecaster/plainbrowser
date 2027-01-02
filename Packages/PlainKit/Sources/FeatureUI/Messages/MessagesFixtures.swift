@@ -2566,6 +2566,8 @@ extension MessagesFixtureModel {
         edited.editHistory = ["See you at 8", "See you at 8:30 at the trailhead"]
         var uploading = mine("", at(1), .sending) { [item($0, 0, .photo, aspect: 0.75)] }
         uploading.canUnsend = true
+        // `-PlainMessagesUploadWaits` (UI tests): the server has held it for long.
+        uploading.uploadWaits = ProcessInfo.processInfo.arguments.contains("-PlainMessagesUploadWaits")
         // `-PlainMessagesRemotePDF` (UI tests): the received PDF is not on this phone yet.
         let pdf: ChatMedia.State = ProcessInfo.processInfo.arguments.contains("-PlainMessagesRemotePDF") ? .remote : .ready
         let messages: [ChatMessage] = [

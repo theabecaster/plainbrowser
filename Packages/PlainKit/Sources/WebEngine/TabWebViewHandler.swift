@@ -116,11 +116,12 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
             action.request.httpMethod == "POST" || action.navigationType == .formResubmitted
         let mode = pool.contentMode(for: url, in: tab)
         preferences.preferredContentMode = mode == .desktop ? .desktop : .mobile
-        let agent = mode == .desktop ? EngineChoices.desktopUserAgent : nil
+        let agent = pool.userAgent(for: mode)
         if webView.customUserAgent != agent { webView.customUserAgent = agent }
         if let slot {
             pool.contentModeWillNavigate(slot, mode: mode, isBackForward: action.navigationType == .backForward)
             pool.applyContentRules(slot, mainFrameURL: url, isPrivate: tab.isPrivate)
+            slot.settingsLoad = .init(navigation: action.mainFrameNavigation)
         }
         // The page appearance of the site it goes to, before its first style is resolved.
         pool.applyInterfaceStyle(to: webView, site: NavigationRules.siteKey(for: url), isPrivate: tab.isPrivate)
@@ -138,9 +139,14 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
             }
             // A redirect hop of a load Plain started from outside is offered to apps first. Every
             // other navigation has no window.
-            if slot.appLinks.window != nil,
-               pool.offerRedirectHop(action, url: url, in: slot, tab: tab, decide: { decisionHandler($0, preferences) }) {
-                return
+            if slot.appLinks.window != nil {
+                let navigation = action.mainFrameNavigation
+                let decide = { [weak pool, weak slot] (policy: WKNavigationActionPolicy) in
+                    // An app took it, or it was stopped.
+                    if policy == .cancel, let pool, let slot { pool.settingsLoadEnded(slot, navigation) }
+                    decisionHandler(policy, preferences)
+                }
+                if pool.offerRedirectHop(action, url: url, in: slot, tab: tab, decide: decide) { return }
             }
         }
         // `.allow` also lets WebKit hand a tapped cross-site link to an app that claims it.
@@ -169,7 +175,7 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
             let post = pool.postViewAnswer(final: response.response.url, in: slot)
             if decision == .allow, response.canShowMIMEType, let post {
                 restorePageStyle(webView)
-                restorePageRules()
+                pool.settingsLoadEnded(slot, response.mainFrameNavigation)
                 decisionHandler(.cancel)
                 pool.showPostView(post, in: tab)
                 return
@@ -183,21 +189,19 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
         case .allow: decisionHandler(.allow)
         case .download:
             restorePageStyle(webView)
-            if response.isForMainFrame { restorePageRules() }
+            if response.isForMainFrame { settingsLoadEnded(response.mainFrameNavigation) }
             decisionHandler(.download)
         case .cancel:
             restorePageStyle(webView)
-            if response.isForMainFrame { restorePageRules() }
+            if response.isForMainFrame { settingsLoadEnded(response.mainFrameNavigation) }
             decisionHandler(.cancel)
         }
     }
 
-    /// A main-frame navigation that became a download or was refused: the content rules were set
-    /// for its destination when it started, so the page still on screen gets its own back. Its
-    /// response is the newest main-frame one: no later navigation has set rules.
-    private func restorePageRules() {
-        guard let tab, let pool, let slot = pool.slot(for: tab), let page = slot.committed?.url else { return }
-        pool.reapplyContentRules(for: tab, mainFrameURL: page)
+    /// A main-frame navigation that became a download or was refused.
+    private func settingsLoadEnded(_ navigation: WKNavigation?) {
+        guard let tab, let pool, let slot = pool.slot(for: tab) else { return }
+        pool.settingsLoadEnded(slot, navigation)
     }
 
     /// The same for a navigation that won't commit: the page still on screen gets its own site's
@@ -253,6 +257,7 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
             }
             slot.ground?.pageCommitted(isBlank: webView.url?.scheme == "about", isPDF: slot.pendingNavigationIsPDF)
             tab.documentCount &+= 1
+            if slot.hasSettings(of: navigation) { slot.settingsLoad = nil }
             pool.navigationLeftProvisional(slot, navigation)
             pool.savedStateNavigationCommitted(slot)
             slot.postView.pending = nil
@@ -326,6 +331,7 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
                 slot.pendingNavigationIsFormSubmission = false
             }
             if !webView.isLoading { slot.ground?.loadEnded() }
+            pool.settingsLoadEnded(slot, navigation)
             pool.navigationLeftProvisional(slot, navigation)
             pool.appLinkNavigationEnded(navigation, in: slot, committed: false)
             pool.contentModeDidFail(slot, navigation: navigation)

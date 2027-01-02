@@ -255,10 +255,10 @@ import Testing
         for (value, share, named) in [(0.0, 0.8, 60.0), (0.5, 1.0, 66.0), (1.0, 1.2, 72.0)] {
             random.withLock { $0 = value }
             #expect(abs(await ana.transferWait(1) - step * share) < 0.001)
-            let now = await ana.nowMs, time = await ana.timeNamed(60)
+            let now = await ana.nowMs, time = await ana.timeNamed(60, status: 503).time
             #expect(time >= now + UInt64(named * 1000) && time < now + UInt64(named * 1000) + 5000)
             // A long one by no more than the limit, which a stored time may have too.
-            let day = await ana.timeNamed(FixedChoices.messagesRetryAfterRange.upperBound)
+            let day = await ana.timeNamed(FixedChoices.messagesRetryAfterRange.upperBound, status: 429).time
             #expect(day <= ReserveWaits.furthest(from: await ana.nowMs))
         }
         await pair.stop()

@@ -1159,7 +1159,8 @@ Accepted limits:
   `outbox.server-wait`). A connect, Retry and a relaunch leave it, and the outbox goes on by itself
   up to 1 s later, at random. A 5xx is believed for at most 60 s (`messagesServerWaitLimit`): after a
   longer time named, one send asks again 60 to 70 s later, and the others go once it got through. The refused item also keeps its own backoff when that is longer, and
-  never becomes `failed` by such an answer. A 429 holds only its own item. The acknowledgement keeps
+  never becomes `failed` by such an answer: a message held so for 10 minutes shows "Waiting to send"
+  until the wait no longer holds it. A 429 holds only its own item. The acknowledgement keeps
   a wait of its own in the same way, after a 429 too (`queue.ack-wait`).
 
   **The server is back.** An answer after a try that got none, the stream's opening, Plain's return

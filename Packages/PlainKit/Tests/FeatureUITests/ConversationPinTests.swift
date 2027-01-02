@@ -982,6 +982,39 @@ import UIKit
         try await settle(screen) { _ in (try? row(text.id).footerText) == MessagesWording.sent }
     }
 
+    /// The server's wait held it for long: the words come under the last text by themselves, and go.
+    @Test func aTextHeldForLongSaysItWaitsUntilItIsSent() async throws {
+        let text = ChatMessage(
+            id: MessagesFixtureModel.id(71_105), sender: me, isOwn: true, text: "Did it arrive?", date: Date().addingTimeInterval(-600), delivery: .sending
+        )
+        let screen = try await open(history(40) + [text])
+        let controller = screen.controller
+        func words() -> String? { controller.indexByMessage[text.id].flatMap { controller.rows[$0].footerText } }
+        #expect(words() != MessagesWording.waitingToSend)
+        screen.model.change(text.id, in: conversation) { $0.delivery = .waitingToSend }
+        try await settle(screen) { _ in words() == MessagesWording.waitingToSend }
+        screen.model.change(text.id, in: conversation) { $0.delivery = .sent }
+        try await settle(screen) { _ in words() == MessagesWording.sent }
+    }
+
+    /// A photo the server has held for long: the words stand in for its bar, which comes back.
+    @Test func aPhotoHeldForLongSaysItWaitsInPlaceOfItsBar() async throws {
+        var photo = ChatMessage(
+            id: MessagesFixtureModel.id(71_106), sender: me, isOwn: true, text: "", date: Date().addingTimeInterval(-600), delivery: .sending
+        )
+        photo.media = [ChatMedia(id: "\(photo.id.uuidString)/0", index: 0, kind: .photo, aspect: 1.5)]
+        let screen = try await open(history(40) + [photo]), id = photo.id
+        let controller = screen.controller
+        func row() -> ChatRowLayout? { controller.indexByMessage[id].map { controller.rows[$0] } }
+        #expect(row()?.footerBar != nil)
+        screen.model.change(id, in: conversation) { $0.uploadWaits = true }
+        try await settle(screen) { _ in row()?.footerText == MessagesWording.waitingToSend }
+        #expect(row()?.footerBar == nil)
+        screen.model.change(id, in: conversation) { $0.uploadWaits = false }
+        try await settle(screen) { _ in row()?.footerBar != nil }
+        #expect(row()?.footerText != MessagesWording.waitingToSend)
+    }
+
     /// The upload is further up than the few rows measured for the new message's first frame.
     @Test func aSendBehindAnUploadSaysItWaitsFromItsFirstFrame() async throws {
         var video = ChatMessage(

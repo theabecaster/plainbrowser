@@ -403,6 +403,8 @@ nonisolated public struct ChatMessage: Identifiable, Hashable, Sendable {
     /// The user's own: every item is on the server, the message itself is not yet. Its bar stands near
     /// its end, also after a relaunch or a Retry.
     public var itemsAreUp = false
+    /// The user's own, on its way up: the server has held it for long, so words stand in for its bar.
+    public var uploadWaits = false
     /// Whether the edit and unsend windows are still open (the service's rules, already applied).
     public var canEdit: Bool
     public var canUnsend: Bool

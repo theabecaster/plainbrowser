@@ -1796,6 +1796,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     }
 
     @objc private func keyboardWillShow(_ notification: Notification) {
+        privateLockUI.isKeyboardUp = true
         startHeldSheet()
         hideDarkPagesSuggestion()
         guard !isEditingAddress, !keysAreInAnotherWindow else { return }
@@ -1810,7 +1811,10 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         revealChrome(.keyboard)
     }
 
-    @objc private func keyboardWillHide() { framelessKeyboard(isUp: false, leftField: !keysAreInAnotherWindow && !isUnderPresentation) }
+    @objc private func keyboardWillHide() {
+        privateLockUI.isKeyboardUp = false
+        framelessKeyboard(isUp: false, leftField: !keysAreInAnotherWindow && !isUnderPresentation)
+    }
 
     /// The keyboard's notices go to every window.
     private var keysAreInAnotherWindow: Bool {

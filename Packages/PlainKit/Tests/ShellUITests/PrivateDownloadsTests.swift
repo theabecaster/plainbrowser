@@ -118,7 +118,7 @@ struct PrivateDownloadsTests {
         }
     }
 
-    /// A file's system sheet from a private tab, in the same turn; one from a regular tab stays.
+    /// A file's system sheet from a private tab over a regular page, in the same turn; one from a regular tab stays.
     @Test(arguments: [true, false])
     func aFilesSheetGoesAsTheLockCloses(isPass: Bool) async throws {
         try await Self.withServer { server, browser, regular, hidden in
@@ -149,6 +149,84 @@ struct PrivateDownloadsTests {
                 #expect(ends == (item.isPrivate ? 1 : 0), "its tab and its file are seen to once")
                 #expect(await browser.privateLock.unlock() == .unlocked)
             }
+        }
+    }
+
+    /// The locked screen covers it there. Leave Private closes it.
+    @Test(arguments: [true, false])
+    func aFilesSheetOverAPrivatePageStaysThroughTheLock(isPass: Bool) async throws {
+        try await Self.withServer { server, browser, _, hidden in
+            server.release()
+            let secret = try await Self.download(server.url("/secret-notes"), from: hidden, in: browser)
+            browser.show(hidden)
+            await ModeFillTests.rest(browser)
+            try #require(browser.showsPrivateContent)
+            let root = Root(), window = try #require(browser.view.window)
+            window.rootViewController = root
+            root.setViewControllers([browser], animated: false)
+            defer { root.sheet = nil }
+            try await ModeFillTests.wait {
+                root.view.layoutIfNeeded()
+                return browser.view.window != nil
+            }
+            var ends = 0
+            _ = if isPass {
+                browser.download(secret, addToWallet: WalletPasses(standInCount: 1)) { ends += 1 }
+            } else {
+                browser.download(secret, show: .arModel(try #require(secret.fileURL))) { ends += 1 }
+            }
+            let sheet = try #require(root.sheet)
+            Self.leaveApp()
+            try #require(browser.privateLock.isLocked)
+            #expect(browser.isPrivateLocked && window.alpha == 0, "covered in the lock's own turn")
+            await ModeFillTests.settle(browser)
+            #expect(root.sheet === sheet && ends == 0)
+            // The locked screen may be asking by itself: a second ask is refused then.
+            _ = await browser.privateLock.unlock()
+            try await ModeFillTests.wait { !browser.privateLock.isLocked }
+            await ModeFillTests.settle(browser)
+            #expect(root.sheet === sheet && ends == 0, "as it was after the unlock")
+
+            Self.leaveApp()
+            try #require(browser.privateLock.isLocked)
+            browser.leavePrivateFromLock()
+            #expect(root.sheet == nil)
+            try await ModeFillTests.wait { ends > 0 }
+            await ModeFillTests.settle(browser)
+            #expect(ends == 1 && !browser.showsPrivateContent)
+        }
+    }
+
+    /// The locked screen does not cover a system sheet's keyboard, put away for the moment or not.
+    @Test(arguments: [true, false])
+    func aFilesSheetWithItsKeyboardUpGoesAsTheLockCloses(isPutAwayFirst: Bool) async throws {
+        try await Self.withServer { server, browser, _, hidden in
+            server.release()
+            let secret = try await Self.download(server.url("/secret-notes"), from: hidden, in: browser)
+            browser.show(hidden)
+            await ModeFillTests.rest(browser)
+            let root = Root(), window = try #require(browser.view.window)
+            window.rootViewController = root
+            root.setViewControllers([browser], animated: false)
+            defer { root.sheet = nil }
+            try await ModeFillTests.wait {
+                root.view.layoutIfNeeded()
+                return browser.view.window != nil
+            }
+            var ends = 0
+            _ = browser.download(secret, show: .arModel(try #require(secret.fileURL))) { ends += 1 }
+            try #require(root.sheet != nil)
+            NotificationCenter.default.post(name: UIResponder.keyboardWillShowNotification, object: nil)
+            defer { NotificationCenter.default.post(name: UIResponder.keyboardWillHideNotification, object: nil) }
+            if isPutAwayFirst {
+                browser.privateSceneWillResignActive()
+                NotificationCenter.default.post(name: UIResponder.keyboardWillHideNotification, object: nil)
+            }
+            Self.leaveApp()
+            try #require(browser.privateLock.isLocked && browser.showsPrivateContent)
+            #expect(root.sheet == nil)
+            try await ModeFillTests.wait { ends == 1 }
+            browser.privateSceneDidBecomeActive()
         }
     }
 

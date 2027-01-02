@@ -47,6 +47,10 @@ final class PrivateLockUIState: Observable {
     /// How often the window went to the background or away: what was asked for before is dropped.
     fileprivate var departures = 0
     fileprivate(set) var returning: CheckedContinuation<Void, Never>?
+    /// Any keyboard, a system sheet's too.
+    var isKeyboardUp = false
+    /// It was up as the window went inactive: the system may put it away before the lock closes, and bring it back.
+    fileprivate var leftWithKeyboard = false
     /// What this window's Downloads sheet and notices last followed.
     var hidesDownloads = false
     /// Marked covered by this window's shield.
@@ -119,16 +123,18 @@ extension BrowserViewController {
     }
 
     /// What shows a private download follows the lock in this turn: the system pictures the window right after the app
-    /// has left. A system sheet closes as by its Cancel: nothing is added.
+    /// has left. A file's system sheet may hold typed words: where the locked screen covers it, it stays. Its keyboard is
+    /// another process's, which the locked screen does not cover and nothing here can put away.
     private func updatePrivateDownloads() {
         let downloads = session.pool.downloads
         // `didChange` also comes when an ask ends with the lock still closed.
         guard privateLockUI.hidesDownloads != downloads.hidesPrivate else { return }
         privateLockUI.hidesDownloads = downloads.hidesPrivate
         if downloads.hidesPrivate { tabsUI.toast.remove(Self.privateDownloadToast, animated: false) }
+        let isCovered = showsPrivateContent && !privateLockUI.isKeyboardUp && !privateLockUI.leftWithKeyboard
         var under: UIViewController = navigationController ?? self
         while let sheet = under.presentedViewController {
-            if downloads.hidesPrivate, FileSheetWatcher.of(sheet)?.isPrivate == true {
+            if downloads.hidesPrivate, !isCovered, FileSheetWatcher.of(sheet)?.isPrivate == true {
                 // With all that is over it.
                 return closeAtOnce(sheet, over: under) { [weak self] in self?.showPendingToast() }
             }
@@ -153,6 +159,7 @@ extension BrowserViewController {
         removeLeavingTabLists()
         view.layer.endTransitions()
         privateLockUI.isInactive = true
+        privateLockUI.leftWithKeyboard = privateLockUI.isKeyboardUp
         updatePrivateShield(animated: false)
     }
 
@@ -164,6 +171,7 @@ extension BrowserViewController {
     /// The cover fades out unless the private tabs are locked.
     public func privateSceneDidBecomeActive() {
         privateLockUI.isInactive = false
+        privateLockUI.leftWithKeyboard = false
         updatePrivateShield(animated: true)
         endWaitForReturn()
     }

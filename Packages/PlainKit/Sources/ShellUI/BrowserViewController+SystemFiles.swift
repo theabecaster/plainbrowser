@@ -40,7 +40,7 @@ extension BrowserViewController {
 
 /// Dismisses a file's system sheet when it says it is finished and runs `done` once, whichever way it went.
 class FileSheetWatcher: NSObject, UIAdaptivePresentationControllerDelegate {
-    /// From a private tab: the sheet goes as the private tabs lock.
+    /// From a private tab: as the private tabs lock, the sheet goes where the locked screen does not cover it all.
     let isPrivate: Bool
     private var done: (() -> Void)?
     nonisolated(unsafe) private static var key: UInt8 = 0

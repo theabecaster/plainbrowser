@@ -137,6 +137,8 @@ public protocol SitePageZoomStore: AnyObject {
 /// opened from one), whose per-site choices are the private session's.
 public protocol UserContentRules: AnyObject {
     func apply(to controller: WKUserContentController, forMainFrameURL mainFrameURL: URL?, isPrivate: Bool)
+    /// For a page Plain makes of the article at `mainFrameURL` (Reader): only what stops its loads.
+    func applyLoadRules(to controller: WKUserContentController, forMainFrameURL mainFrameURL: URL?, isPrivate: Bool)
     func release(_ controller: WKUserContentController)
     /// The Privacy Report counts on a page only while this holds the token it had when the page
     /// committed: every bundled blocking list attached, unchanged since. Nil: nothing is counted.
@@ -146,6 +148,9 @@ public protocol UserContentRules: AnyObject {
 }
 
 extension UserContentRules {
+    public func applyLoadRules(to controller: WKUserContentController, forMainFrameURL mainFrameURL: URL?, isPrivate: Bool) {
+        apply(to: controller, forMainFrameURL: mainFrameURL, isPrivate: isPrivate)
+    }
     public func countingToken(for controller: WKUserContentController) -> Int? { nil }
     public var trackerJudge: (any TrackerJudging)? { nil }
 }

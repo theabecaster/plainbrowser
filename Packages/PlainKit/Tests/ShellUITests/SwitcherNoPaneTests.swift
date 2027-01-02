@@ -331,7 +331,7 @@ import UIKit
         let reader = try #require(browser.sidePaneUI.controller?.children.compactMap { $0 as? SidePaneReader }.first)
         let profile = try #require(browser.currentTab).profileID
         reader.presenter.prepare(
-            pool: browser.session.pool, isPrivate: false, profile: profile, in: reader.view, scrollDelegate: reader
+            pool: browser.session.pool, pageURL: nil, isPrivate: false, profile: profile, in: reader.view, scrollDelegate: reader
         )
         let article = try #require(reader.presenter.webView)
 

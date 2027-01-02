@@ -197,7 +197,7 @@ struct PrivateShieldListTests {
         let reader = SidePaneReader(browser: browser)
         browser.view.addSubview(reader.view)
         reader.presenter.prepare(
-            pool: browser.session.pool, isPrivate: true, profile: hidden[0].profileID, in: reader.view, scrollDelegate: reader
+            pool: browser.session.pool, pageURL: nil, isPrivate: true, profile: hidden[0].profileID, in: reader.view, scrollDelegate: reader
         )
         reader.articleIsPrivate = true
         reader.dropArticleOfOtherMode()

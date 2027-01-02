@@ -4,7 +4,8 @@ import Network
 
 /// A web server on 127.0.0.1 whose pages come when the test says so (`release`): `/held` answers
 /// nothing until then; `/begun` sends its head at once, so the page commits with nothing to draw,
-/// and its body then. After `release` both answer whole. `/empty` is a page with nothing in it.
+/// and its body then. After `release` both answer whole. `/empty` is a page with nothing in it,
+/// `/dropped` ends the connection without an answer, and `pages` are answered at once.
 final class HeldPageServer: @unchecked Sendable {
     private let listener: NWListener
     private let queue = DispatchQueue(label: "plain.held-page-server")
@@ -13,6 +14,11 @@ final class HeldPageServer: @unchecked Sendable {
     private var isReleased = false
     private var _paths: [String] = []
     private var port: UInt16 = 0
+    private var _pages: [String: String] = [:]
+    var pages: [String: String] {
+        get { lock.withLock { _pages } }
+        set { lock.withLock { _pages = newValue } }
+    }
 
     var paths: [String] { lock.withLock { _paths } }
 
@@ -60,6 +66,8 @@ final class HeldPageServer: @unchecked Sendable {
             let path = words.count > 1 ? String(words[1]) : "/"
             lock.withLock { _paths.append(path) }
             if path == "/empty" { return finish(connection, Self.start + "<!doctype html><html><body></body></html>") }
+            if path.hasPrefix("/dropped") { return connection.cancel() }
+            if let page = pages[path] { return finish(connection, Self.start + page) }
             let begins = path == "/begun"
             if begins { connection.send(content: Data((Self.start + Self.head).utf8), completion: .contentProcessed { _ in }) }
             let rest = begins ? Self.body : Self.start + Self.head + Self.body

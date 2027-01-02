@@ -96,6 +96,7 @@ public final class ContentBlocker {
         var mainFrameURL: URL?
         var isPrivate = false
         var cookieBannersOff = false
+        var loadsOnly = false
         var attached: [WKContentRuleList] = []
         /// Bumped whenever `attached` changes (`countingToken(for:)`).
         var generation = 0
@@ -339,6 +340,19 @@ public final class ContentBlocker {
         to controller: WKUserContentController, forMainFrameURL mainFrameURL: URL?, isPrivate: Bool,
         cookieBannersOff: Bool
     ) {
+        apply(to: controller, forMainFrameURL: mainFrameURL, isPrivate: isPrivate, cookieBannersOff: cookieBannersOff, loadsOnly: false)
+    }
+
+    /// For a page Plain makes of an article at `mainFrameURL`: the lists that stop the page's loads,
+    /// without the ones that hide elements (they would take text away) or refuse whole pages.
+    public func applyLoadRules(to controller: WKUserContentController, forMainFrameURL mainFrameURL: URL?, isPrivate: Bool) {
+        apply(to: controller, forMainFrameURL: mainFrameURL, isPrivate: isPrivate, cookieBannersOff: true, loadsOnly: true)
+    }
+
+    private func apply(
+        to controller: WKUserContentController, forMainFrameURL mainFrameURL: URL?, isPrivate: Bool,
+        cookieBannersOff: Bool, loadsOnly: Bool
+    ) {
         let state = controllers.object(forKey: controller) ?? {
             let state = ControllerState()
             controllers.setObject(state, forKey: controller)
@@ -347,6 +361,7 @@ public final class ContentBlocker {
         state.mainFrameURL = mainFrameURL
         state.isPrivate = isPrivate
         state.cookieBannersOff = cookieBannersOff
+        state.loadsOnly = loadsOnly
         sync(controller, state)
     }
 
@@ -371,9 +386,9 @@ public final class ContentBlocker {
         let blocking = isBlockingEnabled(for: state.mainFrameURL, isPrivate: state.isPrivate)
         let opened = isPageOpenedAnyway(state.mainFrameURL, isPrivate: state.isPrivate)
         let wanted = ruleLists.filter { list in
-            Self.attaches(
-                list.identifier.flatMap({ listKinds[$0] }) ?? .blocking, blocking: blocking, pageOpened: opened,
-                cookieBannersOff: state.cookieBannersOff)
+            let kind = list.identifier.flatMap({ listKinds[$0] }) ?? .blocking
+            if state.loadsOnly, kind != .blocking || list.identifier?.hasPrefix(FixedChoices.cosmeticBlocklist + "-") == true { return false }
+            return Self.attaches(kind, blocking: blocking, pageOpened: opened, cookieBannersOff: state.cookieBannersOff)
         }
         for list in state.attached where !wanted.contains(where: { $0 === list }) {
             controller.remove(list)

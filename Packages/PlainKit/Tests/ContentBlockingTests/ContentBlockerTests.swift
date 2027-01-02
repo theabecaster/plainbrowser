@@ -330,6 +330,41 @@ import WebKit
         #expect(blocker.attachedIdentifiers(for: otherController).isEmpty)
     }
 
+    /// Reader's page gets the lists that stop loads, and none where the site's blocking is off.
+    @Test func loadRulesLeaveOutWhatHidesOrRefusesPages() async throws {
+        let (store, url) = try makeTemporaryStore()
+        defer { removeStore(at: url) }
+        let resources = FileManager.default.temporaryDirectory.appendingPathComponent("plain-lists-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: resources, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: resources) }
+        let rules = Data(#"[{"trigger":{"url-filter":"x"},"action":{"type":"block"}}]"#.utf8)
+        let hash = SHA256.hash(data: rules).map { String(format: "%02x", $0) }.joined()
+        let kinds: [(String, RuleListManifest.Kind)] = [
+            ("blocklist-01", .blocking), (FixedChoices.cosmeticBlocklist, .blocking), ("blocklist-03", .blocking),
+            ("blocklist-pages", .pages), ("blocklist-cookies-01", .cookieBanners),
+        ]
+        for (name, _) in kinds { try rules.write(to: resources.appendingPathComponent("\(name).json")) }
+        try JSONEncoder().encode(RuleListManifest(lists: kinds.map {
+            .init(name: $0.0, file: "\($0.0).json", sha256: hash, ruleCount: 1, kind: $0.1)
+        })).write(to: resources.appendingPathComponent("manifest.json"))
+
+        let blocker = ContentBlocker(allowListStore: MemoryAllowListStore(["off.example"]), store: store, resourceDirectory: resources)
+        #expect(await blocker.prepare().failures.isEmpty)
+        func names(_ page: String, loadsOnly: Bool) -> [String] {
+            let controller = WKUserContentController()
+            defer { blocker.release(controller) }
+            if loadsOnly {
+                blocker.applyLoadRules(to: controller, forMainFrameURL: URL(string: page), isPrivate: false)
+            } else {
+                blocker.apply(to: controller, forMainFrameURL: URL(string: page))
+            }
+            return blocker.attachedIdentifiers(for: controller).compactMap { id in kinds.first { id.hasPrefix($0.0 + "-") }?.0 }.sorted()
+        }
+        #expect(names("https://on.example/", loadsOnly: false) == kinds.map(\.0).sorted())
+        #expect(names("https://on.example/", loadsOnly: true) == ["blocklist-01", "blocklist-03"])
+        #expect(names("https://off.example/", loadsOnly: true) == [])
+    }
+
     /// A list from an older manifest format could block the page the user opened, and its kind is
     /// unknown.
     @Test func oldFormatListsNeverStandIn() async throws {

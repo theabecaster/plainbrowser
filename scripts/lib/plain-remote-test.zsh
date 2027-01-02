@@ -171,7 +171,7 @@ EOF
 chmod +x $T/bin/launchctl
 export PATH=$T/bin:$PATH HOME=$T/hosts/local/home PLAIN_REMOTE_TMP=$T/hosts/local/tmp
 export PLAIN_BUILD_HOSTS="mac1=fake1 mac2=fake2" PLAIN_LOCAL_SLOTS=2 PLAIN_REMOTE_SYNC=0 PLAIN_REMOTE_POLL=1 PLAIN_REMOTE_STALE=30
-unset ZDOTDIR PLAIN_PRIORITY PLAIN_REMOTE_SLOTS PLAIN_REMOTE_WAIT PLAIN_REMOTE_TRY PLAIN_TEST_HOST PLAIN_LANE PLAIN_REMOTE_KIND PLAIN_SIM_SLOTS PLAIN_REMOTE_GATE_HOOK PLAIN_REMOTE_BEAT PLAIN_REMOTE_GRACE PLAIN_REMOTE_KILL PLAIN_ACTIONS_SLOTS PLAIN_ACTIONS_DENY PLAIN_PHONE_HOST PLAIN_REMOTE_OUT PLAIN_DEVICE PLAIN_DUO_DEVICE PLAIN_REPO PLAIN_PHONE PLAIN_ON_DEVICE DIRHELPER_USER_DIR_SUFFIX
+unset ZDOTDIR PLAIN_PRIORITY PLAIN_REMOTE_SLOTS PLAIN_REMOTE_WAIT PLAIN_REMOTE_TRY PLAIN_TEST_HOST PLAIN_LANE PLAIN_REMOTE_KIND PLAIN_SIM_SLOTS PLAIN_LOCAL_SIM PLAIN_REMOTE_GATE_HOOK PLAIN_REMOTE_BEAT PLAIN_REMOTE_GRACE PLAIN_REMOTE_KILL PLAIN_ACTIONS_SLOTS PLAIN_ACTIONS_DENY PLAIN_PHONE_HOST PLAIN_REMOTE_OUT PLAIN_DEVICE PLAIN_DUO_DEVICE PLAIN_REPO PLAIN_PHONE PLAIN_ON_DEVICE DIRHELPER_USER_DIR_SUFFIX
 # The need field of the one-slot tickets the tests make by hand (an older copy under test may
 # spell it another way: PLAIN_REMOTE_TEST_ONE).
 one=${PLAIN_REMOTE_TEST_ONE:-s}
@@ -233,7 +233,7 @@ free() { touch $T/free.$1-$2; wait_for "/usr/bin/lockf -s -t 0 -k $T/hosts/$1/tm
 reset_hosts() {
   local h
   stop_all
-  unset PLAIN_REPO PLAIN_REMOTE_GATE_HOOK PLAIN_SIM_SLOTS PLAIN_REMOTE_BEAT PLAIN_REMOTE_GRACE PLAIN_REMOTE_KILL
+  unset PLAIN_REPO PLAIN_REMOTE_GATE_HOOK PLAIN_SIM_SLOTS PLAIN_LOCAL_SIM PLAIN_REMOTE_BEAT PLAIN_REMOTE_GRACE PLAIN_REMOTE_KILL
   export PLAIN_REMOTE_POLL=1 PLAIN_REMOTE_STALE=30
   [[ -n ${PLAIN_REMOTE_TEST_KEEP:-} ]] && cp $T/out.* $T/kept/ 2>/dev/null; rm -f $T/hooked $T/b-dead $T/stop $T/ssh.log $T/eat-ran $T/stall-sync $T/stall.pid $T/stall-gate $T/gate.pid $T/drop-ack $T/down.* $T/hang.* $T/hung.* $T/mute.* $T/cut.* $T/child.* $T/cmdpid.* $T/events $T/go.* $T/rc.* $T/pid.* $T/out.* $T/exit.* $T/hold.* $T/free.*
   for h in local fake1 fake2; do rm -rf $T/hosts/$h/tmp/* $T/hosts/$h/home/*(N) $T/hosts/$h/home/.*(N); done
@@ -555,6 +555,27 @@ test_build_local() {
   free local plain-local-2.lock
   check "it runs in the second slot once that frees" wait_for "finished bl && [[ \$(rc_of bl) == 0 ]]" 30
   check "logged as slot local-2" eval "[[ \$(cut -f3 $T/hosts/local/home/Library/Logs/plain-queue.log 2>/dev/null) == local-2 ]]"
+}
+
+# PLAIN_LOCAL_SIM=0: a simulator job with a choice of Macs never comes here; a build job does, and so does one
+# sent to this Mac by name.
+test_no_sim_here() {
+  local h
+  export PLAIN_LOCAL_SIM=0
+  for h in fake1 fake2; do hold $h plain-sim-1.lock; hold $h plain-sim-2.lock; done
+  go ns nb nl
+  job ns auto:mac2
+  sleep 3
+  check "a simulator job waits for a test Mac with this Mac free" eval '! started ns'
+  check "it holds no ticket here" eval '! ls $T/hosts/local/tmp/plain-queue/local 2>/dev/null | grep -q "\.ns$"'
+  job nb auto:mac2 PLAIN_REMOTE_KIND=build
+  check "a build job runs here" wait_for "finished nb && [[ \$(rc_of nb) == 0 ]]" 30
+  job nl local
+  check "a job for this Mac by name runs here" wait_for "finished nl && [[ \$(rc_of nl) == 0 ]]" 30
+  check "each in a slot of this Mac" eval "[[ \$(cut -f1,3 $T/hosts/local/home/Library/Logs/plain-queue.log 2>/dev/null | tr '\t\n' '  ') == 'nb local-2 nl local ' ]]"
+  free fake2 plain-sim-1.lock
+  check "the simulator job runs on the test Mac" wait_for "finished ns && [[ \$(rc_of ns) == 0 ]]" 30
+  check "logged there" eval 'logged ns $T/hosts/fake2/home/plain-lanes/.queue.log'
 }
 
 # A client that ends while its job runs ends that job on the host, its whole process tree, and
@@ -1364,7 +1385,7 @@ test_own_tmp() {
   check "a phone job has none" wait_for "finished ph && [[ \$(rc_of ph) == 0 && \"\$(<$T/env.ph)\" == '[]' ]]" 60
 }
 
-all=(chain owner_here first_ticket tickets signal_gate priority dead_priority two_slots held_lane local_two local_one checkout prio_checkout host_down sync_fail slow_sync sync_cancel lost_answer no_evidence lost_record undercount late_older late_older_whole checkout_order sim_cap sim_cap_old stale_build_note withdrawn build_backfill build_local client_gone client_silent wait_sync late_put hung_host stopped_waiter debris mark_age mix once killed_run linux actions phone phone_turns phone_gone phone_home own_tmp local_closed)
+all=(chain owner_here first_ticket tickets signal_gate priority dead_priority two_slots held_lane local_two local_one checkout prio_checkout host_down sync_fail slow_sync sync_cancel lost_answer no_evidence lost_record undercount late_older late_older_whole checkout_order sim_cap sim_cap_old stale_build_note withdrawn build_backfill build_local no_sim_here client_gone client_silent wait_sync late_put hung_host stopped_waiter debris mark_age mix once killed_run linux actions phone phone_turns phone_gone phone_home own_tmp local_closed)
 (( $# )) && all=(${(u)@})
 at_once=${PLAIN_REMOTE_TEST_JOBS:-12}
 [[ $at_once == <1-> ]] || { print -u2 "PLAIN_REMOTE_TEST_JOBS is a whole number"; exit 2; }

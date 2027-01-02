@@ -61,6 +61,9 @@ From `git diff dev...HEAD` plus uncommitted and untracked files:
   (`scripts/lib/plain-remote-test.zsh`: fake hosts in a temp folder, no test Mac, no real slot; its
   tests run 12 at a time, about 40 s on a quiet Mac). So does one to the simulator sets
   (`scripts/lib/sim.zsh`): `scripts/lib/sim-test.zsh`, with a stand-in for `simctl`.
+  Both read only `scripts/`, so the same `scripts/` is tested once on each Mac and system, and a
+  TestFlight build leaves them out when `scripts/` and `.github/` are as in the last build;
+  `scripts/check.sh --lint --all` always runs them.
 
 ## Waiting in the queue
 
@@ -86,7 +89,8 @@ the main checkout's `scripts/local.env` gives test Mac 2 (16 GB, it swaps with t
 this Mac (`local`) one simulator slot and one slot for build jobs only. On such a host a build job
 runs only in the build-only slot, never in the simulator slot, and goes past an older simulator job
 that waits for the simulator slot. So a simulator job never waits behind a build while a slot is
-free. The cost: two build jobs on that host run one after the other, even when the simulator slot
+free. `PLAIN_LOCAL_SIM=0` there keeps simulator jobs with a choice of Macs (`auto:*`) off this Mac;
+build jobs still come. The cost: two build jobs on that host run one after the other, even when the simulator slot
 is idle; send the second to the other test Mac. When unsure, leave the default: a simulator job marked build would put a second simulator on a capped
 host.
 

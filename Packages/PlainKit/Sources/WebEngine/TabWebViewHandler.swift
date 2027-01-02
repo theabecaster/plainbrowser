@@ -119,6 +119,7 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
         let agent = pool.userAgent(for: mode)
         if webView.customUserAgent != agent { webView.customUserAgent = agent }
         if let slot {
+            if agent != nil { slot.hasUsedDesktopAgent = true }
             pool.contentModeWillNavigate(slot, mode: mode, isBackForward: action.navigationType == .backForward)
             pool.applyContentRules(slot, mainFrameURL: url, isPrivate: tab.isPrivate)
             slot.settingsLoad = .init(navigation: action.mainFrameNavigation)
@@ -273,6 +274,7 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
             slot.appLinks.toldOpenFailed = false
             pool.popupsPageDidCommit(slot)
             pool.contentModeDidCommit(slot)
+            pool.userAgentReturns(slot, navigation)
             slot.pendingNavigationIsPDF = false
             // The old document's frames, and their media, are gone; the new one reports its own
             // state.

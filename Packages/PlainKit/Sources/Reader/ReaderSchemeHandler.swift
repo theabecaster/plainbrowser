@@ -88,6 +88,7 @@ import WebKit
         let page = WKWebpagePreferences()
         page.allowsContentJavaScript = false
         configuration.defaultWebpagePreferences = page
+        configuration.userContentController.addUserScript(stoppedMedia)
         return handler
     }
 
@@ -122,8 +123,69 @@ import WebKit
         }
         shownIn.add(webView)
 
-        webView.load(URLRequest(url: URL(string: "\(ReaderRenderer.scheme)://article/\(id)")!))
+        webView.load(URLRequest(url: Self.pageURL(id, of: article.url)))
     }
+
+    /// Under the host of the article's page: content rules tell the page's own pictures from other
+    /// sites' by it, and find the exceptions made for the site.
+    static func pageURL(_ id: String, of page: URL?) -> URL {
+        var parts = URLComponents()
+        parts.scheme = ReaderRenderer.scheme
+        let source = page.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: true) }
+        parts.encodedHost = source?.encodedHost.flatMap { $0.isEmpty ? nil : $0 } ?? "article"
+        parts.port = source?.port
+        parts.path = "/" + id
+        return parts.url ?? URL(string: "\(ReaderRenderer.scheme)://article/\(id)")!
+    }
+
+    /// A picture or film a content rule stopped goes, with what it alone filled; one that failed on
+    /// the network stays. WebKit refuses a stopped load at once: a second image of the address is
+    /// `complete` in the same call, and a second film has no source when its load starts.
+    private static let stoppedMedia = WKUserScript(source: """
+        const isStopped = (url) => {
+          const again = new Image();
+          again.src = url;
+          const stopped = again.complete;
+          again.removeAttribute('src');
+          return stopped;
+        };
+        const isFilmStopped = (url) => new Promise((done) => {
+          const again = document.createElement('video');
+          again.addEventListener('loadstart', () => {
+            done(again.networkState === again.NETWORK_NO_SOURCE);
+            again.removeAttribute('src');
+            again.load();
+          }, { once: true });
+          again.src = url;
+        });
+        const remove = (gone) => {
+          let around = gone.parentElement;
+          gone.remove();
+          while (around && !around.matches('.content, td, th') && !around.textContent.trim()
+                 && !around.querySelector('img, picture, video, audio, svg, hr')) {
+            const next = around.parentElement;
+            around.remove();
+            around = next;
+          }
+        };
+        addEventListener('error', async (event) => {
+          const failed = event.target;
+          if (!event.isTrusted || !(failed instanceof Element)) return;
+          if (failed.matches('img')) {
+            const url = failed.currentSrc || failed.src;
+            if (/^https?:/i.test(url) && isStopped(url)) remove(failed.closest('picture') || failed);
+            return;
+          }
+          const film = failed.closest('video, audio');
+          if (!film || film.networkState !== film.NETWORK_NO_SOURCE) return;
+          // WebKit asks for no source of a type it cannot play.
+          const urls = (film.src ? [film] : [...film.querySelectorAll('source')].filter((one) => !one.type || film.canPlayType(one.type)))
+            .map((one) => one.src);
+          if (!urls.length || !urls.every((url) => /^https?:/i.test(url))) return;
+          const stopped = await Promise.all(urls.map(isFilmStopped));
+          if (stopped.every(Boolean) && film.isConnected) remove(film);
+        }, true);
+        """, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .world(name: ReaderWorld.contentWorldName))
 
     // MARK: WKURLSchemeHandler
 
@@ -149,7 +211,7 @@ import WebKit
         case ("reader", "/reader.css"):
             body = stylesheet
             type = "text/css; charset=utf-8"
-        case ("article", let path):
+        case (_, let path) where pages[String(path.dropFirst())] != nil:
             let id = String(path.dropFirst())
             body = pages[id].map { page in
                 // A kept page (back or forward in the reader) rendered before the setting changed.

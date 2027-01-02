@@ -44,6 +44,7 @@ jobs:
       store: ${{ steps.plan.outputs.store }}
       version: ${{ steps.plan.outputs.version }}
       whats_new: ${{ steps.plan.outputs.whats_new }}
+      tools: ${{ steps.plan.outputs.tools }}
       attempt: ${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -69,6 +70,8 @@ jobs:
           persist-credentials: false
       # Plain Team's retrieval gate needs Go; the Mac's image has it, off the PATH.
       - name: Lint
+        env:
+          PLAIN_TOOLS: ${{ needs.plan.outputs.tools }}
         run: |
           PATH="${GOROOT_1_27_ARM64:?this Mac image has no Go 1.27}/bin:$PATH" scripts/check.sh --lint
 

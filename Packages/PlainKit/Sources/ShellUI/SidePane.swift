@@ -534,7 +534,7 @@ final class SidePaneReader: UIViewController, SidePaneContent, UIScrollViewDeleg
             guard let self, !Task.isCancelled else { return }
             guard let article else { return showMessage(String(localized: "This page has no article to read.")) }
             presenter.close(animated: false)
-            presenter.prepare(pool: session.pool, isPrivate: isPrivate, profile: profile, in: view, scrollDelegate: self)
+            presenter.prepare(pool: session.pool, pageURL: article.url, isPrivate: isPrivate, profile: profile, in: view, scrollDelegate: self)
             presenter.webView?.accessibilityIdentifier = "sidePane.readerView"
             shownPage = (page, url)
             try? await presenter.show(article)

@@ -157,6 +157,15 @@ class RulesTests(unittest.TestCase):
         self.r.change("app", "Plain/App.swift")  # its run was replaced by the next one
         self.assertEqual(self.plan(self.r.change("docs", "docs/a.md"))["action"], "ship")
 
+    def test_only_a_dev_build_with_the_last_builds_tools_leaves_their_tests_out(self):
+        self.assertEqual(self.plan(self.r.base)["tools"], "changed", "no build before it")
+        self.r.git("tag", "tf/2612010001")
+        self.assertEqual(self.plan(self.r.change("app", "Plain/App.swift"))["tools"], "same")
+        self.assertEqual(self.plan(self.r.change("tool", "scripts/check.sh"))["tools"], "changed")
+        self.assertEqual(self.plan(self.r.change("app 2", "Plain/App.swift"))["tools"], "changed", "no build had them yet")
+        self.r.git("tag", "tf/2612010002")
+        self.assertEqual(self.plan(self.r.change("flow", "Plain/App.swift", ".github/workflows/ci.yml"))["tools"], "changed")
+
     def test_an_old_run_cannot_send_testers_back(self):
         old = self.r.change("one", "Plain/App.swift")
         self.r.change("two", "Plain/App.swift")

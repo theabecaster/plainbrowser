@@ -34,9 +34,9 @@ import Testing
 
     @Test func rendersTheEyebrowAndDekInTheHeader() async throws {
         let article = ReaderArticle(
-            title: "T", contentHTML: "<p>x</p>", textLength: 1, eyebrow: "Biz & IT", dek: "A <short> summary.")
+            title: "T", contentHTML: "<p>x</p>", textLength: 1, eyebrow: "Boats & Tides", dek: "A <short> summary.")
         let page = try await ReaderRenderer().page(for: article)
-        #expect(page.contains(#"<p class="eyebrow">Biz &amp; IT</p>\#n<h1>T</h1>\#n<p class="dek">A &lt;short&gt; summary.</p>"#))
+        #expect(page.contains(#"<p class="eyebrow">Boats &amp; Tides</p>\#n<h1>T</h1>\#n<p class="dek">A &lt;short&gt; summary.</p>"#))
         let plain = try await ReaderRenderer().page(for: ReaderArticle(title: "T", contentHTML: "<p>x</p>", textLength: 1))
         #expect(!plain.contains("eyebrow") && !plain.contains(#"class="dek""#))
     }

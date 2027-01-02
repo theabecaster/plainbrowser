@@ -142,12 +142,12 @@ import WebKit
     /// The window between a reload's commit and its document end.
     @Test func keptArticleNeedsTheSameDocument() async throws {
         let extractor = ReaderExtractor()
-        let webView = try await load("v8-blog")
+        let webView = try await load("lamp-blog")
         let first = try #require(try await extractor.article(in: webView))
-        server.replacements["v8-blog"] = "ars-1"
+        server.replacements["lamp-blog"] = "harbor-news"
         try await waiter.run(in: webView) { webView.reload() }
         let reloaded = try await extractor.article(in: webView)
-        #expect(reloaded?.title == (try FixtureServer.expected("ars-1").title))
+        #expect(reloaded?.title == (try FixtureServer.expected("harbor-news").title))
         #expect(reloaded?.title != first.title)
     }
 
@@ -156,19 +156,19 @@ import WebKit
         var reports = 0
         extractor.onAvailability = { _, _ in reports += 1 }
         let webView = try await server.makeWebView(extractor: extractor)
-        try await waiter.load(URLRequest(url: FixtureServer.url("v8-blog")), in: webView)
+        try await waiter.load(URLRequest(url: FixtureServer.url("lamp-blog")), in: webView)
         for _ in 0..<100 where reports == 0 { try await Task.sleep(for: .milliseconds(10)) }
         let first = try #require(try await extractor.article(in: webView))
 
         #expect(try await extractor.article(in: webView) == first)
 
-        server.replacements["v8-blog"] = "ars-1"
+        server.replacements["lamp-blog"] = "harbor-news"
         try await waiter.run(in: webView) { webView.reload() }
         for _ in 0..<100 where reports < 2 { try await Task.sleep(for: .milliseconds(10)) }
         #expect(reports == 2)
-        #expect(webView.url == FixtureServer.url("v8-blog"))
+        #expect(webView.url == FixtureServer.url("lamp-blog"))
         let reloaded = try await extractor.article(in: webView)
-        let expected = try FixtureServer.expected("ars-1").title
+        let expected = try FixtureServer.expected("harbor-news").title
         #expect(reloaded?.title == expected)
         #expect(reloaded?.title != first.title)
     }
@@ -176,7 +176,7 @@ import WebKit
     /// No navigation, same address.
     @Test func aPageChangedInPlaceIsReadAgain() async throws {
         let extractor = ReaderExtractor()
-        let webView = try await load("v8-blog")
+        let webView = try await load("lamp-blog")
         let first = try #require(try await extractor.article(in: webView))
         #expect(try await extractor.article(in: webView) == first, "unchanged: the kept article")
         let added = "This paragraph was added by the page itself after the reader first read the article."
@@ -220,16 +220,16 @@ import WebKit
         #expect(other.text == "Only a div holds this text.")
     }
 
-    /// Ars' "Biz & IT —" kicker and bold deck sit before the article; left in the body they read as
-    /// two extra headings.
+    /// A "Boats & Tides —" kicker and a bold deck sit before the article; left in the body they read
+    /// as two extra headings.
     @Test func takesTheKickerAndDeckOutOfTheBody() async throws {
-        let article = try #require(try await ReaderExtractor().article(in: try await load("ars-1")))
-        #expect(article.eyebrow == "Biz & IT")
-        #expect(article.dek == "Two-year-old bug exposes thousands of servers to crippling attack.")
-        #expect(!article.contentHTML.contains("Biz &amp; IT"), "the kicker left the body")
-        #expect(!article.contentHTML.contains("Two-year-old bug exposes"), "the deck left the body")
+        let article = try #require(try await ReaderExtractor().article(in: try await load("harbor-news")))
+        #expect(article.eyebrow == "Boats & Tides")
+        #expect(article.dek == "Three-year-old part lets a single knock stop a whole morning of crossings.")
+        #expect(!article.contentHTML.contains("Boats &amp; Tides"), "the kicker left the body")
+        #expect(!article.contentHTML.contains("Three-year-old part lets"), "the deck left the body")
         #expect(article.contentHTML.contains("<p"), "the body keeps its paragraphs")
-        for name in ["v8-blog", "dropbox-blog", "wikipedia"] {
+        for name in ["lamp-blog", "sorting-blog", "field-wiki"] {
             let other = try #require(try await ReaderExtractor().article(in: try await load(name)))
             #expect(other.eyebrow == nil, "\(name): \(other.eyebrow ?? "")")
             #expect(other.dek == nil, "\(name): \(other.dek ?? "")")
@@ -237,7 +237,7 @@ import WebKit
     }
 
     @Test func runsOutsideThePageWorld() async throws {
-        let webView = try await load("v8-blog")
+        let webView = try await load("lamp-blog")
         let extractor = ReaderExtractor()
         _ = try await extractor.article(in: webView)
 
@@ -250,7 +250,7 @@ import WebKit
     }
 
     @Test func ignoresPageTampering() async throws {
-        let webView = try await load("v8-blog")
+        let webView = try await load("lamp-blog")
         _ = try await webView.evaluateJavaScript(
             "window.Readability = function() { throw 1 }; window.isProbablyReaderable = () => false; true")
         let article = try await ReaderExtractor().article(in: webView)

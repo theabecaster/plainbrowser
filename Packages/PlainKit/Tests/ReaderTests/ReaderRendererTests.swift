@@ -13,7 +13,7 @@ import WebKit
     let waiter = LoadWaiter()
 
     @Test func loadsFromTheSchemeWithoutTheNetwork() async throws {
-        let article = try #require(try await extract("v8-blog"))
+        let article = try #require(try await extract("lamp-blog"))
         let (webView, handler) = readerWebView(width: 402, height: 874)
 
         let clock = ContinuousClock()
@@ -22,7 +22,7 @@ import WebKit
         let first = milliseconds(clock.now - start)
         let again = clock.now
         try await waiter.run(in: webView) { try await handler.show(article, in: webView) }
-        print("reader.show v8-blog: first (new web content process) \(format(first)), "
+        print("reader.show lamp-blog: first (new web content process) \(format(first)), "
             + "next \(format(milliseconds(clock.now - again)))")
 
         #expect(webView.url?.scheme == ReaderRenderer.scheme)
@@ -105,7 +105,7 @@ import WebKit
     /// About 70 characters a line on a wide screen; the side pane's narrow style keeps the header
     /// small and fits a two-column table.
     @Test func measureAndNarrowWidth() async throws {
-        let wiki = try #require(try await extract("wikipedia"))
+        let fieldbook = try #require(try await extract("field-wiki"))
         // A long paragraph's text alone (no links or superscripts, whose boxes sit off the line) in
         // a probe paragraph, its height over its line height.
         let perLine = """
@@ -120,7 +120,7 @@ import WebKit
             """
         func measure(width: CGFloat) async throws -> (chars: Double, width: Double, h1: Double, table: [Any]) {
             let (webView, handler) = readerWebView(width: width, height: 874)
-            try await waiter.run(in: webView) { try await handler.show(wiki, in: webView) }
+            try await waiter.run(in: webView) { try await handler.show(fieldbook, in: webView) }
             let line = try await webView.callAsyncJavaScript(perLine, contentWorld: .page) as? [Double] ?? []
             let h1 = try await webView.evaluateJavaScript(
                 "parseFloat(getComputedStyle(document.querySelector('header h1')).fontSize)") as? Double ?? 0
@@ -138,10 +138,9 @@ import WebKit
         #expect(phone.width >= 401, "the phone's column is not capped: \(phone.width)")
         let pane = try await measure(width: 250)
         #expect(pane.h1 < phone.h1, "a smaller title in the side pane")
-        if pane.table.count == 2 {
-            #expect(pane.table.first as? String == "table")
-            #expect(pane.table.last as? Bool == true, "the two-column table fits the pane")
-        }
+        try #require(pane.table.count == 2, "the page has a two-column table")
+        #expect(pane.table.first as? String == "table")
+        #expect(pane.table.last as? Bool == true, "the two-column table fits the pane")
     }
 
     /// A tool, not a test: a test bundle has no window server, so it cannot snapshot a web view. It
@@ -153,7 +152,7 @@ import WebKit
         try await ReaderResources.stylesheet().write(to: base.appending(path: "reader.css"))
         try await ReaderResources.paperTile(.day).write(to: base.appending(path: "paper-day.png"))
         try await ReaderResources.paperTile(.night).write(to: base.appending(path: "paper-night.png"))
-        for name in ["ars-1", "v8-blog", "dropbox-blog", "wikipedia"] {
+        for name in ["harbor-news", "lamp-blog", "sorting-blog", "field-wiki"] {
             let article = try #require(try await extract(name))
             let page = try await ReaderRenderer().page(for: article)
                 .replacingOccurrences(of: "\(ReaderRenderer.scheme)://reader/reader.css", with: "reader.css")

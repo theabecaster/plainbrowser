@@ -296,7 +296,7 @@ import WebKit
             if ((text === "" || text === "#" || text === "¶" || text === "§") && here) link.remove();
           });
           // Opening blocks some sites put before the article: a short section label ending in a
-          // dash ("Biz & IT —", the eyebrow) and a one-sentence summary heading (the dek, often the
+          // dash ("Boats & Tides —", the eyebrow) and a one-sentence summary heading (the dek, often the
           // page's description). They move to the reader's header instead of reading as headings.
           // Only headings among the first few blocks count, so a first paragraph always stays.
           const norm = s => (s || "").replace(/\\s+/g, " ").trim();

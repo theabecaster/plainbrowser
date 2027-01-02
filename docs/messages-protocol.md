@@ -642,6 +642,10 @@ u64   not_after              = not_before + 604_800_000 (7 days)
    dormant. It is not required in message bundles, and senders skip it. Its queue keeps what it
    already has. The server sends no row when a dormant device comes back with new prekeys: a
    sender that waits for it asks `GET /v1/accounts/{id}/devices`.
+   What answers show of an account's devices and prekeys counts in the order they were asked for, not
+   in the one they arrive in: an answer to an earlier ask than the newest one taken changes none of it.
+   Where what the newest one said was forgotten meanwhile, the earlier one serves once and the next use asks again.
+   Its list still goes through §5. **[app]**
 6. **Deletion.** The queue page (`messages-api.md` §6) lists this device's retired prekeys with
    their watermarks. A device deletes its private prekey P once it has committed or recorded
    (§11) every row up to P's `watermark`. No clock is involved. Hard limit: P is deleted 30 days and

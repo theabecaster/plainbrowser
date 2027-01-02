@@ -389,7 +389,7 @@ extension MessagesEngine {
             // Whole even when a send comes, so the list it brings is stored. The send waits for none of it: it
             // needs the same devices, and reads them itself.
             let failed = await Task { () async -> APIError? in
-                do throws(APIError) { try await self.refreshDevices(own.account, yields: true) } catch { return error }
+                do throws(APIError) { try await self.refreshDevices(own.account) } catch { return error }
                 return nil
             }.value
             if case .http(_, _, _, let wait)? = failed { return .notNow(wait) }

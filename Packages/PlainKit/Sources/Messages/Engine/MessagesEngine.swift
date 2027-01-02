@@ -691,6 +691,11 @@ actor MessagesEngine: MessagesBackend {
             if let s = scope { yield &s.chains } else { var scratch: [ID16: MembershipChain] = [:]; yield &scratch }
         }
     }
+    /// Counts the requests whose answers show devices. Never starts again, so one from an ended session is
+    /// older than any of this one's.
+    private nonisolated let deviceAsks = Atomic(0)
+    /// Right before such a request goes: its answer counts by this number, whenever it comes.
+    nonisolated func askForDevices() -> Int { deviceAsks.add(1, ordering: .relaxed).newValue }
     var offered: [ID16: (at: UInt64, devices: [ID16: AudiencePlanner.Offered])] {
         get { scope?.offered ?? [:] }
         set { scope?.offered = newValue }

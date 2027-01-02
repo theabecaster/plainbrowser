@@ -1108,9 +1108,10 @@ extension MessagesEngine {
         let stored = await outboxWrite("messages.storeBundle", in: store) { db -> StoredBundle in
             if try Self.isUnsent(item, in: db) { return .unsent }
             // Content that changed during the seal is never sealed from the old: it is read again.
+            // `membership_version` stays when the bundle goes: the server may have what was sealed once.
             try db.execute(
-                sql: "UPDATE outbox SET bundle = ?, state = 2 WHERE (state = 2 OR (state = 1 AND (? IS NULL OR content = ?))) AND \(OutboxItem.row)",
-                arguments: item.rowArguments(after: data, item.contentData, item.contentData)
+                sql: "UPDATE outbox SET bundle = ?, state = 2, membership_version = ? WHERE (state = 2 OR (state = 1 AND (? IS NULL OR content = ?))) AND \(OutboxItem.row)",
+                arguments: item.rowArguments(after: data, Int64(bundle.membershipVersion), item.contentData, item.contentData)
             )
             if try db.int("SELECT 1 FROM outbox WHERE \(OutboxItem.row) AND state = 2", item.rowArguments()) != nil {
                 try Self.keepSent(bundle, of: item.content, kind: item.kind, message: item.message(in: db), conversationRow: item.conversationRow, in: db)
@@ -1407,9 +1408,20 @@ extension MessagesEngine {
             }) != nil else { return false }
             friendWaitBegan(account)
         case .reachesNobody:
-            // Only its place in the queue goes: a row that waited would hold the whole chat.
+            // Only its place in the queue goes: a row that waited would hold the whole chat. Their later
+            // copies of the chat go with it: one of them could find them back, and go before it.
+            let to = item.content.toAccount
             guard await outboxWrite("messages.copyReachesNobody", in: store, { db -> Void in
                 try db.execute(sql: "DELETE FROM outbox WHERE \(OutboxItem.row)", arguments: item.rowArguments())
+                try db.execute(
+                    sql: """
+                        DELETE FROM outbox WHERE id IN (
+                          SELECT o.id FROM message_exclusion x JOIN message m ON m.id = x.message_id JOIN outbox o ON o.client_id = x.copy_client_id
+                          WHERE x.contact_id = (SELECT id FROM contact WHERE account_id = ?) AND m.conversation_id = ?
+                            AND m.sort_key > (SELECT sort_key FROM message WHERE id = ?) AND \(Self.neverSealed("o")))
+                        """,
+                    arguments: [to, item.conversationRow, item.messageID]
+                )
             }) != nil else { return false }
             scope?.unreached = nil
             scope?.unreachedTries += 1
@@ -2199,6 +2211,18 @@ extension MessagesEngine {
         return s.unreached ?? [:]
     }
 
+    /// The server cannot have what the `outbox` row `o` holds.
+    private nonisolated static func neverSealed(_ o: String) -> String {
+        """
+        (\(o).state = 1 AND \(o).bundle IS NULL AND \(o).membership_version IS NULL
+          AND NOT EXISTS (SELECT 1 FROM sent_record q WHERE q.client_id = \(o).client_id))
+        """
+    }
+
+    /// Every copy `account` is owed and that is not in the outbox, in the chat's order. Later ones of the
+    /// same chat that wait there and were never sealed are taken back and made again behind it. One that
+    /// was sealed keeps its id and its place: the server may have it. A row taken back while the drain
+    /// seals it is never posted: `storeBundle` no longer finds it.
     func resendExcluded(to account: ID16) async {
         guard let s = scope, let store = s.store else { return }
         let now = nowMs
@@ -2220,19 +2244,24 @@ extension MessagesEngine {
             let rows = try Row.fetchAll(
                 db,
                 sql: """
-                    SELECT x.message_id, x.content, m.conversation_id, m.state, m.kind, m.body, m.mentions, m.edit_count, m.sent_at FROM message_exclusion x
-                    JOIN message m ON m.id = x.message_id JOIN conversation v ON v.id = m.conversation_id
+                    SELECT x.message_id, x.content, m.conversation_id, m.state, m.kind, m.body, m.mentions, m.edit_count, m.sent_at, o.id AS waiting
+                    FROM message_exclusion x JOIN message m ON m.id = x.message_id JOIN conversation v ON v.id = m.conversation_id
+                      LEFT JOIN outbox o ON o.client_id = x.copy_client_id
                     WHERE x.contact_id = ?1 AND x.delivered = 0 AND m.seq IS NOT NULL
                       AND (v.kind = 0 OR EXISTS (
                         SELECT 1 FROM member g WHERE g.conversation_id = v.id AND g.contact_id = ?1 AND g.left_version IS NULL
                           AND NOT EXISTS (SELECT 1 FROM membership_change h
                             WHERE h.conversation_id = v.id AND h.version = g.joined_version AND h.received = 1 AND h.seq > m.seq)))
-                      AND (x.copy_client_id IS NULL OR (x.copy_seq IS NULL AND NOT EXISTS (SELECT 1 FROM outbox o WHERE o.client_id = x.copy_client_id)))
+                      AND (x.copy_client_id IS NULL OR (x.copy_seq IS NULL AND (o.id IS NULL OR \(Self.neverSealed("o")))))
                     ORDER BY m.sort_key
                     """,
                 arguments: [contact]
             )
+            var chats = Set<Int64>()
             for r in rows {
+                let chat: Int64 = r["conversation_id"], waiting: Int64? = r["waiting"]
+                // Nothing before it is made again: it keeps its place.
+                if waiting != nil, !chats.contains(chat) { continue }
                 let sentAt = UInt64(r["sent_at"] as Int64)
                 guard (r["state"] as Int64) != StoredMessageState.unsent.rawValue, now - min(now, sentAt) <= MessagesRules.resendRequestWindowMs,
                       let data = r["content"] as Data?, var copy = try? JSONDecoder().decode(OutboxContent.self, from: data)
@@ -2258,9 +2287,11 @@ extension MessagesEngine {
                     let still = Set(BodyEncoder.ids(fitted.ranges).map(\.uuidString))
                     copy.pingAccounts = copy.pingAccounts.filter(still.contains)
                 }
+                if let waiting { try db.execute(sql: "DELETE FROM outbox WHERE id = ?", arguments: [waiting]) }
+                chats.insert(chat)
                 let client = Identifiers.makeClientID(nowMs: now)
                 let message: Int64 = r["message_id"]
-                try Self.enqueue(copy, kind: .message, clientID: client, conversationRow: r["conversation_id"], messageID: message, nowMs: now, in: db)
+                try Self.enqueue(copy, kind: .message, clientID: client, conversationRow: chat, messageID: message, nowMs: now, in: db)
                 try db.execute(
                     sql: "UPDATE message_exclusion SET copy_client_id = ? WHERE message_id = ? AND contact_id = ?",
                     arguments: [client.bytes, message, contact]

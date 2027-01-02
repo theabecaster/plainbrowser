@@ -69,6 +69,23 @@ import Testing
             clock.move(ms)
         }
 
+        /// The first copy found nobody, the later ones wait, and the second stands still while it is sealed.
+        func standStill() async throws {
+            let store = try #require(await ben.engine.store), first = "message_id = (SELECT min(message_id) FROM message_exclusion)"
+            try await rest()
+            try await store.write { db in try db.execute(sql: "UPDATE message_exclusion SET delivered = 1 WHERE \(first)") }
+            await server.hold(devices, of: "ben")
+            await ben.engine.resendExcluded(to: account)
+            try await eventually("the second asks") { await server.waitingCount(devices) == 1 }
+            try await store.write { db in try db.execute(sql: "UPDATE message_exclusion SET delivered = 0 WHERE \(first)") }
+        }
+
+        /// Ben's card for the group waits for her too, and asks for her devices by itself: it goes.
+        func rest() async throws {
+            try await ben.engine.store?.write { db in try db.execute(sql: "DELETE FROM outbox WHERE kind <> 0") }
+            try await eventually("nothing is sent") { await ben.engine.isSendingForTest == false }
+        }
+
         /// Ben's next connect, with everything it does.
         func connectAgain() async throws {
             await server.dropStreams()
@@ -96,7 +113,7 @@ import Testing
     /// can take a message.
     private func left(
         benAhead: UInt64 = 0, hasServerTime: Bool = true, hasPrekeyLater: Bool = false, texts: [String] = ["one", "two"],
-        sleep: (@Sendable (TimeInterval) async -> Void)? = nil
+        folder: URL? = nil, secrets: InMemorySecretStore = InMemorySecretStore(), sleep: (@Sendable (TimeInterval) async -> Void)? = nil
     ) async throws -> Left {
         let server = FakeServer(), clock = Clock()
         clock.move(Int64(benAhead))
@@ -104,7 +121,7 @@ import Testing
         var phones: [TestDevice] = []
         for name in ["ana", "ben", "cy"] {
             let d = name == "ben"
-                ? await TestDevice.make(transport: server, baseURL: Pair.base, secret: "x", sleep: sleep, now: { clock.now })
+                ? await TestDevice.make(transport: server, baseURL: Pair.base, secret: "x", secrets: secrets, directory: folder, sleep: sleep, now: { clock.now })
                 : await TestDevice.make(transport: server, baseURL: Pair.base, secret: "x")
             try await d.signUp(name: name, handle: name)
             await d.engine.setActive(true)
@@ -257,6 +274,114 @@ import Testing
         let reached = await l.server.envelopeClients(to: phone, from: "ben").filter(copies.contains)
         #expect(copies.count == 2)
         #expect(reached == copies)
+        await l.stop()
+    }
+
+    // MARK: The chat's order
+
+    /// The later copies, never sealed, go behind an earlier one that is made again, each once. The drain
+    /// is sealing the second one at that moment, and its work is dropped.
+    @Test func aCopyMadeAgainTakesTheLaterOnesWithIt() async throws {
+        let l = try await left(hasPrekeyLater: true, texts: ["one", "two", "three"])
+        try await l.standStill()
+        let before = await l.copies()
+        try await l.offer(from: Self.hourAgo)
+        await l.ben.engine.resendExcluded(to: l.account)
+        let after = await l.copies()
+        #expect(Set(before).isDisjoint(with: after) && after.count == 3)
+        await l.server.release(l.devices)
+        try await eventually("the server took all") { await l.taken().count == 3 }
+        try await l.sent()
+        #expect(await l.taken() == ["one", "two", "three"])
+        #expect(await l.reached() == after)
+        #expect(await l.server.postedBundleClientIDs.map(\.uuidString).filter(before.contains).isEmpty)
+        let ids = before.map { "x'" + $0.replacingOccurrences(of: "-", with: "") + "'" }.joined(separator: ",")
+        #expect(await l.count("SELECT count(*) FROM sent_record WHERE client_id IN (\(ids))") == 0)
+        await l.stop()
+    }
+
+    /// She is back right after the first copy found nobody: none of the later ones goes before it.
+    @Test func aCopyThatFindsNobodyTakesTheLaterOnesWithIt() async throws {
+        let l = try await left(hasPrekeyLater: true, texts: ["one", "two", "three"])
+        try await l.rest()
+        await l.server.hold(l.devices, of: "ben")
+        let asked = await l.server.count(l.devices)
+        await l.ben.engine.resendExcluded(to: l.account)
+        try await eventually("the first asks") { await l.server.waitingCount(l.devices) == 1 }
+        await l.server.releaseOne(l.devices)
+        try await eventually("it found nobody") { await l.count("SELECT count(*) FROM outbox WHERE kind = 0") < 3 }
+        try await l.offer(from: Self.hourAgo)
+        await l.server.release(l.devices)
+        try await eventually("the later ones went too") { await l.count("SELECT count(*) FROM outbox WHERE kind = 0") == 0 }
+        #expect(await l.server.count(l.devices) == asked + 1)
+        #expect(await l.taken().isEmpty)
+        _ = try await l.ben.engine.refreshDevices(l.account)
+        try await eventually("the server took all") { await l.taken().count == 3 }
+        try await l.sent()
+        #expect(await l.taken() == ["one", "two", "three"])
+        #expect(await l.reached() == l.copies())
+        await l.stop()
+    }
+
+    /// The server may have a copy that was sealed: it keeps its id and its place, whatever became of its
+    /// try. The one after it was not sealed, and goes behind the first.
+    @Test(arguments: [true, false]) func aSealedCopyStaysAsItIs(_ isRefused: Bool) async throws {
+        let l = try await left(hasPrekeyLater: true, texts: ["one", "two", "three"])
+        try await l.standStill()
+        await l.server.hold("POST /v1/bundles", of: "ben")
+        try await l.offer(from: Self.hourAgo)
+        // The answer to its own ask would take it back before it is sealed.
+        await l.ben.engine.takesNoSignForTest()
+        await l.server.releaseOne(l.devices)
+        try await eventually("two is on its way") { await l.server.waitingCount("POST /v1/bundles") == 1 }
+        if isRefused {
+            // Ready again without its bundle or its record, as under a new device.
+            try await l.ben.engine.store?.write { db in
+                try db.execute(sql: "UPDATE outbox SET state = 1, bundle = NULL WHERE state = 2")
+                try db.execute(sql: "DELETE FROM sent_record")
+            }
+        }
+        let before = await l.copies()
+        await l.ben.engine.resendExcluded(to: l.account)
+        let after = await l.copies()
+        #expect(after[0] != before[0] && after[1] == before[1] && after[2] != before[2])
+        await l.server.release("POST /v1/bundles")
+        await l.server.release(l.devices)
+        try await eventually("the server took all") { await l.taken().count == 3 }
+        try await l.sent()
+        #expect(await l.taken() == ["two", "one", "three"])
+        #expect(await l.reached() == [after[1], after[0], after[2]])
+        await l.stop()
+    }
+
+    /// Nothing is made again, so nothing loses its place.
+    @Test func copiesThatWaitKeepTheirPlace() async throws {
+        let l = try await left(hasPrekeyLater: true)
+        try await l.rest()
+        await l.server.hold(l.devices, of: "ben")
+        await l.ben.engine.resendExcluded(to: l.account)
+        let before = await l.copies()
+        await l.ben.engine.resendExcluded(to: l.account)
+        #expect(await l.copies() == before)
+        #expect(await l.count("SELECT count(*) FROM outbox WHERE kind = 0") == 2)
+        await l.server.release(l.devices)
+        await l.stop()
+    }
+
+    /// The same where a connect makes a copy that is still owed.
+    @Test func aCopyOwedAtAConnectTakesTheLaterOneWithIt() async throws {
+        let l = try await left(hasPrekeyLater: true)
+        try await l.standStill()
+        let store = try #require(await l.ben.engine.store)
+        try await store.write { db in
+            try db.execute(sql: "UPDATE message_exclusion SET copy_client_id = NULL WHERE message_id = (SELECT message_id FROM message_exclusion ORDER BY message_id LIMIT 1)")
+        }
+        try await l.offer(from: Self.hourAgo)
+        await l.ben.engine.resendOwedExclusions()
+        await l.server.release(l.devices)
+        try await eventually("the server took both") { await l.taken().count == 2 }
+        #expect(await l.taken() == ["one", "two"])
+        #expect(await l.reached() == l.copies())
         await l.stop()
     }
 
@@ -413,6 +538,36 @@ import Testing
         await l.stop()
     }
 
+    /// The app ends while she is away: after the launch her next word sends each copy once, in order.
+    @Test func theCopiesGoAfterALaunch() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "copies-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let secrets = InMemorySecretStore(), texts = ["one", "two", "three"]
+        let l = try await left(hasPrekeyLater: true, texts: texts, folder: folder, secrets: secrets)
+        try await l.rest()
+        await l.server.hold(l.devices, of: "ben")
+        await l.ben.engine.resendExcluded(to: l.account)
+        try await eventually("the first asks") { await l.server.waitingCount(l.devices) == 1 }
+        await l.server.dropCancelledRequests()
+        async let closed: Void = l.ben.engine.closeForTest()
+        try await eventually("the app ends") { await l.ben.engine.isActiveForTest == false }
+        await l.server.release(l.devices)
+        try await closed
+        await l.ben.probe.stop()
+        #expect(await l.count("SELECT count(*) FROM outbox WHERE kind = 0") == 3)
+        try await l.offer(from: Self.hourAgo)
+        let ben = await TestDevice.make(transport: l.server, baseURL: Pair.base, secret: "x", secrets: secrets, directory: folder)
+        try await eventually("Ben is back") { await ben.probe.account.isReady }
+        await ben.engine.setActive(true)
+        _ = await l.ana.send("back", in: l.group)
+        let back = Left(server: l.server, ana: l.ana, ben: ben, cy: l.cy, account: l.account, phone: l.phone, group: l.group, clock: l.clock)
+        try await eventually("the server took all") { await back.taken().count == 3 }
+        try await back.sent()
+        #expect(await back.taken() == texts)
+        #expect(await back.reached() == back.copies())
+        await back.stop()
+    }
+
     private static var hourAgo: UInt64 { UInt64(Date().timeIntervalSince1970 * 1000) - MessagesRules.hourMs }
 
     /// After the resend window nothing goes, and nothing says it was delivered.
@@ -468,4 +623,8 @@ private extension MessagesEngine {
     var hasReadUnreached: Bool { scope?.unreached != nil }
     /// How often a copy found nobody.
     var triesForTest: Int { scope?.unreachedTries ?? -1 }
+    var isActiveForTest: Bool { active }
+    var isSendingForTest: Bool? { scope?.draining }
+    /// As when every copy reached its person: a look at their devices says nothing.
+    func takesNoSignForTest() { scope?.unreached = [:] }
 }

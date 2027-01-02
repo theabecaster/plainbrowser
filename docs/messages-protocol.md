@@ -393,8 +393,11 @@ Rules **[recipient, sender]**:
    device, a later envelope, or its bundles). A look at that account's devices counts as a sign only when
    it shows one that can take a copy, as this phone knows the list, the clock and the prekeys, and makes at
    most one try a rest (`FixedChoices.messagesAwayLooks`); a new list, an envelope or an Accept tries at
-   once, and a connect what a rest held back. Leaving the group ends the copies, also for someone who
-   joins again. Incoming envelopes
+   once, and a connect what a rest held back. A copy takes that account's later
+   copies of the same chat with it, where they wait and were never sealed: out of the queue when it finds
+   no device, and behind it, under new client ids, when it is made again. One that was sealed keeps its id
+   and its place, since the server may have it, and the earlier one then follows it. Leaving the group
+   ends the copies, also for someone who joins again. Incoming envelopes
    that verify against the candidate list are decrypted, stored as `held`, and acknowledged; they
    show only after Accept. Block deletes them.
 3. Accept takes the candidate the user was shown, named by its newest list's `list_hash`; when

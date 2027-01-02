@@ -10,7 +10,8 @@ import WebKit
 /// (about 4 KB), whose answer goes to `onAvailability`. The full `Readability.js` (about 90 KB) is
 /// injected by `article(in:)`, when the user opens reader mode, and parses a clone of the page.
 @MainActor public final class ReaderExtractor: NSObject, WKScriptMessageHandler {
-    /// `true` when the page probably has an article. On the main thread.
+    /// `true` when the page probably has an article: once per document, and again each time a page
+    /// WebKit kept comes back. On the main thread.
     public var onAvailability: ((WKWebView, Bool) -> Void)?
 
     private struct Availability {
@@ -64,9 +65,14 @@ import WebKit
               // Once per document, whoever asked first (`checkLoadedPage`).
               if (globalThis.__plainReaderChecked) return;
               globalThis.__plainReaderChecked = true;
-              let available = false;
-              try { available = !!document.body && isProbablyReaderable(document); } catch (e) {}
-              window.webkit.messageHandlers.\(Self.messageName).postMessage(available);
+              const report = () => {
+                let available = false;
+                try { available = !!document.body && isProbablyReaderable(document); } catch (e) {}
+                window.webkit.messageHandlers.\(Self.messageName).postMessage(available);
+              };
+              report();
+              // A page WebKit kept is shown again: no script of it starts anew.
+              addEventListener("pageshow", (event) => { if (event.isTrusted && event.persisted) report(); });
             })();
             """
         checkScript = WKUserScript(source: source, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: world)
@@ -113,8 +119,8 @@ import WebKit
         let key = ObjectIdentifier(webView)
         prune()
         availability[key] = Availability(webView: webView, url: webView.url, available: available)
-        // Every document reports once, including a reload of the same URL: a new report means the
-        // kept article is out of date.
+        // Every document reports, including a reload of the same URL: a new report means the kept
+        // article is out of date.
         kept[key] = nil
         onAvailability?(webView, available)
     }

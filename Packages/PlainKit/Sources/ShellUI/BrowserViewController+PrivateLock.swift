@@ -47,6 +47,8 @@ final class PrivateLockUIState: Observable {
     /// How often the window went to the background or away: what was asked for before is dropped.
     fileprivate var departures = 0
     fileprivate(set) var returning: CheckedContinuation<Void, Never>?
+    /// What this window's Downloads sheet and notices last followed.
+    var hidesDownloads = false
     /// Marked covered by this window's shield.
     var coveredScene: ObjectIdentifier?
     /// So an earlier fade-out's completion never clears a newer shield's cover.
@@ -100,17 +102,35 @@ extension BrowserViewController {
     var isUnderPrivateShield: Bool { privateLockUI.shield != nil || privateLockUI.leaving.isOn }
 
     func startPrivateLock() {
+        privateLockUI.hidesDownloads = session.pool.downloads.hidesPrivate
         privateLockUI.observer = NotificationCenter.default.addObserver(
             forName: PrivateLock.didChange, object: privateLock, queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
+                self.updatePrivateDownloads()
                 if self.privateLock.isLocked {
                     if self.modeFillUI.picturesPrivate { self.dropModeCrossfades() }
                     self.endTabListCrossfades()
                 }
                 self.updatePrivateShield(animated: true)
             }
+        }
+    }
+
+    /// What shows a private download follows the lock in this turn: the system pictures the window right after the app
+    /// has left.
+    private func updatePrivateDownloads() {
+        let downloads = session.pool.downloads
+        // `didChange` also comes when an ask ends with the lock still closed.
+        guard privateLockUI.hidesDownloads != downloads.hidesPrivate else { return }
+        privateLockUI.hidesDownloads = downloads.hidesPrivate
+        if downloads.hidesPrivate { tabsUI.toast.remove(Self.privateDownloadToast, animated: false) }
+        var shown = (navigationController ?? self).presentedViewController
+        while let sheet = shown {
+            if sheet === pageSheet { pageSheet?.reload() }
+            (sheet as? any DownloadsSheet)?.privateRowsChanged(areHidden: downloads.hidesPrivate, hidesFiles: downloads.hidesFiles)
+            shown = sheet.presentedViewController
         }
     }
 

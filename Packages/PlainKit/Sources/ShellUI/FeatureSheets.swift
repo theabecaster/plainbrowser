@@ -328,12 +328,15 @@ public final class FeatureSheets {
     }
 
     func downloads<Source: DownloadListSource>(source: Source, onDone: @escaping () -> Void) -> UIViewController {
-        Self.sheet(DownloadsView(source: source, onDone: onDone), identifier: "downloadsSheet")
+        Self.formSheet(DownloadsController(source: source, onDone: onDone), identifier: "downloadsSheet")
     }
 
     /// A page sheet in compact width, a centered card of the system's form size in a regular window.
     private static func sheet(_ view: some View, identifier: String) -> UIViewController {
-        let host = UIHostingController(rootView: view)
+        formSheet(UIHostingController(rootView: view), identifier: identifier)
+    }
+
+    private static func formSheet(_ host: UIViewController, identifier: String) -> UIViewController {
         host.modalPresentationStyle = .formSheet
         host.view.accessibilityIdentifier = identifier
         return host

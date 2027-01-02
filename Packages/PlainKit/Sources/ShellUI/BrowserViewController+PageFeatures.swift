@@ -269,6 +269,9 @@ extension BrowserViewController {
         }
     }
 
+    /// Taken down by this as the private tabs lock.
+    static let privateDownloadToast = "privateDownload"
+
     /// While the gallery or a sheet is up the toast waits: Show could not open Downloads there.
     public func downloadDidEnd(_ download: Download) {
         let name = download.filename
@@ -283,10 +286,11 @@ extension BrowserViewController {
         // The outcome's haptic plays with its toast, not when the file lands.
         showToastWhenFree(id: download.id.uuidString, isFailure: isFailure) { [weak self] in
             guard let self else { return }
-            // The private session ended while the toast waited: nothing of it is named after.
+            // Its private session has ended, or the private tabs are locked: nothing of it is named.
             guard !download.isPrivate || session.pool.downloads.downloads.contains(where: { $0 === download }) else { return }
             tabsUI.toast.show(Toast(
-                sentence, name: name, button: Toast.Button(String(localized: "Show")), haptic: isFailure ? .failed : .success
+                sentence, name: name, button: Toast.Button(String(localized: "Show")), haptic: isFailure ? .failed : .success,
+                id: download.isPrivate ? Self.privateDownloadToast : nil
             ) { [weak self] in self?.showDownloads() })
         }
     }

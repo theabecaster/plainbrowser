@@ -357,6 +357,48 @@ final class DownloadsTests: XCTestCase {
         XCTAssertFalse(app.buttons["menu.downloads"].waitFor(timeout: 2), "the private download left the list")
     }
 
+    /// Its rows are listed only while the private tabs are not locked, and a preview opened from one closes as they lock.
+    func testPrivateDownloadsAreUnlistedWhileLocked() throws {
+        let app = try launch(["-PlainInMemoryStore", "-PlainPrivateLock", "faceID", "-PlainPrivateLockAnswer", "unlock"])
+        downloadsPage(app)
+        tapLink(app, "Zip archive")
+        expectToast(app, LF("%@ downloaded", "archive.zip"))
+        app.openTabsMenu()
+        let newPrivate = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", L("New Private Tab"))).firstMatch
+        XCTAssertTrue(newPrivate.waitFor(timeout: 3))
+        newPrivate.tap()
+        downloadsPage(app)
+        tapLink(app, "Attachment")
+        expectToast(app, LF("%@ downloaded", "plain-attachment.txt"))
+        let sheet = openDownloads(app)
+        let hidden = finishedRow(sheet, "plain-attachment.txt"), listed = finishedRow(sheet, "archive.zip")
+        XCTAssertTrue(hidden.waitFor(timeout: 3) && listed.exists, "both while private is open")
+        attachMainScreen("downloads-unlocked")
+
+        hidden.tap()
+        let preview = app.descendants(matching: .any)["QLPreviewControllerView"].firstMatch
+        XCTAssertTrue(preview.waitFor(timeout: 15), "Quick Look opens")
+        leaveAppAndReturn(app)
+        // The locked screen asks by itself and is answered: the sheet is back as it was, without the preview.
+        XCTAssertTrue(hidden.waitFor(timeout: 10), "the row is back after the unlock")
+        XCTAssertTrue(waitUntil(timeout: 5) { hidden.isHittable }, "nothing is over the sheet")
+        XCTAssertFalse(preview.exists, "the preview closed with the lock")
+        attachMainScreen("downloads-unlocked-again")
+        closeDownloads(app)
+
+        openPageSheet(app)
+        let leave = app.buttons["more.leavePrivate"]
+        XCTAssertTrue(leave.waitFor(timeout: 3))
+        leave.tap()
+        let field = app.textFields["searchField"]
+        if field.waitFor(timeout: 3), field.hasKeyboardFocus { app.closeSearchSheet() }
+        app.buttons["addressPill"].waitForStableFrame()
+        openDownloads(app)
+        XCTAssertTrue(listed.waitFor(timeout: 3))
+        XCTAssertFalse(hidden.exists, "unlisted while the private tabs are locked")
+        attachMainScreen("downloads-locked")
+    }
+
     func testClearHistoryAndDataEmptiesTheList() throws {
         let app = try launch()
         downloadsPage(app)

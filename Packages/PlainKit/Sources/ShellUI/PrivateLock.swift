@@ -21,6 +21,8 @@ public final class PrivateLock {
     var privateMediaPlays: () -> Bool = { false }
     /// Asks WebKit what plays now: the flags follow page events, which can lag a pause. Set by `AppStores`.
     var refreshPrivateMedia: () async -> Void = {}
+    /// Runs before `didChange`, so every window finds what follows the lock in its new state. Set by `AppStores`.
+    var lockChanged: (Bool) -> Void = { _ in }
     /// Tried again as the app comes back.
     private var heldByMedia = false
     private var locked = false
@@ -163,6 +165,7 @@ public final class PrivateLock {
     private func setLocked(_ value: Bool) {
         guard locked != value else { return }
         locked = value
+        lockChanged(value)
         NotificationCenter.default.post(name: Self.didChange, object: self)
     }
 }

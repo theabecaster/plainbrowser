@@ -62,6 +62,7 @@ public final class AppStores {
         }
         privateLock.privateMediaPlays = { [tabs] in tabs.playsPrivateMedia }
         privateLock.refreshPrivateMedia = { [tabs] in await tabs.refreshPrivateMedia() }
+        privateLock.lockChanged = { [downloads] in downloads.hidesPrivate = $0 }
         tabs.onPrivateTabsRestored = { [privateLock] in privateLock.lockRestoredTabs() }
     }
 

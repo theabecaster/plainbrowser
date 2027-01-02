@@ -80,7 +80,7 @@ More menu › Row: Site Settings		opens what Plain remembers for this site: zoom
 More menu › Row: Hide Controls		leaves only the page on screen; a tap on the bottom edge brings the controls back	on a web page that finished loading; not on the start screen or a failed page, in Reader, Find or Post View, with a split or the side pane, or while VoiceOver or Switch Control is on	4. The page sheet | Hide Controls#35f540fb
 More menu › Row: Save PDF to Files		saves this PDF to the Files app	on a PDF that finished loading; not in Reader	4. The page sheet | Save PDF to Files#e7e1f427
 More menu › Row: Leave Private		goes back to your regular tabs; private tabs stay in the tab switcher	on every private tab, its start screen too; never on a regular tab (by design)	4. The page sheet | Leave Private#9f83585a
-More menu › Row: Downloads		opens the list of files you downloaded	while the list has a download running, or a finished one whose file is still in Files	4. The page sheet | Downloads#228604db
+More menu › Row: Downloads		opens the list of files you downloaded	while the list has a download running, or a finished one whose file is still in Files	4. The page sheet | Downloads#55c98776
 More menu › Places: New Tab (phone bar)		opens a new tab	on iPhone, where the bar has no +; not on the Duo or iPad, whose bar has + (by design)	The phone bar | New Tab#6cc4e7a3; Every bar control | New Tab#9661bbdc
 More menu › Places: History		opens the pages you visited	always; dim for a moment right after launch; on wide screens it opens in the side pane	4. The page sheet | History, Favorites, Settings#5977de00
 More menu › Places: Reading List		opens the pages you saved to read later	always; dim for a moment right after launch	4. The page sheet | Reading List#35d36f63
@@ -156,7 +156,7 @@ Links and downloads › Link menu: Open in Other Pane / New Window	Open in New W
 Links and downloads › Link menu: Copy Link, Share		copies or shares the link	on every link you touch and hold	
 Links and downloads › Link menu: Download File		downloads the linked file to Files	when you touch and hold a web link	
 Links and downloads › Image menu: Save Image, Copy Image		saves the image to Photos, or copies it	when you touch and hold an image; a linked image also has the link's items	
-Links and downloads › Downloads list		lists your downloads, with a row that opens their folder in Files	while a download runs or a finished file still exists; private tabs' downloads only until the last private tab closes	4. The page sheet | Downloads#228604db
+Links and downloads › Downloads list		lists your downloads, with a row that opens their folder in Files	while a download runs or a finished file still exists; private tabs' downloads only until the last private tab closes	4. The page sheet | Downloads#55c98776
 Links and downloads › Download row actions		opens, shows, shares or deletes a downloaded file	on a finished download's row; swipe left deletes too; not on running or failed rows	
 Links and downloads › Cancel or retry a download	Cancel Download	stops a download in progress	on a row while it downloads	
 Links and downloads › Cancel or retry a download	Retry	downloads the file again	on a failed or cancelled row, while the tab it came from is still open	
